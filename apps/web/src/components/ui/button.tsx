@@ -3,22 +3,22 @@ import { type VariantProps, cva } from "class-variance-authority";
 import type { ButtonHTMLAttributes } from "react";
 
 export const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--radius-sm)] text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
+  "inline-flex cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {
-        default: "bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-90",
+        default: "bg-primary text-primary-foreground hover:bg-primary/90",
         secondary:
-          "bg-[var(--surface-subtle)] text-[var(--fg)] border border-[var(--border)] hover:bg-[var(--surface-hover)]",
+          "border border-border bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground",
         outline:
-          "border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--surface-subtle)]",
-        ghost: "text-[var(--fg-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]",
+          "border border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground",
+        ghost: "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
         destructive:
-          "bg-[var(--missing-bg)] text-[var(--missing-fg)] border border-[var(--missing-border)] hover:opacity-90",
+          "border border-error/30 bg-error-surface text-error-foreground hover:opacity-90",
       },
       size: {
         default: "h-8 px-3",
-        sm: "h-7 px-2.5 text-[12px]",
+        sm: "h-7 px-2.5 text-xs",
         lg: "h-9 px-4",
         icon: "h-8 w-8",
       },

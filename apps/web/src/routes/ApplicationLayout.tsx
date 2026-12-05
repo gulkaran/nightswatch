@@ -138,11 +138,11 @@ export function ApplicationLayout() {
   if (detailQuery.isPending) {
     return (
       <div className="mx-auto max-w-6xl space-y-6 px-6 py-8">
-        <div className="h-5 w-72 animate-pulse rounded-[var(--radius-sm)] bg-[var(--surface-subtle)]" />
+        <div className="h-5 w-72 animate-pulse rounded-md bg-muted" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[180px_minmax(0,1fr)_280px]">
-          <div className="h-32 animate-pulse rounded-[var(--radius-md)] bg-[var(--surface-subtle)]" />
-          <div className="h-96 animate-pulse rounded-[var(--radius-lg)] bg-[var(--surface-subtle)]" />
-          <div className="h-64 animate-pulse rounded-[var(--radius-lg)] bg-[var(--surface-subtle)]" />
+          <div className="h-32 animate-pulse rounded-lg bg-muted" />
+          <div className="h-96 animate-pulse rounded-xl bg-muted" />
+          <div className="h-64 animate-pulse rounded-xl bg-muted" />
         </div>
       </div>
     );
@@ -151,8 +151,8 @@ export function ApplicationLayout() {
   if (detailQuery.isError) {
     return (
       <div className="mx-auto max-w-3xl px-6 py-12">
-        <div className="rounded-[var(--radius-lg)] border border-[var(--missing-border)] bg-[var(--missing-bg)] p-5 text-[var(--missing-fg)]">
-          <div className="flex items-center gap-2 text-[14px] font-semibold">
+        <div className="rounded-xl border border-error/30 bg-error-surface p-5 text-error-foreground">
+          <div className="flex items-center gap-2 text-sm font-semibold">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             Unable to load application
           </div>
@@ -181,51 +181,42 @@ export function ApplicationLayout() {
   return (
     <ApplicationDetailContext.Provider value={detail}>
       <div className="mx-auto max-w-6xl px-6 py-6">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
           <nav
             aria-label="Breadcrumb"
             className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]"
           >
             <Link
               to="/"
-              className="font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg)]"
+              className="font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               Nightswatch
             </Link>
-            <ChevronRight
-              className="h-3.5 w-3.5 shrink-0 text-[var(--fg-subtle)]"
-              aria-hidden="true"
-            />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
             <Link
               to="/apps/$id"
               params={{ id: detail.application.id }}
               className={cn(
                 "truncate transition-colors",
                 activeSection === "job_posting"
-                  ? "font-semibold text-[var(--fg)]"
-                  : "font-medium text-[var(--fg-muted)] hover:text-[var(--fg)]",
+                  ? "font-semibold text-foreground"
+                  : "font-medium text-muted-foreground hover:text-foreground",
               )}
             >
               {appBreadcrumbLabel}
             </Link>
             {activeSection === "resume" ? (
               <>
-                <ChevronRight
-                  className="h-3.5 w-3.5 shrink-0 text-[var(--fg-subtle)]"
-                  aria-hidden="true"
-                />
-                <span aria-current="page" className="font-semibold text-[var(--fg)]">
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
+                <span aria-current="page" className="font-semibold text-foreground">
                   Resume
                 </span>
               </>
             ) : null}
             {activeSection === "answers" ? (
               <>
-                <ChevronRight
-                  className="h-3.5 w-3.5 shrink-0 text-[var(--fg-subtle)]"
-                  aria-hidden="true"
-                />
-                <span aria-current="page" className="font-semibold text-[var(--fg)]">
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
+                <span aria-current="page" className="font-semibold text-foreground">
                   Answers
                 </span>
               </>
@@ -254,10 +245,10 @@ export function ApplicationLayout() {
               to="/apps/$id"
               params={{ id: detail.application.id }}
               className={cn(
-                "flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
+                "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
                 activeSection === "job_posting"
-                  ? "border-l-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--fg)]"
-                  : "border-l-transparent text-[var(--fg-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]",
+                  ? "border-l-primary bg-accent text-foreground"
+                  : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               <span className="flex items-center gap-2">
@@ -265,7 +256,7 @@ export function ApplicationLayout() {
                 Job Posting
               </span>
               {detail.chatCounts.job_posting > 0 ? (
-                <span className="tabular-nums text-[11px] text-[var(--fg-subtle)]">
+                <span className="tabular-nums text-2xs text-secondary-label">
                   {detail.chatCounts.job_posting}
                 </span>
               ) : null}
@@ -275,10 +266,10 @@ export function ApplicationLayout() {
               to="/apps/$id/resume"
               params={{ id: detail.application.id }}
               className={cn(
-                "flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
+                "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
                 activeSection === "resume"
-                  ? "border-l-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--fg)]"
-                  : "border-l-transparent text-[var(--fg-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]",
+                  ? "border-l-primary bg-accent text-foreground"
+                  : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               <span className="flex items-center gap-2">
@@ -286,7 +277,7 @@ export function ApplicationLayout() {
                 Resume
               </span>
               {detail.chatCounts.resume > 0 ? (
-                <span className="tabular-nums text-[11px] text-[var(--fg-subtle)]">
+                <span className="tabular-nums text-2xs text-secondary-label">
                   {detail.chatCounts.resume}
                 </span>
               ) : null}
@@ -296,17 +287,17 @@ export function ApplicationLayout() {
               to="/apps/$id/answers"
               params={{ id: detail.application.id }}
               className={cn(
-                "flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
+                "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
                 activeSection === "answers"
-                  ? "border-l-[var(--accent)] bg-[var(--surface-subtle)] text-[var(--fg)]"
-                  : "border-l-transparent text-[var(--fg-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]",
+                  ? "border-l-primary bg-accent text-foreground"
+                  : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               <span className="flex items-center gap-2">
                 <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
                 Answers
               </span>
-              <span className="tabular-nums text-[11px] text-[var(--fg-subtle)]">
+              <span className="tabular-nums text-2xs text-secondary-label">
                 {detail.answers.length}
               </span>
             </Link>
@@ -318,34 +309,34 @@ export function ApplicationLayout() {
 
           <aside
             aria-label="Application context"
-            className="sticky top-6 space-y-4 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4"
+            className="sticky top-6 space-y-4 rounded-xl border border-border bg-card p-4"
           >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-wider text-[var(--fg-subtle)] uppercase">
+                <span className="text-2xs font-semibold tracking-wider text-secondary-label uppercase">
                   Context
                 </span>
                 <Badge variant="outline" className="uppercase">
                   {detail.application.ats}
                 </Badge>
               </div>
-              <div className="space-y-1 text-[12px]">
+              <div className="space-y-1 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--fg-subtle)]">Location</span>
-                  <span className="truncate font-medium text-[var(--fg)]">
+                  <span className="text-secondary-label">Location</span>
+                  <span className="truncate font-medium text-foreground">
                     {detail.jobPosting.location || "Unspecified"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--fg-subtle)]">Work Policy</span>
-                  <span className="truncate font-medium text-[var(--fg)]">
+                  <span className="text-secondary-label">Work Policy</span>
+                  <span className="truncate font-medium text-foreground">
                     {detail.jobPosting.remotePolicy || "Unspecified"}
                   </span>
                 </div>
                 {detail.jobPosting.salaryRange ? (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[var(--fg-subtle)]">Compensation</span>
-                    <span className="tabular-nums truncate font-medium text-[var(--fg)]">
+                    <span className="text-secondary-label">Compensation</span>
+                    <span className="tabular-nums truncate font-medium text-foreground">
                       {detail.jobPosting.salaryRange}
                     </span>
                   </div>
@@ -356,14 +347,14 @@ export function ApplicationLayout() {
                 href={detail.jobPosting.url}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-[var(--fg-muted)] underline underline-offset-4 hover:text-[var(--fg)]"
+                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
               >
                 Open original posting
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             </div>
 
-            <div className="border-t border-[var(--border)] pt-3">
+            <div className="border-t border-border pt-3">
               <Button
                 variant="secondary"
                 size="sm"
@@ -375,7 +366,7 @@ export function ApplicationLayout() {
                   <Activity className="h-3.5 w-3.5" aria-hidden="true" />
                   Trace
                 </span>
-                <span className="flex items-center gap-1 text-[11px] text-[var(--fg-subtle)]">
+                <span className="flex items-center gap-1 text-2xs text-secondary-label">
                   <span className="tabular-nums">{formatDuration(totalDurationMs)}</span>
                   <ChevronDown
                     className={cn("h-3.5 w-3.5 transition-transform", traceOpen && "rotate-180")}
@@ -387,25 +378,23 @@ export function ApplicationLayout() {
               {traceOpen ? (
                 <div className="mt-3 space-y-2">
                   {detail.traceSteps.length === 0 ? (
-                    <p className="text-[12px] text-[var(--fg-subtle)]">
-                      No pipeline steps recorded yet.
-                    </p>
+                    <p className="text-xs text-secondary-label">No pipeline steps recorded yet.</p>
                   ) : (
                     detail.traceSteps.map((step) => (
                       <div
                         key={step.id}
-                        className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[12px]"
+                        className="rounded-md border border-border bg-background p-2.5 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-[var(--fg)]">
+                          <span className="font-medium text-foreground">
                             {formatStageLabel(step.stage)}
                           </span>
                           <Badge variant={getStageBadgeVariant(step.status)}>{step.status}</Badge>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--fg-subtle)]">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-secondary-label">
                           <span className="tabular-nums">{formatDuration(step.durationMs)}</span>
                           {step.model ? (
-                            <span className="font-mono text-[var(--fg-muted)]">{step.model}</span>
+                            <span className="font-mono text-muted-foreground">{step.model}</span>
                           ) : null}
                           {step.provider ? (
                             <span className="uppercase">{step.provider}</span>
@@ -415,7 +404,7 @@ export function ApplicationLayout() {
                           </span>
                         </div>
                         {step.error ? (
-                          <p className="mt-1.5 rounded bg-[var(--missing-bg)] px-2 py-1 text-[11px] text-[var(--missing-fg)]">
+                          <p className="mt-1.5 rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground">
                             {step.error}
                           </p>
                         ) : null}

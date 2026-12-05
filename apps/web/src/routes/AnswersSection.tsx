@@ -48,18 +48,18 @@ function AnswerEditorCard({
   };
 
   return (
-    <div className="space-y-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">
+    <div className="space-y-3 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold text-[var(--fg)]">{item.question}</span>
+            <span className="text-[13px] font-semibold text-foreground">{item.question}</span>
             {item.required ? (
-              <Badge variant="stretch" className="text-[10px]">
+              <Badge variant="stretch" className="text-3xs">
                 Required
               </Badge>
             ) : null}
           </div>
-          <div className="font-mono text-[11px] text-[var(--fg-subtle)]">
+          <div className="font-mono text-2xs text-secondary-label">
             {item.fieldKey} · {item.fieldType}
           </div>
         </div>
@@ -79,17 +79,17 @@ function AnswerEditorCard({
           disabled={readOnly || mutation.isPending}
           rows={4}
           onChange={(event) => handleDraftChange(event.target.value)}
-          className="w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[13px] leading-relaxed text-[var(--fg)] focus:border-[var(--border-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70"
+          className="w-full rounded-md border border-border bg-background px-3 py-2 text-[13px] leading-relaxed text-foreground focus:border-input focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-70"
         />
       ) : item.fieldType === "checkbox" ? (
-        <label className="flex items-center gap-2 text-[13px] text-[var(--fg)]">
+        <label className="flex items-center gap-2 text-[13px] text-foreground">
           <input
             type="checkbox"
             aria-label={item.question}
             checked={draft === "true" || draft.toLowerCase() === "yes"}
             disabled={readOnly || mutation.isPending}
             onChange={(event) => handleDraftChange(event.target.checked ? "true" : "false")}
-            className="h-4 w-4 rounded border border-[var(--border-strong)] accent-[var(--accent)]"
+            className="h-4 w-4 rounded border border-input accent-primary"
           />
           <span>{draft === "true" || draft.toLowerCase() === "yes" ? "Yes" : "No"}</span>
         </label>
@@ -101,12 +101,12 @@ function AnswerEditorCard({
           readOnly={readOnly}
           disabled={readOnly || mutation.isPending}
           onChange={(event) => handleDraftChange(event.target.value)}
-          className="h-9 w-full rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] text-[var(--fg)] focus:border-[var(--border-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-70"
+          className="h-9 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground focus:border-input focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-70"
         />
       )}
 
       {mutation.isError ? (
-        <p className="text-[12px] text-[var(--missing-fg)]">{mutation.error.message}</p>
+        <p className="text-xs text-error-foreground">{mutation.error.message}</p>
       ) : null}
 
       {!readOnly ? (
@@ -140,12 +140,12 @@ export function AnswersSection() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
         <div>
-          <h1 className="text-[18px] font-semibold tracking-tight text-[var(--fg)]">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">
             Application Answers
           </h1>
-          <p className="text-[12px] text-[var(--fg-subtle)]">
+          <p className="text-xs text-secondary-label">
             {readOnly
               ? "Submitted answers are locked for audit history."
               : "Review and refine generated responses before submission."}
@@ -164,7 +164,7 @@ export function AnswersSection() {
       </div>
 
       {answers.length === 0 ? (
-        <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 text-[13px] text-[var(--fg-muted)]">
+        <section className="rounded-xl border border-border bg-card p-6 text-[13px] text-muted-foreground">
           No application questions captured for this posting.
         </section>
       ) : (

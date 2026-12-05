@@ -3,17 +3,17 @@ import { type VariantProps, cva } from "class-variance-authority";
 import type { HTMLAttributes } from "react";
 
 export const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight tracking-tight",
+  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium leading-tight tracking-tight",
   {
     variants: {
       variant: {
-        default: "border-transparent bg-[var(--accent)] text-[var(--accent-fg)]",
-        secondary: "border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--fg-muted)]",
-        outline: "border-[var(--border-strong)] bg-transparent text-[var(--fg)]",
-        matched: "border-[var(--matched-border)] bg-[var(--matched-bg)] text-[var(--matched-fg)]",
-        missing: "border-[var(--missing-border)] bg-[var(--missing-bg)] text-[var(--missing-fg)]",
-        stretch: "border-[var(--stretch-border)] bg-[var(--stretch-bg)] text-[var(--stretch-fg)]",
-        info: "border-[var(--info-border)] bg-[var(--info-bg)] text-[var(--info-fg)]",
+        default: "border-transparent bg-primary text-primary-foreground",
+        secondary: "border-border bg-secondary text-muted-foreground",
+        outline: "border-input bg-transparent text-foreground",
+        matched: "border-success/30 bg-success-surface text-success-foreground",
+        missing: "border-error/30 bg-error-surface text-error-foreground",
+        stretch: "border-warning/30 bg-warning-surface text-warning-foreground",
+        info: "border-info/30 bg-info-surface text-info-foreground",
       },
     },
     defaultVariants: {

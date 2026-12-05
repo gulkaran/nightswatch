@@ -8,11 +8,11 @@ import { useMemo } from "react";
 function getHighlightClass(kind: KeywordMatchKind): string {
   switch (kind) {
     case "matched":
-      return "rounded-[3px] border border-[var(--matched-border)] bg-[var(--matched-bg)] px-1 py-0.5 text-[var(--matched-fg)]";
+      return "rounded-[3px] border border-success/30 bg-success-surface px-1 py-0.5 text-success-foreground";
     case "missing":
-      return "rounded-[3px] border border-[var(--missing-border)] bg-[var(--missing-bg)] px-1 py-0.5 text-[var(--missing-fg)]";
+      return "rounded-[3px] border border-error/30 bg-error-surface px-1 py-0.5 text-error-foreground";
     case "stretch":
-      return "rounded-[3px] border border-[var(--stretch-border)] bg-[var(--stretch-bg)] px-1 py-0.5 text-[var(--stretch-fg)]";
+      return "rounded-[3px] border border-warning/30 bg-warning-surface px-1 py-0.5 text-warning-foreground";
     default: {
       const _exhaustive: never = kind;
       return _exhaustive;
@@ -55,12 +55,12 @@ export function JobPostingSection() {
   const passedFilter = jobPosting.filterVerdict === "passed";
 
   return (
-    <article className="space-y-5 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6">
-      <header className="space-y-2 border-b border-[var(--border)] pb-4">
+    <article className="space-y-5 rounded-xl border border-border bg-card p-6">
+      <header className="space-y-2 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[12px] font-medium text-[var(--fg-muted)]">{jobPosting.company}</p>
-            <h1 className="text-[20px] font-semibold tracking-tight text-[var(--fg)]">
+            <p className="text-xs font-medium text-muted-foreground">{jobPosting.company}</p>
+            <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
               {jobPosting.title}
             </h1>
           </div>
@@ -75,8 +75,8 @@ export function JobPostingSection() {
         </div>
 
         {jobPosting.filterReason ? (
-          <p className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-[12px] text-[var(--fg-muted)]">
-            <span className="font-semibold text-[var(--fg)]">Filter verdict: </span>
+          <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground">Filter verdict: </span>
             {jobPosting.filterReason}
           </p>
         ) : null}
@@ -94,7 +94,7 @@ export function JobPostingSection() {
         </div>
       </header>
 
-      <div className="whitespace-pre-wrap text-[14px] leading-7 text-[var(--fg)]">
+      <div className="whitespace-pre-wrap text-sm leading-7 text-foreground">
         {segments.map((segment) =>
           segment.kind === "plain" ? (
             <span key={segment.key}>{segment.text}</span>

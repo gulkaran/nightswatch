@@ -155,11 +155,11 @@ function ApplicationSection({
   highlightPriority?: boolean;
 }) {
   return (
-    <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)]">
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
+    <section className="rounded-xl border border-border bg-card">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div>
-          <h2 className="text-[14px] font-semibold tracking-tight text-[var(--fg)]">{title}</h2>
-          <p className="text-[12px] text-[var(--fg-subtle)]">{description}</p>
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">{title}</h2>
+          <p className="text-xs text-muted-foreground">{description}</p>
         </div>
         <Badge variant={highlightPriority && items.length > 0 ? "stretch" : "secondary"}>
           <span className="tabular-nums">{items.length}</span>
@@ -167,9 +167,9 @@ function ApplicationSection({
       </div>
 
       {items.length === 0 ? (
-        <div className="px-4 py-6 text-[13px] text-[var(--fg-subtle)]">{emptyLabel}</div>
+        <div className="px-4 py-6 text-[13px] text-muted-foreground">{emptyLabel}</div>
       ) : (
-        <ul className="divide-y divide-[var(--border)]">
+        <ul className="divide-y divide-border">
           {items.map((item) => {
             const reasonText = formatNeedsInputReason(item.needsInputReason);
             return (
@@ -177,22 +177,22 @@ function ApplicationSection({
                 <Link
                   to="/apps/$id"
                   params={{ id: item.id }}
-                  className="group flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-[var(--surface-subtle)]"
+                  className="group flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-accent"
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[13px] font-semibold text-[var(--fg)]">
+                      <span className="truncate text-[13px] font-semibold text-foreground">
                         {item.company}
                       </span>
-                      <span className="text-[var(--fg-subtle)]">/</span>
-                      <span className="truncate text-[13px] text-[var(--fg-muted)]">
+                      <span className="text-muted-foreground">/</span>
+                      <span className="truncate text-[13px] text-muted-foreground">
                         {item.title}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--fg-subtle)]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-secondary-label">
                       <span className="uppercase">{item.ats}</span>
                       {reasonText ? (
-                        <span className="text-[var(--stretch-fg)]">{reasonText}</span>
+                        <span className="text-warning-foreground">{reasonText}</span>
                       ) : null}
                       {item.filterReason ? <span>{item.filterReason}</span> : null}
                       <span className="tabular-nums">
@@ -205,7 +205,7 @@ function ApplicationSection({
                       {formatStatusLabel(item.status)}
                     </Badge>
                     <ArrowUpRight
-                      className="h-4 w-4 text-[var(--fg-subtle)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--fg)]"
+                      className="h-4 w-4 text-icon-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
                       aria-hidden="true"
                     />
                   </div>
@@ -238,11 +238,11 @@ export function MissionControlPage() {
   if (missionQuery.isPending) {
     return (
       <div className="mx-auto max-w-5xl space-y-4 px-6 py-8">
-        <div className="h-8 w-56 animate-pulse rounded-[var(--radius-sm)] bg-[var(--surface-subtle)]" />
+        <div className="h-8 w-56 animate-pulse rounded-md bg-muted" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="h-24 animate-pulse rounded-[var(--radius-lg)] bg-[var(--surface-subtle)]" />
-          <div className="h-24 animate-pulse rounded-[var(--radius-lg)] bg-[var(--surface-subtle)]" />
-          <div className="h-24 animate-pulse rounded-[var(--radius-lg)] bg-[var(--surface-subtle)]" />
+          <div className="h-24 animate-pulse rounded-xl bg-muted" />
+          <div className="h-24 animate-pulse rounded-xl bg-muted" />
+          <div className="h-24 animate-pulse rounded-xl bg-muted" />
         </div>
       </div>
     );
@@ -251,8 +251,8 @@ export function MissionControlPage() {
   if (missionQuery.isError) {
     return (
       <div className="mx-auto max-w-3xl px-6 py-12">
-        <div className="rounded-[var(--radius-lg)] border border-[var(--missing-border)] bg-[var(--missing-bg)] p-5 text-[var(--missing-fg)]">
-          <div className="flex items-center gap-2 text-[14px] font-semibold">
+        <div className="rounded-xl border border-error/30 bg-error-surface p-5 text-error-foreground">
+          <div className="flex items-center gap-2 text-sm font-semibold">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             Unable to load Mission Control
           </div>
@@ -275,17 +275,17 @@ export function MissionControlPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-6 py-8">
-      <header className="flex flex-col gap-4 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-start sm:justify-between">
+      <header className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-[22px] font-semibold tracking-tight text-[var(--fg)]">
+            <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
               Mission Control
             </h1>
             <Badge variant={isPaused ? "missing" : "matched"}>
               {isPaused ? "Paused" : "Running"}
             </Badge>
           </div>
-          <p className="text-[13px] text-[var(--fg-muted)]">
+          <p className="text-[13px] text-muted-foreground">
             Autonomous job discovery, resume tailoring, and submission review.
           </p>
         </div>
@@ -318,7 +318,7 @@ export function MissionControlPage() {
       {!data.onboarded ? (
         <section
           aria-label="Onboarding setup"
-          className="rounded-[var(--radius-lg)] border border-[var(--info-border)] bg-[var(--info-bg)] p-5 text-[var(--info-fg)]"
+          className="rounded-xl border border-info/30 bg-info-surface p-5 text-info-foreground"
         >
           <div className="flex items-start gap-3">
             <Sparkles className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
@@ -329,7 +329,7 @@ export function MissionControlPage() {
                 before starting autonomous runs. Until onboarding finishes, Nightswatch stays ready
                 to verify your profile and rules.
               </p>
-              <div className="flex flex-wrap gap-2 pt-1 text-[12px] font-medium">
+              <div className="flex flex-wrap gap-2 pt-1 text-xs font-medium">
                 <span className="rounded-full border border-current/25 px-2.5 py-0.5">
                   1. Base resume &amp; stories
                 </span>
@@ -345,16 +345,11 @@ export function MissionControlPage() {
         </section>
       ) : null}
 
-      <section
-        aria-label="Operating mode"
-        className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4"
-      >
+      <section aria-label="Operating mode" className="rounded-xl border border-border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold text-[var(--fg)]">Operating Mode</h2>
+          <h2 className="text-[13px] font-semibold text-foreground">Operating Mode</h2>
           {modeMutation.isError ? (
-            <span className="text-[12px] text-[var(--missing-fg)]">
-              {modeMutation.error.message}
-            </span>
+            <span className="text-xs text-error-foreground">{modeMutation.error.message}</span>
           ) : null}
         </div>
         <fieldset
@@ -372,14 +367,12 @@ export function MissionControlPage() {
                 disabled={modeMutation.isPending}
                 onClick={() => modeMutation.mutate({ operatingMode: option.value })}
                 className={cn(
-                  "flex cursor-pointer flex-col items-start gap-1 rounded-[var(--radius-md)] border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
-                  selected
-                    ? "border-[var(--accent)] bg-[var(--surface-subtle)]"
-                    : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)]",
+                  "flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selected ? "border-primary bg-accent" : "border-border bg-card hover:bg-accent",
                 )}
               >
                 <div className="flex w-full items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--fg)]">
+                  <span className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
                     {option.value === "full_autopilot" ? (
                       <Zap className="h-3.5 w-3.5" aria-hidden="true" />
                     ) : option.value === "approve_before_submit" ? (
@@ -391,9 +384,7 @@ export function MissionControlPage() {
                   </span>
                   {selected ? <Badge variant="default">Active</Badge> : null}
                 </div>
-                <p className="text-[12px] leading-snug text-[var(--fg-muted)]">
-                  {option.description}
-                </p>
+                <p className="text-xs leading-snug text-muted-foreground">{option.description}</p>
               </button>
             );
           })}
@@ -402,36 +393,36 @@ export function MissionControlPage() {
 
       <section aria-label="Since you last visited" className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold text-[var(--fg)]">Since You Last Visited</h2>
-          <span className="tabular-nums text-[12px] text-[var(--fg-subtle)]">
+          <h2 className="text-[13px] font-semibold text-foreground">Since You Last Visited</h2>
+          <span className="tabular-nums text-xs text-secondary-label">
             {formatTimestamp(data.lastVisitedAt)}
           </span>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="text-[12px] text-[var(--fg-subtle)]">Submitted</div>
-            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-[var(--fg)]">
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="text-xs text-secondary-label">Submitted</div>
+            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-foreground">
               {data.sinceLastVisited.submitted}
             </div>
-            <div className="tabular-nums mt-1 text-[11px] text-[var(--fg-muted)]">
+            <div className="tabular-nums mt-1 text-2xs text-muted-foreground">
               {data.counts.submitted} total submitted
             </div>
           </div>
-          <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="text-[12px] text-[var(--fg-subtle)]">Needs Your Input</div>
-            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-[var(--fg)]">
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="text-xs text-secondary-label">Needs Your Input</div>
+            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-foreground">
               {data.sinceLastVisited.needsInput}
             </div>
-            <div className="tabular-nums mt-1 text-[11px] text-[var(--fg-muted)]">
+            <div className="tabular-nums mt-1 text-2xs text-muted-foreground">
               {data.counts.needs_input} waiting now
             </div>
           </div>
-          <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="text-[12px] text-[var(--fg-subtle)]">Matched Roles</div>
-            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-[var(--fg)]">
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="text-xs text-secondary-label">Matched Roles</div>
+            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-foreground">
               {data.sinceLastVisited.matched}
             </div>
-            <div className="tabular-nums mt-1 text-[11px] text-[var(--fg-muted)]">
+            <div className="tabular-nums mt-1 text-2xs text-muted-foreground">
               {data.counts.active} active pipeline
             </div>
           </div>

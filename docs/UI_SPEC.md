@@ -7,9 +7,33 @@ This specification defines the visual system, navigation model, and interaction 
 Keep the interface compact, readable, and consistent across browser and Electron windows.
 
 - Use **SF Pro** (`-apple-system`, `BlinkMacSystemFont`, `"SF Pro Text"`, `"SF Pro Display"`, sans-serif) throughout the application. Do not use Geist.
-- Support light mode, dark mode, and custom themes through Tailwind CSS v4 tokens.
+- Support light mode, dark mode, and custom themes through Tailwind CSS v4 tokens mapped in `@theme inline` inside `apps/web/src/styles/globals.css`.
 - Maintain crisp density across sidebars, lists, metadata bars, and Q&A tables so high-signal rows scan cleanly without excessive whitespace.
-- Build interactive controls on `shadcn/ui` components in `apps/web`.
+- Build interactive controls on `shadcn/ui` components in `apps/web/src/components/ui`.
+
+## Component and styling rules
+
+### Primitives
+
+Controls come from `apps/web/src/components/ui`, and those exports own their look. Pick a `variant` or `size`; do not restyle a primitive with `className`. If none fits and the look is a generic concept, add a variant to the primitive; a look that belongs to one feature stays in that feature's own component, not in `components/ui`. Layout classes (width, flex, margin, position) belong on the parent.
+
+Do not style a raw `<button>`, `<input>`, `<select>`, or `<textarea>` to look like a control a primitive provides. Raw elements are right when the element is not that control: semantic rows, tabs, resize handles, swatches, editor surfaces, or anything whose behavior or geometry differs by design.
+
+### Styles
+
+Style with Tailwind classes in the component that renders the element.
+
+- Global CSS in `apps/web/src/styles/globals.css` (or any other stylesheet) is only for what classes on the owning component cannot express: theme tokens, animations, generated Markdown or imperative DOM, custom elements, and browser or Electron integration.
+- No `style={{ ... }}` or inline `<style>` for static values a class covers. Values computed at runtime are fine.
+- Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
+
+### Composition
+
+Prefer slot-based compound components over duplicating markup and classes across call sites.
+
+- Export small composable slots that own their classes, accept `className`, spread the rest of their props, and merge classes with `cn`. Keep variants and density as props on the root component. A slot that needs an interactive control renders a primitive such as `Button`.
+- Keep container components focused on behavior (ordering, expand/collapse, dismiss transitions) while delegating visual slots to the shared component.
+- Compose or extend an existing component instead of copying its markup and classes. When a call site repeats a treatment another one already uses, promote it into a variant or slot on the shared component.
 
 ## Application shell and collapsible sidebar
 

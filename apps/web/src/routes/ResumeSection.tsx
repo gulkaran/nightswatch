@@ -7,12 +7,10 @@ export function ResumeSection() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
         <div>
-          <h1 className="text-[18px] font-semibold tracking-tight text-[var(--fg)]">
-            Tailored Resume
-          </h1>
-          <p className="text-[12px] text-[var(--fg-subtle)]">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">Tailored Resume</h1>
+          <p className="text-xs text-secondary-label">
             Section diff against your base resume and generated LaTeX source.
           </p>
         </div>
@@ -27,15 +25,15 @@ export function ResumeSection() {
       </div>
 
       {tailoredResume === null ? (
-        <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-6 text-[13px] text-[var(--fg-muted)]">
+        <section className="rounded-xl border border-border bg-card p-6 text-[13px] text-muted-foreground">
           No tailored resume has been generated for this application yet.
         </section>
       ) : (
         <>
-          <section className="space-y-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5">
+          <section className="space-y-3 rounded-xl border border-border bg-card p-5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-[14px] font-semibold text-[var(--fg)]">
-                <GitCompare className="h-4 w-4 text-[var(--fg-muted)]" aria-hidden="true" />
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <GitCompare className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                 Diff Against Base Resume
               </h2>
               <Badge variant="secondary">
@@ -44,7 +42,7 @@ export function ResumeSection() {
             </div>
 
             {tailoredResume.diffHunks.length === 0 ? (
-              <p className="text-[13px] text-[var(--fg-subtle)]">
+              <p className="text-[13px] text-secondary-label">
                 No edits were required relative to your base resume.
               </p>
             ) : (
@@ -52,20 +50,18 @@ export function ResumeSection() {
                 {tailoredResume.diffHunks.map((hunk) => (
                   <div
                     key={hunk.id}
-                    className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)]"
+                    className="overflow-hidden rounded-lg border border-border bg-background"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2">
-                      <span className="text-[12px] font-semibold text-[var(--fg)]">
-                        {hunk.section}
-                      </span>
-                      <span className="text-[11px] text-[var(--fg-muted)]">{hunk.reason}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-3 py-2">
+                      <span className="text-xs font-semibold text-foreground">{hunk.section}</span>
+                      <span className="text-2xs text-muted-foreground">{hunk.reason}</span>
                     </div>
-                    <div className="divide-y divide-[var(--border)] font-mono text-[12px] leading-relaxed">
-                      <div className="bg-[var(--missing-bg)] px-3 py-2 text-[var(--missing-fg)]">
+                    <div className="divide-y divide-border font-mono text-xs leading-relaxed">
+                      <div className="bg-error-surface px-3 py-2 text-error-foreground">
                         <span className="mr-2 select-none font-semibold">-</span>
                         {hunk.before}
                       </div>
-                      <div className="bg-[var(--matched-bg)] px-3 py-2 text-[var(--matched-fg)]">
+                      <div className="bg-success-surface px-3 py-2 text-success-foreground">
                         <span className="mr-2 select-none font-semibold">+</span>
                         {hunk.after}
                       </div>
@@ -76,19 +72,19 @@ export function ResumeSection() {
             )}
           </section>
 
-          <section className="space-y-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5">
+          <section className="space-y-3 rounded-xl border border-border bg-card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-[14px] font-semibold text-[var(--fg)]">
-                <FileCode2 className="h-4 w-4 text-[var(--fg-muted)]" aria-hidden="true" />
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <FileCode2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                 LaTeX Source
               </h2>
               {tailoredResume.pdfPath ? (
-                <span className="font-mono text-[11px] text-[var(--fg-subtle)]">
+                <span className="font-mono text-2xs text-secondary-label">
                   {tailoredResume.pdfPath}
                 </span>
               ) : null}
             </div>
-            <pre className="max-h-[480px] overflow-auto rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] p-4 font-mono text-[12px] leading-6 text-[var(--fg)]">
+            <pre className="max-h-[480px] overflow-auto rounded-lg border border-border bg-code p-4 font-mono text-xs leading-6 text-foreground">
               <code>{tailoredResume.latexSource}</code>
             </pre>
           </section>
