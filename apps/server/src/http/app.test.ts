@@ -1,0 +1,371 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  ApplicationAnswerSchema,
+  ApplicationDetailSchema,
+  ApplicationSummarySchema,
+  HealthResponseSchema,
+  KnowledgeDocSchema,
+  MissionControlResponseSchema,
+  SseEventSchema,
+} from "@nightswatch/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import type { ServerConfig } from "../config.js";
+import { openDatabase } from "../db/client.js";
+import { seedScenario } from "../db/fixtures/scenarios.js";
+import { EventBus } from "../events/bus.js";
+import { createApp } from "./app.js";
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightswatch-http-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+function createTestHarness(
+  options: {
+    scenario?: "fresh" | "onboarded" | "active-autopilot" | "manual-review";
+    auth?: ServerConfig["auth"];
+    webDistDir?: string;
+  } = {},
+) {
+  const handle = openDatabase(":memory:");
+  if (options.scenario) {
+    seedScenario(handle.db, handle.sqlite, options.scenario);
+  }
+  const eventBus = new EventBus();
+  const config: ServerConfig = {
+    host: "127.0.0.1",
+    port: 3000,
+    dataDir: "/tmp/nightswatch-test",
+    dbPath: ":memory:",
+    checkpointsDir: "/tmp/nightswatch-test/checkpoints",
+    auth: options.auth ?? { mode: "local" },
+    webDistDir: options.webDistDir ?? "/tmp/nightswatch-nonexistent-web-dist",
+  };
+  const app = createApp({
+    db: handle.db,
+    sqlite: handle.sqlite,
+    config,
+    eventBus,
+    startedAtMs: Date.now() - 5_000,
+    heartbeatIntervalMs: 60_000,
+  });
+
+  return { app, handle, eventBus, config };
+}
+
+function parseSseDataLines(chunk: string): unknown[] {
+  return chunk
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => JSON.parse(line.slice("data:".length).trim()));
+}
+
+describe("HTTP API & SSE", () => {
+  it("serves /api/health and /api/mission-control across fresh and active-autopilot scenarios", async () => {
+    const { app, handle } = createTestHarness({ scenario: "fresh" });
+    try {
+      const healthRes = await app.request("/api/health");
+      expect(healthRes.status).toBe(200);
+      const health = HealthResponseSchema.parse(await healthRes.json());
+      expect(health.status).toBe("ok");
+      expect(health.service).toBe("nightswatch-server");
+      expect(health.authMode).toBe("local");
+      expect(health.schemaVersion).toBe(2);
+
+      const freshRes = await app.request("/api/mission-control");
+      expect(freshRes.status).toBe(200);
+      const freshControl = MissionControlResponseSchema.parse(await freshRes.json());
+      expect(freshControl.onboarded).toBe(false);
+      expect(freshControl.recentRuns).toHaveLength(0);
+
+      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      const activeRes = await app.request("/api/mission-control");
+      expect(activeRes.status).toBe(200);
+      const activeControl = MissionControlResponseSchema.parse(await activeRes.json());
+      expect(activeControl.onboarded).toBe(true);
+      expect(activeControl.operatingMode).toBe("full_autopilot");
+      expect(activeControl.needsInput.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.working.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.submitted.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.active.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.filtered.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.closed.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("persists PATCH /api/runtime and broadcasts daemon.state_changed over /api/events SSE", async () => {
+    const { app, handle, eventBus } = createTestHarness({ scenario: "active-autopilot" });
+    const abortController = new AbortController();
+    try {
+      const sseRes = await app.request("/api/events", {
+        signal: abortController.signal,
+      });
+      expect(sseRes.status).toBe(200);
+      expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+
+      const reader = sseRes.body?.getReader();
+      expect(reader).toBeDefined();
+      if (!reader) {
+        return;
+      }
+      const decoder = new TextDecoder();
+
+      const firstChunk = await reader.read();
+      expect(firstChunk.done).toBe(false);
+      const firstEvents = parseSseDataLines(decoder.decode(firstChunk.value)).map((raw) =>
+        SseEventSchema.parse(raw),
+      );
+      expect(firstEvents[0]?.type).toBe("connected");
+      expect(eventBus.listenerCount()).toBe(1);
+
+      const patchRes = await app.request("/api/runtime", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operatingMode: "approve_before_submit",
+          daemonState: "paused",
+        }),
+      });
+      expect(patchRes.status).toBe(200);
+      const updatedControl = MissionControlResponseSchema.parse(await patchRes.json());
+      expect(updatedControl.operatingMode).toBe("approve_before_submit");
+      expect(updatedControl.daemonState).toBe("paused");
+
+      const secondChunk = await reader.read();
+      expect(secondChunk.done).toBe(false);
+      const secondEvents = parseSseDataLines(decoder.decode(secondChunk.value)).map((raw) =>
+        SseEventSchema.parse(raw),
+      );
+      const stateEvent = secondEvents.find((event) => event.type === "daemon.state_changed");
+      expect(stateEvent).toBeDefined();
+      if (stateEvent?.type === "daemon.state_changed") {
+        expect(stateEvent.operatingMode).toBe("approve_before_submit");
+        expect(stateEvent.daemonState).toBe("paused");
+      }
+
+      abortController.abort();
+      await reader.cancel();
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("filters /api/applications and returns full detail for /api/applications/:id", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    try {
+      const filteredRes = await app.request("/api/applications?bucket=needs_input&q=stripe");
+      expect(filteredRes.status).toBe(200);
+      const list = z.array(ApplicationSummarySchema).parse(await filteredRes.json());
+      expect(list).toHaveLength(1);
+      expect(list[0]?.id).toBe("app-stripe-staff-fe");
+
+      const badBucketRes = await app.request("/api/applications?bucket=not_a_bucket");
+      expect(badBucketRes.status).toBe(400);
+
+      const detailRes = await app.request("/api/applications/app-stripe-staff-fe");
+      expect(detailRes.status).toBe(200);
+      const detail = ApplicationDetailSchema.parse(await detailRes.json());
+      expect(detail.readOnly).toBe(false);
+      expect(detail.tailoredResume).not.toBeNull();
+      expect(detail.answers.length).toBeGreaterThan(0);
+      expect(detail.traceSteps.length).toBeGreaterThan(0);
+      expect(detail.chatCounts.resume).toBeGreaterThan(0);
+
+      const missingRes = await app.request("/api/applications/nonexistent-id");
+      expect(missingRes.status).toBe(404);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("allows editing answers on needs_input apps and rejects read-only submitted apps with 409", async () => {
+    const { app, handle, eventBus } = createTestHarness({ scenario: "active-autopilot" });
+    const receivedEvents: string[] = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      receivedEvents.push(event.type);
+    });
+
+    try {
+      const editRes = await app.request(
+        "/api/applications/app-stripe-staff-fe/answers/ans-stripe-1",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            answer: "Updated Stripe answer focused on payment reliability and design systems.",
+          }),
+        },
+      );
+      expect(editRes.status).toBe(200);
+      const updatedAnswer = ApplicationAnswerSchema.parse(await editRes.json());
+      expect(updatedAnswer.answer).toBe(
+        "Updated Stripe answer focused on payment reliability and design systems.",
+      );
+      expect(receivedEvents).toContain("application.updated");
+
+      const verifyDetailRes = await app.request("/api/applications/app-stripe-staff-fe");
+      const verifyDetail = ApplicationDetailSchema.parse(await verifyDetailRes.json());
+      expect(verifyDetail.answers.find((item) => item.id === "ans-stripe-1")?.answer).toBe(
+        "Updated Stripe answer focused on payment reliability and design systems.",
+      );
+
+      const readOnlyRes = await app.request(
+        "/api/applications/app-vercel-design-eng/answers/ans-vercel-1",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer: "Should not overwrite submitted application" }),
+        },
+      );
+      expect(readOnlyRes.status).toBe(409);
+
+      const verifySubmittedRes = await app.request("/api/applications/app-vercel-design-eng");
+      const verifySubmitted = ApplicationDetailSchema.parse(await verifySubmittedRes.json());
+      expect(verifySubmitted.readOnly).toBe(true);
+      expect(verifySubmitted.answers.find((item) => item.id === "ans-vercel-1")?.answer).toBe(
+        "https://alexrivera.dev/systems",
+      );
+    } finally {
+      unsubscribe();
+      handle.close();
+    }
+  });
+
+  it("searches knowledge docs via /api/knowledge/search", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    try {
+      const searchRes = await app.request("/api/knowledge/search?q=OpenTelemetry");
+      expect(searchRes.status).toBe(200);
+      const parsed = z
+        .object({ results: z.array(KnowledgeDocSchema) })
+        .parse(await searchRes.json());
+      expect(parsed.results.length).toBeGreaterThanOrEqual(1);
+      expect(parsed.results[0]?.id).toBe("doc-story-latency");
+
+      const emptyRes = await app.request("/api/knowledge/search?q=");
+      expect(emptyRes.status).toBe(200);
+      const emptyParsed = z
+        .object({ results: z.array(KnowledgeDocSchema) })
+        .parse(await emptyRes.json());
+      expect(emptyParsed.results).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("enforces token authentication via Bearer header and HttpOnly session cookie login", async () => {
+    const secret = "test-secret-token-12345";
+    const { app, handle } = createTestHarness({
+      scenario: "active-autopilot",
+      auth: { mode: "token", token: secret },
+    });
+
+    try {
+      const healthRes = await app.request("/api/health");
+      expect(healthRes.status).toBe(200);
+      const health = HealthResponseSchema.parse(await healthRes.json());
+      expect(health.authMode).toBe("token");
+
+      const unauthRes = await app.request("/api/mission-control");
+      expect(unauthRes.status).toBe(401);
+
+      const wrongBearerRes = await app.request("/api/mission-control", {
+        headers: { Authorization: "Bearer wrong-token" },
+      });
+      expect(wrongBearerRes.status).toBe(401);
+
+      const bearerRes = await app.request("/api/mission-control", {
+        headers: { Authorization: `Bearer ${secret}` },
+      });
+      expect(bearerRes.status).toBe(200);
+
+      const badLoginRes = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "wrong-token" }),
+      });
+      expect(badLoginRes.status).toBe(401);
+
+      const loginRes = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: secret }),
+      });
+      expect(loginRes.status).toBe(200);
+      const setCookieHeader = loginRes.headers.get("set-cookie");
+      expect(setCookieHeader).toContain("nightswatch_session=");
+      expect(setCookieHeader).toContain("HttpOnly");
+      expect(setCookieHeader).toContain("SameSite=Lax");
+
+      const cookiePair = setCookieHeader?.split(";")[0] ?? "";
+      const cookieAuthRes = await app.request("/api/mission-control", {
+        headers: { Cookie: cookiePair },
+      });
+      expect(cookieAuthRes.status).toBe(200);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("serves static files and SPA fallback routes while returning 404 JSON for unknown /api/* routes", async () => {
+    const webDistDir = createTempDir();
+    fs.mkdirSync(path.join(webDistDir, "assets"), { recursive: true });
+    fs.writeFileSync(
+      path.join(webDistDir, "index.html"),
+      '<!doctype html><html><body><div id="root">Nightswatch SPA</div></body></html>',
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(webDistDir, "assets", "app.js"),
+      "console.log('nightswatch');",
+      "utf8",
+    );
+
+    const { app, handle } = createTestHarness({
+      scenario: "fresh",
+      webDistDir,
+    });
+
+    try {
+      const assetRes = await app.request("/assets/app.js");
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers.get("content-type")).toContain("application/javascript");
+      expect(await assetRes.text()).toContain("nightswatch");
+
+      for (const spaRoute of [
+        "/",
+        "/apps/app-stripe-staff-fe",
+        "/apps/app-stripe-staff-fe/resume",
+        "/apps/app-stripe-staff-fe/answers",
+      ]) {
+        const spaRes = await app.request(spaRoute);
+        expect(spaRes.status).toBe(200);
+        expect(spaRes.headers.get("content-type")).toContain("text/html");
+        expect(await spaRes.text()).toContain("Nightswatch SPA");
+      }
+
+      const api404Res = await app.request("/api/unknown/endpoint");
+      expect(api404Res.status).toBe(404);
+      expect(await api404Res.json()).toEqual({ error: "Not found" });
+    } finally {
+      handle.close();
+    }
+  });
+});

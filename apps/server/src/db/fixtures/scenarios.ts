@@ -1,0 +1,1370 @@
+import {
+  type ApplicationAnswer,
+  ApplicationAnswerSchema,
+  ApplicationStatusSchema,
+  type ChatMessage,
+  ChatMessageSchema,
+  type DaemonState,
+  DaemonStateSchema,
+  type JobPosting,
+  JobPostingSchema,
+  type KeywordMatchKind,
+  type KeywordSpan,
+  KeywordSpanSchema,
+  type KnowledgeDoc,
+  KnowledgeDocSchema,
+  NeedsInputReasonSchema,
+  type OperatingMode,
+  OperatingModeSchema,
+  type SeedScenario,
+  SeedScenarioSchema,
+  type TailoredResume,
+  TailoredResumeSchema,
+  type TraceStep,
+  TraceStepSchema,
+} from "@nightswatch/shared";
+import { z } from "zod";
+import type { AppDatabase, SqliteDatabase } from "../client.js";
+import {
+  applicationAnswers,
+  applications,
+  candidateProfiles,
+  chatMessages,
+  jobPostings,
+  knowledgeDocs,
+  runtimeState,
+  tailoredResumes,
+  traceSteps,
+} from "../schema.js";
+
+const CandidateProfileSeedSchema = z.object({
+  id: z.string().min(1),
+  fullName: z.string().min(1),
+  email: z.string().email(),
+  location: z.string().min(1),
+  summary: z.string().min(1),
+  workAuthorization: z.string().min(1),
+  targetRoles: z.array(z.string().min(1)).min(1),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+type CandidateProfileSeed = z.infer<typeof CandidateProfileSeedSchema>;
+
+const ApplicationSeedSchema = z.object({
+  id: z.string().min(1),
+  jobPostingId: z.string().min(1),
+  status: ApplicationStatusSchema,
+  needsInputReason: NeedsInputReasonSchema.nullable(),
+  submittedAt: z.string().datetime({ offset: true }).nullable(),
+  createdAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+type ApplicationSeed = z.infer<typeof ApplicationSeedSchema>;
+
+interface ScenarioDataset {
+  runtime: {
+    onboarded: boolean;
+    operatingMode: OperatingMode;
+    daemonState: DaemonState;
+    lastVisitedAt: string | null;
+    updatedAt: string;
+  };
+  profiles: CandidateProfileSeed[];
+  knowledgeDocs: KnowledgeDoc[];
+  jobPostings: JobPosting[];
+  applications: ApplicationSeed[];
+  tailoredResumes: TailoredResume[];
+  answers: ApplicationAnswer[];
+  traceSteps: TraceStep[];
+  chatMessages: ChatMessage[];
+}
+
+export interface SeedResult {
+  scenario: SeedScenario;
+  counts: {
+    profiles: number;
+    knowledgeDocs: number;
+    jobPostings: number;
+    applications: number;
+    tailoredResumes: number;
+    answers: number;
+    traceSteps: number;
+    chatMessages: number;
+  };
+}
+
+function buildKeywordSpan(
+  description: string,
+  id: string,
+  text: string,
+  kind: KeywordMatchKind,
+): KeywordSpan {
+  const startOffset = description.indexOf(text);
+  if (startOffset === -1) {
+    throw new Error(`Keyword span text "${text}" not found in job description for ${id}`);
+  }
+  return KeywordSpanSchema.parse({
+    id,
+    text,
+    kind,
+    startOffset,
+    endOffset: startOffset + text.length,
+  });
+}
+
+function createBaseProfile(): CandidateProfileSeed {
+  return CandidateProfileSeedSchema.parse({
+    id: "profile-alex-rivera",
+    fullName: "Alex Rivera",
+    email: "alex.rivera@example.com",
+    location: "San Francisco, CA",
+    summary:
+      "Staff frontend and full-stack engineer specializing in TypeScript, React design systems, real-time collaborative workspaces, and high-throughput web platforms.",
+    workAuthorization: "Authorized to work in the United States without sponsorship",
+    targetRoles: [
+      "Staff Frontend Engineer",
+      "Senior Product Engineer",
+      "Design Engineer",
+      "Full-Stack Engineer",
+    ],
+    updatedAt: "2026-04-15T16:00:00.000Z",
+  });
+}
+
+function createBaseKnowledgeDocs(): KnowledgeDoc[] {
+  return [
+    KnowledgeDocSchema.parse({
+      id: "doc-base-resume",
+      kind: "base_resume",
+      title: "Alex Rivera — Base Engineering Resume (LaTeX)",
+      content: [
+        "Led frontend architecture for a multi-tenant developer console serving 450K weekly active engineers.",
+        "Built a TypeScript and React design system adopted across 18 product squads, cutting UI regressions by 62%.",
+        "Reduced p95 checkout and dashboard latency from 840ms to 190ms through streaming SSR, incremental hydration, and SQLite local caching.",
+        "Mentored 9 engineers across frontend platform, accessibility, and GraphQL API boundaries.",
+      ].join(" "),
+      sourceUrl: null,
+      updatedAt: "2026-04-14T12:00:00.000Z",
+    }),
+    KnowledgeDocSchema.parse({
+      id: "doc-story-latency",
+      kind: "story",
+      title: "Checkout Latency and Observability Overhaul",
+      content:
+        "Redesigned payment form rendering and edge telemetry pipelines using TypeScript, OpenTelemetry traces, and resilient retry queues. Improved global conversion by 3.4% while maintaining 99.99% uptime during peak traffic events.",
+      sourceUrl: null,
+      updatedAt: "2026-04-14T14:30:00.000Z",
+    }),
+    KnowledgeDocSchema.parse({
+      id: "doc-portfolio-systems",
+      kind: "portfolio_snapshot",
+      title: "Interactive Design Systems and Local-First Sync Architecture",
+      content:
+        "Open-source showcase covering accessible keyboard-first command palettes, CRDT synchronization, SQLite FTS5 indexing, and zero-jank canvas editors built with React 19 and Tailwind CSS.",
+      sourceUrl: "https://alexrivera.dev/systems",
+      updatedAt: "2026-04-15T09:15:00.000Z",
+    }),
+  ];
+}
+
+function buildStripeBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  resume: TailoredResume;
+  answers: ApplicationAnswer[];
+  steps: TraceStep[];
+  chats: ChatMessage[];
+} {
+  const description =
+    "Stripe is hiring a Staff Frontend Engineer to lead our Payments Dashboard and Checkout Elements platform. You will architect TypeScript and React interfaces used by millions of businesses, drive sub-200ms p95 latency, partner on accessible design systems, and build resilient observability for global payment flows. Experience with WebAssembly cryptography is a plus.";
+
+  const posting = JobPostingSchema.parse({
+    id: "job-stripe-staff-fe",
+    ats: "greenhouse",
+    externalId: "gh-stripe-77412",
+    company: "Stripe",
+    companyLogoUrl: null,
+    title: "Staff Frontend Engineer",
+    location: "San Francisco, CA",
+    remotePolicy: "Hybrid",
+    salaryRange: "$240k - $310k + equity",
+    url: "https://boards.greenhouse.io/stripe/jobs/77412",
+    description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [
+      buildKeywordSpan(description, "kw-stripe-1", "TypeScript", "matched"),
+      buildKeywordSpan(description, "kw-stripe-2", "React", "matched"),
+      buildKeywordSpan(description, "kw-stripe-3", "design systems", "matched"),
+      buildKeywordSpan(description, "kw-stripe-4", "observability", "stretch"),
+      buildKeywordSpan(description, "kw-stripe-5", "WebAssembly cryptography", "missing"),
+    ],
+    discoveredAt: "2026-04-15T18:10:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-stripe-staff-fe",
+    jobPostingId: posting.id,
+    status: "needs_input",
+    needsInputReason: "blocker_captcha",
+    submittedAt: null,
+    createdAt: "2026-04-15T18:12:00.000Z",
+    updatedAt: "2026-04-15T19:05:00.000Z",
+  });
+
+  const resume = TailoredResumeSchema.parse({
+    id: "res-stripe-staff-fe",
+    applicationId: application.id,
+    latexSource: [
+      "\\documentclass[11pt]{article}",
+      "\\begin{document}",
+      "\\section*{Alex Rivera --- Staff Frontend Engineer}",
+      "\\begin{itemize}",
+      "  \\item Architected Stripe-scale TypeScript and React payment flows, cutting p95 checkout latency from 840ms to 190ms.",
+      "  \\item Led accessible design systems adopted across 18 squads, reducing UI regressions by 62\\%.",
+      "  \\item Built end-to-end OpenTelemetry frontend observability with 99.99\\% uptime during peak volume.",
+      "\\end{itemize}",
+      "\\end{document}",
+    ].join("\n"),
+    pdfPath: "artifacts/resumes/app-stripe-staff-fe.pdf",
+    diffHunks: [
+      {
+        id: "diff-stripe-1",
+        section: "Experience — Checkout Platform",
+        before: "Improved dashboard performance using SSR and local caching.",
+        after:
+          "Cut p95 checkout latency from 840ms to 190ms across TypeScript and React payment flows using streaming SSR and edge telemetry.",
+        reason: "Highlight sub-200ms payment latency matching Stripe Checkout requirements.",
+      },
+      {
+        id: "diff-stripe-2",
+        section: "Experience — Design Systems",
+        before: "Maintained component library for internal teams.",
+        after:
+          "Led accessible React design systems adopted by 18 product squads, cutting UI regressions by 62%.",
+        reason: "Quantify design systems impact directly mentioned in the role.",
+      },
+    ],
+    updatedAt: "2026-04-15T18:35:00.000Z",
+  });
+
+  const answers = [
+    ApplicationAnswerSchema.parse({
+      id: "ans-stripe-1",
+      applicationId: application.id,
+      fieldKey: "why_stripe",
+      question: "Why do you want to work on Stripe's Payments Frontend team?",
+      answer:
+        "I have spent the last five years optimizing high-stakes checkout latency and accessible React design systems, and Stripe sets the bar for craft and developer ergonomics.",
+      fieldType: "textarea",
+      required: true,
+      updatedAt: "2026-04-15T18:45:00.000Z",
+    }),
+    ApplicationAnswerSchema.parse({
+      id: "ans-stripe-2",
+      applicationId: application.id,
+      fieldKey: "work_authorization",
+      question: "Are you legally authorized to work in the United States?",
+      answer: "Yes",
+      fieldType: "select",
+      required: true,
+      updatedAt: "2026-04-15T18:45:00.000Z",
+    }),
+    ApplicationAnswerSchema.parse({
+      id: "ans-stripe-3",
+      applicationId: application.id,
+      fieldKey: "portfolio_url",
+      question: "Portfolio or GitHub URL",
+      answer: "https://alexrivera.dev/systems",
+      fieldType: "url",
+      required: false,
+      updatedAt: "2026-04-15T18:45:00.000Z",
+    }),
+  ];
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-stripe-1",
+      applicationId: application.id,
+      stage: "discover",
+      status: "succeeded",
+      provider: null,
+      model: null,
+      durationMs: 420,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:10:00.000Z",
+      finishedAt: "2026-04-15T18:10:01.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-stripe-2",
+      applicationId: application.id,
+      stage: "filter",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 1280,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:12:00.000Z",
+      finishedAt: "2026-04-15T18:12:02.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-stripe-3",
+      applicationId: application.id,
+      stage: "extract_keywords",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 1840,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:14:00.000Z",
+      finishedAt: "2026-04-15T18:14:02.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-stripe-4",
+      applicationId: application.id,
+      stage: "tailor_resume",
+      status: "succeeded",
+      provider: "codex",
+      model: "gpt-5.3-codex",
+      durationMs: 6420,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:30:00.000Z",
+      finishedAt: "2026-04-15T18:35:00.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-stripe-5",
+      applicationId: application.id,
+      stage: "autofill",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 4120,
+      retries: 1,
+      error: null,
+      startedAt: "2026-04-15T18:44:00.000Z",
+      finishedAt: "2026-04-15T18:45:00.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-stripe-6",
+      applicationId: application.id,
+      stage: "submit",
+      status: "failed",
+      provider: null,
+      model: null,
+      durationMs: 2150,
+      retries: 1,
+      error: "Greenhouse hCaptcha verification required before final submit.",
+      startedAt: "2026-04-15T19:04:00.000Z",
+      finishedAt: "2026-04-15T19:05:00.000Z",
+    }),
+  ];
+
+  const chats = [
+    ChatMessageSchema.parse({
+      id: "chat-stripe-1",
+      applicationId: application.id,
+      section: "resume",
+      role: "user",
+      content: "Emphasize checkout latency metrics over general admin tooling.",
+      createdAt: "2026-04-15T18:32:00.000Z",
+    }),
+    ChatMessageSchema.parse({
+      id: "chat-stripe-2",
+      applicationId: application.id,
+      section: "resume",
+      role: "assistant",
+      content:
+        "Updated the top experience bullet to lead with the 840ms to 190ms p95 checkout latency drop and OpenTelemetry observability impact.",
+      createdAt: "2026-04-15T18:33:00.000Z",
+    }),
+    ChatMessageSchema.parse({
+      id: "chat-stripe-3",
+      applicationId: application.id,
+      section: "answers",
+      role: "assistant",
+      content:
+        "Drafted all required Greenhouse answers using your checkout latency story. Submission is paused on hCaptcha.",
+      createdAt: "2026-04-15T19:05:00.000Z",
+    }),
+  ];
+
+  return { posting, application, resume, answers, steps, chats };
+}
+
+function buildLinearBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  resume: TailoredResume;
+  answers: ApplicationAnswer[];
+  steps: TraceStep[];
+  chats: ChatMessage[];
+} {
+  const description =
+    "Linear is seeking a Senior Product Engineer to craft ultra-fast local-first workflows. You will work deeply in TypeScript, React, sync engines, and keyboard-first interactions with extreme attention to visual polish and latency.";
+
+  const posting = JobPostingSchema.parse({
+    id: "job-linear-senior-pe",
+    ats: "ashby",
+    externalId: "ashby-linear-901",
+    company: "Linear",
+    companyLogoUrl: null,
+    title: "Senior Product Engineer",
+    location: "Remote (US/EU)",
+    remotePolicy: "Remote",
+    salaryRange: "$210k - $255k + equity",
+    url: "https://jobs.ashbyhq.com/linear/901",
+    description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [
+      buildKeywordSpan(description, "kw-linear-1", "TypeScript", "matched"),
+      buildKeywordSpan(description, "kw-linear-2", "local-first", "matched"),
+      buildKeywordSpan(description, "kw-linear-3", "sync engines", "stretch"),
+    ],
+    discoveredAt: "2026-04-15T18:40:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-linear-senior-pe",
+    jobPostingId: posting.id,
+    status: "working",
+    needsInputReason: null,
+    submittedAt: null,
+    createdAt: "2026-04-15T18:41:00.000Z",
+    updatedAt: "2026-04-15T19:10:00.000Z",
+  });
+
+  const resume = TailoredResumeSchema.parse({
+    id: "res-linear-senior-pe",
+    applicationId: application.id,
+    latexSource: [
+      "\\documentclass[11pt]{article}",
+      "\\begin{document}",
+      "\\section*{Alex Rivera --- Senior Product Engineer}",
+      "\\begin{itemize}",
+      "  \\item Built local-first SQLite caching and keyboard-first command palettes for 450K weekly active developers.",
+      "  \\item Authored zero-jank React 19 + TypeScript workspace primitives with sub-16ms frame budgets.",
+      "\\end{itemize}",
+      "\\end{document}",
+    ].join("\n"),
+    pdfPath: null,
+    diffHunks: [
+      {
+        id: "diff-linear-1",
+        section: "Summary",
+        before: "Staff frontend engineer focused on enterprise dashboards.",
+        after:
+          "Product engineer building local-first TypeScript workspaces and instant keyboard navigation.",
+        reason: "Align positioning with Linear's craft and local-first architecture.",
+      },
+    ],
+    updatedAt: "2026-04-15T19:08:00.000Z",
+  });
+
+  const answers = [
+    ApplicationAnswerSchema.parse({
+      id: "ans-linear-1",
+      applicationId: application.id,
+      fieldKey: "favorite_tool",
+      question: "Tell us about a piece of software you admire for its craft.",
+      answer:
+        "I admire tools that treat every 16ms frame as a promise — specifically local-first editors where keyboard navigation and optimistic state make network latency invisible.",
+      fieldType: "textarea",
+      required: true,
+      updatedAt: "2026-04-15T19:09:00.000Z",
+    }),
+  ];
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-linear-1",
+      applicationId: application.id,
+      stage: "discover",
+      status: "succeeded",
+      provider: null,
+      model: null,
+      durationMs: 310,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:40:00.000Z",
+      finishedAt: "2026-04-15T18:40:01.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-linear-2",
+      applicationId: application.id,
+      stage: "filter",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 950,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:41:00.000Z",
+      finishedAt: "2026-04-15T18:41:01.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-linear-3",
+      applicationId: application.id,
+      stage: "extract_keywords",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 1410,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:42:00.000Z",
+      finishedAt: "2026-04-15T18:42:02.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-linear-4",
+      applicationId: application.id,
+      stage: "tailor_resume",
+      status: "running",
+      provider: "codex",
+      model: "gpt-5.3-codex",
+      durationMs: 3200,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T19:08:00.000Z",
+      finishedAt: null,
+    }),
+  ];
+
+  return { posting, application, resume, answers, steps, chats: [] };
+}
+
+function buildVercelBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  resume: TailoredResume;
+  answers: ApplicationAnswer[];
+  steps: TraceStep[];
+  chats: ChatMessage[];
+} {
+  const description =
+    "Vercel is looking for a Design Engineer to shape our Next.js developer dashboard and component primitives. Strong mastery of React, Tailwind CSS, micro-interactions, and accessible web standards is essential.";
+
+  const posting = JobPostingSchema.parse({
+    id: "job-vercel-design-eng",
+    ats: "greenhouse",
+    externalId: "gh-vercel-4410",
+    company: "Vercel",
+    companyLogoUrl: null,
+    title: "Design Engineer",
+    location: "San Francisco, CA",
+    remotePolicy: "Remote",
+    salaryRange: "$195k - $245k",
+    url: "https://boards.greenhouse.io/vercel/jobs/4410",
+    description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [
+      buildKeywordSpan(description, "kw-vercel-1", "React", "matched"),
+      buildKeywordSpan(description, "kw-vercel-2", "Tailwind CSS", "matched"),
+      buildKeywordSpan(description, "kw-vercel-3", "accessible web standards", "matched"),
+    ],
+    discoveredAt: "2026-04-15T18:05:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-vercel-design-eng",
+    jobPostingId: posting.id,
+    status: "submitted",
+    needsInputReason: null,
+    submittedAt: "2026-04-15T18:55:00.000Z",
+    createdAt: "2026-04-15T18:06:00.000Z",
+    updatedAt: "2026-04-15T18:55:00.000Z",
+  });
+
+  const resume = TailoredResumeSchema.parse({
+    id: "res-vercel-design-eng",
+    applicationId: application.id,
+    latexSource: [
+      "\\documentclass[11pt]{article}",
+      "\\begin{document}",
+      "\\section*{Alex Rivera --- Design Engineer}",
+      "\\begin{itemize}",
+      "  \\item Built React and Tailwind CSS component primitives across 18 squads with full WCAG AA compliance.",
+      "  \\item Shipped streaming developer console interfaces serving 450K weekly active engineers.",
+      "\\end{itemize}",
+      "\\end{document}",
+    ].join("\n"),
+    pdfPath: "artifacts/resumes/app-vercel-design-eng.pdf",
+    diffHunks: [
+      {
+        id: "diff-vercel-1",
+        section: "Experience — UI Systems",
+        before: "Created shared frontend components.",
+        after:
+          "Engineered accessible React and Tailwind CSS primitives with WCAG AA compliance across 18 product squads.",
+        reason: "Highlight component craft and Tailwind expertise.",
+      },
+    ],
+    updatedAt: "2026-04-15T18:40:00.000Z",
+  });
+
+  const answers = [
+    ApplicationAnswerSchema.parse({
+      id: "ans-vercel-1",
+      applicationId: application.id,
+      fieldKey: "design_system_link",
+      question: "Share a link to UI work or a design system you built.",
+      answer: "https://alexrivera.dev/systems",
+      fieldType: "url",
+      required: true,
+      updatedAt: "2026-04-15T18:50:00.000Z",
+    }),
+    ApplicationAnswerSchema.parse({
+      id: "ans-vercel-2",
+      applicationId: application.id,
+      fieldKey: "relocation_needed",
+      question: "Do you require relocation assistance?",
+      answer: "No",
+      fieldType: "select",
+      required: true,
+      updatedAt: "2026-04-15T18:50:00.000Z",
+    }),
+  ];
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-vercel-1",
+      applicationId: application.id,
+      stage: "discover",
+      status: "succeeded",
+      provider: null,
+      model: null,
+      durationMs: 280,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:05:00.000Z",
+      finishedAt: "2026-04-15T18:05:01.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-vercel-2",
+      applicationId: application.id,
+      stage: "submit",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 3890,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:54:00.000Z",
+      finishedAt: "2026-04-15T18:55:00.000Z",
+    }),
+  ];
+
+  const chats = [
+    ChatMessageSchema.parse({
+      id: "chat-vercel-1",
+      applicationId: application.id,
+      section: "job_posting",
+      role: "assistant",
+      content:
+        "Strong match across React, Tailwind CSS, and WCAG accessibility. Submitted automatically in full autopilot.",
+      createdAt: "2026-04-15T18:55:00.000Z",
+    }),
+  ];
+
+  return { posting, application, resume, answers, steps, chats };
+}
+
+function buildAnthropicBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  resume: TailoredResume;
+  answers: ApplicationAnswer[];
+  steps: TraceStep[];
+  chats: ChatMessage[];
+} {
+  const description =
+    "Anthropic is hiring a Full-Stack Engineer on the Claude Code and Workbench experience team. You will build streaming TypeScript and React interfaces, reliable backend APIs, and agent observability tooling.";
+
+  const posting = JobPostingSchema.parse({
+    id: "job-anthropic-fs",
+    ats: "ashby",
+    externalId: "ashby-anthropic-3102",
+    company: "Anthropic",
+    companyLogoUrl: null,
+    title: "Full-Stack Engineer",
+    location: "San Francisco, CA",
+    remotePolicy: "Hybrid",
+    salaryRange: "$260k - $340k + equity",
+    url: "https://jobs.ashbyhq.com/anthropic/3102",
+    description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [
+      buildKeywordSpan(description, "kw-anthropic-1", "TypeScript", "matched"),
+      buildKeywordSpan(description, "kw-anthropic-2", "React", "matched"),
+      buildKeywordSpan(description, "kw-anthropic-3", "observability tooling", "matched"),
+    ],
+    discoveredAt: "2026-04-12T10:00:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-anthropic-fs",
+    jobPostingId: posting.id,
+    status: "interviewing",
+    needsInputReason: null,
+    submittedAt: "2026-04-12T11:20:00.000Z",
+    createdAt: "2026-04-12T10:05:00.000Z",
+    updatedAt: "2026-04-15T17:20:00.000Z",
+  });
+
+  const resume = TailoredResumeSchema.parse({
+    id: "res-anthropic-fs",
+    applicationId: application.id,
+    latexSource: [
+      "\\documentclass[11pt]{article}",
+      "\\begin{document}",
+      "\\section*{Alex Rivera --- Full-Stack Engineer}",
+      "\\begin{itemize}",
+      "  \\item Built streaming developer workspaces and OpenTelemetry trace viewers in TypeScript and React.",
+      "\\end{itemize}",
+      "\\end{document}",
+    ].join("\n"),
+    pdfPath: "artifacts/resumes/app-anthropic-fs.pdf",
+    diffHunks: [
+      {
+        id: "diff-anthropic-1",
+        section: "Experience — Developer Console",
+        before: "Built telemetry views for internal ops.",
+        after:
+          "Designed streaming agent trace and observability interfaces serving 450K weekly active engineers.",
+        reason: "Directly connects telemetry work to Workbench observability.",
+      },
+    ],
+    updatedAt: "2026-04-12T11:00:00.000Z",
+  });
+
+  const answers = [
+    ApplicationAnswerSchema.parse({
+      id: "ans-anthropic-1",
+      applicationId: application.id,
+      fieldKey: "mission_alignment",
+      question: "Why are you interested in Anthropic?",
+      answer:
+        "I want to build high-trust developer tools and transparent observability interfaces that make AI systems safer and more legible to engineers.",
+      fieldType: "textarea",
+      required: true,
+      updatedAt: "2026-04-12T11:15:00.000Z",
+    }),
+  ];
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-anthropic-1",
+      applicationId: application.id,
+      stage: "submit",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 3100,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-12T11:19:00.000Z",
+      finishedAt: "2026-04-12T11:20:00.000Z",
+    }),
+  ];
+
+  return { posting, application, resume, answers, steps, chats: [] };
+}
+
+function buildFilteredDatadogBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  steps: TraceStep[];
+} {
+  const description =
+    "Datadog is hiring a Principal Embedded Rust Engineer to author eBPF Linux kernel probes and low-level firmware telemetry agents with 8+ years of bare-metal systems experience.";
+
+  const posting = JobPostingSchema.parse({
+    id: "job-datadog-rust-kernel",
+    ats: "greenhouse",
+    externalId: "gh-datadog-99102",
+    company: "Datadog",
+    companyLogoUrl: null,
+    title: "Principal Embedded Rust Engineer",
+    location: "New York, NY",
+    remotePolicy: "Onsite",
+    salaryRange: "$260k - $320k",
+    url: "https://boards.greenhouse.io/datadog/jobs/99102",
+    description,
+    filterVerdict: "skipped",
+    filterReason:
+      "Requires 8+ years of bare-metal Rust and eBPF Linux kernel experience outside target frontend/full-stack profile.",
+    keywordSpans: [
+      buildKeywordSpan(description, "kw-datadog-1", "Embedded Rust", "missing"),
+      buildKeywordSpan(description, "kw-datadog-2", "eBPF Linux kernel", "missing"),
+    ],
+    discoveredAt: "2026-04-15T18:20:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-datadog-rust-kernel",
+    jobPostingId: posting.id,
+    status: "filtered",
+    needsInputReason: null,
+    submittedAt: null,
+    createdAt: "2026-04-15T18:20:00.000Z",
+    updatedAt: "2026-04-15T18:21:00.000Z",
+  });
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-datadog-1",
+      applicationId: application.id,
+      stage: "discover",
+      status: "succeeded",
+      provider: null,
+      model: null,
+      durationMs: 260,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:20:00.000Z",
+      finishedAt: "2026-04-15T18:20:01.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: "step-datadog-2",
+      applicationId: application.id,
+      stage: "filter",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 890,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:20:30.000Z",
+      finishedAt: "2026-04-15T18:21:00.000Z",
+    }),
+  ];
+
+  return { posting, application, steps };
+}
+
+function buildClosedAirbnbBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  steps: TraceStep[];
+} {
+  const description =
+    "Airbnb is hiring a Staff Infrastructure Frontend Engineer to scale design infrastructure and server-driven UI frameworks across web platforms.";
+
+  const posting = JobPostingSchema.parse({
+    id: "job-airbnb-staff-infra",
+    ats: "lever",
+    externalId: "lever-airbnb-551",
+    company: "Airbnb",
+    companyLogoUrl: null,
+    title: "Staff Infrastructure Frontend Engineer",
+    location: "San Francisco, CA",
+    remotePolicy: "Remote",
+    salaryRange: "$230k - $290k",
+    url: "https://jobs.lever.co/airbnb/551",
+    description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [
+      buildKeywordSpan(description, "kw-airbnb-1", "design infrastructure", "matched"),
+      buildKeywordSpan(description, "kw-airbnb-2", "server-driven UI", "stretch"),
+    ],
+    discoveredAt: "2026-04-08T14:00:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-airbnb-staff-infra",
+    jobPostingId: posting.id,
+    status: "rejected",
+    needsInputReason: null,
+    submittedAt: "2026-04-08T15:10:00.000Z",
+    createdAt: "2026-04-08T14:05:00.000Z",
+    updatedAt: "2026-04-13T16:00:00.000Z",
+  });
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-airbnb-1",
+      applicationId: application.id,
+      stage: "submit",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 2940,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-08T15:09:00.000Z",
+      finishedAt: "2026-04-08T15:10:00.000Z",
+    }),
+  ];
+
+  return { posting, application, steps };
+}
+
+function buildManualApprovalBundle(options: {
+  idSuffix: string;
+  company: string;
+  ats: "ashby" | "greenhouse";
+  title: string;
+  url: string;
+  description: string;
+  matchedTerm: string;
+  stretchTerm: string;
+  updatedAt: string;
+}): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  resume: TailoredResume;
+  answers: ApplicationAnswer[];
+  steps: TraceStep[];
+  chats: ChatMessage[];
+} {
+  const posting = JobPostingSchema.parse({
+    id: `job-${options.idSuffix}`,
+    ats: options.ats,
+    externalId: `${options.ats}-${options.idSuffix}`,
+    company: options.company,
+    companyLogoUrl: null,
+    title: options.title,
+    location: "San Francisco, CA",
+    remotePolicy: "Hybrid",
+    salaryRange: "$220k - $280k + equity",
+    url: options.url,
+    description: options.description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [
+      buildKeywordSpan(
+        options.description,
+        `kw-${options.idSuffix}-1`,
+        options.matchedTerm,
+        "matched",
+      ),
+      buildKeywordSpan(
+        options.description,
+        `kw-${options.idSuffix}-2`,
+        options.stretchTerm,
+        "stretch",
+      ),
+    ],
+    discoveredAt: "2026-04-15T18:15:00.000Z",
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: `app-${options.idSuffix}`,
+    jobPostingId: posting.id,
+    status: "needs_input",
+    needsInputReason: "approval_required",
+    submittedAt: null,
+    createdAt: "2026-04-15T18:16:00.000Z",
+    updatedAt: options.updatedAt,
+  });
+
+  const resume = TailoredResumeSchema.parse({
+    id: `res-${options.idSuffix}`,
+    applicationId: application.id,
+    latexSource: [
+      "\\documentclass[11pt]{article}",
+      "\\begin{document}",
+      `\\section*{Alex Rivera --- ${options.title}}`,
+      "\\begin{itemize}",
+      `  \\item Delivered ${options.matchedTerm} initiatives serving 450K weekly active developers.`,
+      `  \\item Partnered across product squads on ${options.stretchTerm} workflows with 99.99\\% reliability.`,
+      "\\end{itemize}",
+      "\\end{document}",
+    ].join("\n"),
+    pdfPath: `artifacts/resumes/app-${options.idSuffix}.pdf`,
+    diffHunks: [
+      {
+        id: `diff-${options.idSuffix}-1`,
+        section: "Experience — Highlights",
+        before: "Built full-stack web features for developer console.",
+        after: `Delivered ${options.matchedTerm} architecture and ${options.stretchTerm} workflows across 18 squads.`,
+        reason: `Tailor top bullet for ${options.company} hiring rubric before human approval.`,
+      },
+    ],
+    updatedAt: options.updatedAt,
+  });
+
+  const answers = [
+    ApplicationAnswerSchema.parse({
+      id: `ans-${options.idSuffix}-1`,
+      applicationId: application.id,
+      fieldKey: "why_company",
+      question: `Why are you excited to join ${options.company}?`,
+      answer: `${options.company}'s investment in ${options.matchedTerm} and ${options.stretchTerm} aligns directly with my background building fast collaborative developer software.`,
+      fieldType: "textarea",
+      required: true,
+      updatedAt: options.updatedAt,
+    }),
+    ApplicationAnswerSchema.parse({
+      id: `ans-${options.idSuffix}-2`,
+      applicationId: application.id,
+      fieldKey: "earliest_start",
+      question: "What is your earliest available start date?",
+      answer: "30 days from offer acceptance",
+      fieldType: "text",
+      required: true,
+      updatedAt: options.updatedAt,
+    }),
+  ];
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: `step-${options.idSuffix}-1`,
+      applicationId: application.id,
+      stage: "tailor_resume",
+      status: "succeeded",
+      provider: "codex",
+      model: "gpt-5.3-codex",
+      durationMs: 4900,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:20:00.000Z",
+      finishedAt: "2026-04-15T18:21:00.000Z",
+    }),
+    TraceStepSchema.parse({
+      id: `step-${options.idSuffix}-2`,
+      applicationId: application.id,
+      stage: "autofill",
+      status: "succeeded",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      durationMs: 3250,
+      retries: 0,
+      error: null,
+      startedAt: "2026-04-15T18:22:00.000Z",
+      finishedAt: options.updatedAt,
+    }),
+  ];
+
+  const chats = [
+    ChatMessageSchema.parse({
+      id: `chat-${options.idSuffix}-1`,
+      applicationId: application.id,
+      section: "answers",
+      role: "assistant",
+      content:
+        "All form fields are prefilled and resume diff is ready. Review and edit any answer before approving submission.",
+      createdAt: options.updatedAt,
+    }),
+  ];
+
+  return { posting, application, resume, answers, steps, chats };
+}
+
+function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
+  switch (scenario) {
+    case "fresh":
+      return {
+        runtime: {
+          onboarded: false,
+          operatingMode: OperatingModeSchema.parse("discover"),
+          daemonState: DaemonStateSchema.parse("paused"),
+          lastVisitedAt: null,
+          updatedAt: "2026-04-15T18:00:00.000Z",
+        },
+        profiles: [],
+        knowledgeDocs: [],
+        jobPostings: [],
+        applications: [],
+        tailoredResumes: [],
+        answers: [],
+        traceSteps: [],
+        chatMessages: [],
+      };
+
+    case "onboarded":
+      return {
+        runtime: {
+          onboarded: true,
+          operatingMode: OperatingModeSchema.parse("approve_before_submit"),
+          daemonState: DaemonStateSchema.parse("running"),
+          lastVisitedAt: "2026-04-15T18:00:00.000Z",
+          updatedAt: "2026-04-15T18:00:00.000Z",
+        },
+        profiles: [createBaseProfile()],
+        knowledgeDocs: createBaseKnowledgeDocs(),
+        jobPostings: [],
+        applications: [],
+        tailoredResumes: [],
+        answers: [],
+        traceSteps: [],
+        chatMessages: [],
+      };
+
+    case "active-autopilot": {
+      const stripe = buildStripeBundle();
+      const linear = buildLinearBundle();
+      const vercel = buildVercelBundle();
+      const anthropic = buildAnthropicBundle();
+      const datadog = buildFilteredDatadogBundle();
+      const airbnb = buildClosedAirbnbBundle();
+
+      return {
+        runtime: {
+          onboarded: true,
+          operatingMode: OperatingModeSchema.parse("full_autopilot"),
+          daemonState: DaemonStateSchema.parse("running"),
+          lastVisitedAt: "2026-04-15T18:00:00.000Z",
+          updatedAt: "2026-04-15T19:10:00.000Z",
+        },
+        profiles: [createBaseProfile()],
+        knowledgeDocs: createBaseKnowledgeDocs(),
+        jobPostings: [
+          stripe.posting,
+          linear.posting,
+          vercel.posting,
+          anthropic.posting,
+          datadog.posting,
+          airbnb.posting,
+        ],
+        applications: [
+          stripe.application,
+          linear.application,
+          vercel.application,
+          anthropic.application,
+          datadog.application,
+          airbnb.application,
+        ],
+        tailoredResumes: [stripe.resume, linear.resume, vercel.resume, anthropic.resume],
+        answers: [...stripe.answers, ...linear.answers, ...vercel.answers, ...anthropic.answers],
+        traceSteps: [
+          ...stripe.steps,
+          ...linear.steps,
+          ...vercel.steps,
+          ...anthropic.steps,
+          ...datadog.steps,
+          ...airbnb.steps,
+        ],
+        chatMessages: [...stripe.chats, ...vercel.chats],
+      };
+    }
+
+    case "manual-review": {
+      const notion = buildManualApprovalBundle({
+        idSuffix: "notion-staff-pe",
+        company: "Notion",
+        ats: "ashby",
+        title: "Staff Product Engineer",
+        url: "https://jobs.ashbyhq.com/notion/8821",
+        description:
+          "Notion is hiring a Staff Product Engineer to push the boundaries of collaborative document editors, TypeScript state engines, and offline-capable workspace views.",
+        matchedTerm: "TypeScript",
+        stretchTerm: "collaborative document editors",
+        updatedAt: "2026-04-15T18:45:00.000Z",
+      });
+      const ramp = buildManualApprovalBundle({
+        idSuffix: "ramp-senior-fe",
+        company: "Ramp",
+        ats: "greenhouse",
+        title: "Senior Frontend Engineer",
+        url: "https://boards.greenhouse.io/ramp/jobs/6210",
+        description:
+          "Ramp is hiring a Senior Frontend Engineer to build fast React financial workflows, real-time expense tables, and accessible design systems.",
+        matchedTerm: "React",
+        stretchTerm: "real-time expense tables",
+        updatedAt: "2026-04-15T18:35:00.000Z",
+      });
+      const vercel = buildVercelBundle();
+
+      return {
+        runtime: {
+          onboarded: true,
+          operatingMode: OperatingModeSchema.parse("approve_before_submit"),
+          daemonState: DaemonStateSchema.parse("running"),
+          lastVisitedAt: "2026-04-15T18:00:00.000Z",
+          updatedAt: "2026-04-15T18:55:00.000Z",
+        },
+        profiles: [createBaseProfile()],
+        knowledgeDocs: createBaseKnowledgeDocs(),
+        jobPostings: [notion.posting, ramp.posting, vercel.posting],
+        applications: [notion.application, ramp.application, vercel.application],
+        tailoredResumes: [notion.resume, ramp.resume, vercel.resume],
+        answers: [...notion.answers, ...ramp.answers, ...vercel.answers],
+        traceSteps: [...notion.steps, ...ramp.steps, ...vercel.steps],
+        chatMessages: [...notion.chats, ...ramp.chats, ...vercel.chats],
+      };
+    }
+
+    default: {
+      const _exhaustive: never = scenario;
+      return _exhaustive;
+    }
+  }
+}
+
+export function seedScenario(
+  db: AppDatabase,
+  sqlite: SqliteDatabase,
+  rawScenario: SeedScenario,
+): SeedResult {
+  const scenario = SeedScenarioSchema.parse(rawScenario);
+  const dataset = buildScenarioDataset(scenario);
+
+  const runTransaction = sqlite.transaction(() => {
+    db.delete(chatMessages).run();
+    db.delete(traceSteps).run();
+    db.delete(applicationAnswers).run();
+    db.delete(tailoredResumes).run();
+    db.delete(applications).run();
+    db.delete(jobPostings).run();
+    db.delete(knowledgeDocs).run();
+    db.delete(candidateProfiles).run();
+    db.delete(runtimeState).run();
+
+    db.insert(runtimeState)
+      .values({
+        id: 1,
+        onboarded: dataset.runtime.onboarded,
+        operatingMode: dataset.runtime.operatingMode,
+        daemonState: dataset.runtime.daemonState,
+        lastVisitedAt: dataset.runtime.lastVisitedAt,
+        updatedAt: dataset.runtime.updatedAt,
+      })
+      .run();
+
+    for (const profile of dataset.profiles) {
+      db.insert(candidateProfiles)
+        .values({
+          id: profile.id,
+          fullName: profile.fullName,
+          email: profile.email,
+          location: profile.location,
+          summary: profile.summary,
+          workAuthorization: profile.workAuthorization,
+          targetRolesJson: JSON.stringify(profile.targetRoles),
+          updatedAt: profile.updatedAt,
+        })
+        .run();
+    }
+
+    for (const doc of dataset.knowledgeDocs) {
+      db.insert(knowledgeDocs)
+        .values({
+          id: doc.id,
+          kind: doc.kind,
+          title: doc.title,
+          content: doc.content,
+          sourceUrl: doc.sourceUrl,
+          updatedAt: doc.updatedAt,
+        })
+        .run();
+    }
+
+    for (const posting of dataset.jobPostings) {
+      db.insert(jobPostings)
+        .values({
+          id: posting.id,
+          ats: posting.ats,
+          externalId: posting.externalId,
+          company: posting.company,
+          companyLogoUrl: posting.companyLogoUrl,
+          title: posting.title,
+          location: posting.location,
+          remotePolicy: posting.remotePolicy,
+          salaryRange: posting.salaryRange,
+          url: posting.url,
+          description: posting.description,
+          filterVerdict: posting.filterVerdict,
+          filterReason: posting.filterReason,
+          keywordSpansJson: JSON.stringify(posting.keywordSpans),
+          discoveredAt: posting.discoveredAt,
+        })
+        .run();
+    }
+
+    for (const app of dataset.applications) {
+      db.insert(applications)
+        .values({
+          id: app.id,
+          jobPostingId: app.jobPostingId,
+          status: app.status,
+          needsInputReason: app.needsInputReason,
+          submittedAt: app.submittedAt,
+          createdAt: app.createdAt,
+          updatedAt: app.updatedAt,
+        })
+        .run();
+    }
+
+    for (const resume of dataset.tailoredResumes) {
+      db.insert(tailoredResumes)
+        .values({
+          id: resume.id,
+          applicationId: resume.applicationId,
+          latexSource: resume.latexSource,
+          pdfPath: resume.pdfPath,
+          diffHunksJson: JSON.stringify(resume.diffHunks),
+          updatedAt: resume.updatedAt,
+        })
+        .run();
+    }
+
+    for (const answer of dataset.answers) {
+      db.insert(applicationAnswers)
+        .values({
+          id: answer.id,
+          applicationId: answer.applicationId,
+          fieldKey: answer.fieldKey,
+          question: answer.question,
+          answer: answer.answer,
+          fieldType: answer.fieldType,
+          required: answer.required,
+          updatedAt: answer.updatedAt,
+        })
+        .run();
+    }
+
+    for (const step of dataset.traceSteps) {
+      db.insert(traceSteps)
+        .values({
+          id: step.id,
+          applicationId: step.applicationId,
+          stage: step.stage,
+          status: step.status,
+          provider: step.provider,
+          model: step.model,
+          durationMs: step.durationMs,
+          retries: step.retries,
+          error: step.error,
+          startedAt: step.startedAt,
+          finishedAt: step.finishedAt,
+        })
+        .run();
+    }
+
+    for (const msg of dataset.chatMessages) {
+      db.insert(chatMessages)
+        .values({
+          id: msg.id,
+          applicationId: msg.applicationId,
+          section: msg.section,
+          role: msg.role,
+          content: msg.content,
+          createdAt: msg.createdAt,
+        })
+        .run();
+    }
+  });
+
+  runTransaction();
+
+  return {
+    scenario,
+    counts: {
+      profiles: dataset.profiles.length,
+      knowledgeDocs: dataset.knowledgeDocs.length,
+      jobPostings: dataset.jobPostings.length,
+      applications: dataset.applications.length,
+      tailoredResumes: dataset.tailoredResumes.length,
+      answers: dataset.answers.length,
+      traceSteps: dataset.traceSteps.length,
+      chatMessages: dataset.chatMessages.length,
+    },
+  };
+}

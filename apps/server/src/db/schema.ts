@@ -1,0 +1,160 @@
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+export const runtimeState = sqliteTable("runtime_state", {
+  id: integer("id").primaryKey(),
+  onboarded: integer("onboarded", { mode: "boolean" }).notNull().default(false),
+  operatingMode: text("operating_mode").notNull(),
+  daemonState: text("daemon_state").notNull(),
+  lastVisitedAt: text("last_visited_at"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const candidateProfiles = sqliteTable("candidate_profiles", {
+  id: text("id").primaryKey(),
+  fullName: text("full_name").notNull(),
+  email: text("email").notNull(),
+  location: text("location").notNull(),
+  summary: text("summary").notNull(),
+  workAuthorization: text("work_authorization").notNull(),
+  targetRolesJson: text("target_roles_json").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const knowledgeDocs = sqliteTable(
+  "knowledge_docs",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    sourceUrl: text("source_url"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("idx_knowledge_docs_kind").on(table.kind)],
+);
+
+export const jobPostings = sqliteTable(
+  "job_postings",
+  {
+    id: text("id").primaryKey(),
+    ats: text("ats").notNull(),
+    externalId: text("external_id").notNull(),
+    company: text("company").notNull(),
+    companyLogoUrl: text("company_logo_url"),
+    title: text("title").notNull(),
+    location: text("location").notNull(),
+    remotePolicy: text("remote_policy").notNull(),
+    salaryRange: text("salary_range"),
+    url: text("url").notNull(),
+    description: text("description").notNull(),
+    filterVerdict: text("filter_verdict").notNull(),
+    filterReason: text("filter_reason"),
+    keywordSpansJson: text("keyword_spans_json").notNull(),
+    discoveredAt: text("discovered_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_job_postings_ats_external").on(table.ats, table.externalId),
+    index("idx_job_postings_verdict").on(table.filterVerdict),
+  ],
+);
+
+export const applications = sqliteTable(
+  "applications",
+  {
+    id: text("id").primaryKey(),
+    jobPostingId: text("job_posting_id")
+      .notNull()
+      .references(() => jobPostings.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    needsInputReason: text("needs_input_reason"),
+    submittedAt: text("submitted_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_applications_job_posting_id").on(table.jobPostingId),
+    index("idx_applications_status").on(table.status),
+    index("idx_applications_updated_at").on(table.updatedAt),
+  ],
+);
+
+export const tailoredResumes = sqliteTable("tailored_resumes", {
+  id: text("id").primaryKey(),
+  applicationId: text("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id, { onDelete: "cascade" }),
+  latexSource: text("latex_source").notNull(),
+  pdfPath: text("pdf_path"),
+  diffHunksJson: text("diff_hunks_json").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const applicationAnswers = sqliteTable(
+  "application_answers",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    fieldKey: text("field_key").notNull(),
+    question: text("question").notNull(),
+    answer: text("answer").notNull(),
+    fieldType: text("field_type").notNull(),
+    required: integer("required", { mode: "boolean" }).notNull().default(false),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_application_answers_application_id").on(table.applicationId),
+    uniqueIndex("idx_application_answers_app_field").on(table.applicationId, table.fieldKey),
+  ],
+);
+
+export const traceSteps = sqliteTable(
+  "trace_steps",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    stage: text("stage").notNull(),
+    status: text("status").notNull(),
+    provider: text("provider"),
+    model: text("model"),
+    durationMs: integer("duration_ms").notNull(),
+    retries: integer("retries").notNull(),
+    error: text("error"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [index("idx_trace_steps_application_id").on(table.applicationId)],
+);
+
+export const chatMessages = sqliteTable(
+  "chat_messages",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    section: text("section").notNull(),
+    role: text("role").notNull(),
+    content: text("content").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    index("idx_chat_messages_application_section").on(table.applicationId, table.section),
+  ],
+);
+
+export const schema = {
+  runtimeState,
+  candidateProfiles,
+  knowledgeDocs,
+  jobPostings,
+  applications,
+  tailoredResumes,
+  applicationAnswers,
+  traceSteps,
+  chatMessages,
+};
