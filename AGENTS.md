@@ -1,5 +1,7 @@
 # Nightswatch contributor guide
 
+Nightswatch is in active dogfooding. Never add backwards compatibility shims, legacy fallbacks, or data preservation bridges for schema migrations or features that replace existing ones. Delete the replaced code and reshape the database or contract directly.
+
 This file holds workspace commands, monorepo boundaries, persistence rules, and links to deeper specifications.
 
 ## Workspace commands
