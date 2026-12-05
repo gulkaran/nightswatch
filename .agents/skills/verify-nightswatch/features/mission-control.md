@@ -1,0 +1,38 @@
+# Mission Control
+
+Mission Control is the home page at `/` where you inspect pipeline buckets, switch the operating mode, pause or resume the daemon, search applications in the sidebar, and see live updates over Server-Sent Events.
+
+## Sub-features
+
+- `mc-overview` loads bucket counts, operating mode, daemon state, and application lists from `/api/mission-control`.
+- `mc-mode-switch` changes `operatingMode` between `full_autopilot`, `approve_before_submit`, and `discover` and emits `daemon.state_changed` over `/api/events`.
+- `mc-daemon-toggle` pauses and resumes the daemon via `PATCH /api/runtime` and updates the header status badge.
+- `mc-sidebar` toggles the left sidebar and filters sidebar items with the **Search applications** input.
+- `mc-onboarding` displays the **Onboarding setup** banner when `onboarded` is `false`.
+
+## How to get to it (user POV)
+
+- Open `/` in the browser.
+- Click the **Nightswatch** link in the sidebar header or inside the application **Breadcrumb** navigation.
+- Click the **Nightswatch Mission Control** icon link when the sidebar is collapsed.
+
+## Driving it with control-nightswatch
+
+Preconditions:
+
+- Launch an isolated `manual-review` instance with `control-nightswatch.mjs launch --scenario manual-review --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
+- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true`.
+- `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
+
+- **Read baseline state.** Fetch the Mission Control snapshot. Run `curl -fsS "$BASE_URL/api/mission-control" | tee "$EVIDENCE_DIR/mission-control.json"`. The response returns HTTP `200` with `onboarded: true`, `operatingMode: "approve_before_submit"`, `daemonState: "running"`, `counts.needs_input: 2`, and `counts.submitted: 1`.
+- **Switch operating mode with live SSE capture.** Update the mode to `discover` while subscribed to `/api/events`. Run `node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs sse-probe --run-dir "$RUN_DIR" --timeout-ms 4000 --trigger-cmd 'curl -fsS -X PATCH -H "Content-Type: application/json" -d "{\"operatingMode\":\"discover\"}" "$NIGHTSWATCH_BASE_URL/api/runtime"' > "$EVIDENCE_DIR/sse-probe.json"`. The output reports `ok: true`, `connected: true`, `trigger.exitCode: 0`, and a `daemon.state_changed` event with `operatingMode: "discover"`.
+- **Confirm persistence.** Re-read Mission Control after the update. Run `curl -fsS "$BASE_URL/api/mission-control"`. The JSON payload shows `operatingMode: "discover"` and `daemonState: "running"`.
+- **Toggle daemon state.** Pause and resume the daemon. Run `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"daemonState":"paused"}' "$BASE_URL/api/runtime"` and then `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"daemonState":"running","operatingMode":"approve_before_submit"}' "$BASE_URL/api/runtime"`. The first call returns `daemonState: "paused"` and the second restores `daemonState: "running"` and `operatingMode: "approve_before_submit"`.
+- **Verify web UI controls.** When driving a browser at `$BASE_URL/`, assert the heading **Mission Control**, buttons **Full Autopilot**, **Approve Before Submit**, and **Discover** inside the **Operating mode** section, button **Pause daemon** (which flips to **Resume daemon** when paused), button **Toggle sidebar**, and searchbox **Search applications**. Typing `Notion` into **Search applications** keeps `Notion` visible under **Needs your input** and hides `Ramp`.
+- **Check onboarding banner.** Launch a separate `fresh` instance and verify `GET /api/mission-control` returns `onboarded: false`, `operatingMode: "discover"`, and `daemonState: "paused"`. In the browser, the **Onboarding setup** section renders **Complete your Nightswatch setup**.
+
+## Gotchas
+
+- `PATCH /api/runtime` returns the full Mission Control payload, not only the runtime row.
+- In `manual-review`, the sidebar **Working** section is empty (`No active runs`) because seeded items are `app-notion-staff-pe` (`needs_input`), `app-ramp-senior-fe` (`needs_input`), and `app-vercel-design-eng` (`submitted`). Use `active-autopilot` when you need a `working` application (`app-linear-senior-pe`) in the sidebar.
+- Collapsing the sidebar via **Toggle sidebar** hides the **Search applications** input until you expand the sidebar again.

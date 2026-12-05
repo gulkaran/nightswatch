@@ -1,0 +1,125 @@
+---
+name: verify-nightswatch
+description: "Verify the Nightswatch web UI, HTTP API, SSE stream, and SQLite persistence against an isolated running instance of the built server. Use before marking backend, database, or frontend work complete, or when reproducing a UI or API regression."
+---
+
+# Verify Nightswatch
+
+Use this skill to launch an isolated Nightswatch server, check its health, drive real user paths across the web UI and HTTP API, record proof artifacts, and clean up without removing evidence.
+
+Read [the feature verification map](./features/README.md) before driving a specific flow.
+
+## Launch
+
+Build the workspace before starting a verification instance when source files changed:
+
+```bash
+pnpm run build
+```
+
+Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, or `active-autopilot` to match the scenario you need:
+
+```bash
+RUN_DIR="/tmp/nightswatch-verify-$(date +%s)"
+EVIDENCE_DIR="$PWD/artifacts/verify-$(date +%s)"
+
+node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs launch \
+	--scenario manual-review \
+	--run-dir "$RUN_DIR" \
+	--evidence-dir "$EVIDENCE_DIR"
+```
+
+The `launch` command performs five steps in order:
+
+1. Allocates a free loopback port on `127.0.0.1` unless you pass `--port <port>`.
+2. Runs `pnpm run db:seed -- <scenario>` with `NIGHTSWATCH_DATA_DIR` set to `<run-dir>/data`. That command applies Drizzle SQL migrations, creates FTS5 triggers, and loads the typed fixture.
+3. Starts `node apps/server/dist/index.js` as a detached process with `NIGHTSWATCH_WEB_DIST` pointed at `apps/web/dist` and logs redirected to `<run-dir>/server.log`.
+4. Polls `GET /api/health` until HTTP `200` returns `status: "ok"` and `schemaVersion >= 2`, and checks that `GET /` returns HTTP `200` HTML containing `<div id="root">`.
+5. Writes `<run-dir>/state.json` and prints the JSON state to stdout.
+
+You can run several verification instances side by side because each launch uses its own loopback port and data directory. Never drive a server that another session started.
+
+To verify token authentication mode, pass `--auth-mode token` and an optional `--token <value>`. When you omit `--token`, the server generates `<run-dir>/data/instance.token` with mode `0600`.
+
+## Doctor
+
+Run the read-only health check immediately after launch and whenever an endpoint or page behaves unexpectedly:
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs doctor --run-dir "$RUN_DIR"
+```
+
+The `doctor` command exits `0` only when all four checks pass:
+
+- The PID in `<run-dir>/state.json` is alive.
+- `GET /api/health` returns HTTP `200` with `status: "ok"` and `schemaVersion >= 2`.
+- `GET /` returns HTTP `200` HTML containing `<div id="root">`.
+- `GET /api/events` delivers an initial `connected` SSE frame within 3 seconds.
+
+If any check fails, inspect `<run-dir>/server.log`, stop the broken instance with `stop`, and fix the cause before driving features.
+
+## Drive
+
+Read the base URL from `<run-dir>/state.json` before issuing HTTP requests or opening a browser:
+
+```bash
+BASE_URL="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).baseUrl)' "$RUN_DIR/state.json")"
+```
+
+Drive Nightswatch through its real user routes and API endpoints. Do not call internal database functions or test-only shortcuts during verification.
+
+### Web UI routes and accessible handles
+
+Open `$BASE_URL` in a browser or preview session and target stable ARIA roles and labels:
+
+- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, buttons `Full Autopilot`, `Approve Before Submit`, `Discover`, and button `Pause daemon` or `Resume daemon`.
+- `/apps/<id>` opens the Application Canvas on the Job Posting section. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), and button `Trace`.
+- `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
+- `/apps/<id>/answers` opens the Application Answers form. Target each field by its `aria-label` matching the question text, then click `Save` or `Reset`.
+
+### HTTP API and SSE stream
+
+Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
+
+- `GET $BASE_URL/api/mission-control` returns operating mode, daemon state, bucket counts, and application lists.
+- `PATCH $BASE_URL/api/runtime` updates `operatingMode` or `daemonState` and emits a `daemon.state_changed` SSE event.
+- `GET $BASE_URL/api/applications?bucket=<bucket>&q=<query>` lists filtered applications.
+- `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, answers, trace steps, and `readOnly` flag.
+- `PATCH $BASE_URL/api/applications/<id>/answers/<answerId>` saves an edited answer, emits an `application.updated` SSE event, and returns HTTP `409` on read-only applications.
+- `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
+- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, and `heartbeat` events.
+
+Seeded application IDs and full step-by-step recipes live in `./features/`.
+
+## Evidence
+
+Save every proof artifact inside `$EVIDENCE_DIR` (outside `$RUN_DIR`) so teardown keeps the files intact.
+
+Follow these proof standards on every verification run:
+
+- Exercise the real user path through the built server and web bundle. Never substitute unit tests or direct SQL writes for a runtime check.
+- Capture both the action and the resulting state. For mutations, record the request payload, the response body, the live SSE frame when emitted, and a second read-only request that proves SQLite persistence.
+- Capture `doctor` JSON output at the start of the run to record the server version, auth mode, and schema version.
+- For UI checks, save an ARIA snapshot or rendered HTML check plus screenshots where a browser is available.
+- Record the scenario name and feature ID with the artifacts. If a precondition is missing in the seed data, report a failure instead of weakening the check.
+
+## Cleanup
+
+Always stop the instance you launched, even when a check fails:
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs stop --run-dir "$RUN_DIR"
+```
+
+The `stop` command sends `SIGTERM` only to the PID recorded in `<run-dir>/state.json`, waits up to 3 seconds before escalating to `SIGKILL`, and removes `<run-dir>`. It never kills processes by name and never deletes `evidenceDir`.
+
+After `stop` exits `0`, confirm that `<run-dir>` no longer exists and that your proof files remain in `$EVIDENCE_DIR`.
+
+## Helpers
+
+All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs` (Node 24 ESM, zero external dependencies):
+
+- `launch --scenario <fresh|onboarded|active-autopilot|manual-review> [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
+- `doctor --run-dir <dir>` checks PID liveness, `/api/health`, `/` HTML root mount, and `/api/events` initial `connected` frame.
+- `sse-probe --run-dir <dir> [--timeout-ms 4000] [--trigger-cmd "<cmd>"] [--max-events <n>]` subscribes to `/api/events`, runs `--trigger-cmd` after `connected` arrives (with `NIGHTSWATCH_BASE_URL` and `NIGHTSWATCH_RUN_DIR` exported), and prints all captured SSE frames as JSON.
+- `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.

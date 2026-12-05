@@ -1,0 +1,44 @@
+# Nightswatch verification map
+
+This directory holds the maintained verification recipes for user-facing Nightswatch behavior. Read this index first, then follow the matching feature file.
+
+## Baseline preconditions
+
+- Build the workspace with `pnpm run build` so `apps/server/dist/index.js` and `apps/web/dist/index.html` match the current commit.
+- Launch an isolated server with `control-nightswatch.mjs launch` using a disposable `--run-dir` under `/tmp` and an `--evidence-dir` under `artifacts/`.
+- Pick the seed scenario named in the feature file (`fresh`, `onboarded`, `active-autopilot`, or `manual-review`).
+- Run `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` and require exit code `0` with `ok: true` and `schemaVersion >= 2`.
+- Never drive a server process that this verification run did not start.
+
+## Driving conventions
+
+- Start every recipe from a freshly seeded scenario unless its preconditions say otherwise.
+- In browser sessions, target ARIA roles, accessible names, and real route paths instead of CSS classes or DOM positions.
+- Keep quoted labels, endpoints, application IDs, and flags literal.
+- Capture live SSE frames with `control-nightswatch.mjs sse-probe` instead of backgrounding raw `curl` streams.
+- Stop the server with `control-nightswatch.mjs stop --run-dir "$RUN_DIR"` after every run, including failed runs. Never remove proof files in `--evidence-dir`.
+
+## Proof and skip reporting
+
+- Record both the user action and the resulting state.
+- For state mutations, include a second read-only request that confirms persistence in SQLite.
+- For real-time updates, capture the emitted SSE event alongside the triggering HTTP response.
+- Include the scenario name, feature ID, and entry point in the verification summary.
+- Report any blocked path with the exact command attempted and the unmet precondition.
+- Never report a skipped entry point as verified because another path passed.
+
+## Feature entry contract
+
+Each feature file starts with an H1 title and one paragraph describing the user-visible behavior. It then uses four H2 sections in this order:
+
+1. `Sub-features` lists short IDs with one sentence for each behavior.
+2. `How to get to it (user POV)` lists every user entry point.
+3. `Driving it with control-nightswatch` starts with `Preconditions:` and uses labeled bullets that pair each action with an exact command and observable result.
+4. `Gotchas` lists pitfalls that can waste time or invalidate proof.
+
+## Features
+
+- [Mission Control](./mission-control.md) covers operating mode switches, daemon pause and resume, live SSE updates, sidebar filtering, and onboarding state.
+- [Application canvas](./application-canvas.md) covers breadcrumb navigation, section switching across Job Posting, Resume, and Answers, keyword highlights, and the pipeline trace panel.
+- [Answer editing](./answer-editing.md) covers saving edited answers on editable applications, SSE `application.updated` emission, persistence checks, and HTTP `409` read-only enforcement.
+- [Database scenarios and search](./database-scenarios.md) covers all four typed seed scenarios, SQLite checkpoint save and restore, and FTS5 knowledge search.
