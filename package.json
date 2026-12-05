@@ -1,0 +1,25 @@
+{
+  "name": "nightswatch-v2",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @nightswatch/server --filter @nightswatch/web run dev",
+    "build": "pnpm --filter @nightswatch/shared run build && pnpm --filter @nightswatch/web run build && pnpm --filter @nightswatch/server run build",
+    "typecheck": "pnpm --filter @nightswatch/shared run build && pnpm -r run typecheck",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "pnpm --filter @nightswatch/shared run build && pnpm -r run test",
+    "db:migrate": "pnpm --filter @nightswatch/server run db:migrate",
+    "db:seed": "pnpm --filter @nightswatch/server run db:seed",
+    "db:checkpoint": "pnpm --filter @nightswatch/server run db:checkpoint"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

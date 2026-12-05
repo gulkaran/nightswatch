@@ -1,0 +1,57 @@
+{
+  "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "files": {
+    "ignore": [
+      "**/dist/**",
+      "**/node_modules/**",
+      "**/coverage/**",
+      "data/**",
+      ".nightswatch/**",
+      "apps/server/drizzle/**",
+      "artifacts/**"
+    ]
+  },
+  "organizeImports": {
+    "enabled": true
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": true
+    }
+  },
+  "overrides": [
+    {
+      "include": ["apps/web/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nightswatch/server": "Web code must not import @nightswatch/server; communicate via HTTP/SSE and @nightswatch/shared.",
+                  "../server": "Web code must not import from apps/server; communicate via HTTP/SSE and @nightswatch/shared.",
+                  "../../apps/server": "Web code must not import from apps/server; communicate via HTTP/SSE and @nightswatch/shared.",
+                  "../../../apps/server": "Web code must not import from apps/server; communicate via HTTP/SSE and @nightswatch/shared."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

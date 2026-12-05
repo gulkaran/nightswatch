@@ -1,0 +1,336 @@
+import { describe, expect, it } from "vitest";
+import {
+  type ApplicationBucket,
+  ApplicationDetailSchema,
+  type ApplicationStatus,
+  ApplicationStatusSchema,
+  HealthResponseSchema,
+  KeywordSpanSchema,
+  MissionControlResponseSchema,
+  SseEventSchema,
+  UpdateAnswerRequestSchema,
+  UpdateOperatingModeRequestSchema,
+  getApplicationBucket,
+  isApplicationReadOnly,
+} from "./index.js";
+
+const NOW = "2026-12-05T03:00:00.000Z";
+
+describe("getApplicationBucket", () => {
+  it("maps every application status to its expected bucket", () => {
+    const expected: Record<ApplicationStatus, ApplicationBucket> = {
+      needs_input: "needs_input",
+      working: "working",
+      submitted: "submitted",
+      screening: "active",
+      interviewing: "active",
+      post_interview: "active",
+      offer: "active",
+      filtered: "filtered",
+      rejected: "closed",
+      withdrawn: "closed",
+      dismissed: "closed",
+    };
+
+    for (const status of ApplicationStatusSchema.options) {
+      expect(getApplicationBucket(status)).toBe(expected[status]);
+    }
+  });
+});
+
+describe("isApplicationReadOnly", () => {
+  it("returns false for editable pre-submission states and true from submitted onward", () => {
+    const expectedReadOnly: Record<ApplicationStatus, boolean> = {
+      working: false,
+      needs_input: false,
+      filtered: false,
+      submitted: true,
+      screening: true,
+      interviewing: true,
+      post_interview: true,
+      offer: true,
+      rejected: true,
+      withdrawn: true,
+      dismissed: true,
+    };
+
+    for (const status of ApplicationStatusSchema.options) {
+      expect(isApplicationReadOnly(status)).toBe(expectedReadOnly[status]);
+    }
+  });
+});
+
+describe("KeywordSpanSchema", () => {
+  it("accepts a span with non-negative startOffset and strictly greater endOffset", () => {
+    const parsed = KeywordSpanSchema.parse({
+      id: "kw-1",
+      text: "TypeScript",
+      kind: "matched",
+      startOffset: 0,
+      endOffset: 10,
+    });
+
+    expect(parsed).toEqual({
+      id: "kw-1",
+      text: "TypeScript",
+      kind: "matched",
+      startOffset: 0,
+      endOffset: 10,
+    });
+  });
+
+  it("rejects negative startOffset or endOffset not greater than startOffset", () => {
+    expect(
+      KeywordSpanSchema.safeParse({
+        id: "kw-neg",
+        text: "Go",
+        kind: "missing",
+        startOffset: -1,
+        endOffset: 2,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      KeywordSpanSchema.safeParse({
+        id: "kw-equal",
+        text: "Go",
+        kind: "missing",
+        startOffset: 5,
+        endOffset: 5,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      KeywordSpanSchema.safeParse({
+        id: "kw-inverted",
+        text: "Go",
+        kind: "stretch",
+        startOffset: 12,
+        endOffset: 8,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("API schemas", () => {
+  const sampleSummary = {
+    id: "app-1",
+    jobPostingId: "job-1",
+    company: "Acme Corp",
+    companyLogoUrl: null,
+    title: "Staff Software Engineer",
+    ats: "greenhouse" as const,
+    status: "needs_input" as const,
+    needsInputReason: "approval_required" as const,
+    filterReason: null,
+    updatedAt: NOW,
+    submittedAt: null,
+  };
+
+  it("parses a complete ApplicationDetail payload", () => {
+    const detail = ApplicationDetailSchema.parse({
+      application: sampleSummary,
+      readOnly: false,
+      jobPosting: {
+        id: "job-1",
+        ats: "greenhouse",
+        externalId: "gh-991",
+        company: "Acme Corp",
+        companyLogoUrl: null,
+        title: "Staff Software Engineer",
+        location: "San Francisco, CA",
+        remotePolicy: "Hybrid",
+        salaryRange: "$210k - $250k",
+        url: "https://boards.greenhouse.io/acme/jobs/991",
+        description: "Build TypeScript services and React apps.",
+        filterVerdict: "passed",
+        filterReason: null,
+        keywordSpans: [
+          {
+            id: "kw-1",
+            text: "TypeScript",
+            kind: "matched",
+            startOffset: 6,
+            endOffset: 16,
+          },
+        ],
+        discoveredAt: NOW,
+      },
+      tailoredResume: {
+        id: "res-1",
+        applicationId: "app-1",
+        latexSource: "\\documentclass{article}",
+        pdfPath: "/tmp/res-1.pdf",
+        diffHunks: [
+          {
+            id: "hunk-1",
+            section: "Experience",
+            before: "Built backend APIs",
+            after: "Built TypeScript services handling 50k RPS",
+            reason: "Highlights TypeScript experience",
+          },
+        ],
+        updatedAt: NOW,
+      },
+      answers: [
+        {
+          id: "ans-1",
+          applicationId: "app-1",
+          fieldKey: "work_auth",
+          question: "Are you authorized to work in the US?",
+          answer: "Yes",
+          fieldType: "select",
+          required: true,
+          updatedAt: NOW,
+        },
+      ],
+      traceSteps: [
+        {
+          id: "step-1",
+          applicationId: "app-1",
+          stage: "tailor_resume",
+          status: "succeeded",
+          provider: "claude",
+          model: "claude-sonnet-4",
+          durationMs: 1420,
+          retries: 0,
+          error: null,
+          startedAt: NOW,
+          finishedAt: NOW,
+        },
+      ],
+      chatCounts: {
+        job_posting: 1,
+        resume: 2,
+        answers: 0,
+      },
+    });
+
+    expect(detail.application.id).toBe("app-1");
+    expect(detail.chatCounts.resume).toBe(2);
+  });
+
+  it("parses HealthResponse and rejects wrong service literal", () => {
+    const health = HealthResponseSchema.parse({
+      status: "ok",
+      service: "nightswatch-server",
+      version: "0.1.0",
+      authMode: "local",
+      schemaVersion: 1,
+      uptimeSeconds: 42.5,
+    });
+    expect(health.authMode).toBe("local");
+
+    expect(
+      HealthResponseSchema.safeParse({
+        status: "ok",
+        service: "other-service",
+        version: "0.1.0",
+        authMode: "local",
+        schemaVersion: 1,
+        uptimeSeconds: 1,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("parses MissionControlResponse and requires all bucket counts", () => {
+    const valid = MissionControlResponseSchema.parse({
+      onboarded: true,
+      operatingMode: "approve_before_submit",
+      daemonState: "running",
+      lastVisitedAt: NOW,
+      sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+      counts: {
+        needs_input: 1,
+        working: 0,
+        submitted: 2,
+        active: 1,
+        filtered: 3,
+        closed: 0,
+      },
+      needsInput: [sampleSummary],
+      working: [],
+      active: [],
+      recentRuns: [sampleSummary],
+      filtered: [],
+      closed: [],
+      submitted: [],
+    });
+    expect(valid.counts.needs_input).toBe(1);
+
+    const missingCount = MissionControlResponseSchema.safeParse({
+      ...valid,
+      counts: {
+        needs_input: 1,
+        working: 0,
+      },
+    });
+    expect(missingCount.success).toBe(false);
+  });
+
+  it("validates mutation request payloads", () => {
+    expect(UpdateOperatingModeRequestSchema.parse({ operatingMode: "full_autopilot" })).toEqual({
+      operatingMode: "full_autopilot",
+    });
+    expect(UpdateOperatingModeRequestSchema.parse({ daemonState: "paused" })).toEqual({
+      daemonState: "paused",
+    });
+    expect(UpdateOperatingModeRequestSchema.safeParse({ operatingMode: "invalid" }).success).toBe(
+      false,
+    );
+
+    expect(UpdateAnswerRequestSchema.parse({ answer: "" })).toEqual({ answer: "" });
+    expect(UpdateAnswerRequestSchema.safeParse({ answer: 123 }).success).toBe(false);
+  });
+});
+
+describe("SseEventSchema", () => {
+  it("parses each discriminated event variant", () => {
+    const events = [
+      {
+        type: "connected",
+        timestamp: NOW,
+        daemonState: "running",
+        operatingMode: "full_autopilot",
+      },
+      {
+        type: "heartbeat",
+        timestamp: NOW,
+      },
+      {
+        type: "application.updated",
+        applicationId: "app-1",
+        status: "submitted",
+        updatedAt: NOW,
+      },
+      {
+        type: "daemon.state_changed",
+        daemonState: "paused",
+        operatingMode: "discover",
+        updatedAt: NOW,
+      },
+    ];
+
+    for (const event of events) {
+      expect(SseEventSchema.parse(event)).toEqual(event);
+    }
+  });
+
+  it("rejects unknown event types and mismatched variant fields", () => {
+    expect(
+      SseEventSchema.safeParse({
+        type: "unknown.event",
+        timestamp: NOW,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      SseEventSchema.safeParse({
+        type: "application.updated",
+        applicationId: "app-1",
+        status: "not_a_status",
+        updatedAt: NOW,
+      }).success,
+    ).toBe(false);
+  });
+});

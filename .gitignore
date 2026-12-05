@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+.env
+.env.local
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+artifacts/
+.nightswatch/
