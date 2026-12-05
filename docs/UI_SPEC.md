@@ -1,0 +1,94 @@
+# Nightswatch UI specification
+
+This specification defines the visual system, navigation model, and interaction rules for `apps/web`.
+
+## Visual system
+
+Keep the interface compact, readable, and consistent across browser and Electron windows.
+
+- Use **SF Pro** (`-apple-system`, `BlinkMacSystemFont`, `"SF Pro Text"`, `"SF Pro Display"`, sans-serif) throughout the application. Do not use Geist.
+- Support light mode, dark mode, and custom themes through Tailwind CSS v4 tokens.
+- Maintain crisp density across sidebars, lists, metadata bars, and Q&A tables so high-signal rows scan cleanly without excessive whitespace.
+- Build interactive controls on `shadcn/ui` components in `apps/web`.
+
+## Application shell and collapsible sidebar
+
+The application shell pairs a collapsible left sidebar with a single main canvas.
+
+- Collapse or expand the sidebar without losing navigation context.
+- Keep all application agents in the sidebar. Do not add a separate Applications page.
+- Place a search input and a filter trigger at the top of the sidebar to filter by company, status, and related attributes.
+- Pin **Needs Your Input** at the top of the sidebar list so items awaiting review or manual handoff stay visible first.
+- Anchor **Working** and **Submitted** at the bottom of the sidebar directly above the bottom icon dock. Place **Working** directly above **Submitted**, and render **Submitted** collapsed by default.
+- Render **Gmail** and **Settings** in the bottom icon dock.
+- Exclude `filtered` postings from the sidebar.
+
+## Mission Control layout
+
+Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb.
+
+- Place the operating mode selector (`Full Autopilot`, `Approve Before Submit`, `Discover`), global **Paused** switch, live daemon status, **Scan Now** button, and **Paste Job URL** input in the top bar.
+- Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
+- Render **Needs Your Input**, **Active**, **Recent Runs**, **Filtered / Skipped**, and **Closed / Archived** as stacked single-line list sections.
+- Clicking any application row opens `/apps/$id`.
+- Each row in **Filtered / Skipped** shows the exact deterministic skip reason and a one-click **Run Anyway** button.
+
+## Application View layout and top breadcrumbs
+
+Each application occupies one focused center canvas with no right-hand inspector drawer. Three nested routes map directly to the three stacked sections.
+
+- `/apps/$id` renders **Job Posting**.
+- `/apps/$id/resume` renders **Tailored Resume**.
+- `/apps/$id/answers` renders **Application Answers**.
+
+Every segment in the top breadcrumb bar is clickable and reflects the active section.
+
+- On **Job Posting**, render `Nightswatch / [Logo] Company - Job Title`. Never append `/ Job Posting`, because that would make the job title segment appear inactive.
+- On **Tailored Resume**, render `Nightswatch / [Logo] Company - Job Title / Resume`.
+- On **Application Answers**, render `Nightswatch / [Logo] Company - Job Title / Answers`.
+- Clicking **Nightswatch** navigates to `/`. Clicking **[Logo] Company - Job Title** navigates to `/apps/$id`.
+- Do not create a `/ Trace` route or breadcrumb segment.
+
+## Vertical snap transitions and URL history policy
+
+The three Application View sections sit vertically on one canvas so switching feels continuous rather than like a page reload.
+
+- Jumping to **Job Posting**, **Resume**, or **Answers** plays a smooth vertical scroll animation. The outgoing section moves off-screen and the target section locks into place.
+- Scrolling inside a section behaves like normal document scrolling. Small overscrolls at a section boundary stay inside the current section.
+- Scrolling past a deliberate boundary threshold at the top or bottom of a section snaps cleanly to the adjacent section in order (**Job Posting**, **Resume**, **Answers**).
+- Scroll-triggered section snaps synchronize the browser URL with `history.replaceState` so casual scrolling does not stack back-button entries.
+- Explicit clicks on top breadcrumbs, the left table of contents indicator, or the right floating context box push a new history entry. The browser Back button then returns to the previous section.
+
+## Left table of contents indicator
+
+Render a minimal table of contents indicator pinned to the left edge of the Application View canvas.
+
+- List all three sections (**Job Posting**, **Resume**, and **Answers**).
+- Highlight the active section as you navigate or snap between views.
+- Clicking any indicator item jumps directly to that section with the vertical snap transition and pushes browser history.
+
+## Right floating context box
+
+Render a floating context card on the right side of the Application View canvas, visually separate from the bottom-center composer.
+
+- Show the primary action for the current application status. Examples include **Approve & Submit**, manual blocker handoff controls with the original posting link, and the submitted badge with that link.
+- Provide quick jump buttons for **Resume** and **Answers** that trigger the vertical snap transition and push browser history.
+- Include a compact **Trace** dropdown covering all six pipeline stages (`discover`, `filter`, `extract_keywords`, `tailor_resume`, `autofill`, and `submit`). Show duration, provider and model name, retry count, and error text per stage.
+- Show a **Context window** usage indicator for the active section conversation.
+
+## Bottom-center context-aware composer
+
+Position the chat composer at the bottom center of the Application View canvas.
+
+- Include an agent and model selector, per-turn file attachments, voice dictation, and a send button. Voice dictation supports the browser Web Speech API and user-installed local transcription models such as Parakeet. Do not add an extra scope pill.
+- Keep three independent persisted chat threads per application keyed by section (`job_posting`, `resume`, and `answers`).
+- Update the composer placeholder text to match the active section and route each message to that section's agent.
+- Render replies below the active section's content as a standard conversation thread. Collapse intermediate thinking and tool calls by default so only the final response displays.
+
+## Read-only rules after submission
+
+Read-only status follows `isApplicationReadOnly(status)` in `packages/shared/src/domain.ts`. Applications with status `submitted`, `screening`, `interviewing`, `post_interview`, `offer`, `rejected`, `withdrawn`, or `dismissed` are read-only.
+
+- Once an application is read-only, lock **Tailored Resume** edits and disable its composer.
+- Once an application is read-only, render **Application Answers** as read-only text and disable its composer.
+- Keep the **Job Posting** chat thread active after submission so you can use it for interview preparation.

@@ -1,0 +1,45 @@
+# Nightswatch contributor guide
+
+This file holds workspace commands, monorepo boundaries, persistence rules, and links to deeper specifications.
+
+## Workspace commands
+
+Run all commands from the repository root using `pnpm` 12.26.0 on Node 24.
+
+- `pnpm run typecheck` builds `@nightswatch/shared` and typechecks every workspace package.
+- `pnpm run lint` runs Biome linting and formatting checks across the repository.
+- `pnpm run lint:fix` applies automatic Biome lint and format fixes.
+- `pnpm run test` builds `@nightswatch/shared` and runs Vitest suites across all workspace packages.
+- `pnpm run build` compiles `@nightswatch/shared`, `@nightswatch/web`, and `@nightswatch/server` in dependency order.
+- `pnpm run dev` starts the Hono backend and Vite frontend in parallel for local development.
+- `pnpm run db:migrate` applies Drizzle SQL migrations in `apps/server/drizzle`.
+- `pnpm run db:seed -- <scenario>` resets the database through Drizzle migrations and loads one typed fixture (`fresh`, `onboarded`, `active-autopilot`, or `manual-review`).
+- `pnpm run db:checkpoint -- save <name>` snapshots the current SQLite database into the data directory.
+- `pnpm run db:checkpoint -- restore <name>` restores a saved snapshot into the active SQLite database.
+- `pnpm run db:checkpoint -- list` lists saved local checkpoints.
+
+## Monorepo boundaries
+
+Keep the backend and frontend strictly separated across workspace packages.
+
+- Put every shared Zod schema, API payload, SSE event type, and domain helper in `packages/shared`.
+- Never import from `apps/server` or `@nightswatch/server` inside `apps/web`. Biome enforces this rule with `noRestrictedImports` in `biome.json`.
+- Communicate between `apps/web` and `apps/server` only over HTTP endpoints and the SSE stream.
+
+## Backend persistence rules
+
+Store all application state in SQLite managed by `apps/server`.
+
+- Express every table, index, and trigger change as a Drizzle migration under `apps/server/drizzle`.
+- Keep SQLite FTS5 virtual tables and their insert, update, and delete triggers inside SQL migrations next to the base schema.
+- Never commit binary `.sqlite` files, WAL files, or runtime database exports to git.
+- Add or update test states as typed seed builders in `apps/server/src/db/fixtures/` so every scenario runs through real migrations.
+
+## Reference documents
+
+Read the dedicated document for the area you are working on.
+
+- Read the [product specification](docs/PRODUCT.md) for operating modes, user flows, Settings sections, and build phases.
+- Read the [system architecture](docs/ARCHITECTURE.md) for package structure, SQLite tables, pipeline stages, API contracts, and deployment modes.
+- Read the [UI specification](docs/UI_SPEC.md) for visual rules, layout behavior, breadcrumbs, vertical snap transitions, and composer interactions.
+- Read the [Nightswatch verification skill](.agents/skills/verify-nightswatch/SKILL.md) before marking backend or UI work complete.

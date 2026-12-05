@@ -1,0 +1,15 @@
+services:
+  nightswatch:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${NIGHTSWATCH_PORT:-3000}:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      - NIGHTSWATCH_DATA_DIR=/data
+      - NIGHTSWATCH_AUTH_MODE=${NIGHTSWATCH_AUTH_MODE:-token}
+      - NIGHTSWATCH_TOKEN
