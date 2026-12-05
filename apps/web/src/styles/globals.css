@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-subtle: #f4f4f5;
+  --surface-hover: #ececee;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --fg: #111113;
+  --fg-muted: #52525b;
+  --fg-subtle: #71717a;
+  --accent: #111113;
+  --accent-fg: #ffffff;
+  --ring: #18181b;
+  --matched-bg: #dcfce7;
+  --matched-fg: #166534;
+  --matched-border: #bbf7d0;
+  --missing-bg: #fee2e2;
+  --missing-fg: #991b1b;
+  --missing-border: #fecaca;
+  --stretch-bg: #fef3c7;
+  --stretch-fg: #92400e;
+  --stretch-border: #fde68a;
+  --info-bg: #dbeafe;
+  --info-fg: #1e40af;
+  --info-border: #bfdbfe;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0c0e;
+    --surface: #131316;
+    --surface-subtle: #1a1a1f;
+    --surface-hover: #232329;
+    --border: #27272d;
+    --border-strong: #3a3a44;
+    --fg: #f4f4f5;
+    --fg-muted: #a1a1aa;
+    --fg-subtle: #71717a;
+    --accent: #f4f4f5;
+    --accent-fg: #0c0c0e;
+    --ring: #e4e4e7;
+    --matched-bg: rgba(34, 197, 94, 0.16);
+    --matched-fg: #86efac;
+    --matched-border: rgba(34, 197, 94, 0.35);
+    --missing-bg: rgba(239, 68, 68, 0.16);
+    --missing-fg: #fca5a5;
+    --missing-border: rgba(239, 68, 68, 0.35);
+    --stretch-bg: rgba(245, 158, 11, 0.16);
+    --stretch-fg: #fcd34d;
+    --stretch-border: rgba(245, 158, 11, 0.35);
+    --info-bg: rgba(59, 130, 246, 0.16);
+    --info-fg: #93c5fd;
+    --info-border: rgba(59, 130, 246, 0.35);
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body {
+    height: 100%;
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui,
+      sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  #root {
+    min-height: 100%;
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

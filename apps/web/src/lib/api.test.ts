@@ -1,0 +1,327 @@
+import {
+  ApiError,
+  type FetchLike,
+  fetchApplicationDetail,
+  fetchHealth,
+  fetchMissionControl,
+  parseSseEvent,
+  updateApplicationAnswer,
+  updateOperatingMode,
+} from "@/lib/api";
+import { buildHighlightSegments } from "@/lib/highlight";
+import type {
+  ApplicationAnswer,
+  ApplicationDetail,
+  HealthResponse,
+  KeywordSpan,
+  MissionControlResponse,
+} from "@nightswatch/shared";
+import { describe, expect, it } from "vitest";
+
+function createJsonFetch(
+  status: number,
+  body: unknown,
+  onRequest?: (url: string, init?: RequestInit) => void,
+): FetchLike {
+  return async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    onRequest?.(url, init);
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+}
+
+describe("buildHighlightSegments", () => {
+  it("returns empty array for empty description", () => {
+    expect(buildHighlightSegments("", [])).toEqual([]);
+  });
+
+  it("splits text into plain and matched/missing/stretch keyword segments", () => {
+    const text = "Build TypeScript systems with Rust and Kubernetes.";
+    const spans: KeywordSpan[] = [
+      { id: "k2", text: "Rust", kind: "stretch", startOffset: 30, endOffset: 34 },
+      { id: "k1", text: "TypeScript", kind: "matched", startOffset: 6, endOffset: 16 },
+      { id: "k3", text: "Kubernetes", kind: "missing", startOffset: 39, endOffset: 49 },
+    ];
+
+    const segments = buildHighlightSegments(text, spans);
+    expect(segments.map((segment) => segment.text).join("")).toBe(text);
+    expect(segments).toEqual([
+      { kind: "plain", key: "plain-0-6", text: "Build " },
+      {
+        kind: "keyword",
+        key: "span-k1-6-16",
+        spanId: "k1",
+        matchKind: "matched",
+        text: "TypeScript",
+      },
+      { kind: "plain", key: "plain-16-30", text: " systems with " },
+      {
+        kind: "keyword",
+        key: "span-k2-30-34",
+        spanId: "k2",
+        matchKind: "stretch",
+        text: "Rust",
+      },
+      { kind: "plain", key: "plain-34-39", text: " and " },
+      {
+        kind: "keyword",
+        key: "span-k3-39-49",
+        spanId: "k3",
+        matchKind: "missing",
+        text: "Kubernetes",
+      },
+      { kind: "plain", key: "plain-49-50", text: "." },
+    ]);
+  });
+
+  it("skips overlapping spans and clamps out-of-range offsets without losing characters", () => {
+    const text = "React <script>alert(1)</script> Node";
+    const spans: KeywordSpan[] = [
+      { id: "s1", text: "React", kind: "matched", startOffset: 0, endOffset: 5 },
+      { id: "s2", text: "act", kind: "missing", startOffset: 2, endOffset: 7 },
+      { id: "s3", text: "Node", kind: "stretch", startOffset: 32, endOffset: 99 },
+    ];
+
+    const segments = buildHighlightSegments(text, spans);
+    expect(segments.map((segment) => segment.text).join("")).toBe(text);
+    expect(segments.filter((segment) => segment.kind === "keyword")).toHaveLength(2);
+    expect(segments[1]).toEqual({
+      kind: "plain",
+      key: "plain-5-32",
+      text: " <script>alert(1)</script> ",
+    });
+  });
+});
+
+describe("API boundary validation", () => {
+  it("validates healthy /api/health responses", async () => {
+    const payload: HealthResponse = {
+      status: "ok",
+      service: "nightswatch-server",
+      version: "0.1.0",
+      authMode: "local",
+      schemaVersion: 1,
+      uptimeSeconds: 42,
+    };
+
+    const result = await fetchHealth(createJsonFetch(200, payload));
+    expect(result).toEqual(payload);
+  });
+
+  it("throws ApiError with INVALID_RESPONSE when response violates shared schema", async () => {
+    const badFetch = createJsonFetch(200, { status: "ok", service: "wrong-service" });
+
+    let caught: unknown;
+    try {
+      await fetchHealth(badFetch);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    if (caught instanceof ApiError) {
+      expect(caught.code).toBe("INVALID_RESPONSE");
+      expect(caught.status).toBe(502);
+    }
+  });
+
+  it("propagates structured HTTP errors from mission control endpoint", async () => {
+    const failingFetch = createJsonFetch(503, { error: "SQLite database locked" });
+
+    let caught: unknown;
+    try {
+      await fetchMissionControl(failingFetch);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    if (caught instanceof ApiError) {
+      expect(caught.code).toBe("HTTP_ERROR");
+      expect(caught.status).toBe(503);
+      expect(caught.message).toBe("SQLite database locked");
+    }
+  });
+
+  it("parses valid mission control payload", async () => {
+    const payload: MissionControlResponse = {
+      onboarded: true,
+      operatingMode: "approve_before_submit",
+      daemonState: "running",
+      lastVisitedAt: "2026-12-04T20:00:00Z",
+      sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+      counts: {
+        needs_input: 1,
+        working: 0,
+        submitted: 2,
+        active: 1,
+        filtered: 1,
+        closed: 0,
+      },
+      needsInput: [],
+      working: [],
+      active: [],
+      recentRuns: [],
+      filtered: [],
+      closed: [],
+      submitted: [],
+    };
+
+    const result = await fetchMissionControl(createJsonFetch(200, payload));
+    expect(result.operatingMode).toBe("approve_before_submit");
+    expect(result.sinceLastVisited.matched).toBe(5);
+  });
+
+  it("encodes id and validates ApplicationDetail payload", async () => {
+    let seenUrl = "";
+    const detail: ApplicationDetail = {
+      application: {
+        id: "app/1",
+        jobPostingId: "job-1",
+        company: "Linear",
+        companyLogoUrl: null,
+        title: "Staff Frontend Engineer",
+        ats: "ashby",
+        status: "needs_input",
+        needsInputReason: "approval_required",
+        filterReason: null,
+        updatedAt: "2026-12-04T20:00:00Z",
+        submittedAt: null,
+      },
+      readOnly: false,
+      jobPosting: {
+        id: "job-1",
+        ats: "ashby",
+        externalId: "ext-1",
+        company: "Linear",
+        companyLogoUrl: null,
+        title: "Staff Frontend Engineer",
+        location: "Remote",
+        remotePolicy: "Remote",
+        salaryRange: "$210k - $250k",
+        url: "https://jobs.ashbyhq.com/linear/1",
+        description: "TypeScript and React",
+        filterVerdict: "passed",
+        filterReason: null,
+        keywordSpans: [],
+        discoveredAt: "2026-12-04T19:00:00Z",
+      },
+      tailoredResume: null,
+      answers: [],
+      traceSteps: [],
+      chatCounts: { job_posting: 0, resume: 0, answers: 0 },
+    };
+
+    const result = await fetchApplicationDetail(
+      "app/1",
+      createJsonFetch(200, detail, (url) => {
+        seenUrl = url;
+      }),
+    );
+
+    expect(seenUrl).toBe("/api/applications/app%2F1");
+    expect(result.application.company).toBe("Linear");
+  });
+
+  it("sends PATCH /api/runtime for operating mode updates and validates MissionControlResponse", async () => {
+    let seenUrl = "";
+    let seenMethod = "";
+    let seenBody = "";
+    const responsePayload: MissionControlResponse = {
+      onboarded: true,
+      operatingMode: "full_autopilot",
+      daemonState: "paused",
+      lastVisitedAt: "2026-12-04T20:00:00Z",
+      sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+      counts: {
+        needs_input: 1,
+        working: 0,
+        submitted: 2,
+        active: 1,
+        filtered: 1,
+        closed: 0,
+      },
+      needsInput: [],
+      working: [],
+      active: [],
+      recentRuns: [],
+      filtered: [],
+      closed: [],
+      submitted: [],
+    };
+    const result = await updateOperatingMode(
+      { operatingMode: "full_autopilot", daemonState: "paused" },
+      createJsonFetch(200, responsePayload, (url, init) => {
+        seenUrl = url;
+        seenMethod = init?.method ?? "";
+        seenBody = typeof init?.body === "string" ? init.body : "";
+      }),
+    );
+
+    expect(seenUrl).toBe("/api/runtime");
+    expect(seenMethod).toBe("PATCH");
+    expect(JSON.parse(seenBody)).toEqual({
+      operatingMode: "full_autopilot",
+      daemonState: "paused",
+    });
+    expect(result.operatingMode).toBe("full_autopilot");
+    expect(result.daemonState).toBe("paused");
+  });
+
+  it("sends PATCH /api/applications/:id/answers/:answerId and validates returned answer", async () => {
+    let seenUrl = "";
+    let seenMethod = "";
+    const updated: ApplicationAnswer = {
+      id: "ans-1",
+      applicationId: "app-1",
+      fieldKey: "why_company",
+      question: "Why do you want to join?",
+      answer: "I care deeply about craft and fast software.",
+      fieldType: "textarea",
+      required: true,
+      updatedAt: "2026-12-04T20:10:00Z",
+    };
+
+    const result = await updateApplicationAnswer(
+      {
+        applicationId: "app-1",
+        answerId: "ans-1",
+        answer: updated.answer,
+      },
+      createJsonFetch(200, updated, (url, init) => {
+        seenUrl = url;
+        seenMethod = init?.method ?? "";
+      }),
+    );
+
+    expect(seenUrl).toBe("/api/applications/app-1/answers/ans-1");
+    expect(seenMethod).toBe("PATCH");
+    expect(result.answer).toBe(updated.answer);
+  });
+});
+
+describe("parseSseEvent", () => {
+  it("parses valid SSE event envelopes", () => {
+    const raw = JSON.stringify({
+      type: "application.updated",
+      applicationId: "app-1",
+      status: "submitted",
+      updatedAt: "2026-12-04T20:15:00Z",
+    });
+
+    expect(parseSseEvent(raw)).toEqual({
+      type: "application.updated",
+      applicationId: "app-1",
+      status: "submitted",
+      updatedAt: "2026-12-04T20:15:00Z",
+    });
+  });
+
+  it("returns null for malformed JSON or unknown event types", () => {
+    expect(parseSseEvent("{not valid json")).toBeNull();
+    expect(parseSseEvent(JSON.stringify({ type: "unknown.event" }))).toBeNull();
+  });
+});

@@ -1,0 +1,312 @@
+import {
+  type ApplicationAnswer,
+  ApplicationAnswerSchema,
+  type ApplicationDetail,
+  ApplicationDetailSchema,
+  type HealthResponse,
+  HealthResponseSchema,
+  type MissionControlResponse,
+  MissionControlResponseSchema,
+  type SseEvent,
+  SseEventSchema,
+  type UpdateAnswerRequest,
+  UpdateAnswerRequestSchema,
+  type UpdateOperatingModeRequest,
+  UpdateOperatingModeRequestSchema,
+} from "@nightswatch/shared";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+
+export const API_ENDPOINTS = {
+  health: "/api/health",
+  missionControl: "/api/mission-control",
+  runtime: "/api/runtime",
+  application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
+  applicationAnswer: (applicationId: string, answerId: string) =>
+    `/api/applications/${encodeURIComponent(applicationId)}/answers/${encodeURIComponent(answerId)}`,
+  events: "/api/events",
+} as const;
+
+export const queryKeys = {
+  health: ["health"] as const,
+  missionControl: ["mission-control"] as const,
+  application: (id: string) => ["application", id] as const,
+};
+
+export interface ResponseSchema<T> {
+  safeParse(
+    data: unknown,
+  ): { success: true; data: T } | { success: false; error: { message: string } };
+}
+
+export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+export type ApiErrorCode = "HTTP_ERROR" | "INVALID_JSON" | "INVALID_RESPONSE" | "INVALID_REQUEST";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: ApiErrorCode;
+
+  constructor(options: { message: string; status: number; code: ApiErrorCode }) {
+    super(options.message);
+    this.name = "ApiError";
+    this.status = options.status;
+    this.code = options.code;
+  }
+}
+
+export function parseApiResponse<T>(schema: ResponseSchema<T>, payload: unknown, label: string): T {
+  const result = schema.safeParse(payload);
+  if (!result.success) {
+    throw new ApiError({
+      message: `Invalid ${label} response: ${result.error.message}`,
+      status: 502,
+      code: "INVALID_RESPONSE",
+    });
+  }
+  return result.data;
+}
+
+function extractServerErrorMessage(payload: unknown, fallback: string): string {
+  if (typeof payload !== "object" || payload === null) {
+    return fallback;
+  }
+  if ("message" in payload && typeof payload.message === "string" && payload.message.length > 0) {
+    return payload.message;
+  }
+  if ("error" in payload && typeof payload.error === "string" && payload.error.length > 0) {
+    return payload.error;
+  }
+  return fallback;
+}
+
+async function readJsonSafely(
+  response: Response,
+): Promise<{ ok: true; data: unknown } | { ok: false }> {
+  try {
+    const data: unknown = await response.json();
+    return { ok: true, data };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function requestJson<T>(options: {
+  url: string;
+  method?: "GET" | "PATCH" | "POST";
+  body?: unknown;
+  parse: (payload: unknown) => T;
+  fetchImpl?: FetchLike;
+}): Promise<T> {
+  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  let serializedBody: string | undefined;
+
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    serializedBody = JSON.stringify(options.body);
+  }
+
+  const response = await fetchFn(options.url, {
+    method: options.method ?? "GET",
+    headers,
+    body: serializedBody,
+  });
+
+  const parsedBody = await readJsonSafely(response);
+
+  if (!response.ok) {
+    const fallback = `Request to ${options.url} failed with status ${response.status}`;
+    const message = parsedBody.ok ? extractServerErrorMessage(parsedBody.data, fallback) : fallback;
+    throw new ApiError({
+      message,
+      status: response.status,
+      code: "HTTP_ERROR",
+    });
+  }
+
+  if (!parsedBody.ok) {
+    throw new ApiError({
+      message: `Expected JSON body from ${options.url}`,
+      status: 502,
+      code: "INVALID_JSON",
+    });
+  }
+
+  return options.parse(parsedBody.data);
+}
+
+export function fetchHealth(fetchImpl?: FetchLike): Promise<HealthResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.health,
+    parse: (payload) => parseApiResponse(HealthResponseSchema, payload, "health"),
+    fetchImpl,
+  });
+}
+
+export function fetchMissionControl(fetchImpl?: FetchLike): Promise<MissionControlResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.missionControl,
+    parse: (payload) => parseApiResponse(MissionControlResponseSchema, payload, "mission control"),
+    fetchImpl,
+  });
+}
+
+export function fetchApplicationDetail(
+  id: string,
+  fetchImpl?: FetchLike,
+): Promise<ApplicationDetail> {
+  return requestJson({
+    url: API_ENDPOINTS.application(id),
+    parse: (payload) => parseApiResponse(ApplicationDetailSchema, payload, "application detail"),
+    fetchImpl,
+  });
+}
+
+export function updateOperatingMode(
+  input: UpdateOperatingModeRequest,
+  fetchImpl?: FetchLike,
+): Promise<MissionControlResponse> {
+  const validated = UpdateOperatingModeRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid operating mode request: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+
+  return requestJson({
+    url: API_ENDPOINTS.runtime,
+    method: "PATCH",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(MissionControlResponseSchema, payload, "mission control"),
+    fetchImpl,
+  });
+}
+
+export function updateApplicationAnswer(
+  params: {
+    applicationId: string;
+    answerId: string;
+    answer: UpdateAnswerRequest["answer"];
+  },
+  fetchImpl?: FetchLike,
+): Promise<ApplicationAnswer> {
+  const validated = UpdateAnswerRequestSchema.safeParse({ answer: params.answer });
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid answer update request: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+
+  return requestJson({
+    url: API_ENDPOINTS.applicationAnswer(params.applicationId, params.answerId),
+    method: "PATCH",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(ApplicationAnswerSchema, payload, "updated answer"),
+    fetchImpl,
+  });
+}
+
+export function parseSseEvent(rawData: string): SseEvent | null {
+  try {
+    const parsed: unknown = JSON.parse(rawData);
+    const result = SseEventSchema.safeParse(parsed);
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export type SseConnectionStatus = "connecting" | "connected" | "disconnected";
+
+const SSE_EVENT_NAMES = [
+  "message",
+  "connected",
+  "heartbeat",
+  "application.updated",
+  "daemon.state_changed",
+] as const;
+
+export function useNightswatchEvents(): SseConnectionStatus {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<SseConnectionStatus>("connecting");
+
+  useEffect(() => {
+    if (typeof EventSource === "undefined") {
+      setStatus("disconnected");
+      return;
+    }
+
+    const source = new EventSource(API_ENDPOINTS.events);
+
+    const handleMessage = (event: Event) => {
+      if (!(event instanceof MessageEvent) || typeof event.data !== "string") {
+        return;
+      }
+
+      const parsed = parseSseEvent(event.data);
+      if (!parsed) {
+        return;
+      }
+
+      switch (parsed.type) {
+        case "connected":
+          setStatus("connected");
+          break;
+        case "heartbeat":
+          setStatus("connected");
+          break;
+        case "daemon.state_changed":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          break;
+        case "application.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.application(parsed.applicationId),
+          });
+          break;
+        default: {
+          const _exhaustive: never = parsed;
+          void _exhaustive;
+        }
+      }
+    };
+
+    const handleOpen = () => {
+      setStatus("connected");
+    };
+
+    const handleError = () => {
+      setStatus("disconnected");
+    };
+
+    source.addEventListener("open", handleOpen);
+    source.addEventListener("error", handleError);
+    for (const eventName of SSE_EVENT_NAMES) {
+      source.addEventListener(eventName, handleMessage);
+    }
+
+    return () => {
+      source.removeEventListener("open", handleOpen);
+      source.removeEventListener("error", handleError);
+      for (const eventName of SSE_EVENT_NAMES) {
+        source.removeEventListener(eventName, handleMessage);
+      }
+      source.close();
+    };
+  }, [queryClient]);
+
+  return status;
+}
