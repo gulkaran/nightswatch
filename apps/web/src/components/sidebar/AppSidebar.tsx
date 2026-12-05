@@ -56,7 +56,7 @@ export function AppSidebar() {
       style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
       className={cn(
         "sticky top-0 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
-        !resizing && "transition-[width] duration-150 ease-out",
+        !resizing && "transition-[width] duration-100 ease-out",
         collapsed && "border-r border-sidebar-border",
       )}
     >

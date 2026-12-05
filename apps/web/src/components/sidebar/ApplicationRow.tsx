@@ -17,7 +17,7 @@ import type { AnchorHTMLAttributes, HTMLAttributes, ReactNode } from "react";
  * ------------------------------------------------------------------------- */
 
 const applicationRowVariants = cva(
-  "group flex min-w-0 rounded-lg text-left text-sidebar-foreground transition-colors",
+  "group flex min-w-0 rounded-lg text-left text-sidebar-foreground",
   {
     variants: {
       density: {

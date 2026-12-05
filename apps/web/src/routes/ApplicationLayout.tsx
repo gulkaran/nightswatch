@@ -180,16 +180,13 @@ export function ApplicationLayout() {
 
   return (
     <ApplicationDetailContext.Provider value={detail}>
-      <div className="mx-auto max-w-6xl px-6 py-6">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+      <div>
+        <header className="sticky top-0 z-10 flex h-[var(--workspace-topbar-height)] items-center justify-between gap-3 bg-background/95 px-6 backdrop-blur-xs">
           <nav
             aria-label="Breadcrumb"
-            className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px]"
+            className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm"
           >
-            <Link
-              to="/"
-              className="font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
+            <Link to="/" className="font-medium text-muted-foreground hover:text-foreground">
               Nightswatch
             </Link>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
@@ -197,7 +194,7 @@ export function ApplicationLayout() {
               to="/apps/$id"
               params={{ id: detail.application.id }}
               className={cn(
-                "truncate transition-colors",
+                "truncate",
                 activeSection === "job_posting"
                   ? "font-semibold text-foreground"
                   : "font-medium text-muted-foreground hover:text-foreground",
@@ -223,7 +220,7 @@ export function ApplicationLayout() {
             ) : null}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {detail.readOnly ? (
               <Badge variant="secondary" className="gap-1">
                 <Lock className="h-3 w-3" aria-hidden="true" />
@@ -236,185 +233,192 @@ export function ApplicationLayout() {
           </div>
         </header>
 
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[180px_minmax(0,1fr)_280px]">
-          <nav
-            aria-label="Application sections"
-            className="sticky top-6 flex flex-row gap-1 overflow-x-auto lg:flex-col"
-          >
-            <Link
-              to="/apps/$id"
-              params={{ id: detail.application.id }}
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
-                activeSection === "job_posting"
-                  ? "border-l-primary bg-accent text-foreground"
-                  : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
+        <div className="mx-auto max-w-6xl px-6 py-4">
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[180px_minmax(0,1fr)_280px]">
+            <nav
+              aria-label="Application sections"
+              className="sticky top-[calc(var(--workspace-topbar-height)+1rem)] flex flex-row gap-1 overflow-x-auto lg:flex-col"
             >
-              <span className="flex items-center gap-2">
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                Job Posting
-              </span>
-              {detail.chatCounts.job_posting > 0 ? (
-                <span className="tabular-nums text-2xs text-secondary-label">
-                  {detail.chatCounts.job_posting}
+              <Link
+                to="/apps/$id"
+                params={{ id: detail.application.id }}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium",
+                  activeSection === "job_posting"
+                    ? "border-l-primary bg-accent text-foreground"
+                    : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  Job Posting
                 </span>
-              ) : null}
-            </Link>
-
-            <Link
-              to="/apps/$id/resume"
-              params={{ id: detail.application.id }}
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
-                activeSection === "resume"
-                  ? "border-l-primary bg-accent text-foreground"
-                  : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Resume
-              </span>
-              {detail.chatCounts.resume > 0 ? (
-                <span className="tabular-nums text-2xs text-secondary-label">
-                  {detail.chatCounts.resume}
-                </span>
-              ) : null}
-            </Link>
-
-            <Link
-              to="/apps/$id/answers"
-              params={{ id: detail.application.id }}
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium transition-colors",
-                activeSection === "answers"
-                  ? "border-l-primary bg-accent text-foreground"
-                  : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
-                Answers
-              </span>
-              <span className="tabular-nums text-2xs text-secondary-label">
-                {detail.answers.length}
-              </span>
-            </Link>
-          </nav>
-
-          <div className="min-w-0">
-            <Outlet />
-          </div>
-
-          <aside
-            aria-label="Application context"
-            className="sticky top-6 space-y-4 rounded-xl border border-border bg-card p-4"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-2xs font-semibold tracking-wider text-secondary-label uppercase">
-                  Context
-                </span>
-                <Badge variant="outline" className="uppercase">
-                  {detail.application.ats}
-                </Badge>
-              </div>
-              <div className="space-y-1 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-secondary-label">Location</span>
-                  <span className="truncate font-medium text-foreground">
-                    {detail.jobPosting.location || "Unspecified"}
+                {detail.chatCounts.job_posting > 0 ? (
+                  <span className="tabular-nums text-2xs text-secondary-label">
+                    {detail.chatCounts.job_posting}
                   </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-secondary-label">Work Policy</span>
-                  <span className="truncate font-medium text-foreground">
-                    {detail.jobPosting.remotePolicy || "Unspecified"}
+                ) : null}
+              </Link>
+
+              <Link
+                to="/apps/$id/resume"
+                params={{ id: detail.application.id }}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium",
+                  activeSection === "resume"
+                    ? "border-l-primary bg-accent text-foreground"
+                    : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Resume
+                </span>
+                {detail.chatCounts.resume > 0 ? (
+                  <span className="tabular-nums text-2xs text-secondary-label">
+                    {detail.chatCounts.resume}
                   </span>
+                ) : null}
+              </Link>
+
+              <Link
+                to="/apps/$id/answers"
+                params={{ id: detail.application.id }}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium",
+                  activeSection === "answers"
+                    ? "border-l-primary bg-accent text-foreground"
+                    : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
+                  Answers
+                </span>
+                <span className="tabular-nums text-2xs text-secondary-label">
+                  {detail.answers.length}
+                </span>
+              </Link>
+            </nav>
+
+            <div className="min-w-0">
+              <Outlet />
+            </div>
+
+            <aside
+              aria-label="Application context"
+              className="sticky top-[calc(var(--workspace-topbar-height)+1rem)] space-y-4 rounded-xl border border-border bg-card p-4"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-2xs font-semibold tracking-wider text-secondary-label uppercase">
+                    Context
+                  </span>
+                  <Badge variant="outline" className="uppercase">
+                    {detail.application.ats}
+                  </Badge>
                 </div>
-                {detail.jobPosting.salaryRange ? (
+                <div className="space-y-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-secondary-label">Compensation</span>
-                    <span className="tabular-nums truncate font-medium text-foreground">
-                      {detail.jobPosting.salaryRange}
+                    <span className="text-secondary-label">Location</span>
+                    <span className="truncate font-medium text-foreground">
+                      {detail.jobPosting.location || "Unspecified"}
                     </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-secondary-label">Work Policy</span>
+                    <span className="truncate font-medium text-foreground">
+                      {detail.jobPosting.remotePolicy || "Unspecified"}
+                    </span>
+                  </div>
+                  {detail.jobPosting.salaryRange ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-secondary-label">Compensation</span>
+                      <span className="tabular-nums truncate font-medium text-foreground">
+                        {detail.jobPosting.salaryRange}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <a
+                  href={detail.jobPosting.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                >
+                  Open original posting
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              </div>
+
+              <div className="border-t border-border pt-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-expanded={traceOpen}
+                  onClick={() => setTraceOpen((prev) => !prev)}
+                  className="w-full justify-between"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+                    Trace
+                  </span>
+                  <span className="flex items-center gap-1 text-2xs text-secondary-label">
+                    <span className="tabular-nums">{formatDuration(totalDurationMs)}</span>
+                    <ChevronDown
+                      className={cn(
+                        "h-3.5 w-3.5 transition-transform duration-100 ease-out",
+                        traceOpen && "rotate-180",
+                      )}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </Button>
+
+                {traceOpen ? (
+                  <div className="mt-3 space-y-2">
+                    {detail.traceSteps.length === 0 ? (
+                      <p className="text-xs text-secondary-label">
+                        No pipeline steps recorded yet.
+                      </p>
+                    ) : (
+                      detail.traceSteps.map((step) => (
+                        <div
+                          key={step.id}
+                          className="rounded-md border border-border bg-background p-2.5 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-foreground">
+                              {formatStageLabel(step.stage)}
+                            </span>
+                            <Badge variant={getStageBadgeVariant(step.status)}>{step.status}</Badge>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-secondary-label">
+                            <span className="tabular-nums">{formatDuration(step.durationMs)}</span>
+                            {step.model ? (
+                              <span className="font-mono text-muted-foreground">{step.model}</span>
+                            ) : null}
+                            {step.provider ? (
+                              <span className="uppercase">{step.provider}</span>
+                            ) : null}
+                            <span className="tabular-nums">
+                              {step.retries} {step.retries === 1 ? "retry" : "retries"}
+                            </span>
+                          </div>
+                          {step.error ? (
+                            <p className="mt-1.5 rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground">
+                              {step.error}
+                            </p>
+                          ) : null}
+                        </div>
+                      ))
+                    )}
                   </div>
                 ) : null}
               </div>
-
-              <a
-                href={detail.jobPosting.url}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
-              >
-                Open original posting
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </a>
-            </div>
-
-            <div className="border-t border-border pt-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-expanded={traceOpen}
-                onClick={() => setTraceOpen((prev) => !prev)}
-                className="w-full justify-between"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-                  Trace
-                </span>
-                <span className="flex items-center gap-1 text-2xs text-secondary-label">
-                  <span className="tabular-nums">{formatDuration(totalDurationMs)}</span>
-                  <ChevronDown
-                    className={cn("h-3.5 w-3.5 transition-transform", traceOpen && "rotate-180")}
-                    aria-hidden="true"
-                  />
-                </span>
-              </Button>
-
-              {traceOpen ? (
-                <div className="mt-3 space-y-2">
-                  {detail.traceSteps.length === 0 ? (
-                    <p className="text-xs text-secondary-label">No pipeline steps recorded yet.</p>
-                  ) : (
-                    detail.traceSteps.map((step) => (
-                      <div
-                        key={step.id}
-                        className="rounded-md border border-border bg-background p-2.5 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-foreground">
-                            {formatStageLabel(step.stage)}
-                          </span>
-                          <Badge variant={getStageBadgeVariant(step.status)}>{step.status}</Badge>
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-secondary-label">
-                          <span className="tabular-nums">{formatDuration(step.durationMs)}</span>
-                          {step.model ? (
-                            <span className="font-mono text-muted-foreground">{step.model}</span>
-                          ) : null}
-                          {step.provider ? (
-                            <span className="uppercase">{step.provider}</span>
-                          ) : null}
-                          <span className="tabular-nums">
-                            {step.retries} {step.retries === 1 ? "retry" : "retries"}
-                          </span>
-                        </div>
-                        {step.error ? (
-                          <p className="mt-1.5 rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground">
-                            {step.error}
-                          </p>
-                        ) : null}
-                      </div>
-                    ))
-                  )}
-                </div>
-              ) : null}
-            </div>
-          </aside>
+            </aside>
+          </div>
         </div>
       </div>
     </ApplicationDetailContext.Provider>

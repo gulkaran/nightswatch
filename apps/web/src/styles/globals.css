@@ -100,6 +100,7 @@
 
   /* Compact UI geometry so sidebar, palette, tooltip, and toolbar controls stay aligned. */
   --control-radius: 0.5rem;
+  --workspace-topbar-height: 52px;
   --sidebar-content-inset: 0.5rem;
   --sidebar-control-gap: 0.5rem;
   --sidebar-row-content-inset: 0.625rem;
@@ -310,7 +311,7 @@
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 16px;
     line-height: 1.5;
     letter-spacing: -0.006em;
     -webkit-font-smoothing: antialiased;

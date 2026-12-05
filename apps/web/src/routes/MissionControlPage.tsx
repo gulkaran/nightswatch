@@ -177,7 +177,7 @@ function ApplicationSection({
                 <Link
                   to="/apps/$id"
                   params={{ id: item.id }}
-                  className="group flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-accent"
+                  className="group flex items-center justify-between gap-4 px-4 py-3 hover:bg-accent"
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center gap-2">
@@ -205,7 +205,7 @@ function ApplicationSection({
                       {formatStatusLabel(item.status)}
                     </Badge>
                     <ArrowUpRight
-                      className="h-4 w-4 text-icon-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                      className="h-4 w-4 text-icon-muted transition-transform duration-100 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
                       aria-hidden="true"
                     />
                   </div>
@@ -367,7 +367,7 @@ export function MissionControlPage() {
                 disabled={modeMutation.isPending}
                 onClick={() => modeMutation.mutate({ operatingMode: option.value })}
                 className={cn(
-                  "flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   selected ? "border-primary bg-accent" : "border-border bg-card hover:bg-accent",
                 )}
               >

@@ -30,12 +30,15 @@ export function SidebarGroup({
         aria-expanded={open}
         aria-controls={contentId}
         onClick={() => setOpen((prev) => !prev)}
-        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-[13px] text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-[13px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
       >
         <span className="truncate">{label}</span>
         <span className="ml-auto tabular-nums text-xs">{count}</span>
         <ChevronRight
-          className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-90")}
+          className={cn(
+            "h-3.5 w-3.5 shrink-0 transition-transform duration-100 ease-out",
+            open && "rotate-90",
+          )}
           aria-hidden="true"
         />
       </button>

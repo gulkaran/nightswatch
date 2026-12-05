@@ -3,7 +3,7 @@ import { type VariantProps, cva } from "class-variance-authority";
 import type { InputHTMLAttributes, ReactNode } from "react";
 
 export const inputVariants = cva(
-  "w-full rounded-md border text-[13px] text-foreground transition-colors placeholder:text-placeholder focus:outline-none disabled:pointer-events-none disabled:opacity-45 [&::-webkit-search-cancel-button]:hidden",
+  "w-full rounded-md border text-sm text-foreground placeholder:text-placeholder focus:outline-none disabled:pointer-events-none disabled:opacity-45 [&::-webkit-search-cancel-button]:hidden",
   {
     variants: {
       variant: {

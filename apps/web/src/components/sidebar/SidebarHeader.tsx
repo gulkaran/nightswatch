@@ -25,12 +25,14 @@ export function SidebarHeader({
 
   if (collapsed) {
     return (
-      <div className="flex flex-col items-center gap-1 pt-2.5">
-        {toggle}
+      <div className="flex flex-col items-center">
+        <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-center">
+          {toggle}
+        </div>
         <Link
           to="/"
           aria-label="nightswatch Mission Control"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-sidebar-foreground hover:bg-sidebar-row-hover"
         >
           <NightswatchLogo />
         </Link>
@@ -39,12 +41,12 @@ export function SidebarHeader({
   }
 
   return (
-    <div className="flex h-11 items-center gap-1 px-2">
+    <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 px-2">
       {toggle}
       <Link
         to="/"
         aria-label="nightswatch"
-        className="flex min-w-0 items-center rounded-md px-1.5 py-1 text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover"
+        className="flex min-w-0 items-center rounded-md px-1.5 py-1 text-sidebar-foreground hover:bg-sidebar-row-hover"
       >
         <NightswatchWordmark />
       </Link>
