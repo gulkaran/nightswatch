@@ -190,6 +190,7 @@ describe("API boundary validation", () => {
         filterReason: null,
         updatedAt: "2026-12-04T20:00:00Z",
         submittedAt: null,
+        latestStep: null,
       },
       readOnly: false,
       jobPosting: {

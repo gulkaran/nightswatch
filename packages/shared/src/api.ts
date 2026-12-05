@@ -5,13 +5,24 @@ import {
   ApplicationStatusSchema,
   AtsProviderSchema,
   type ChatSection,
+  CliProviderSchema,
   DaemonStateSchema,
   JobPostingSchema,
   NeedsInputReasonSchema,
   OperatingModeSchema,
+  PipelineStageSchema,
+  StageStatusSchema,
   TailoredResumeSchema,
   TraceStepSchema,
 } from "./domain.js";
+
+/** Most recent pipeline stage recorded for an application, used for compact status rows. */
+export const ApplicationLatestStepSchema = z.object({
+  stage: PipelineStageSchema,
+  status: StageStatusSchema,
+  provider: CliProviderSchema.nullable(),
+});
+export type ApplicationLatestStep = z.infer<typeof ApplicationLatestStepSchema>;
 
 export const ApplicationSummarySchema = z.object({
   id: z.string().min(1),
@@ -25,6 +36,7 @@ export const ApplicationSummarySchema = z.object({
   filterReason: z.string().nullable(),
   updatedAt: z.string().datetime({ offset: true }),
   submittedAt: z.string().datetime({ offset: true }).nullable(),
+  latestStep: ApplicationLatestStepSchema.nullable(),
 });
 export type ApplicationSummary = z.infer<typeof ApplicationSummarySchema>;
 

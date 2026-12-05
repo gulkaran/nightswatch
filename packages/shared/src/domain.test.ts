@@ -125,6 +125,11 @@ describe("API schemas", () => {
     filterReason: null,
     updatedAt: NOW,
     submittedAt: null,
+    latestStep: {
+      stage: "tailor_resume" as const,
+      status: "succeeded" as const,
+      provider: "claude" as const,
+    },
   };
 
   it("parses a complete ApplicationDetail payload", () => {

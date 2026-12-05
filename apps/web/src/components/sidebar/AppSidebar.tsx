@@ -1,0 +1,132 @@
+import { fetchMissionControl, queryKeys } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import type { ApplicationSummary } from "@nightswatch/shared";
+import { useQuery } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { ApplicationCardRow, ApplicationCompactRow } from "./ApplicationRow";
+import { SidebarDock } from "./SidebarDock";
+import { SidebarGroup, SidebarList } from "./SidebarGroup";
+import { SidebarHeader } from "./SidebarHeader";
+import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
+import { SidebarSearch } from "./SidebarSearch";
+
+const COLLAPSED_WIDTH = 56;
+
+function matchesSearch(app: ApplicationSummary, query: string): boolean {
+  if (query.length === 0) {
+    return true;
+  }
+  const haystack = `${app.company} ${app.title} ${app.ats}`.toLowerCase();
+  return haystack.includes(query);
+}
+
+export function AppSidebar() {
+  const [collapsed, setCollapsed] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const [width, setWidth] = useSidebarWidth();
+  const [searchTerm, setSearchTerm] = useState("");
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+
+  const missionQuery = useQuery({
+    queryKey: queryKeys.missionControl,
+    queryFn: () => fetchMissionControl(),
+  });
+
+  const normalizedQuery = searchTerm.trim().toLowerCase();
+  const { needsInput, working, submitted } = useMemo(() => {
+    const data = missionQuery.data;
+    const filter = (apps: ApplicationSummary[] | undefined) =>
+      (apps ?? []).filter((app) => matchesSearch(app, normalizedQuery));
+    return {
+      needsInput: filter(data?.needsInput),
+      working: filter(data?.working),
+      submitted: filter(data?.submitted),
+    };
+  }, [missionQuery.data, normalizedQuery]);
+
+  const activeAppId = useMemo(() => {
+    const match = /^\/apps\/([^/]+)/.exec(pathname);
+    return match?.[1] ? decodeURIComponent(match[1]) : null;
+  }, [pathname]);
+
+  return (
+    <aside
+      data-app-sidebar=""
+      style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
+      className={cn(
+        "sticky top-0 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
+        !resizing && "transition-[width] duration-150 ease-out",
+        collapsed && "border-r border-sidebar-border",
+      )}
+    >
+      <SidebarHeader collapsed={collapsed} onToggle={() => setCollapsed((prev) => !prev)} />
+
+      {collapsed ? (
+        <div className="flex-1" />
+      ) : (
+        <>
+          <div className="pt-1 pb-2">
+            <SidebarSearch value={searchTerm} onChange={setSearchTerm} />
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2">
+            <section aria-label="Needs your input">
+              {needsInput.length > 0 ? (
+                <SidebarList>
+                  {needsInput.map((app) => (
+                    <ApplicationCardRow
+                      key={app.id}
+                      application={app}
+                      active={activeAppId === app.id}
+                    />
+                  ))}
+                </SidebarList>
+              ) : normalizedQuery.length > 0 ? (
+                <p className="px-2.5 py-1.5 text-xs text-sidebar-muted-foreground">
+                  No matching applications
+                </p>
+              ) : null}
+            </section>
+
+            <div className="mt-auto flex flex-col gap-1">
+              <SidebarGroup label="Working" ariaLabel="Working applications" count={working.length}>
+                {working.map((app) => (
+                  <ApplicationCardRow
+                    key={app.id}
+                    application={app}
+                    active={activeAppId === app.id}
+                  />
+                ))}
+              </SidebarGroup>
+              <SidebarGroup
+                label="Submitted"
+                ariaLabel="Submitted applications"
+                count={submitted.length}
+                defaultOpen={false}
+              >
+                {submitted.map((app) => (
+                  <ApplicationCompactRow
+                    key={app.id}
+                    application={app}
+                    active={activeAppId === app.id}
+                  />
+                ))}
+              </SidebarGroup>
+            </div>
+          </div>
+        </>
+      )}
+
+      <SidebarDock collapsed={collapsed} />
+
+      {collapsed ? null : (
+        <SidebarResizeHandle
+          width={width}
+          onWidthChange={setWidth}
+          onDraggingChange={setResizing}
+        />
+      )}
+    </aside>
+  );
+}

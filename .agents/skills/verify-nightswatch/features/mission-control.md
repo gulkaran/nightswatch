@@ -34,5 +34,5 @@ Preconditions:
 ## Gotchas
 
 - `PATCH /api/runtime` returns the full Mission Control payload, not only the runtime row.
-- In `manual-review`, the sidebar **Working** section is empty (`No active runs`) because seeded items are `app-notion-staff-pe` (`needs_input`), `app-ramp-senior-fe` (`needs_input`), and `app-vercel-design-eng` (`submitted`). Use `active-autopilot` when you need a `working` application (`app-linear-senior-pe`) in the sidebar.
+- In `manual-review`, the sidebar **Working** group shows a count of `0` with no rows because seeded items are `app-notion-staff-pe` (`needs_input`), `app-ramp-senior-fe` (`needs_input`), and `app-vercel-design-eng` (`submitted`). Use `active-autopilot` when you need a `working` application (`app-linear-senior-pe`) in the sidebar.
 - Collapsing the sidebar via **Toggle sidebar** hides the **Search applications** input until you expand the sidebar again.

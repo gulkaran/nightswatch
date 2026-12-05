@@ -5,6 +5,8 @@ import {
   type ApplicationBucketCounts,
   type ApplicationDetail,
   ApplicationDetailSchema,
+  type ApplicationLatestStep,
+  ApplicationLatestStepSchema,
   type ApplicationStatus,
   ApplicationStatusSchema,
   type ApplicationSummary,
@@ -121,6 +123,41 @@ export function updateRuntimeState(
   return next;
 }
 
+function listLatestSteps(db: AppDatabase): Map<string, ApplicationLatestStep> {
+  const rows = db
+    .select({
+      applicationId: traceSteps.applicationId,
+      stage: traceSteps.stage,
+      status: traceSteps.status,
+      provider: traceSteps.provider,
+    })
+    .from(traceSteps)
+    .orderBy(desc(traceSteps.startedAt))
+    .all();
+
+  const latest = new Map<string, ApplicationLatestStep>();
+  for (const row of rows) {
+    if (!latest.has(row.applicationId)) {
+      latest.set(row.applicationId, ApplicationLatestStepSchema.parse(row));
+    }
+  }
+  return latest;
+}
+
+function getLatestStep(db: AppDatabase, applicationId: string): ApplicationLatestStep | null {
+  const row = db
+    .select({
+      stage: traceSteps.stage,
+      status: traceSteps.status,
+      provider: traceSteps.provider,
+    })
+    .from(traceSteps)
+    .where(eq(traceSteps.applicationId, applicationId))
+    .orderBy(desc(traceSteps.startedAt))
+    .get();
+  return row ? ApplicationLatestStepSchema.parse(row) : null;
+}
+
 export function listApplications(
   db: AppDatabase,
   filters: { bucket?: ApplicationBucket; q?: string } = {},
@@ -144,7 +181,10 @@ export function listApplications(
     .orderBy(desc(applications.updatedAt))
     .all();
 
-  const summaries = rows.map((row) => ApplicationSummarySchema.parse(row));
+  const latestSteps = listLatestSteps(db);
+  const summaries = rows.map((row) =>
+    ApplicationSummarySchema.parse({ ...row, latestStep: latestSteps.get(row.id) ?? null }),
+  );
   const query = filters.q?.trim().toLowerCase() ?? "";
 
   return summaries.filter((item) => {
@@ -281,6 +321,7 @@ export function getApplicationDetail(
     filterReason: appRow.posting.filterReason,
     updatedAt: appRow.application.updatedAt,
     submittedAt: appRow.application.submittedAt,
+    latestStep: getLatestStep(db, applicationId),
   });
 
   const jobPosting = JobPostingSchema.parse({
