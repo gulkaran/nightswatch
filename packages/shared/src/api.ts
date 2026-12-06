@@ -112,3 +112,28 @@ export const UpdateAnswerRequestSchema = z.object({
   answer: z.string(),
 });
 export type UpdateAnswerRequest = z.infer<typeof UpdateAnswerRequestSchema>;
+
+export const IngestJobUrlRequestSchema = z.object({
+  url: z.string().url(),
+});
+export type IngestJobUrlRequest = z.infer<typeof IngestJobUrlRequestSchema>;
+
+export const IngestJobUrlResponseSchema = z.object({
+  created: z.boolean(),
+  detail: ApplicationDetailSchema,
+});
+export type IngestJobUrlResponse = z.infer<typeof IngestJobUrlResponseSchema>;
+
+export const ProviderHealthSchema = z.object({
+  provider: CliProviderSchema,
+  binary: z.string().min(1),
+  installed: z.boolean(),
+  resolvedPath: z.string().nullable(),
+  loginCommand: z.string().min(1),
+});
+export type ProviderHealth = z.infer<typeof ProviderHealthSchema>;
+
+export const ProvidersHealthResponseSchema = z.object({
+  providers: z.array(ProviderHealthSchema),
+});
+export type ProvidersHealthResponse = z.infer<typeof ProvidersHealthResponseSchema>;

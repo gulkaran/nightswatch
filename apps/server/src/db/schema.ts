@@ -3,6 +3,7 @@ import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqli
 export const runtimeState = sqliteTable("runtime_state", {
   id: integer("id").primaryKey(),
   onboarded: integer("onboarded", { mode: "boolean" }).notNull().default(false),
+  firstSyncCompleted: integer("first_sync_completed", { mode: "boolean" }).notNull().default(false),
   operatingMode: text("operating_mode").notNull(),
   daemonState: text("daemon_state").notNull(),
   lastVisitedAt: text("last_visited_at"),
@@ -17,6 +18,7 @@ export const candidateProfiles = sqliteTable("candidate_profiles", {
   summary: text("summary").notNull(),
   workAuthorization: text("work_authorization").notNull(),
   targetRolesJson: text("target_roles_json").notNull(),
+  discoveryRulesJson: text("discovery_rules_json").notNull().default("{}"),
   updatedAt: text("updated_at").notNull(),
 });
 

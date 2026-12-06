@@ -6,8 +6,10 @@ import {
   ApplicationDetailSchema,
   ApplicationSummarySchema,
   HealthResponseSchema,
+  IngestJobUrlResponseSchema,
   KnowledgeDocSchema,
   MissionControlResponseSchema,
+  ProvidersHealthResponseSchema,
   SseEventSchema,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
@@ -40,6 +42,7 @@ function createTestHarness(
     scenario?: "fresh" | "onboarded" | "active-autopilot" | "manual-review";
     auth?: ServerConfig["auth"];
     webDistDir?: string;
+    fetchImpl?: typeof fetch;
   } = {},
 ) {
   const handle = openDatabase(":memory:");
@@ -63,6 +66,7 @@ function createTestHarness(
     eventBus,
     startedAtMs: Date.now() - 5_000,
     heartbeatIntervalMs: 60_000,
+    fetchImpl: options.fetchImpl,
   });
 
   return { app, handle, eventBus, config };
@@ -85,7 +89,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(2);
+      expect(health.schemaVersion).toBe(3);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -364,6 +368,71 @@ describe("HTTP API & SSE", () => {
       const api404Res = await app.request("/api/unknown/endpoint");
       expect(api404Res.status).toBe(404);
       expect(await api404Res.json()).toEqual({ error: "Not found" });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("reports installed CLI provider health via GET /api/providers", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    try {
+      const res = await app.request("/api/providers");
+      expect(res.status).toBe(200);
+      const parsed = ProvidersHealthResponseSchema.parse(await res.json());
+      expect(parsed.providers.map((p) => p.provider)).toEqual(["codex", "claude", "agy"]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("ingests a single ATS job URL via POST /api/jobs/ingest-url and rejects unsupported URLs", async () => {
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/9001?content=true") {
+        return new Response(
+          JSON.stringify({
+            id: 9001,
+            title: "Senior Frontend Engineer",
+            absolute_url: "https://boards.greenhouse.io/stripe/jobs/9001",
+            location: { name: "San Francisco, CA (Hybrid)" },
+            content: "<p>Build TypeScript and React interfaces.</p>",
+            updated_at: "2026-04-15T19:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    }) as typeof fetch;
+
+    const { app, handle } = createTestHarness({ scenario: "onboarded", fetchImpl });
+    try {
+      const badRes = await app.request("/api/jobs/ingest-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://example.com/jobs/123" }),
+      });
+      expect(badRes.status).toBe(400);
+
+      const createRes = await app.request("/api/jobs/ingest-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://boards.greenhouse.io/stripe/jobs/9001" }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = IngestJobUrlResponseSchema.parse(await createRes.json());
+      expect(created.created).toBe(true);
+      expect(created.detail.application.status).toBe("working");
+      expect(created.detail.jobPosting.title).toBe("Senior Frontend Engineer");
+
+      const repeatRes = await app.request("/api/jobs/ingest-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://boards.greenhouse.io/stripe/jobs/9001" }),
+      });
+      expect(repeatRes.status).toBe(200);
+      const repeated = IngestJobUrlResponseSchema.parse(await repeatRes.json());
+      expect(repeated.created).toBe(false);
+      expect(repeated.detail.application.id).toBe(created.detail.application.id);
     } finally {
       handle.close();
     }

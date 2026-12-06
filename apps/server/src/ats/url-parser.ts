@@ -1,0 +1,144 @@
+import type { AtsProvider } from "@nightswatch/shared";
+import { findCatalogEntry } from "./catalog.js";
+
+export interface ParsedJobUrl {
+  readonly ats: AtsProvider;
+  readonly boardToken: string;
+  readonly externalId: string;
+}
+
+export class UnsupportedJobUrlError extends Error {
+  readonly url: string;
+
+  constructor(url: string, reason?: string) {
+    super(reason ? `Unsupported job URL (${reason}): ${url}` : `Unsupported job URL: ${url}`);
+    this.name = "UnsupportedJobUrlError";
+    this.url = url;
+  }
+}
+
+const GREENHOUSE_HOSTS = new Set([
+  "boards.greenhouse.io",
+  "job-boards.greenhouse.io",
+  "boards.eu.greenhouse.io",
+  "job-boards.eu.greenhouse.io",
+]);
+
+const ASHBY_HOSTS = new Set(["jobs.ashbyhq.com"]);
+
+const LEVER_HOSTS = new Set(["jobs.lever.co", "jobs.eu.lever.co"]);
+
+function decodeSegment(segment: string, rawUrl: string): string {
+  try {
+    const decoded = decodeURIComponent(segment).trim();
+    if (decoded.length === 0 || decoded.includes("/")) {
+      throw new UnsupportedJobUrlError(rawUrl, "empty or invalid path segment");
+    }
+    return decoded;
+  } catch (error) {
+    if (error instanceof UnsupportedJobUrlError) {
+      throw error;
+    }
+    throw new UnsupportedJobUrlError(rawUrl, "invalid URL encoding");
+  }
+}
+
+function getPathSegments(pathname: string, rawUrl: string): string[] {
+  return pathname
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .map((segment) => decodeSegment(segment, rawUrl));
+}
+
+function parseGreenhouseUrl(parsed: URL, segments: string[], rawUrl: string): ParsedJobUrl {
+  if (segments.length === 3 && segments[1] === "jobs") {
+    const boardToken = segments[0];
+    const externalId = segments[2];
+    if (boardToken && externalId) {
+      return { ats: "greenhouse", boardToken, externalId };
+    }
+  }
+
+  const ghJid = parsed.searchParams.get("gh_jid")?.trim();
+  if (ghJid && ghJid.length > 0) {
+    if (segments.length === 1 || (segments.length === 2 && segments[1] === "jobs")) {
+      const boardToken = segments[0];
+      if (boardToken) {
+        return { ats: "greenhouse", boardToken, externalId: ghJid };
+      }
+    }
+  }
+
+  throw new UnsupportedJobUrlError(rawUrl, "unrecognized Greenhouse job URL format");
+}
+
+function parseAshbyUrl(segments: string[], rawUrl: string): ParsedJobUrl {
+  if (segments.length === 2 || (segments.length === 3 && segments[2] === "application")) {
+    const boardToken = segments[0];
+    const externalId = segments[1];
+    if (boardToken && externalId) {
+      return { ats: "ashby", boardToken, externalId };
+    }
+  }
+
+  throw new UnsupportedJobUrlError(rawUrl, "unrecognized Ashby job URL format");
+}
+
+function parseLeverUrl(segments: string[], rawUrl: string): ParsedJobUrl {
+  if (segments.length === 2 || (segments.length === 3 && segments[2] === "apply")) {
+    const boardToken = segments[0];
+    const externalId = segments[1];
+    if (boardToken && externalId) {
+      return { ats: "lever", boardToken, externalId };
+    }
+  }
+
+  throw new UnsupportedJobUrlError(rawUrl, "unrecognized Lever job URL format");
+}
+
+export function parseJobUrl(rawUrl: string): ParsedJobUrl {
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    throw new UnsupportedJobUrlError(rawUrl, "URL is empty");
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new UnsupportedJobUrlError(rawUrl, "malformed URL");
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new UnsupportedJobUrlError(rawUrl, "unsupported protocol");
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const segments = getPathSegments(parsed.pathname, rawUrl);
+
+  if (GREENHOUSE_HOSTS.has(host)) {
+    return parseGreenhouseUrl(parsed, segments, rawUrl);
+  }
+
+  if (ASHBY_HOSTS.has(host)) {
+    return parseAshbyUrl(segments, rawUrl);
+  }
+
+  if (LEVER_HOSTS.has(host)) {
+    return parseLeverUrl(segments, rawUrl);
+  }
+
+  const ghJid = parsed.searchParams.get("gh_jid")?.trim();
+  if (ghJid && ghJid.length > 0) {
+    const hostLabels = host.split(".").filter((label) => label.length > 0 && label !== "www");
+    const candidateToken = hostLabels.length >= 2 ? hostLabels[hostLabels.length - 2] : undefined;
+    if (candidateToken) {
+      const catalogMatch = findCatalogEntry("greenhouse", candidateToken);
+      if (catalogMatch) {
+        return { ats: "greenhouse", boardToken: catalogMatch.boardToken, externalId: ghJid };
+      }
+    }
+  }
+
+  throw new UnsupportedJobUrlError(rawUrl, `unsupported ATS host "${host}"`);
+}

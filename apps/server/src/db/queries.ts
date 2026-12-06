@@ -43,6 +43,7 @@ import {
 
 export interface RuntimeStateRecord {
   onboarded: boolean;
+  firstSyncCompleted: boolean;
   operatingMode: OperatingMode;
   daemonState: DaemonState;
   lastVisitedAt: string | null;
@@ -51,6 +52,7 @@ export interface RuntimeStateRecord {
 
 const RuntimeStateParsedSchema = z.object({
   onboarded: z.boolean(),
+  firstSyncCompleted: z.boolean(),
   operatingMode: OperatingModeSchema,
   daemonState: DaemonStateSchema,
   lastVisitedAt: z.string().datetime({ offset: true }).nullable(),
@@ -66,6 +68,7 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
   if (existing) {
     return RuntimeStateParsedSchema.parse({
       onboarded: existing.onboarded,
+      firstSyncCompleted: existing.firstSyncCompleted,
       operatingMode: existing.operatingMode,
       daemonState: existing.daemonState,
       lastVisitedAt: existing.lastVisitedAt,
@@ -76,6 +79,7 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
   const now = new Date().toISOString();
   const defaults: RuntimeStateRecord = {
     onboarded: false,
+    firstSyncCompleted: false,
     operatingMode: "discover",
     daemonState: "paused",
     lastVisitedAt: null,
@@ -86,6 +90,7 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
     .values({
       id: 1,
       onboarded: defaults.onboarded,
+      firstSyncCompleted: defaults.firstSyncCompleted,
       operatingMode: defaults.operatingMode,
       daemonState: defaults.daemonState,
       lastVisitedAt: defaults.lastVisitedAt,
@@ -99,12 +104,13 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
 
 export function updateRuntimeState(
   db: AppDatabase,
-  patch: UpdateOperatingModeRequest,
+  patch: UpdateOperatingModeRequest & { firstSyncCompleted?: boolean },
 ): RuntimeStateRecord {
   const current = getRuntimeState(db);
   const now = new Date().toISOString();
   const next: RuntimeStateRecord = {
     onboarded: current.onboarded,
+    firstSyncCompleted: patch.firstSyncCompleted ?? current.firstSyncCompleted,
     operatingMode: patch.operatingMode ?? current.operatingMode,
     daemonState: patch.daemonState ?? current.daemonState,
     lastVisitedAt: current.lastVisitedAt,
@@ -113,6 +119,7 @@ export function updateRuntimeState(
 
   db.update(runtimeState)
     .set({
+      firstSyncCompleted: next.firstSyncCompleted,
       operatingMode: next.operatingMode,
       daemonState: next.daemonState,
       updatedAt: next.updatedAt,

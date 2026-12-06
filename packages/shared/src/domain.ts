@@ -107,7 +107,7 @@ export type PipelineStage = z.infer<typeof PipelineStageSchema>;
 export const StageStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "skipped"]);
 export type StageStatus = z.infer<typeof StageStatusSchema>;
 
-export const KeywordMatchKindSchema = z.enum(["matched", "missing", "stretch"]);
+export const KeywordMatchKindSchema = z.enum(["extracted", "matched", "missing", "stretch"]);
 export type KeywordMatchKind = z.infer<typeof KeywordMatchKindSchema>;
 
 export const KeywordSpanSchema = z
@@ -243,3 +243,58 @@ export const SeedScenarioSchema = z.enum([
   "manual-review",
 ]);
 export type SeedScenario = z.infer<typeof SeedScenarioSchema>;
+
+export const RemotePolicyKindSchema = z.enum(["remote", "hybrid", "onsite"]);
+export type RemotePolicyKind = z.infer<typeof RemotePolicyKindSchema>;
+
+export const DiscoveryFilterRulesSchema = z.object({
+  targetRoles: z.array(z.string().min(1)).default([]),
+  excludedTitleKeywords: z.array(z.string().min(1)).default([]),
+  requiredSeniority: z.array(z.string().min(1)).default([]),
+  allowedRemotePolicies: z.array(RemotePolicyKindSchema).default([]),
+  targetLocations: z.array(z.string().min(1)).default([]),
+  minSalaryUsd: z.number().int().positive().nullable().default(null),
+});
+export type DiscoveryFilterRules = z.infer<typeof DiscoveryFilterRulesSchema>;
+
+export const CandidateProfileSchema = z.object({
+  id: z.string().min(1),
+  fullName: z.string().min(1),
+  email: z.string().email(),
+  location: z.string().min(1),
+  summary: z.string().min(1),
+  workAuthorization: z.string().min(1),
+  targetRoles: z.array(z.string().min(1)),
+  discoveryRules: DiscoveryFilterRulesSchema,
+  updatedAt: z.string().datetime({ offset: true }),
+});
+export type CandidateProfile = z.infer<typeof CandidateProfileSchema>;
+
+export const BoardCatalogEntrySchema = z.object({
+  ats: AtsProviderSchema,
+  boardToken: z.string().min(1),
+  company: z.string().min(1),
+  companyLogoUrl: z.string().url().nullable().default(null),
+});
+export type BoardCatalogEntry = z.infer<typeof BoardCatalogEntrySchema>;
+
+export const NormalizedAtsPostingSchema = z.object({
+  ats: AtsProviderSchema,
+  externalId: z.string().min(1),
+  company: z.string().min(1),
+  companyLogoUrl: z.string().nullable(),
+  title: z.string().min(1),
+  location: z.string(),
+  remotePolicy: z.string(),
+  salaryRange: z.string().nullable(),
+  url: z.string().url(),
+  description: z.string(),
+  publishedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type NormalizedAtsPosting = z.infer<typeof NormalizedAtsPostingSchema>;
+
+export const ExtractedKeywordSchema = z.object({
+  text: z.string().min(1),
+  kind: KeywordMatchKindSchema,
+});
+export type ExtractedKeyword = z.infer<typeof ExtractedKeywordSchema>;

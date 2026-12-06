@@ -7,6 +7,8 @@ import { useMemo } from "react";
 
 function getHighlightClass(kind: KeywordMatchKind): string {
   switch (kind) {
+    case "extracted":
+      return "rounded-[3px] border border-info/30 bg-info-surface px-1 py-0.5 text-info-foreground";
     case "matched":
       return "rounded-[3px] border border-success/30 bg-success-surface px-1 py-0.5 text-success-foreground";
     case "missing":
@@ -29,11 +31,15 @@ export function JobPostingSection() {
   );
 
   const counts = useMemo(() => {
+    let extracted = 0;
     let matched = 0;
     let missing = 0;
     let stretch = 0;
     for (const span of jobPosting.keywordSpans) {
       switch (span.kind) {
+        case "extracted":
+          extracted += 1;
+          break;
         case "matched":
           matched += 1;
           break;
@@ -49,7 +55,7 @@ export function JobPostingSection() {
         }
       }
     }
-    return { matched, missing, stretch };
+    return { extracted, matched, missing, stretch };
   }, [jobPosting.keywordSpans]);
 
   const passedFilter = jobPosting.filterVerdict === "passed";
@@ -82,6 +88,11 @@ export function JobPostingSection() {
         ) : null}
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
+          {counts.extracted > 0 ? (
+            <Badge variant="info">
+              <span className="tabular-nums">{counts.extracted}</span> keywords
+            </Badge>
+          ) : null}
           <Badge variant="matched">
             <span className="tabular-nums">{counts.matched}</span> matched
           </Badge>

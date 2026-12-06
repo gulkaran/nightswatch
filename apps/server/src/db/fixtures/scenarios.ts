@@ -6,6 +6,7 @@ import {
   ChatMessageSchema,
   type DaemonState,
   DaemonStateSchema,
+  DiscoveryFilterRulesSchema,
   type JobPosting,
   JobPostingSchema,
   type KeywordMatchKind,
@@ -45,6 +46,7 @@ const CandidateProfileSeedSchema = z.object({
   summary: z.string().min(1),
   workAuthorization: z.string().min(1),
   targetRoles: z.array(z.string().min(1)).min(1),
+  discoveryRules: DiscoveryFilterRulesSchema,
   updatedAt: z.string().datetime({ offset: true }),
 });
 type CandidateProfileSeed = z.infer<typeof CandidateProfileSeedSchema>;
@@ -63,6 +65,7 @@ type ApplicationSeed = z.infer<typeof ApplicationSeedSchema>;
 interface ScenarioDataset {
   runtime: {
     onboarded: boolean;
+    firstSyncCompleted: boolean;
     operatingMode: OperatingMode;
     daemonState: DaemonState;
     lastVisitedAt: string | null;
@@ -126,6 +129,19 @@ function createBaseProfile(): CandidateProfileSeed {
       "Design Engineer",
       "Full-Stack Engineer",
     ],
+    discoveryRules: {
+      targetRoles: [
+        "Frontend Engineer",
+        "Product Engineer",
+        "Design Engineer",
+        "Full-Stack Engineer",
+      ],
+      excludedTitleKeywords: ["Intern", "Embedded", "Kernel", "Firmware", "Sales"],
+      requiredSeniority: ["Senior", "Staff", "Lead"],
+      allowedRemotePolicies: ["remote", "hybrid"],
+      targetLocations: ["San Francisco", "New York", "United States", "US"],
+      minSalaryUsd: 180_000,
+    },
     updatedAt: "2026-04-15T16:00:00.000Z",
   });
 }
@@ -1063,6 +1079,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       return {
         runtime: {
           onboarded: false,
+          firstSyncCompleted: false,
           operatingMode: OperatingModeSchema.parse("discover"),
           daemonState: DaemonStateSchema.parse("paused"),
           lastVisitedAt: null,
@@ -1082,6 +1099,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       return {
         runtime: {
           onboarded: true,
+          firstSyncCompleted: false,
           operatingMode: OperatingModeSchema.parse("approve_before_submit"),
           daemonState: DaemonStateSchema.parse("running"),
           lastVisitedAt: "2026-04-15T18:00:00.000Z",
@@ -1108,6 +1126,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       return {
         runtime: {
           onboarded: true,
+          firstSyncCompleted: true,
           operatingMode: OperatingModeSchema.parse("full_autopilot"),
           daemonState: DaemonStateSchema.parse("running"),
           lastVisitedAt: "2026-04-15T18:00:00.000Z",
@@ -1175,6 +1194,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       return {
         runtime: {
           onboarded: true,
+          firstSyncCompleted: true,
           operatingMode: OperatingModeSchema.parse("approve_before_submit"),
           daemonState: DaemonStateSchema.parse("running"),
           lastVisitedAt: "2026-04-15T18:00:00.000Z",
@@ -1221,6 +1241,7 @@ export function seedScenario(
       .values({
         id: 1,
         onboarded: dataset.runtime.onboarded,
+        firstSyncCompleted: dataset.runtime.firstSyncCompleted,
         operatingMode: dataset.runtime.operatingMode,
         daemonState: dataset.runtime.daemonState,
         lastVisitedAt: dataset.runtime.lastVisitedAt,
@@ -1238,6 +1259,7 @@ export function seedScenario(
           summary: profile.summary,
           workAuthorization: profile.workAuthorization,
           targetRolesJson: JSON.stringify(profile.targetRoles),
+          discoveryRulesJson: JSON.stringify(profile.discoveryRules),
           updatedAt: profile.updatedAt,
         })
         .run();

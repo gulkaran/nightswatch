@@ -3,6 +3,9 @@ import path from "node:path";
 import {
   ApplicationBucketSchema,
   HealthResponseSchema,
+  IngestJobUrlRequestSchema,
+  IngestJobUrlResponseSchema,
+  ProvidersHealthResponseSchema,
   type SseEvent,
   UpdateAnswerRequestSchema,
   UpdateOperatingModeRequestSchema,
@@ -10,6 +13,7 @@ import {
 import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { AtsJobNotFoundError, AtsRequestError, UnsupportedJobUrlError } from "../ats/index.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
@@ -22,6 +26,8 @@ import {
   updateRuntimeState,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
+import { ingestJobByUrl } from "../pipeline/orchestrator.js";
+import { detectInstalledProviders } from "../providers/index.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -54,6 +60,7 @@ export interface CreateAppDependencies {
   eventBus: EventBus;
   startedAtMs?: number;
   heartbeatIntervalMs?: number;
+  fetchImpl?: typeof fetch;
 }
 
 type JsonParseResult = { ok: true; data: unknown } | { ok: false };
@@ -243,6 +250,48 @@ export function createApp(deps: CreateAppDependencies): Hono {
 
     const results = searchKnowledgeDocs(sqlite, queryText, limit);
     return c.json({ results }, 200);
+  });
+
+  app.get("/api/providers", async (c) => {
+    const payload = ProvidersHealthResponseSchema.parse({
+      providers: await detectInstalledProviders(),
+    });
+    return c.json(payload, 200);
+  });
+
+  app.post("/api/jobs/ingest-url", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+
+    const parsed = IngestJobUrlRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid job URL payload", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = await ingestJobByUrl({
+        db,
+        sqlite,
+        eventBus,
+        url: parsed.data.url,
+        fetchImpl: deps.fetchImpl,
+      });
+      const payload = IngestJobUrlResponseSchema.parse(result);
+      return c.json(payload, payload.created ? 201 : 200);
+    } catch (error) {
+      if (error instanceof UnsupportedJobUrlError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof AtsJobNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      if (error instanceof AtsRequestError) {
+        return c.json({ error: error.message }, 502);
+      }
+      throw error;
+    }
   });
 
   app.get("/api/events", (c) => {

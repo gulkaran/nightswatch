@@ -1,0 +1,330 @@
+import { type DiscoveryFilterRules, DiscoveryFilterRulesSchema } from "@nightswatch/shared";
+import { describe, expect, it } from "vitest";
+import { evaluatePostingFilter, parseSalaryUpperBoundUsd } from "./filter.js";
+
+function makePosting(
+  overrides: Partial<{
+    title: string;
+    location: string;
+    remotePolicy: string;
+    salaryRange: string | null;
+    description: string;
+  }> = {},
+) {
+  return {
+    title: "Staff Frontend Engineer",
+    location: "San Francisco, CA",
+    remotePolicy: "Hybrid",
+    salaryRange: "$240k - $310k + equity",
+    description: "Build TypeScript and React systems.",
+    ...overrides,
+  };
+}
+
+function makeRules(overrides: Partial<DiscoveryFilterRules> = {}): DiscoveryFilterRules {
+  return DiscoveryFilterRulesSchema.parse({
+    targetRoles: [
+      "Frontend Engineer",
+      "Product Engineer",
+      "Design Engineer",
+      "Full-Stack Engineer",
+    ],
+    excludedTitleKeywords: ["Intern", "Embedded", "Kernel", "Firmware", "Sales"],
+    requiredSeniority: ["Senior", "Staff", "Lead"],
+    allowedRemotePolicies: ["remote", "hybrid"],
+    targetLocations: ["San Francisco", "New York", "United States", "US"],
+    minSalaryUsd: 180_000,
+    ...overrides,
+  });
+}
+
+describe("parseSalaryUpperBoundUsd", () => {
+  it("parses shorthand k, comma-formatted USD, and open-ended ranges", () => {
+    expect(parseSalaryUpperBoundUsd("$180k - $240k")).toBe(240_000);
+    expect(parseSalaryUpperBoundUsd("$210,000 - $260,000 USD")).toBe(260_000);
+    expect(parseSalaryUpperBoundUsd("$150K+")).toBe(150_000);
+    expect(parseSalaryUpperBoundUsd("$185.5k - $225.5k")).toBe(225_500);
+    expect(parseSalaryUpperBoundUsd("$240k - $310k + equity")).toBe(310_000);
+    expect(parseSalaryUpperBoundUsd("$210,000.00 - $260,000.00")).toBe(260_000);
+    expect(parseSalaryUpperBoundUsd("$180 - $240k")).toBe(240_000);
+    expect(parseSalaryUpperBoundUsd("USD 190,000 - 230,000")).toBe(230_000);
+    expect(parseSalaryUpperBoundUsd("US$180,000 - US$220,000")).toBe(220_000);
+  });
+
+  it("ignores non-salary numbers like 401k, bonus percentages, and years", () => {
+    expect(parseSalaryUpperBoundUsd("$140k + 401k match")).toBe(140_000);
+    expect(parseSalaryUpperBoundUsd("$140k - $160k + 15% bonus")).toBe(160_000);
+    expect(parseSalaryUpperBoundUsd("$180,000 to 240,000 (2026 band)")).toBe(240_000);
+  });
+
+  it("extracts the USD portion when both USD and non-USD ranges are present", () => {
+    expect(parseSalaryUpperBoundUsd("$180k - $220k USD / €150k - €180k EUR")).toBe(220_000);
+  });
+
+  it("returns null for non-USD currencies, non-annual rates, and missing values", () => {
+    expect(parseSalaryUpperBoundUsd(null)).toBeNull();
+    expect(parseSalaryUpperBoundUsd("")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("Competitive")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("€120k - €150k")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("£100,000 - £130,000")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("120,000 - 150,000 EUR")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("100k - 130k GBP")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("CA$150k - CA$190k")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("$150k - $190k CAD")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("A$160k - A$200k")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("¥15,000,000")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("$95/hr")).toBeNull();
+    expect(parseSalaryUpperBoundUsd("$12,000/month")).toBeNull();
+  });
+});
+
+describe("evaluatePostingFilter", () => {
+  it("passes all postings when rules are empty", () => {
+    const emptyRules = DiscoveryFilterRulesSchema.parse({});
+    const result = evaluatePostingFilter(
+      makePosting({
+        title: "Embedded Firmware Intern",
+        location: "Berlin, Germany",
+        remotePolicy: "Onsite",
+        salaryRange: "$60k",
+      }),
+      emptyRules,
+    );
+
+    expect(result).toEqual({ verdict: "passed", reason: null });
+  });
+
+  it("passes a posting matching every configured rule", () => {
+    const result = evaluatePostingFilter(makePosting(), makeRules());
+    expect(result).toEqual({ verdict: "passed", reason: null });
+  });
+
+  it("enforces excludedTitleKeywords with case-insensitive phrase boundaries", () => {
+    const rules = makeRules({
+      excludedTitleKeywords: ["Intern", "Machine Learning", "Embedded"],
+    });
+
+    const internResult = evaluatePostingFilter(
+      makePosting({ title: "Frontend Engineer Intern" }),
+      rules,
+    );
+    expect(internResult.verdict).toBe("skipped");
+    expect(internResult.reason).toContain("Intern");
+
+    const mlResult = evaluatePostingFilter(
+      makePosting({ title: "Senior Machine-Learning Frontend Engineer" }),
+      rules,
+    );
+    expect(mlResult.verdict).toBe("skipped");
+    expect(mlResult.reason).toContain("Machine Learning");
+
+    const internalToolsResult = evaluatePostingFilter(
+      makePosting({ title: "Staff Internal Tools Frontend Engineer" }),
+      rules,
+    );
+    expect(internalToolsResult).toEqual({ verdict: "passed", reason: null });
+  });
+
+  it("matches targetRoles with hyphen normalization and token-subset matching", () => {
+    const rules = makeRules({
+      targetRoles: ["Frontend Engineer", "Full-Stack Engineer"],
+      requiredSeniority: [],
+    });
+
+    expect(evaluatePostingFilter(makePosting({ title: "Staff Frontend Engineer" }), rules)).toEqual(
+      { verdict: "passed", reason: null },
+    );
+
+    expect(
+      evaluatePostingFilter(makePosting({ title: "Senior Full Stack Engineer" }), rules),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    expect(
+      evaluatePostingFilter(makePosting({ title: "Fullstack Engineer, Growth" }), rules),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    expect(
+      evaluatePostingFilter(makePosting({ title: "Staff Front-End Engineer" }), rules),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    const backendResult = evaluatePostingFilter(
+      makePosting({ title: "Staff Backend Engineer" }),
+      rules,
+    );
+    expect(backendResult.verdict).toBe("skipped");
+    expect(backendResult.reason).toContain("target roles");
+  });
+
+  it("enforces requiredSeniority with word boundaries", () => {
+    const rules = makeRules({ requiredSeniority: ["Senior", "Staff", "Lead"] });
+
+    expect(
+      evaluatePostingFilter(makePosting({ title: "Tech Lead, Frontend Engineer" }), rules),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    const midLevelResult = evaluatePostingFilter(
+      makePosting({ title: "Frontend Engineer" }),
+      rules,
+    );
+    expect(midLevelResult.verdict).toBe("skipped");
+    expect(midLevelResult.reason).toContain("seniority");
+
+    const falseLeadResult = evaluatePostingFilter(
+      makePosting({ title: "Frontend Engineer, Leadership Platform" }),
+      rules,
+    );
+    expect(falseLeadResult.verdict).toBe("skipped");
+    expect(falseLeadResult.reason).toContain("seniority");
+  });
+
+  it("enforces allowedRemotePolicies only when remote policy is known", () => {
+    const rules = makeRules({ allowedRemotePolicies: ["remote", "hybrid"] });
+
+    const onsiteResult = evaluatePostingFilter(makePosting({ remotePolicy: "On-site" }), rules);
+    expect(onsiteResult.verdict).toBe("skipped");
+    expect(onsiteResult.reason).toContain("Remote policy");
+
+    const inOfficeResult = evaluatePostingFilter(makePosting({ remotePolicy: "In-office" }), rules);
+    expect(inOfficeResult.verdict).toBe("skipped");
+
+    expect(evaluatePostingFilter(makePosting({ remotePolicy: "" }), rules)).toEqual({
+      verdict: "passed",
+      reason: null,
+    });
+
+    expect(evaluatePostingFilter(makePosting({ remotePolicy: "Flexible" }), rules)).toEqual({
+      verdict: "passed",
+      reason: null,
+    });
+  });
+
+  it("matches targetLocations via aliases and handles remote restrictions predictably", () => {
+    const sfOnlyRules = makeRules({
+      targetLocations: ["SF"],
+      allowedRemotePolicies: ["hybrid"],
+    });
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "San Francisco, CA", remotePolicy: "Hybrid" }),
+        sfOnlyRules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    const fullNameRules = makeRules({
+      targetLocations: ["San Francisco", "New York"],
+      allowedRemotePolicies: ["hybrid"],
+    });
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "SF, CA", remotePolicy: "Hybrid" }),
+        fullNameRules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "NYC", remotePolicy: "Hybrid" }),
+        fullNameRules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    const usRules = makeRules({
+      targetLocations: ["San Francisco", "United States"],
+      allowedRemotePolicies: ["remote", "hybrid"],
+    });
+
+    expect(
+      evaluatePostingFilter(makePosting({ location: "Remote", remotePolicy: "Remote" }), usRules),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "Remote (US/EU)", remotePolicy: "Remote" }),
+        usRules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "Remote - U.S.", remotePolicy: "Remote" }),
+        usRules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    const euRemoteResult = evaluatePostingFilter(
+      makePosting({ location: "Remote - Europe Only", remotePolicy: "Remote" }),
+      usRules,
+    );
+    expect(euRemoteResult.verdict).toBe("skipped");
+    expect(euRemoteResult.reason).toContain("Remote location");
+
+    const emeaRemoteResult = evaluatePostingFilter(
+      makePosting({ location: "Remote (EMEA)", remotePolicy: "Remote" }),
+      usRules,
+    );
+    expect(emeaRemoteResult.verdict).toBe("skipped");
+
+    const canadaRemoteResult = evaluatePostingFilter(
+      makePosting({ location: "Remote - Canada", remotePolicy: "Remote" }),
+      usRules,
+    );
+    expect(canadaRemoteResult.verdict).toBe("skipped");
+
+    const hybridAustinResult = evaluatePostingFilter(
+      makePosting({ location: "Austin, TX", remotePolicy: "Hybrid" }),
+      usRules,
+    );
+    expect(hybridAustinResult.verdict).toBe("skipped");
+    expect(hybridAustinResult.reason).toContain("Location");
+
+    const remoteWithEmptyPolicyRules = makeRules({
+      targetLocations: ["San Francisco"],
+      allowedRemotePolicies: [],
+    });
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "Remote - Anywhere", remotePolicy: "Remote" }),
+        remoteWithEmptyPolicyRules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+  });
+
+  it("enforces minSalaryUsd against upper bound and never skips missing or non-USD salaries", () => {
+    const rules = makeRules({ minSalaryUsd: 180_000 });
+
+    const belowMin = evaluatePostingFilter(makePosting({ salaryRange: "$130k - $165k" }), rules);
+    expect(belowMin.verdict).toBe("skipped");
+    expect(belowMin.reason).toContain("$165,000");
+    expect(belowMin.reason).toContain("$180,000");
+
+    expect(evaluatePostingFilter(makePosting({ salaryRange: "$150k - $180k" }), rules)).toEqual({
+      verdict: "passed",
+      reason: null,
+    });
+
+    expect(evaluatePostingFilter(makePosting({ salaryRange: null }), rules)).toEqual({
+      verdict: "passed",
+      reason: null,
+    });
+
+    expect(evaluatePostingFilter(makePosting({ salaryRange: "€110k - €130k" }), rules)).toEqual({
+      verdict: "passed",
+      reason: null,
+    });
+  });
+
+  it("short-circuits in deterministic rule order", () => {
+    const rules = makeRules();
+    const result = evaluatePostingFilter(
+      makePosting({
+        title: "Embedded Systems Intern",
+        location: "Berlin, Germany",
+        remotePolicy: "Onsite",
+        salaryRange: "$90k - $110k",
+      }),
+      rules,
+    );
+
+    expect(result.verdict).toBe("skipped");
+    expect(result.reason).toContain("excluded keyword");
+  });
+});

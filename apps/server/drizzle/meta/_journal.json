@@ -15,6 +15,13 @@
       "when": 1740000001000,
       "tag": "0001_fts5_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1740000002000,
+      "tag": "0002_phase1a_discovery",
+      "breakpoints": true
     }
   ]
 }

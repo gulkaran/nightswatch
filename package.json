@@ -15,7 +15,11 @@
     "test": "pnpm --filter @nightswatch/shared run build && pnpm -r run test",
     "db:migrate": "pnpm --filter @nightswatch/server run db:migrate",
     "db:seed": "pnpm --filter @nightswatch/server run db:seed",
-    "db:checkpoint": "pnpm --filter @nightswatch/server run db:checkpoint"
+    "db:checkpoint": "pnpm --filter @nightswatch/server run db:checkpoint",
+    "pipe:providers": "pnpm --filter @nightswatch/server run pipe:providers",
+    "pipe:poll": "pnpm --filter @nightswatch/server run pipe:poll",
+    "pipe:ingest-url": "pnpm --filter @nightswatch/server run pipe:ingest-url",
+    "pipe:keywords": "pnpm --filter @nightswatch/server run pipe:keywords"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
