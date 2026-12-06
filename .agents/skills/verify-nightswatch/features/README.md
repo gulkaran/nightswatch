@@ -42,3 +42,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Application canvas](./application-canvas.md) covers breadcrumb navigation, section switching across Job Posting, Resume, and Answers, keyword highlights, and the pipeline trace panel.
 - [Answer editing](./answer-editing.md) covers saving edited answers on editable applications, SSE `application.updated` emission, persistence checks, and HTTP `409` read-only enforcement.
 - [Database scenarios and search](./database-scenarios.md) covers all four typed seed scenarios, SQLite checkpoint save and restore, and FTS5 knowledge search.
+- [Pipeline ingestion and providers](./pipeline-ingestion.md) covers ATS board polling, first-sync discover-only indexing, single-URL ingestion (`POST /api/jobs/ingest-url`), and CLI provider health (`GET /api/providers`).

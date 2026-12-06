@@ -87,6 +87,8 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, answers, trace steps, and `readOnly` flag.
 - `PATCH $BASE_URL/api/applications/<id>/answers/<answerId>` saves an edited answer, emits an `application.updated` SSE event, and returns HTTP `409` on read-only applications.
 - `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
+- `GET $BASE_URL/api/providers` reports installed subscription CLI providers (`codex`, `claude`, `agy`).
+- `POST $BASE_URL/api/jobs/ingest-url` ingests a single Greenhouse, Ashby, or Lever URL, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
