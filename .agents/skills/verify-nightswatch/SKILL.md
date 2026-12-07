@@ -85,6 +85,8 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `PATCH $BASE_URL/api/runtime` updates `operatingMode` or `daemonState` and emits a `daemon.state_changed` SSE event.
 - `GET $BASE_URL/api/applications?bucket=<bucket>&q=<query>` lists filtered applications.
 - `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, answers, trace steps, and `readOnly` flag.
+- `POST $BASE_URL/api/applications/<id>/tailor` runs agentic Tectonic resume tailoring, persists `tailored_resumes` and `trace_steps`, emits `application.updated`, and returns HTTP `409` on read-only applications.
+- `GET $BASE_URL/api/applications/<id>/resume.pdf` serves the persisted tailored PDF (`application/pdf`) or HTTP `404` when absent.
 - `PATCH $BASE_URL/api/applications/<id>/answers/<answerId>` saves an edited answer, emits an `application.updated` SSE event, and returns HTTP `409` on read-only applications.
 - `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
 - `GET $BASE_URL/api/providers` reports installed subscription CLI providers (`codex`, `claude`, `agy`).

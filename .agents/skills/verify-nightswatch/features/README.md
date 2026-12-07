@@ -43,3 +43,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Answer editing](./answer-editing.md) covers saving edited answers on editable applications, SSE `application.updated` emission, persistence checks, and HTTP `409` read-only enforcement.
 - [Database scenarios and search](./database-scenarios.md) covers all four typed seed scenarios, SQLite checkpoint save and restore, and FTS5 knowledge search.
 - [Pipeline ingestion and providers](./pipeline-ingestion.md) covers ATS board polling, first-sync discover-only indexing, single-URL ingestion (`POST /api/jobs/ingest-url`), and CLI provider health (`GET /api/providers`).
+- [Resume tailoring and PDF validation](./resume-tailoring.md) covers `POST /api/applications/<id>/tailor` guards, `GET /api/applications/<id>/resume.pdf`, the `resume_validate` stdio MCP server, and `pnpm run tailor`.
