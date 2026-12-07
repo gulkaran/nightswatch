@@ -1,4 +1,9 @@
-import type { KeywordMatchKind, KeywordSpan } from "@nightswatch/shared";
+import type {
+  KeywordCategory,
+  KeywordImportance,
+  KeywordMatchKind,
+  KeywordSpan,
+} from "@nightswatch/shared";
 
 export type HighlightSegment =
   | {
@@ -11,6 +16,8 @@ export type HighlightSegment =
       key: string;
       spanId: string;
       matchKind: KeywordMatchKind;
+      category: KeywordCategory;
+      importance: KeywordImportance;
       text: string;
     };
 
@@ -53,6 +60,8 @@ export function buildHighlightSegments(
       key: `span-${span.id}-${span.startOffset}-${span.endOffset}`,
       spanId: span.id,
       matchKind: span.kind,
+      category: span.category,
+      importance: span.importance,
       text: description.slice(span.startOffset, span.endOffset),
     });
 

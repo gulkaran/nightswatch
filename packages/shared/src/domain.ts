@@ -110,11 +110,25 @@ export type StageStatus = z.infer<typeof StageStatusSchema>;
 export const KeywordMatchKindSchema = z.enum(["extracted", "matched", "missing", "stretch"]);
 export type KeywordMatchKind = z.infer<typeof KeywordMatchKindSchema>;
 
+export const KeywordCategorySchema = z.enum([
+  "technology",
+  "practice",
+  "competency",
+  "qualification",
+  "domain",
+]);
+export type KeywordCategory = z.infer<typeof KeywordCategorySchema>;
+
+export const KeywordImportanceSchema = z.enum(["required", "preferred", "implied"]);
+export type KeywordImportance = z.infer<typeof KeywordImportanceSchema>;
+
 export const KeywordSpanSchema = z
   .object({
     id: z.string().min(1),
     text: z.string().min(1),
     kind: KeywordMatchKindSchema,
+    category: KeywordCategorySchema,
+    importance: KeywordImportanceSchema,
     startOffset: z.number().int().nonnegative(),
     endOffset: z.number().int().positive(),
   })
@@ -294,8 +308,9 @@ export const NormalizedAtsPostingSchema = z.object({
 export type NormalizedAtsPosting = z.infer<typeof NormalizedAtsPostingSchema>;
 
 export const ExtractedKeywordSchema = z.object({
-  text: z.string().min(1),
-  kind: KeywordMatchKindSchema,
+  keyword: z.string().min(1),
+  category: KeywordCategorySchema,
+  importance: KeywordImportanceSchema,
 });
 export type ExtractedKeyword = z.infer<typeof ExtractedKeywordSchema>;
 

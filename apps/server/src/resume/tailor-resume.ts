@@ -204,7 +204,11 @@ export async function tailorResumeForApplication(
     await writeFile(resumeTexPath, baseResumeContent, "utf8");
 
     const keywordSpans = z.array(KeywordSpanSchema).parse(JSON.parse(row.posting.keywordSpansJson));
-    const keywords = keywordSpans.map((span) => span.text);
+    const keywords = keywordSpans.map((span) => ({
+      keyword: span.text,
+      category: span.category,
+      importance: span.importance,
+    }));
 
     const systemPrompt = buildTailorSystemPrompt({
       knowledgeDir: knowledge.knowledgeDir,

@@ -1,3 +1,4 @@
+import type { ExtractedKeyword } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
@@ -23,7 +24,7 @@ function createMockFetch(payloads: Record<string, unknown>): typeof fetch {
   }) as typeof fetch;
 }
 
-function createStubRunner(keywords: string[]): StructuredProviderRunner {
+function createStubRunner(keywords: ExtractedKeyword[]): StructuredProviderRunner {
   return {
     async runStructured(request) {
       const data = request.schema.parse({ keywords });
@@ -125,7 +126,11 @@ describe("Phase 1A pipeline orchestrator", () => {
         extractKeywords: {
           enabled: true,
           provider: "claude",
-          runner: createStubRunner(["TypeScript", "React", "WebAssembly"]),
+          runner: createStubRunner([
+            { keyword: "TypeScript", category: "technology", importance: "required" },
+            { keyword: "React", category: "technology", importance: "required" },
+            { keyword: "WebAssembly", category: "technology", importance: "preferred" },
+          ]),
         },
       });
 
@@ -211,7 +216,10 @@ describe("Phase 1A pipeline orchestrator", () => {
         eventBus,
         applicationId: first.detail.application.id,
         provider: "codex",
-        runner: createStubRunner(["React", "Tailwind CSS"]),
+        runner: createStubRunner([
+          { keyword: "React", category: "technology", importance: "required" },
+          { keyword: "Tailwind CSS", category: "technology", importance: "preferred" },
+        ]),
       });
 
       expect(extraction.spans).toHaveLength(2);

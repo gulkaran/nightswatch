@@ -4,7 +4,7 @@ The application canvas displays one job application across three routes (`/apps/
 
 ## Sub-features
 
-- `canvas-posting` renders the job posting title, filter verdict badge, keyword counts, and highlighted `<mark data-keyword-kind="...">` spans at `/apps/<id>`.
+- `canvas-posting` renders the job posting title, filter verdict badge, keyword counts, and highlighted `<mark data-keyword-kind="..." data-keyword-category="..." data-keyword-importance="...">` spans at `/apps/<id>`.
 - `canvas-resume` renders resume diff hunks against the base resume and the generated LaTeX source at `/apps/<id>/resume`.
 - `canvas-navigation` switches between **Job Posting**, **Resume**, and **Answers** via the **Application sections** rail and updates the **Breadcrumb** navigation.
 - `canvas-trace` expands and collapses pipeline stage records (`stage`, `status`, `durationMs`, `provider`, `model`, `retries`, and `error`) via the **Trace** button in the **Application context** sidebar.

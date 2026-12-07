@@ -41,9 +41,33 @@ describe("buildHighlightSegments", () => {
   it("splits text into plain and matched/missing/stretch keyword segments", () => {
     const text = "Build TypeScript systems with Rust and Kubernetes.";
     const spans: KeywordSpan[] = [
-      { id: "k2", text: "Rust", kind: "stretch", startOffset: 30, endOffset: 34 },
-      { id: "k1", text: "TypeScript", kind: "matched", startOffset: 6, endOffset: 16 },
-      { id: "k3", text: "Kubernetes", kind: "missing", startOffset: 39, endOffset: 49 },
+      {
+        id: "k2",
+        text: "Rust",
+        kind: "stretch",
+        category: "technology",
+        importance: "preferred",
+        startOffset: 30,
+        endOffset: 34,
+      },
+      {
+        id: "k1",
+        text: "TypeScript",
+        kind: "matched",
+        category: "technology",
+        importance: "required",
+        startOffset: 6,
+        endOffset: 16,
+      },
+      {
+        id: "k3",
+        text: "Kubernetes",
+        kind: "missing",
+        category: "technology",
+        importance: "implied",
+        startOffset: 39,
+        endOffset: 49,
+      },
     ];
 
     const segments = buildHighlightSegments(text, spans);
@@ -55,6 +79,8 @@ describe("buildHighlightSegments", () => {
         key: "span-k1-6-16",
         spanId: "k1",
         matchKind: "matched",
+        category: "technology",
+        importance: "required",
         text: "TypeScript",
       },
       { kind: "plain", key: "plain-16-30", text: " systems with " },
@@ -63,6 +89,8 @@ describe("buildHighlightSegments", () => {
         key: "span-k2-30-34",
         spanId: "k2",
         matchKind: "stretch",
+        category: "technology",
+        importance: "preferred",
         text: "Rust",
       },
       { kind: "plain", key: "plain-34-39", text: " and " },
@@ -71,6 +99,8 @@ describe("buildHighlightSegments", () => {
         key: "span-k3-39-49",
         spanId: "k3",
         matchKind: "missing",
+        category: "technology",
+        importance: "implied",
         text: "Kubernetes",
       },
       { kind: "plain", key: "plain-49-50", text: "." },
@@ -80,9 +110,33 @@ describe("buildHighlightSegments", () => {
   it("skips overlapping spans and clamps out-of-range offsets without losing characters", () => {
     const text = "React <script>alert(1)</script> Node";
     const spans: KeywordSpan[] = [
-      { id: "s1", text: "React", kind: "matched", startOffset: 0, endOffset: 5 },
-      { id: "s2", text: "act", kind: "missing", startOffset: 2, endOffset: 7 },
-      { id: "s3", text: "Node", kind: "stretch", startOffset: 32, endOffset: 99 },
+      {
+        id: "s1",
+        text: "React",
+        kind: "matched",
+        category: "technology",
+        importance: "required",
+        startOffset: 0,
+        endOffset: 5,
+      },
+      {
+        id: "s2",
+        text: "act",
+        kind: "missing",
+        category: "domain",
+        importance: "implied",
+        startOffset: 2,
+        endOffset: 7,
+      },
+      {
+        id: "s3",
+        text: "Node",
+        kind: "stretch",
+        category: "technology",
+        importance: "preferred",
+        startOffset: 32,
+        endOffset: 99,
+      },
     ];
 
     const segments = buildHighlightSegments(text, spans);

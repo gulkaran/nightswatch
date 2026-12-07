@@ -34,7 +34,9 @@ function HighlightedText({ segments }: { segments: HighlightSegment[] }) {
           <mark
             key={segment.key}
             data-keyword-kind={segment.matchKind}
-            title={`Keyword (${segment.matchKind})`}
+            data-keyword-category={segment.category}
+            data-keyword-importance={segment.importance}
+            title={`Keyword (${segment.matchKind} · ${segment.category} · ${segment.importance})`}
             className={getHighlightClass(segment.matchKind)}
           >
             {segment.text}

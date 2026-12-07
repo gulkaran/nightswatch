@@ -6,7 +6,7 @@ import {
   type KeywordProviderClient,
   extractKeywordsForPosting,
 } from "./extract-keywords.js";
-import { locateKeywordSpans } from "./keyword-spans.js";
+import { type LocateKeywordInput, locateKeywordSpans } from "./keyword-spans.js";
 import {
   DEFAULT_EXTRACT_KEYWORDS_PROMPT,
   DEFAULT_STAGE_PROMPTS,
@@ -57,11 +57,16 @@ describe("locateKeywordSpans", () => {
   it("locates exact matches with verbatim offsets and sorts by startOffset", () => {
     const description =
       "Build distributed backends with TypeScript, PostgreSQL, and Kubernetes on AWS (EKS).";
-    const extracted: ExtractedKeyword[] = [
-      { text: "Kubernetes", kind: "missing" },
-      { text: "  TypeScript  ", kind: "matched" },
-      { text: "AWS (EKS)", kind: "stretch" },
-      { text: "PostgreSQL", kind: "matched" },
+    const extracted: LocateKeywordInput[] = [
+      { keyword: "Kubernetes", kind: "missing", category: "technology", importance: "preferred" },
+      {
+        keyword: "  TypeScript  ",
+        kind: "matched",
+        category: "technology",
+        importance: "required",
+      },
+      { keyword: "AWS (EKS)", kind: "stretch", category: "technology", importance: "implied" },
+      { keyword: "PostgreSQL", kind: "matched", category: "technology", importance: "required" },
     ];
 
     const spans = locateKeywordSpans(description, extracted, "kw-post-1");
@@ -71,6 +76,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-post-1-1",
         text: "TypeScript",
         kind: "matched",
+        category: "technology",
+        importance: "required",
         startOffset: description.indexOf("TypeScript"),
         endOffset: description.indexOf("TypeScript") + "TypeScript".length,
       },
@@ -78,6 +85,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-post-1-2",
         text: "PostgreSQL",
         kind: "matched",
+        category: "technology",
+        importance: "required",
         startOffset: description.indexOf("PostgreSQL"),
         endOffset: description.indexOf("PostgreSQL") + "PostgreSQL".length,
       },
@@ -85,6 +94,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-post-1-3",
         text: "Kubernetes",
         kind: "missing",
+        category: "technology",
+        importance: "preferred",
         startOffset: description.indexOf("Kubernetes"),
         endOffset: description.indexOf("Kubernetes") + "Kubernetes".length,
       },
@@ -92,6 +103,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-post-1-4",
         text: "AWS (EKS)",
         kind: "stretch",
+        category: "technology",
+        importance: "implied",
         startOffset: description.indexOf("AWS (EKS)"),
         endOffset: description.indexOf("AWS (EKS)") + "AWS (EKS)".length,
       },
@@ -104,10 +117,10 @@ describe("locateKeywordSpans", () => {
 
   it("falls back to case-insensitive matching and slices verbatim description text", () => {
     const description = "Experience with C++, Node.js, and GraphQL APIs is required.";
-    const extracted: ExtractedKeyword[] = [
-      { text: "c++", kind: "stretch" },
-      { text: "NODE.JS", kind: "matched" },
-      { text: "graphql", kind: "missing" },
+    const extracted: LocateKeywordInput[] = [
+      { keyword: "c++", kind: "stretch", category: "technology", importance: "required" },
+      { keyword: "NODE.JS", kind: "matched", category: "technology", importance: "required" },
+      { keyword: "graphql", kind: "missing", category: "technology", importance: "preferred" },
     ];
 
     const spans = locateKeywordSpans(description, extracted);
@@ -117,6 +130,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-1",
         text: "C++",
         kind: "stretch",
+        category: "technology",
+        importance: "required",
         startOffset: description.indexOf("C++"),
         endOffset: description.indexOf("C++") + 3,
       },
@@ -124,6 +139,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-2",
         text: "Node.js",
         kind: "matched",
+        category: "technology",
+        importance: "required",
         startOffset: description.indexOf("Node.js"),
         endOffset: description.indexOf("Node.js") + 7,
       },
@@ -131,6 +148,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-3",
         text: "GraphQL",
         kind: "missing",
+        category: "technology",
+        importance: "preferred",
         startOffset: description.indexOf("GraphQL"),
         endOffset: description.indexOf("GraphQL") + 7,
       },
@@ -143,7 +162,9 @@ describe("locateKeywordSpans", () => {
 
   it("prefers exact match over an earlier case-insensitive occurrence", () => {
     const description = "We maintain graphql tooling and a typed GraphQL gateway.";
-    const spans = locateKeywordSpans(description, [{ text: "GraphQL", kind: "matched" }]);
+    const spans = locateKeywordSpans(description, [
+      { keyword: "GraphQL", kind: "matched", category: "technology", importance: "required" },
+    ]);
 
     expect(spans).toHaveLength(1);
     expect(spans[0]?.text).toBe("GraphQL");
@@ -153,11 +174,16 @@ describe("locateKeywordSpans", () => {
 
   it("discards hallucinated phrases and blank entries", () => {
     const description = "Design telemetry pipelines in Go and SQLite.";
-    const extracted: ExtractedKeyword[] = [
-      { text: "   ", kind: "missing" },
-      { text: "Rust", kind: "missing" },
-      { text: "SQLite", kind: "matched" },
-      { text: "distributed consensus", kind: "stretch" },
+    const extracted: LocateKeywordInput[] = [
+      { keyword: "   ", kind: "missing", category: "technology", importance: "required" },
+      { keyword: "Rust", kind: "missing", category: "technology", importance: "required" },
+      { keyword: "SQLite", kind: "matched", category: "technology", importance: "required" },
+      {
+        keyword: "distributed consensus",
+        kind: "stretch",
+        category: "domain",
+        importance: "implied",
+      },
     ];
 
     const spans = locateKeywordSpans(description, extracted, "kw-clean");
@@ -167,16 +193,16 @@ describe("locateKeywordSpans", () => {
     expect(spans[0]?.id).toBe("kw-clean-1");
   });
 
-  it("resolves overlaps by preferring longer span, then earlier startOffset, then kind priority", () => {
+  it("resolves overlaps by preferring longer span, then earlier startOffset, then higher importance, then kind priority", () => {
     const description = "Build React Native apps with alpha beta gamma and Terraform.";
-    const extracted: ExtractedKeyword[] = [
-      { text: "React", kind: "matched" },
-      { text: "React Native", kind: "stretch" },
-      { text: "beta gamma", kind: "matched" },
-      { text: "alpha beta", kind: "missing" },
-      { text: "Terraform", kind: "missing" },
-      { text: "Terraform", kind: "stretch" },
-      { text: "Terraform", kind: "matched" },
+    const extracted: LocateKeywordInput[] = [
+      { keyword: "React", kind: "matched", category: "technology", importance: "required" },
+      { keyword: "React Native", kind: "stretch", category: "technology", importance: "preferred" },
+      { keyword: "beta gamma", kind: "matched", category: "domain", importance: "required" },
+      { keyword: "alpha beta", kind: "missing", category: "domain", importance: "implied" },
+      { keyword: "Terraform", kind: "matched", category: "technology", importance: "implied" },
+      { keyword: "Terraform", kind: "missing", category: "technology", importance: "required" },
+      { keyword: "Terraform", kind: "stretch", category: "technology", importance: "required" },
     ];
 
     const spans = locateKeywordSpans(description, extracted, "kw-dedup");
@@ -186,6 +212,8 @@ describe("locateKeywordSpans", () => {
         id: "kw-dedup-1",
         text: "React Native",
         kind: "stretch",
+        category: "technology",
+        importance: "preferred",
         startOffset: description.indexOf("React Native"),
         endOffset: description.indexOf("React Native") + "React Native".length,
       },
@@ -193,13 +221,17 @@ describe("locateKeywordSpans", () => {
         id: "kw-dedup-2",
         text: "alpha beta",
         kind: "missing",
+        category: "domain",
+        importance: "implied",
         startOffset: description.indexOf("alpha beta"),
         endOffset: description.indexOf("alpha beta") + "alpha beta".length,
       },
       {
         id: "kw-dedup-3",
         text: "Terraform",
-        kind: "matched",
+        kind: "stretch",
+        category: "technology",
+        importance: "required",
         startOffset: description.indexOf("Terraform"),
         endOffset: description.indexOf("Terraform") + "Terraform".length,
       },
@@ -207,15 +239,25 @@ describe("locateKeywordSpans", () => {
   });
 
   it("returns empty array when description or extracted list is empty", () => {
-    expect(locateKeywordSpans("", [{ text: "TypeScript", kind: "matched" }])).toEqual([]);
+    expect(
+      locateKeywordSpans("", [
+        { keyword: "TypeScript", kind: "matched", category: "technology", importance: "required" },
+      ]),
+    ).toEqual([]);
     expect(locateKeywordSpans("TypeScript engineer", [])).toEqual([]);
   });
 });
 
 describe("extractKeywordsForPosting", () => {
   it("wires default prompt, validates schema, locates verbatim spans as extracted, and propagates trace metadata", async () => {
-    const description = "Own TypeScript services, Drizzle ORM schemas, and Playwright automation.";
-    const rawKeywords = ["playwright", "TypeScript", "Nonexistent Skill"];
+    const description =
+      "Own TypeScript services, code review practices, and Playwright automation.";
+    const rawKeywords: ExtractedKeyword[] = [
+      { keyword: "playwright", category: "technology", importance: "preferred" },
+      { keyword: "TypeScript", category: "technology", importance: "required" },
+      { keyword: "code review", category: "practice", importance: "implied" },
+      { keyword: "Nonexistent Skill", category: "technology", importance: "required" },
+    ];
 
     const { runner, calls } = createStubRunner({
       payload: { keywords: rawKeywords },
@@ -263,13 +305,26 @@ describe("extractKeywordsForPosting", () => {
         id: "kw-posting-42-1",
         text: "TypeScript",
         kind: "extracted",
+        category: "technology",
+        importance: "required",
         startOffset: description.indexOf("TypeScript"),
         endOffset: description.indexOf("TypeScript") + "TypeScript".length,
       },
       {
         id: "kw-posting-42-2",
+        text: "code review",
+        kind: "extracted",
+        category: "practice",
+        importance: "implied",
+        startOffset: description.indexOf("code review"),
+        endOffset: description.indexOf("code review") + "code review".length,
+      },
+      {
+        id: "kw-posting-42-3",
         text: "Playwright",
         kind: "extracted",
+        category: "technology",
+        importance: "preferred",
         startOffset: description.indexOf("Playwright"),
         endOffset: description.indexOf("Playwright") + "Playwright".length,
       },
@@ -282,7 +337,9 @@ describe("extractKeywordsForPosting", () => {
 
   it("uses promptOverride when provided and falls back to default when blank", async () => {
     const { runner, calls } = createStubRunner({
-      payload: { keywords: ["SQLite"] },
+      payload: {
+        keywords: [{ keyword: "SQLite", category: "technology", importance: "required" }],
+      },
       defaultModel: "claude-haiku-4-5",
       durationMs: 205,
       retries: 0,

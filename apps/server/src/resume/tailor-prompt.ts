@@ -1,3 +1,4 @@
+import type { ExtractedKeyword, KeywordImportance } from "@nightswatch/shared";
 import type { SyncedKnowledgeFile } from "./knowledge-sync.js";
 
 /**
@@ -102,6 +103,12 @@ Never change:
 - Skipped hard skills: keyword | why skipped (no questions, just a log)`;
 }
 
+const IMPORTANCE_ORDER: Record<KeywordImportance, number> = {
+  required: 0,
+  preferred: 1,
+  implied: 2,
+};
+
 export interface TailorUserPromptInput {
   company: string;
   title: string;
@@ -109,26 +116,38 @@ export interface TailorUserPromptInput {
   remotePolicy: string;
   url: string;
   description: string;
-  keywords: string[];
+  keywords: ExtractedKeyword[];
   knowledgeDir: string;
   knowledgeFiles: SyncedKnowledgeFile[];
 }
 
 export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
-  const uniqueKeywords: string[] = [];
-  const seen = new Set<string>();
-  for (const kw of input.keywords) {
-    const trimmed = kw.trim();
+  const uniqueByKey = new Map<string, ExtractedKeyword>();
+  for (const item of input.keywords) {
+    const trimmed = item.keyword.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
     const lowered = trimmed.toLowerCase();
-    if (trimmed.length > 0 && !seen.has(lowered)) {
-      seen.add(lowered);
-      uniqueKeywords.push(trimmed);
+    const existing = uniqueByKey.get(lowered);
+    if (!existing || IMPORTANCE_ORDER[item.importance] < IMPORTANCE_ORDER[existing.importance]) {
+      uniqueByKey.set(lowered, {
+        keyword: trimmed,
+        category: item.category,
+        importance: item.importance,
+      });
     }
   }
 
+  const uniqueKeywords = [...uniqueByKey.values()].sort(
+    (a, b) => IMPORTANCE_ORDER[a.importance] - IMPORTANCE_ORDER[b.importance],
+  );
+
   const keywordBlock =
     uniqueKeywords.length > 0
-      ? uniqueKeywords.map((kw) => `- ${kw}`).join("\n")
+      ? uniqueKeywords
+          .map((item) => `- ${item.keyword} [${item.category} | ${item.importance}]`)
+          .join("\n")
       : "(No pre-extracted keywords; derive target keywords directly from the job posting below.)";
 
   const knowledgeIndex =
@@ -157,7 +176,7 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
     "### Description",
     input.description.trim(),
     "",
-    "## Extracted Keywords (unclassified)",
+    "## Extracted Keywords",
     keywordBlock,
     "",
     "Edit `resume.tex`, call `resume_validate` after each edit until it passes (`ok: true`, `pageCount === 1`, `fillPct >= 95`), and end with the exact `# Output Format` summary.",

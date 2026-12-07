@@ -28,7 +28,7 @@ describe("tailor-prompt", () => {
     );
   });
 
-  it("passes unclassified neutral keywords in the user prompt", () => {
+  it("passes categorized keywords sorted by importance and deduplicated by highest importance", () => {
     const userPrompt = buildTailorUserPrompt({
       company: "Stripe",
       title: "Staff Backend Engineer",
@@ -36,13 +36,20 @@ describe("tailor-prompt", () => {
       remotePolicy: "Hybrid",
       url: "https://boards.greenhouse.io/stripe/jobs/123",
       description: "Build TypeScript and distributed payment systems.",
-      keywords: ["TypeScript", "distributed systems", "typescript"],
+      keywords: [
+        { keyword: "code review", category: "practice", importance: "implied" },
+        { keyword: "distributed systems", category: "domain", importance: "preferred" },
+        { keyword: "TypeScript", category: "technology", importance: "preferred" },
+        { keyword: "typescript", category: "technology", importance: "required" },
+      ],
       knowledgeDir: "/data/knowledge",
       knowledgeFiles: [{ relativePath: "stories/payments.md", kind: "story", title: "Payments" }],
     });
 
-    expect(userPrompt).toContain("## Extracted Keywords (unclassified)");
-    expect(userPrompt).toContain("- TypeScript\n- distributed systems");
+    expect(userPrompt).toContain("## Extracted Keywords");
+    expect(userPrompt).toContain(
+      "- typescript [technology | required]\n- distributed systems [domain | preferred]\n- code review [practice | implied]",
+    );
     expect(userPrompt).not.toContain("matched");
     expect(userPrompt).not.toContain("missing");
     expect(userPrompt).toContain("`stories/payments.md`");

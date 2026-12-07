@@ -1,5 +1,7 @@
 import {
   type ExtractedKeyword,
+  type KeywordCategory,
+  type KeywordImportance,
   type KeywordMatchKind,
   type KeywordSpan,
   KeywordSpanSchema,
@@ -12,9 +14,21 @@ const KIND_PRIORITY: Record<KeywordMatchKind, number> = {
   extracted: 3,
 };
 
+const IMPORTANCE_PRIORITY: Record<KeywordImportance, number> = {
+  required: 0,
+  preferred: 1,
+  implied: 2,
+};
+
+export interface LocateKeywordInput extends ExtractedKeyword {
+  kind?: KeywordMatchKind;
+}
+
 interface CandidateSpan {
   text: string;
   kind: KeywordMatchKind;
+  category: KeywordCategory;
+  importance: KeywordImportance;
   startOffset: number;
   endOffset: number;
 }
@@ -61,12 +75,17 @@ function compareCandidatePriority(a: CandidateSpan, b: CandidateSpan): number {
     return startDiff;
   }
 
+  const importanceDiff = IMPORTANCE_PRIORITY[a.importance] - IMPORTANCE_PRIORITY[b.importance];
+  if (importanceDiff !== 0) {
+    return importanceDiff;
+  }
+
   return KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind];
 }
 
 export function locateKeywordSpans(
   description: string,
-  extracted: readonly (string | ExtractedKeyword)[],
+  extracted: readonly LocateKeywordInput[],
   idPrefix = "kw",
 ): KeywordSpan[] {
   if (description.length === 0 || extracted.length === 0) {
@@ -76,8 +95,8 @@ export function locateKeywordSpans(
   const candidates: CandidateSpan[] = [];
 
   for (const item of extracted) {
-    const query = (typeof item === "string" ? item : item.text).trim();
-    const kind: KeywordMatchKind = typeof item === "string" ? "extracted" : item.kind;
+    const query = item.keyword.trim();
+    const kind: KeywordMatchKind = item.kind ?? "extracted";
     if (query.length === 0) {
       continue;
     }
@@ -95,6 +114,8 @@ export function locateKeywordSpans(
     candidates.push({
       text: verbatimText,
       kind,
+      category: item.category,
+      importance: item.importance,
       startOffset: range.startOffset,
       endOffset: range.endOffset,
     });
@@ -119,6 +140,8 @@ export function locateKeywordSpans(
       id: `${resolvedPrefix}-${index + 1}`,
       text: span.text,
       kind: span.kind,
+      category: span.category,
+      importance: span.importance,
       startOffset: span.startOffset,
       endOffset: span.endOffset,
     }),

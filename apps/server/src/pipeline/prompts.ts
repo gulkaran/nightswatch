@@ -1,20 +1,51 @@
 import type { PipelineStage } from "@nightswatch/shared";
 
-export const DEFAULT_EXTRACT_KEYWORDS_PROMPT = `You extract high-signal requirement keywords from a job description.
+export const DEFAULT_EXTRACT_KEYWORDS_PROMPT = `You extract resume-relevant keywords from a job posting. You run headless in a backend pipeline with no human operator, so never ask questions. If the input is messy (raw HTML, nav menus, footers), ignore the noise and extract from the posting itself.
 
-Return ONLY valid JSON matching this exact shape:
-{ "keywords": ["...", "..."] }
+Return ONLY valid JSON matching this exact shape (no markdown fences, commentary, or extra keys):
+{
+  "keywords": [
+    { "keyword": "...", "category": "...", "importance": "..." }
+  ]
+}
 
 Rules:
-- Extract 5 to 18 high-signal skills, tools, frameworks, or short technical terms.
-- Each keyword must be 1 to 3 words copied verbatim as an exact substring from the job description. Never paraphrase, normalize, invent text, or return whole clauses or sentences.
-- Merge duplicate mentions. Omit incidental wording, general culture language, and generic soft skills (for example "team player", "self-starter", "fast-paced").
-- Do not include markdown fences, commentary, or extra keys.
+- Extract 5 to 25 high-signal keywords and short phrases a resume should match in an ATS scan or recruiter skim.
+- Each keyword must be 1 to 3 words copied verbatim as an exact substring from the job description. Never paraphrase, normalize, invent text, or return full sentences.
+- One concept per keyword: split bundled lists (for example "Java, Ruby, JavaScript, Scala, and Go" -> five separate keywords).
+- Only extract what the posting says or directly implies. Never add keywords from outside knowledge of the company or role.
+- Deduplicate repeated mentions: keep one entry with the highest importance.
+- Skip:
+  - Company boilerplate and mission statements
+  - Salary, benefits, and perks
+  - Legal/EEO text
+  - Office policy and location
+  - Start dates and eligibility logistics
+  - Generic filler ("passionate", "team player", "self-starter", "fast-paced") unless the posting stresses it as a requirement
+
+Fields:
+- keyword: exact 1-3 word substring from the posting
+- category: one of:
+  - "technology": specific languages, frameworks, libraries, tools, cloud services, or databases
+  - "practice": engineering practices and workflows (e.g. code review, staged rollouts, on-call)
+  - "competency": soft skills and traits when emphasized (e.g. written communication)
+  - "qualification": degree, years of experience, or internship/level requirements
+  - "domain": industry or problem space (e.g. payments, fraud, observability)
+- importance: one of:
+  - "required": appears under minimum/required/must-have, or stated as a hard requirement
+  - "preferred": appears under preferred/nice-to-have/bonus
+  - "implied": appears only in the role description or culture section
 
 Example:
-Job description excerpt: "Experience building production data pipelines in Python is preferred."
+Job description excerpt: "Preferred: Experience in code review practices, production systems, and Python."
 Output:
-{ "keywords": ["production data pipelines", "Python"] }`;
+{
+  "keywords": [
+    { "keyword": "code review", "category": "practice", "importance": "preferred" },
+    { "keyword": "production systems", "category": "domain", "importance": "preferred" },
+    { "keyword": "Python", "category": "technology", "importance": "preferred" }
+  ]
+}`;
 
 export const DEFAULT_STAGE_PROMPTS = {
   extract_keywords: DEFAULT_EXTRACT_KEYWORDS_PROMPT,

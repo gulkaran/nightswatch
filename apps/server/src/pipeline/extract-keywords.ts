@@ -1,4 +1,9 @@
-import type { CliProvider, KeywordSpan } from "@nightswatch/shared";
+import {
+  type CliProvider,
+  type ExtractedKeyword,
+  ExtractedKeywordSchema,
+  type KeywordSpan,
+} from "@nightswatch/shared";
 import { z } from "zod";
 import { locateKeywordSpans } from "./keyword-spans.js";
 import { DEFAULT_EXTRACT_KEYWORDS_PROMPT, buildExtractKeywordsUserPrompt } from "./prompts.js";
@@ -22,7 +27,7 @@ export interface KeywordProviderClient {
 }
 
 export const KeywordExtractionOutputSchema = z.object({
-  keywords: z.array(z.string().min(1)),
+  keywords: z.array(ExtractedKeywordSchema),
 });
 export type KeywordExtractionOutput = z.infer<typeof KeywordExtractionOutputSchema>;
 
@@ -41,7 +46,7 @@ export interface ExtractKeywordsForPostingInput {
 
 export interface KeywordExtractionResult {
   spans: KeywordSpan[];
-  rawKeywords: string[];
+  rawKeywords: ExtractedKeyword[];
   provider: CliProvider;
   model: string | null;
   durationMs: number;
