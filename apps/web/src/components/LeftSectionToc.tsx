@@ -17,10 +17,10 @@ export function LeftSectionToc({
   return (
     <nav
       aria-label="Application sections"
-      className="group/toc pointer-events-auto absolute top-1/2 left-3 z-20 hidden -translate-y-1/2 sm:flex sm:items-center"
+      className="group/toc pointer-events-none absolute top-1/2 left-3 z-20 hidden -translate-y-1/2 sm:flex sm:items-center"
     >
       {/* Minimal T3 Code-style left-edge tick bars */}
-      <div className="flex flex-col gap-1.5 py-2 pr-2">
+      <div className="pointer-events-auto flex flex-col gap-1.5 py-2 pr-1.5">
         {TOC_ITEMS.map((item) => {
           const isActive = item.id === activeSection;
           return (
@@ -46,26 +46,28 @@ export function LeftSectionToc({
       </div>
 
       {/* Hover / focus-within glass label menu */}
-      <div className="dropdown-glass pointer-events-none -ml-1 flex flex-col gap-0.5 rounded-xl p-1.5 opacity-0 shadow-lg transition-all duration-150 ease-out group-focus-within/toc:pointer-events-auto group-focus-within/toc:ml-1 group-focus-within/toc:opacity-100 group-hover/toc:pointer-events-auto group-hover/toc:ml-1 group-hover/toc:opacity-100">
-        {TOC_ITEMS.map((item) => {
-          const isActive = item.id === activeSection;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              tabIndex={-1}
-              onClick={() => onSelectSection(item.id)}
-              className={cn(
-                "flex cursor-pointer items-center whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs transition-colors",
-                isActive
-                  ? "bg-accent font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-              )}
-            >
-              {item.label}
-            </button>
-          );
-        })}
+      <div className="pointer-events-none pl-1.5 group-focus-within/toc:pointer-events-auto group-hover/toc:pointer-events-auto">
+        <div className="dropdown-glass flex -translate-x-2 flex-col gap-0.5 rounded-xl p-1.5 opacity-0 shadow-lg transition-all duration-150 ease-out group-focus-within/toc:translate-x-0 group-focus-within/toc:opacity-100 group-hover/toc:translate-x-0 group-hover/toc:opacity-100">
+          {TOC_ITEMS.map((item) => {
+            const isActive = item.id === activeSection;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                tabIndex={-1}
+                onClick={() => onSelectSection(item.id)}
+                className={cn(
+                  "flex cursor-pointer items-center whitespace-nowrap rounded-lg px-3 py-1.5 text-left text-xs transition-colors",
+                  isActive
+                    ? "bg-accent font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                )}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </nav>
   );
