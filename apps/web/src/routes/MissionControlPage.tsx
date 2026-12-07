@@ -1,13 +1,9 @@
+import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { fetchMissionControl, queryKeys, updateOperatingMode } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type {
-  ApplicationStatus,
-  ApplicationSummary,
-  NeedsInputReason,
-  OperatingMode,
-} from "@nightswatch/shared";
+import type { ApplicationStatus, ApplicationSummary, OperatingMode } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -103,28 +99,6 @@ function getStatusVariant(
   }
 }
 
-function formatNeedsInputReason(reason: NeedsInputReason | null): string | null {
-  if (reason === null) {
-    return null;
-  }
-  switch (reason) {
-    case "approval_required":
-      return "Approval required";
-    case "blocker_captcha":
-      return "CAPTCHA verification";
-    case "blocker_auth":
-      return "Account sign-in required";
-    case "blocker_missing_info":
-      return "Missing profile answer";
-    case "blocker_submission_error":
-      return "Submission error";
-    default: {
-      const _exhaustive: never = reason;
-      return _exhaustive;
-    }
-  }
-}
-
 function formatTimestamp(iso: string | null): string {
   if (iso === null) {
     return "First visit";
@@ -170,49 +144,38 @@ function ApplicationSection({
         <div className="px-4 py-6 text-[13px] text-muted-foreground">{emptyLabel}</div>
       ) : (
         <ul className="divide-y divide-border">
-          {items.map((item) => {
-            const reasonText = formatNeedsInputReason(item.needsInputReason);
-            return (
-              <li key={item.id}>
-                <Link
-                  to="/apps/$id"
-                  params={{ id: item.id }}
-                  className="group flex items-center justify-between gap-4 px-4 py-3 hover:bg-accent"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-[13px] font-semibold text-foreground">
-                        {item.company}
-                      </span>
-                      <span className="text-muted-foreground">/</span>
-                      <span className="truncate text-[13px] text-muted-foreground">
-                        {item.title}
-                      </span>
+          {items.map((item) => (
+            <li key={item.id}>
+              <Link
+                to="/apps/$id"
+                params={{ id: item.id }}
+                className="group flex items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-accent"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <CompanyAvatar
+                    company={item.company}
+                    logoUrl={item.companyLogoUrl}
+                    className="h-7 w-7 rounded-md text-xs"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-medium text-foreground">
+                      {item.title}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-secondary-label">
-                      <span className="uppercase">{item.ats}</span>
-                      {reasonText ? (
-                        <span className="text-warning-foreground">{reasonText}</span>
-                      ) : null}
-                      {item.filterReason ? <span>{item.filterReason}</span> : null}
-                      <span className="tabular-nums">
-                        Updated {formatTimestamp(item.updatedAt)}
-                      </span>
-                    </div>
+                    <div className="truncate text-xs text-muted-foreground">{item.company}</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge variant={getStatusVariant(item.status)}>
-                      {formatStatusLabel(item.status)}
-                    </Badge>
-                    <ArrowUpRight
-                      className="h-4 w-4 text-icon-muted transition-transform duration-100 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
-                      aria-hidden="true"
-                    />
-                  </div>
-                </Link>
-              </li>
-            );
-          })}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant={getStatusVariant(item.status)}>
+                    {formatStatusLabel(item.status)}
+                  </Badge>
+                  <ArrowUpRight
+                    className="h-4 w-4 text-icon-muted transition-transform duration-100 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                    aria-hidden="true"
+                  />
+                </div>
+              </Link>
+            </li>
+          ))}
         </ul>
       )}
     </section>
