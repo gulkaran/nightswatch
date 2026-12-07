@@ -11,6 +11,7 @@ import {
   MissionControlResponseSchema,
   ProvidersHealthResponseSchema,
   SseEventSchema,
+  TailorResumeResponseSchema,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -18,6 +19,9 @@ import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import { EventBus } from "../events/bus.js";
+import type { AgenticProviderRunner } from "../providers/agentic-runner.js";
+import type { FinalResumeValidator } from "../resume/index.js";
+import { buildTestPdf } from "../resume/test-pdf.js";
 import { createApp } from "./app.js";
 
 const tempDirs: string[] = [];
@@ -41,8 +45,12 @@ function createTestHarness(
   options: {
     scenario?: "fresh" | "onboarded" | "active-autopilot" | "manual-review";
     auth?: ServerConfig["auth"];
+    dataDir?: string;
     webDistDir?: string;
     fetchImpl?: typeof fetch;
+    agenticRunner?: AgenticProviderRunner;
+    tectonicBin?: string;
+    validateFinalTex?: FinalResumeValidator;
   } = {},
 ) {
   const handle = openDatabase(":memory:");
@@ -50,12 +58,13 @@ function createTestHarness(
     seedScenario(handle.db, handle.sqlite, options.scenario);
   }
   const eventBus = new EventBus();
+  const dataDir = options.dataDir ?? "/tmp/nightswatch-test";
   const config: ServerConfig = {
     host: "127.0.0.1",
     port: 3000,
-    dataDir: "/tmp/nightswatch-test",
+    dataDir,
     dbPath: ":memory:",
-    checkpointsDir: "/tmp/nightswatch-test/checkpoints",
+    checkpointsDir: path.join(dataDir, "checkpoints"),
     auth: options.auth ?? { mode: "local" },
     webDistDir: options.webDistDir ?? "/tmp/nightswatch-nonexistent-web-dist",
   };
@@ -67,6 +76,9 @@ function createTestHarness(
     startedAtMs: Date.now() - 5_000,
     heartbeatIntervalMs: 60_000,
     fetchImpl: options.fetchImpl,
+    agenticRunner: options.agenticRunner,
+    tectonicBin: options.tectonicBin,
+    validateFinalTex: options.validateFinalTex,
   });
 
   return { app, handle, eventBus, config };
@@ -433,6 +445,123 @@ describe("HTTP API & SSE", () => {
       const repeated = IngestJobUrlResponseSchema.parse(await repeatRes.json());
       expect(repeated.created).toBe(false);
       expect(repeated.detail.application.id).toBe(created.detail.application.id);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("tailors a resume via POST /api/applications/:id/tailor and serves it via GET /api/applications/:id/resume.pdf", async () => {
+    const dataDir = createTempDir();
+    const pdfBytes = buildTestPdf([
+      [
+        { x: 40, y: 740, text: "Alex Rivera - Tailored HTTP PDF", fontSize: 12 },
+        { x: 40, y: 48, text: "Education", fontSize: 11 },
+      ],
+    ]);
+
+    const mockRunner: AgenticProviderRunner = {
+      async runAgentic(req) {
+        const texPath = path.join(req.runDir, "resume.tex");
+        const base = fs.readFileSync(texPath, "utf8");
+        fs.writeFileSync(
+          texPath,
+          base.replace(
+            "\\end{document}",
+            "\\item Built Stripe checkout telemetry.\n\\end{document}",
+          ),
+          "utf8",
+        );
+        return {
+          provider: req.provider,
+          model: req.model ?? "claude-sonnet-4-6",
+          finalText:
+            "- Changes:\n  - Built Stripe checkout telemetry. | TAILOR | Added Stripe telemetry\n- Skipped hard skills:\n  - Rust | Not in sources",
+          toolTrace: [],
+          rawStdout: "",
+          rawStderr: "",
+          durationMs: 120,
+          exitCode: 0,
+        };
+      },
+    };
+
+    const { app, handle } = createTestHarness({
+      scenario: "active-autopilot",
+      dataDir,
+      agenticRunner: mockRunner,
+      tectonicBin: "/fake/tectonic",
+      validateFinalTex: async ({ runDir }) => {
+        fs.writeFileSync(path.join(runDir, "resume.pdf"), pdfBytes);
+        return {
+          metrics: {
+            ok: true,
+            pageCount: 1,
+            fillPct: 96.5,
+            remainingHeightPt: 25.2,
+            remainingLines: 1,
+            overflowLines: 0,
+            overfullBoxes: [],
+            marginIssues: [],
+            overlappingText: false,
+            errors: [],
+            hint: "PASS: 1 page, 96.5% filled.",
+          },
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 40,
+            pageCount: 1,
+            fillPct: 96.5,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        };
+      },
+    });
+
+    try {
+      // Unknown application -> 404
+      const notFoundRes = await app.request("/api/applications/nonexistent/tailor", {
+        method: "POST",
+      });
+      expect(notFoundRes.status).toBe(404);
+
+      // Read-only submitted application -> 409
+      const readOnlyRes = await app.request("/api/applications/app-vercel-design-eng/tailor", {
+        method: "POST",
+      });
+      expect(readOnlyRes.status).toBe(409);
+
+      // Invalid JSON body -> 400
+      const badJsonRes = await app.request("/api/applications/app-linear-senior-pe/tailor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{bad",
+      });
+      expect(badJsonRes.status).toBe(400);
+
+      // PDF not generated yet on disk -> 404
+      const missingPdfRes = await app.request("/api/applications/app-linear-senior-pe/resume.pdf");
+      expect(missingPdfRes.status).toBe(404);
+
+      // Tailor editable application -> 200
+      const tailorRes = await app.request("/api/applications/app-linear-senior-pe/tailor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "claude", model: "claude-sonnet-4-6" }),
+      });
+      expect(tailorRes.status).toBe(200);
+      const tailored = TailorResumeResponseSchema.parse(await tailorRes.json());
+      expect(tailored.applicationId).toBe("app-linear-senior-pe");
+      expect(tailored.metrics.ok).toBe(true);
+      expect(tailored.skippedHardSkills).toEqual([{ keyword: "Rust", reason: "Not in sources" }]);
+
+      // Now GET /resume.pdf returns application/pdf with exact bytes
+      const pdfRes = await app.request("/api/applications/app-linear-senior-pe/resume.pdf");
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+      const received = Buffer.from(await pdfRes.arrayBuffer());
+      expect(received.equals(pdfBytes)).toBe(true);
     } finally {
       handle.close();
     }

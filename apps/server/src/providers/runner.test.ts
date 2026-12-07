@@ -172,7 +172,7 @@ describe("createCliProviderRunner", () => {
     expect(result.retries).toBe(0);
   });
 
-  it("invokes agy with run (omitting --model when unspecified) and combined system + user prompt on stdin", async () => {
+  it("invokes agy with -p --output-format text (omitting --model when unspecified) and combined system + user prompt on stdin", async () => {
     const captured: CliCommandSpec[] = [];
     const executor: CliExecutor = vi.fn(async (spec) => {
       captured.push(spec);
@@ -192,7 +192,7 @@ describe("createCliProviderRunner", () => {
 
     expect(captured).toHaveLength(1);
     expect(captured[0]?.command).toBe("agy");
-    expect(captured[0]?.args).toEqual(["run"]);
+    expect(captured[0]?.args).toEqual(["-p", "--output-format", "text"]);
     expect(captured[0]?.stdin).toContain("Output JSON.");
     expect(captured[0]?.stdin).toContain("Extract skills.");
     expect(result.provider).toBe("agy");

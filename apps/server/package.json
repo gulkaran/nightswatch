@@ -15,7 +15,8 @@
     "pipe:providers": "tsx src/cli/pipeline.ts providers",
     "pipe:poll": "tsx src/cli/pipeline.ts poll",
     "pipe:ingest-url": "tsx src/cli/pipeline.ts ingest-url",
-    "pipe:keywords": "tsx src/cli/pipeline.ts keywords"
+    "pipe:keywords": "tsx src/cli/pipeline.ts keywords",
+    "pipe:tailor": "tsx src/cli/pipeline.ts tailor"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",
@@ -23,6 +24,7 @@
     "better-sqlite3": "^11.9.1",
     "drizzle-orm": "^0.41.0",
     "hono": "^4.7.6",
+    "pdfjs-dist": "^6.5.438",
     "zod": "^3.24.2"
   },
   "devDependencies": {

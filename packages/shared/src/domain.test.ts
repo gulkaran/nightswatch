@@ -7,7 +7,10 @@ import {
   HealthResponseSchema,
   KeywordSpanSchema,
   MissionControlResponseSchema,
+  ResumeValidationMetricsSchema,
   SseEventSchema,
+  TailorResumeRequestSchema,
+  TailorResumeResultSchema,
   UpdateAnswerRequestSchema,
   UpdateOperatingModeRequestSchema,
   getApplicationBucket,
@@ -286,6 +289,74 @@ describe("API schemas", () => {
 
     expect(UpdateAnswerRequestSchema.parse({ answer: "" })).toEqual({ answer: "" });
     expect(UpdateAnswerRequestSchema.safeParse({ answer: 123 }).success).toBe(false);
+
+    expect(TailorResumeRequestSchema.parse({})).toEqual({});
+    expect(
+      TailorResumeRequestSchema.parse({ provider: "claude", model: "claude-sonnet-4" }),
+    ).toEqual({
+      provider: "claude",
+      model: "claude-sonnet-4",
+    });
+    expect(TailorResumeRequestSchema.safeParse({ provider: "unknown" }).success).toBe(false);
+  });
+
+  it("parses TailorResumeResult and ResumeValidationMetrics payloads", () => {
+    const metrics = ResumeValidationMetricsSchema.parse({
+      ok: true,
+      pageCount: 1,
+      fillPct: 96.4,
+      remainingHeightPt: 25.9,
+      remainingLines: 2,
+      overflowLines: 0,
+      overfullBoxes: [],
+      marginIssues: [],
+      overlappingText: false,
+      errors: [],
+      hint: "PASS: 1 page, 96.4% filled.",
+    });
+    expect(metrics.ok).toBe(true);
+
+    const result = TailorResumeResultSchema.parse({
+      applicationId: "app-1",
+      pdfPath: "/data/resumes/app-1.pdf",
+      latexSource: "\\documentclass{article}\\begin{document}Hi\\end{document}",
+      metrics,
+      diffHunks: [
+        {
+          id: "hunk-1",
+          section: "Experience",
+          before: "Built backend APIs",
+          after: "Built distributed TypeScript APIs",
+          reason: "TAILOR: highlights TypeScript",
+        },
+      ],
+      skippedHardSkills: [{ keyword: "Rust", reason: "Not present in candidate sources" }],
+      validationAttempts: [
+        {
+          attempt: 1,
+          ok: true,
+          durationMs: 420,
+          pageCount: 1,
+          fillPct: 96.4,
+          errors: [],
+          timestamp: NOW,
+        },
+      ],
+      toolTrace: [
+        {
+          kind: "validate",
+          name: "resume_validate",
+          summary: "PASS: 1 page, 96.4% filled",
+          timestamp: NOW,
+          durationMs: 420,
+        },
+      ],
+      provider: "claude",
+      model: "claude-sonnet-4",
+      durationMs: 4200,
+    });
+    expect(result.skippedHardSkills).toHaveLength(1);
+    expect(result.validationAttempts).toHaveLength(1);
   });
 });
 

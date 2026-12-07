@@ -19,7 +19,8 @@
     "pipe:providers": "pnpm --filter @nightswatch/server run pipe:providers",
     "pipe:poll": "pnpm --filter @nightswatch/server run pipe:poll",
     "pipe:ingest-url": "pnpm --filter @nightswatch/server run pipe:ingest-url",
-    "pipe:keywords": "pnpm --filter @nightswatch/server run pipe:keywords"
+    "pipe:keywords": "pnpm --filter @nightswatch/server run pipe:keywords",
+    "tailor": "pnpm --filter @nightswatch/server run pipe:tailor"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

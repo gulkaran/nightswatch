@@ -298,3 +298,68 @@ export const ExtractedKeywordSchema = z.object({
   kind: KeywordMatchKindSchema,
 });
 export type ExtractedKeyword = z.infer<typeof ExtractedKeywordSchema>;
+
+export const ResumeValidationMetricsSchema = z.object({
+  ok: z.boolean(),
+  pageCount: z.number().int().nonnegative(),
+  fillPct: z.number().nonnegative(),
+  remainingHeightPt: z.number().nonnegative(),
+  remainingLines: z.number().int().nonnegative(),
+  overflowLines: z.number().int().nonnegative(),
+  overfullBoxes: z.array(z.string()),
+  marginIssues: z.array(z.string()),
+  overlappingText: z.boolean(),
+  errors: z.array(z.string()),
+  hint: z.string(),
+});
+export type ResumeValidationMetrics = z.infer<typeof ResumeValidationMetricsSchema>;
+
+export const SkippedHardSkillSchema = z.object({
+  keyword: z.string().min(1),
+  reason: z.string(),
+});
+export type SkippedHardSkill = z.infer<typeof SkippedHardSkillSchema>;
+
+export const ValidationAttemptSchema = z.object({
+  attempt: z.number().int().positive(),
+  ok: z.boolean(),
+  durationMs: z.number().int().nonnegative(),
+  pageCount: z.number().int().nonnegative().nullable(),
+  fillPct: z.number().nonnegative().nullable(),
+  errors: z.array(z.string()),
+  timestamp: z.string().datetime({ offset: true }),
+});
+export type ValidationAttempt = z.infer<typeof ValidationAttemptSchema>;
+
+export const TailorToolTraceEventKindSchema = z.enum([
+  "tool_call",
+  "tool_result",
+  "validate",
+  "message",
+  "error",
+]);
+export type TailorToolTraceEventKind = z.infer<typeof TailorToolTraceEventKindSchema>;
+
+export const TailorToolTraceEventSchema = z.object({
+  kind: TailorToolTraceEventKindSchema,
+  name: z.string().optional(),
+  summary: z.string(),
+  timestamp: z.string().datetime({ offset: true }),
+  durationMs: z.number().int().nonnegative().optional(),
+});
+export type TailorToolTraceEvent = z.infer<typeof TailorToolTraceEventSchema>;
+
+export const TailorResumeResultSchema = z.object({
+  applicationId: z.string().min(1),
+  pdfPath: z.string().min(1),
+  latexSource: z.string(),
+  metrics: ResumeValidationMetricsSchema,
+  diffHunks: z.array(ResumeDiffHunkSchema),
+  skippedHardSkills: z.array(SkippedHardSkillSchema),
+  validationAttempts: z.array(ValidationAttemptSchema),
+  toolTrace: z.array(TailorToolTraceEventSchema),
+  provider: CliProviderSchema,
+  model: z.string(),
+  durationMs: z.number().int().nonnegative(),
+});
+export type TailorResumeResult = z.infer<typeof TailorResumeResultSchema>;

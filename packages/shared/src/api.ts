@@ -12,6 +12,7 @@ import {
   OperatingModeSchema,
   PipelineStageSchema,
   StageStatusSchema,
+  TailorResumeResultSchema,
   TailoredResumeSchema,
   TraceStepSchema,
 } from "./domain.js";
@@ -137,3 +138,12 @@ export const ProvidersHealthResponseSchema = z.object({
   providers: z.array(ProviderHealthSchema),
 });
 export type ProvidersHealthResponse = z.infer<typeof ProvidersHealthResponseSchema>;
+
+export const TailorResumeRequestSchema = z.object({
+  provider: CliProviderSchema.optional(),
+  model: z.string().min(1).optional(),
+});
+export type TailorResumeRequest = z.infer<typeof TailorResumeRequestSchema>;
+
+export const TailorResumeResponseSchema = TailorResumeResultSchema;
+export type TailorResumeResponse = z.infer<typeof TailorResumeResponseSchema>;

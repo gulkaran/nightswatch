@@ -7,6 +7,8 @@ import {
   IngestJobUrlResponseSchema,
   ProvidersHealthResponseSchema,
   type SseEvent,
+  TailorResumeRequestSchema,
+  TailorResumeResponseSchema,
   UpdateAnswerRequestSchema,
   UpdateOperatingModeRequestSchema,
 } from "@nightswatch/shared";
@@ -26,8 +28,21 @@ import {
   updateRuntimeState,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
-import { ingestJobByUrl } from "../pipeline/orchestrator.js";
-import { detectInstalledProviders } from "../providers/index.js";
+import { ingestJobByUrl, runResumeTailoringForApplication } from "../pipeline/orchestrator.js";
+import {
+  type AgenticProviderRunner,
+  ProviderExecutionError,
+  ProviderNotInstalledError,
+  ProviderTimeoutError,
+  detectInstalledProviders,
+} from "../providers/index.js";
+import {
+  ApplicationNotFoundError,
+  type FinalResumeValidator,
+  MissingBaseResumeError,
+  TailorValidationFailedError,
+  TectonicUnavailableError,
+} from "../resume/index.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -61,6 +76,9 @@ export interface CreateAppDependencies {
   startedAtMs?: number;
   heartbeatIntervalMs?: number;
   fetchImpl?: typeof fetch;
+  agenticRunner?: AgenticProviderRunner;
+  tectonicBin?: string;
+  validateFinalTex?: FinalResumeValidator;
 }
 
 type JsonParseResult = { ok: true; data: unknown } | { ok: false };
@@ -68,6 +86,18 @@ type JsonParseResult = { ok: true; data: unknown } | { ok: false };
 async function readJsonBody(c: Context): Promise<JsonParseResult> {
   try {
     return { ok: true, data: await c.req.json() };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function readOptionalJsonBody(c: Context): Promise<JsonParseResult> {
+  const raw = await c.req.text();
+  if (raw.trim().length === 0) {
+    return { ok: true, data: {} };
+  }
+  try {
+    return { ok: true, data: JSON.parse(raw) };
   } catch {
     return { ok: false };
   }
@@ -190,6 +220,103 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Application not found" }, 404);
     }
     return c.json(detail, 200);
+  });
+
+  app.post("/api/applications/:id/tailor", async (c) => {
+    const applicationId = c.req.param("id");
+    const detail = getApplicationDetail(db, applicationId);
+    if (!detail) {
+      return c.json({ error: "Application not found" }, 404);
+    }
+    if (detail.readOnly) {
+      return c.json(
+        {
+          error: `Application in status "${detail.application.status}" is read-only`,
+          status: detail.application.status,
+        },
+        409,
+      );
+    }
+
+    const bodyResult = await readOptionalJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+
+    const parsed = TailorResumeRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid tailor request payload", issues: parsed.error.issues }, 400);
+    }
+
+    try {
+      const result = await runResumeTailoringForApplication({
+        db,
+        dataDir: config.dataDir,
+        eventBus,
+        applicationId,
+        provider: parsed.data.provider,
+        model: parsed.data.model,
+        agenticRunner: deps.agenticRunner,
+        tectonicBin: deps.tectonicBin,
+        validateFinalTex: deps.validateFinalTex,
+      });
+      return c.json(TailorResumeResponseSchema.parse(result), 200);
+    } catch (error) {
+      if (error instanceof ApplicationNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
+      if (error instanceof MissingBaseResumeError) {
+        return c.json({ error: error.message }, 400);
+      }
+      if (error instanceof TailorValidationFailedError) {
+        return c.json(
+          {
+            error: error.message,
+            metrics: error.metrics,
+            validationAttempts: error.validationAttempts,
+          },
+          422,
+        );
+      }
+      if (error instanceof ProviderNotInstalledError || error instanceof TectonicUnavailableError) {
+        return c.json({ error: error.message }, 503);
+      }
+      if (error instanceof ProviderTimeoutError) {
+        return c.json({ error: error.message }, 504);
+      }
+      if (error instanceof ProviderExecutionError) {
+        return c.json({ error: error.message }, 502);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/applications/:id/resume.pdf", (c) => {
+    const applicationId = c.req.param("id");
+    const detail = getApplicationDetail(db, applicationId);
+    if (!detail || !detail.tailoredResume?.pdfPath) {
+      return c.json({ error: "Tailored resume PDF not found" }, 404);
+    }
+
+    const storedPath = detail.tailoredResume.pdfPath;
+    const resolvedPdfPath = path.isAbsolute(storedPath)
+      ? storedPath
+      : path.resolve(config.dataDir, storedPath);
+
+    if (!fs.existsSync(resolvedPdfPath)) {
+      return c.json({ error: "Tailored resume PDF file not found on disk" }, 404);
+    }
+
+    const pdfBytes = fs.readFileSync(resolvedPdfPath);
+    const safeFilename = applicationId.replace(/[^a-zA-Z0-9._-]/g, "_");
+    return new Response(pdfBytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `inline; filename="resume-${safeFilename}.pdf"`,
+        "Cache-Control": "no-store",
+      },
+    });
   });
 
   app.patch("/api/applications/:id/answers/:answerId", async (c) => {

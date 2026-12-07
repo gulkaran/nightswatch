@@ -7,6 +7,7 @@ import {
   DiscoveryFilterRulesSchema,
   type KeywordSpan,
   type NormalizedAtsPosting,
+  type TailorResumeResult,
 } from "@nightswatch/shared";
 import { and, eq } from "drizzle-orm";
 import { BUILT_IN_BOARD_CATALOG, fetchPostingByUrl, pollCatalog } from "../ats/index.js";
@@ -15,7 +16,12 @@ import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { getApplicationDetail, getRuntimeState, updateRuntimeState } from "../db/queries.js";
 import { applications, jobPostings, traceSteps } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
-import { type StructuredProviderRunner, createCliProviderRunner } from "../providers/index.js";
+import {
+  type AgenticProviderRunner,
+  type StructuredProviderRunner,
+  createCliProviderRunner,
+} from "../providers/index.js";
+import { type FinalResumeValidator, tailorResumeForApplication } from "../resume/index.js";
 import { extractKeywordsForPosting } from "./extract-keywords.js";
 import { evaluatePostingFilter } from "./filter.js";
 
@@ -204,6 +210,24 @@ export async function runKeywordExtractionForApplication(input: {
     });
     throw error;
   }
+}
+
+export async function runResumeTailoringForApplication(input: {
+  db: AppDatabase;
+  dataDir: string;
+  eventBus?: EventBus;
+  applicationId: string;
+  provider?: CliProvider;
+  model?: string;
+  baseResumeOverride?: string;
+  promptOverride?: string;
+  timeoutMs?: number;
+  keepTmp?: boolean;
+  agenticRunner?: AgenticProviderRunner;
+  tectonicBin?: string;
+  validateFinalTex?: FinalResumeValidator;
+}): Promise<TailorResumeResult> {
+  return tailorResumeForApplication(input);
 }
 
 export async function ingestNormalizedPosting(input: {

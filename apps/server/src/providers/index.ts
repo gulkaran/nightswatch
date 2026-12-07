@@ -1,3 +1,18 @@
+export {
+  type AgenticMcpServerConfig,
+  type AgenticProviderRunner,
+  type AgenticRunRequest,
+  type AgenticRunResult,
+  type BuildAgenticCommandInput,
+  type CliAgenticRunnerOptions,
+  DEFAULT_AGENTIC_TIMEOUT_MS,
+  type ParsedAgenticStream,
+  buildAgenticCommand,
+  buildMcpServersJson,
+  createCliAgenticRunner,
+  formatCodexMcpConfigOverride,
+  parseAgenticStreamOutput,
+} from "./agentic-runner.js";
 export { extractAndParseJson } from "./json-extract.js";
 export {
   type BuildCommandInput,

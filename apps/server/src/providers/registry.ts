@@ -66,7 +66,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     buildCommand({ model, systemPrompt, userPrompt }) {
       return {
         command: "agy",
-        args: ["run", ...(model ? ["--model", model] : [])],
+        args: ["-p", "--output-format", "text", ...(model ? ["--model", model] : [])],
         stdin: combineSystemAndUserPrompts(systemPrompt, userPrompt),
       };
     },
