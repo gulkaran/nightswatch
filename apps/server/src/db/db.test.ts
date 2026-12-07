@@ -8,7 +8,15 @@ import { getSchemaVersion, openDatabase } from "./client.js";
 import { seedScenario } from "./fixtures/scenarios.js";
 import { searchKnowledgeDocs } from "./knowledge-search.js";
 import { applyMigrations } from "./migrate.js";
-import { getApplicationDetail, getMissionControl, updateApplicationAnswer } from "./queries.js";
+import {
+  getApplicationDetail,
+  getMissionControl,
+  getOnboardingAgentsState,
+  getOnboardingResumeSource,
+  saveOnboardingResumeSource,
+  updateApplicationAnswer,
+  upsertOnboardingAgentRun,
+} from "./queries.js";
 import { knowledgeDocs } from "./schema.js";
 
 const tempDirs: string[] = [];
@@ -163,6 +171,52 @@ describe("Seed scenarios", () => {
       expect(
         manualControl.needsInput.every((item) => item.needsInputReason === "approval_required"),
       ).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("clears onboarding resume sources and agent runs when reseeding fresh", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      const now = new Date().toISOString();
+      const source = saveOnboardingResumeSource(handle.db, {
+        title: "Resume.pdf",
+        rawText: "Jane Doe\njane@example.com",
+      });
+      upsertOnboardingAgentRun(handle.db, {
+        id: "res-test-1",
+        kind: "resume_research",
+        title: "Research online profiles",
+        status: "succeeded",
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        modelLabel: "Claude Sonnet 4.6",
+        stepNumber: 4,
+        totalSteps: 4,
+        currentStepLabel: "Finished researching profile",
+        sources: [],
+        steps: [],
+        doneLabel: "Finished researching",
+        warning: null,
+        error: null,
+        pdfAvailable: false,
+        contactSuggestions: null,
+        factsCount: 0,
+        resumeHash: source.resumeHash,
+        startedAt: now,
+        updatedAt: now,
+        finishedAt: now,
+        durationMs: 100,
+      });
+
+      expect(getOnboardingResumeSource(handle.db)).not.toBeNull();
+      expect(getOnboardingAgentsState(handle.db).research?.status).toBe("succeeded");
+
+      seedScenario(handle.db, handle.sqlite, "fresh");
+
+      expect(getOnboardingResumeSource(handle.db)).toBeNull();
+      expect(getOnboardingAgentsState(handle.db)).toEqual({ conversion: null, research: null });
     } finally {
       handle.close();
     }

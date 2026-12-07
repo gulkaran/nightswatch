@@ -35,7 +35,10 @@ import {
   chatMessages,
   jobPostings,
   knowledgeDocs,
+  onboardingAgentRuns,
+  onboardingResumeSources,
   runtimeState,
+  tailorTraces,
   tailoredResumes,
   traceSteps,
 } from "../schema.js";
@@ -1289,6 +1292,9 @@ export function seedScenario(
   const dataset = buildScenarioDataset(scenario);
 
   const runTransaction = sqlite.transaction(() => {
+    db.delete(onboardingAgentRuns).run();
+    db.delete(onboardingResumeSources).run();
+    db.delete(tailorTraces).run();
     db.delete(chatMessages).run();
     db.delete(traceSteps).run();
     db.delete(applicationAnswers).run();
