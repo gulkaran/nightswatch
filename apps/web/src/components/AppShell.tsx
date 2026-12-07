@@ -78,6 +78,16 @@ function TokenLoginGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   );
 }
 
+function AuthenticatedOnboarding({
+  onCompleted,
+}: {
+  onCompleted: (updated: Awaited<ReturnType<typeof fetchMissionControl>>) => void;
+}) {
+  // Keep SSE connected during onboarding so background conversion & research agents stream live.
+  useNightswatchEvents();
+  return <OnboardingFlow onCompleted={onCompleted} />;
+}
+
 function AuthenticatedShell() {
   // Keeps the SSE stream open so live events invalidate cached queries app-wide.
   useNightswatchEvents();
@@ -131,7 +141,7 @@ export function AppShell() {
 
   if (authCheckQuery.data && !authCheckQuery.data.onboarded) {
     return (
-      <OnboardingFlow
+      <AuthenticatedOnboarding
         onCompleted={(updated) => {
           queryClient.setQueryData(queryKeys.missionControl, updated);
         }}

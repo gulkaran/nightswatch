@@ -12,6 +12,8 @@ import {
   JobPostingSchema,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
+  OnboardingAgentKindSchema,
+  OnboardingAgentsStateSchema,
   OperatingModeSchema,
   PipelineStageSchema,
   SalaryCurrencySchema,
@@ -217,8 +219,20 @@ export const OnboardingStateResponseSchema = z.object({
   profile: CandidateProfileSchema.nullable(),
   baseResume: KnowledgeDocSchema.nullable(),
   supportingDocs: z.array(KnowledgeDocSchema).default([]),
+  agents: OnboardingAgentsStateSchema.default({ conversion: null, research: null }),
 });
 export type OnboardingStateResponse = z.infer<typeof OnboardingStateResponseSchema>;
+
+export const StartOnboardingAgentsRequestSchema = z.object({
+  kinds: z.array(OnboardingAgentKindSchema).min(1).optional(),
+  force: z.boolean().optional(),
+  provider: CliProviderSchema.optional(),
+  model: z.string().trim().min(1).optional(),
+});
+export type StartOnboardingAgentsRequest = z.infer<typeof StartOnboardingAgentsRequestSchema>;
+
+export const OnboardingAgentsResponseSchema = OnboardingAgentsStateSchema;
+export type OnboardingAgentsResponse = z.infer<typeof OnboardingAgentsResponseSchema>;
 
 export const KnowledgeDocResponseSchema = z.object({
   doc: KnowledgeDocSchema,

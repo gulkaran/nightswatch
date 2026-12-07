@@ -1,6 +1,7 @@
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { ExperienceLogisticsStep } from "@/components/onboarding/ExperienceLogisticsStep";
 import { JobPreferencesStep } from "@/components/onboarding/JobPreferencesStep";
+import { OnboardingAgentCard } from "@/components/onboarding/OnboardingAgentCard";
 import { PersonalInfoStep } from "@/components/onboarding/PersonalInfoStep";
 import { ProvidersStep } from "@/components/onboarding/ProvidersStep";
 import { ResumeStep } from "@/components/onboarding/ResumeStep";
@@ -10,10 +11,12 @@ import { Button } from "@/components/ui/button";
 import {
   completeOnboarding,
   deleteSupportingDoc,
+  fetchOnboardingAgents,
   fetchOnboardingState,
   logoutProvider,
   queryKeys,
   saveSupportingDocText,
+  startOnboardingAgents,
   updateProviderPreference,
   uploadOnboardingResume,
   uploadSupportingDoc,
@@ -22,12 +25,13 @@ import { cn } from "@/lib/cn";
 import type {
   CliProvider,
   MissionControlResponse,
+  OnboardingAgentKind,
   OnboardingStateResponse,
   ProviderHealth,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -40,7 +44,7 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   2: {
     title: "Upload your resume",
-    subtitle: "We'll store it now and run LaTeX conversion and research later.",
+    subtitle: "We'll convert it to LaTeX and research your public links once you continue.",
   },
   3: {
     title: "Your personal info",
@@ -128,6 +132,9 @@ export function OnboardingFlow({
   const [resumeUploadError, setResumeUploadError] = useState<string | null>(null);
   const [docsError, setDocsError] = useState<string | null>(null);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+  const [retryingKind, setRetryingKind] = useState<OnboardingAgentKind | null>(null);
+  const editedContactFieldsRef = useRef(new Set<string>());
+  const appliedSuggestionsRunIdRef = useRef<string | null>(null);
 
   const onboardingQuery = useQuery({
     queryKey: queryKeys.onboarding,
@@ -191,6 +198,95 @@ export function OnboardingFlow({
   const providers = onboardingQuery.data?.providers ?? [];
   const baseResume = onboardingQuery.data?.baseResume ?? null;
   const supportingDocs = onboardingQuery.data?.supportingDocs ?? [];
+  const agents = onboardingQuery.data?.agents ?? { conversion: null, research: null };
+
+  const anyAgentRunning =
+    agents.conversion?.status === "queued" ||
+    agents.conversion?.status === "running" ||
+    agents.research?.status === "queued" ||
+    agents.research?.status === "running";
+
+  // Lightweight SQLite read fallback in case an SSE frame is missed during reconnection.
+  useEffect(() => {
+    if (!anyAgentRunning) {
+      return;
+    }
+    let cancelled = false;
+    const interval = window.setInterval(() => {
+      void fetchOnboardingAgents()
+        .then((latest) => {
+          if (cancelled) {
+            return;
+          }
+          queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+            prev ? { ...prev, agents: latest } : prev,
+          );
+        })
+        .catch(() => {
+          // Ignore transient poll errors; SSE remains primary transport.
+        });
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [anyAgentRunning, queryClient]);
+
+  // Auto-fill any empty, unedited Personal Info fields once profile research discovers contact details.
+  useEffect(() => {
+    const researchRun = agents.research;
+    if (
+      !researchRun ||
+      researchRun.status !== "succeeded" ||
+      !researchRun.contactSuggestions ||
+      appliedSuggestionsRunIdRef.current === researchRun.id
+    ) {
+      return;
+    }
+    const suggestions = researchRun.contactSuggestions;
+    appliedSuggestionsRunIdRef.current = researchRun.id;
+    setProfileForm((prev) => {
+      const next = { ...prev };
+      const fields = [
+        "fullName",
+        "email",
+        "phone",
+        "location",
+        "linkedin",
+        "github",
+        "website",
+      ] as const;
+      for (const field of fields) {
+        const suggested = suggestions[field];
+        if (
+          suggested &&
+          next[field].trim().length === 0 &&
+          !editedContactFieldsRef.current.has(field)
+        ) {
+          next[field] = suggested;
+        }
+      }
+      return next;
+    });
+  }, [agents.research]);
+
+  const startAgentsMutation = useMutation({
+    mutationFn: (input: { kinds?: OnboardingAgentKind[]; force?: boolean }) =>
+      startOnboardingAgents(input),
+    onMutate: (input) => {
+      if (input.kinds && input.kinds.length === 1) {
+        setRetryingKind(input.kinds[0] ?? null);
+      }
+    },
+    onSuccess: (updatedAgents) => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        prev ? { ...prev, agents: updatedAgents } : prev,
+      );
+    },
+    onSettled: () => {
+      setRetryingKind(null);
+    },
+  });
 
   const providerPrefMutation = useMutation({
     mutationFn: (input: {
@@ -248,8 +344,15 @@ export function OnboardingFlow({
     },
     onSuccess: (response) => {
       queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
-        prev ? { ...prev, baseResume: response.doc } : prev,
+        prev
+          ? {
+              ...prev,
+              baseResume: response.doc,
+              agents: { conversion: null, research: null },
+            }
+          : prev,
       );
+      appliedSuggestionsRunIdRef.current = null;
     },
     onError: (error) => {
       setResumeUploadError(error.message);
@@ -403,11 +506,19 @@ export function OnboardingFlow({
   };
 
   const handleContinue = () => {
-    if (step === 2 && !validateResumeStep()) {
-      return;
+    if (step === 2) {
+      if (!validateResumeStep()) {
+        return;
+      }
+      startAgentsMutation.mutate({});
     }
-    if (step === 3 && !validatePersonalInfoStep()) {
-      return;
+    if (step === 3) {
+      if (waitingForAgents) {
+        return;
+      }
+      if (!validatePersonalInfoStep()) {
+        return;
+      }
     }
     setValidationError(null);
     setStep((prev) => (prev < TOTAL_STEPS ? ((prev + 1) as OnboardingStep) : prev));
@@ -426,7 +537,15 @@ export function OnboardingFlow({
     completeMutation.mutate();
   };
 
-  const copy = STEP_COPY[step];
+  const waitingForAgents = anyAgentRunning || startAgentsMutation.isPending;
+
+  const copy =
+    step === 3 && waitingForAgents
+      ? {
+          title: "Preparing your profile",
+          subtitle: "Converting your resume to LaTeX and researching your public links.",
+        }
+      : STEP_COPY[step];
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-6 py-8 text-foreground">
@@ -493,10 +612,50 @@ export function OnboardingFlow({
           ) : null}
 
           {step === 3 ? (
-            <PersonalInfoStep
-              form={profileForm}
-              onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
-            />
+            <div className="space-y-4">
+              {agents.conversion || agents.research ? (
+                <section aria-label="Onboarding background agents" className="space-y-2.5">
+                  {agents.conversion ? (
+                    <OnboardingAgentCard
+                      run={agents.conversion}
+                      isRetrying={retryingKind === "resume_conversion"}
+                      onRetry={() =>
+                        startAgentsMutation.mutate({
+                          kinds: ["resume_conversion"],
+                          force: true,
+                        })
+                      }
+                    />
+                  ) : null}
+                  {agents.research ? (
+                    <OnboardingAgentCard
+                      run={agents.research}
+                      isRetrying={retryingKind === "resume_research"}
+                      onRetry={() =>
+                        startAgentsMutation.mutate({
+                          kinds: ["resume_research"],
+                          force: true,
+                        })
+                      }
+                    />
+                  ) : null}
+                </section>
+              ) : null}
+
+              {!waitingForAgents ? (
+                <div className="thinking-step-enter">
+                  <PersonalInfoStep
+                    form={profileForm}
+                    onChange={(patch) => {
+                      for (const key of Object.keys(patch)) {
+                        editedContactFieldsRef.current.add(key);
+                      }
+                      setProfileForm((prev) => ({ ...prev, ...patch }));
+                    }}
+                  />
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           {step === 4 ? (
@@ -556,9 +715,20 @@ export function OnboardingFlow({
           ) : null}
 
           {step < TOTAL_STEPS ? (
-            <Button size="lg" className="flex-1" onClick={handleContinue}>
-              Continue
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <Button
+              size="lg"
+              className="flex-1"
+              disabled={step === 3 && waitingForAgents}
+              onClick={handleContinue}
+            >
+              {step === 3 && waitingForAgents ? (
+                "Waiting for agents..."
+              ) : (
+                <>
+                  Continue
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </>
+              )}
             </Button>
           ) : (
             <Button

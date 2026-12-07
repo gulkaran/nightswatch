@@ -488,6 +488,61 @@ describe("parseSseEvent", () => {
     });
   });
 
+  it("parses onboarding.agent_updated SSE events", () => {
+    const raw = JSON.stringify({
+      type: "onboarding.agent_updated",
+      kind: "resume_research",
+      run: {
+        id: "res-123",
+        kind: "resume_research",
+        title: "Research online profiles",
+        status: "running",
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        modelLabel: "Claude Sonnet 4.6",
+        stepNumber: 2,
+        totalSteps: 4,
+        currentStepLabel: "Reading GitHub profile",
+        sources: [
+          {
+            id: "gh-1",
+            kind: "github",
+            label: "GitHub – @jordan",
+            url: "https://github.com/jordan",
+            status: "done",
+          },
+        ],
+        steps: [
+          {
+            id: "s-1",
+            label: "Reading GitHub profile",
+            status: "running",
+            detail: null,
+            timestamp: "2026-12-07T17:00:00Z",
+          },
+        ],
+        doneLabel: null,
+        warning: null,
+        error: null,
+        pdfAvailable: false,
+        contactSuggestions: null,
+        factsCount: 0,
+        resumeHash: "abc123",
+        startedAt: "2026-12-07T17:00:00Z",
+        updatedAt: "2026-12-07T17:00:05Z",
+        finishedAt: null,
+        durationMs: 5000,
+      },
+    });
+
+    const parsed = parseSseEvent(raw);
+    expect(parsed?.type).toBe("onboarding.agent_updated");
+    if (parsed?.type === "onboarding.agent_updated") {
+      expect(parsed.kind).toBe("resume_research");
+      expect(parsed.run.sources).toHaveLength(1);
+    }
+  });
+
   it("returns null for malformed JSON or unknown event types", () => {
     expect(parseSseEvent("{not valid json")).toBeNull();
     expect(parseSseEvent(JSON.stringify({ type: "unknown.event" }))).toBeNull();

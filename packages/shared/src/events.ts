@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   ApplicationStatusSchema,
   DaemonStateSchema,
+  OnboardingAgentKindSchema,
+  OnboardingAgentRunSchema,
   OperatingModeSchema,
   TailorTraceSnapshotSchema,
 } from "./domain.js";
@@ -43,11 +45,19 @@ export const SseTailorTraceUpdatedEventSchema = z.object({
 });
 export type SseTailorTraceUpdatedEvent = z.infer<typeof SseTailorTraceUpdatedEventSchema>;
 
+export const SseOnboardingAgentUpdatedEventSchema = z.object({
+  type: z.literal("onboarding.agent_updated"),
+  kind: OnboardingAgentKindSchema,
+  run: OnboardingAgentRunSchema,
+});
+export type SseOnboardingAgentUpdatedEvent = z.infer<typeof SseOnboardingAgentUpdatedEventSchema>;
+
 export const SseEventSchema = z.discriminatedUnion("type", [
   SseConnectedEventSchema,
   SseHeartbeatEventSchema,
   SseApplicationUpdatedEventSchema,
   SseDaemonStateChangedEventSchema,
   SseTailorTraceUpdatedEventSchema,
+  SseOnboardingAgentUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

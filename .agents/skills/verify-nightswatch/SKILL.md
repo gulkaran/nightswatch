@@ -91,7 +91,10 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
 - `GET $BASE_URL/api/providers` reports installed subscription CLI providers (`codex`, `claude`, `agy`).
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single Greenhouse, Ashby, or Lever URL, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
-- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, and `heartbeat` events.
+- `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
+- `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
+- `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
+- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
 

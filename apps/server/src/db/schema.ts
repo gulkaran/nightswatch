@@ -167,6 +167,26 @@ export const tailorTraces = sqliteTable("tailor_traces", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const onboardingResumeSources = sqliteTable("onboarding_resume_sources", {
+  id: integer("id").primaryKey(),
+  resumeHash: text("resume_hash").notNull(),
+  title: text("title").notNull(),
+  rawText: text("raw_text").notNull(),
+  linksJson: text("links_json").notNull().default("[]"),
+  storedPath: text("stored_path"),
+  convertedPdfPath: text("converted_pdf_path"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const onboardingAgentRuns = sqliteTable("onboarding_agent_runs", {
+  kind: text("kind").primaryKey(),
+  runId: text("run_id").notNull(),
+  status: text("status").notNull(),
+  resumeHash: text("resume_hash"),
+  snapshotJson: text("snapshot_json").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const schema = {
   runtimeState,
   candidateProfiles,
@@ -176,6 +196,8 @@ export const schema = {
   applications,
   tailoredResumes,
   tailorTraces,
+  onboardingResumeSources,
+  onboardingAgentRuns,
   applicationAnswers,
   traceSteps,
   chatMessages,

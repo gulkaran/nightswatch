@@ -25,6 +25,8 @@ import {
   KnowledgeDocResponseSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
+  type OnboardingAgentsResponse,
+  OnboardingAgentsResponseSchema,
   type OnboardingStateResponse,
   OnboardingStateResponseSchema,
   type ProviderStatusResponse,
@@ -37,6 +39,8 @@ import {
   ScanNowResponseSchema,
   type SseEvent,
   SseEventSchema,
+  type StartOnboardingAgentsRequest,
+  StartOnboardingAgentsRequestSchema,
   type TailorResumeRequest,
   TailorResumeRequestSchema,
   type TailorResumeResponse,
@@ -61,6 +65,9 @@ export const API_ENDPOINTS = {
   runtimeVisit: "/api/runtime/visit",
   onboarding: "/api/onboarding",
   onboardingResume: "/api/onboarding/resume",
+  onboardingResumePdf: "/api/onboarding/resume.pdf",
+  onboardingAgents: "/api/onboarding/agents",
+  onboardingAgentsStart: "/api/onboarding/agents/start",
   onboardingSupportingDocs: "/api/onboarding/supporting-docs",
   onboardingSupportingDoc: (id: string) =>
     `/api/onboarding/supporting-docs/${encodeURIComponent(id)}`,
@@ -537,6 +544,39 @@ export function fetchOnboardingState(fetchImpl?: FetchLike): Promise<OnboardingS
   });
 }
 
+export function fetchOnboardingAgents(fetchImpl?: FetchLike): Promise<OnboardingAgentsResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.onboardingAgents,
+    parse: (payload) =>
+      parseApiResponse(OnboardingAgentsResponseSchema, payload, "onboarding agents"),
+    fetchImpl,
+  });
+}
+
+export function startOnboardingAgents(
+  input: StartOnboardingAgentsRequest = {},
+  fetchImpl?: FetchLike,
+): Promise<OnboardingAgentsResponse> {
+  const validated = StartOnboardingAgentsRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid onboarding agents request: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.onboardingAgentsStart,
+    method: "POST",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(OnboardingAgentsResponseSchema, payload, "onboarding agents"),
+    fetchImpl,
+  });
+}
+
 export function completeOnboarding(
   input: CompleteOnboardingInput,
   fetchImpl?: FetchLike,
@@ -604,6 +644,7 @@ const SSE_EVENT_NAMES = [
   "application.updated",
   "daemon.state_changed",
   "tailor.trace_updated",
+  "onboarding.agent_updated",
 ] as const;
 
 export function useNightswatchEvents(): SseConnectionStatus {
@@ -652,6 +693,26 @@ export function useNightswatchEvents(): SseConnectionStatus {
             queryKeys.tailorTrace(parsed.applicationId),
             { trace: parsed.trace },
           );
+          break;
+        case "onboarding.agent_updated":
+          setStatus("connected");
+          queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) => {
+            if (!prev) {
+              return prev;
+            }
+            return {
+              ...prev,
+              agents: {
+                ...prev.agents,
+                ...(parsed.kind === "resume_conversion"
+                  ? { conversion: parsed.run }
+                  : { research: parsed.run }),
+              },
+            };
+          });
+          if (parsed.run.status === "succeeded") {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
+          }
           break;
         default: {
           const _exhaustive: never = parsed;

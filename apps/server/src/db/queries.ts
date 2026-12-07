@@ -27,6 +27,11 @@ import {
   KnowledgeDocSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
+  type OnboardingAgentKind,
+  type OnboardingAgentRun,
+  OnboardingAgentRunSchema,
+  type OnboardingAgentsState,
+  OnboardingAgentsStateSchema,
   type OperatingMode,
   OperatingModeSchema,
   ResumeDiffHunkSchema,
@@ -49,6 +54,8 @@ import {
   chatMessages,
   jobPostings,
   knowledgeDocs,
+  onboardingAgentRuns,
+  onboardingResumeSources,
   providerPreferences,
   runtimeState,
   tailorTraces,
@@ -914,4 +921,215 @@ export function completeOnboarding(
     runtime,
     missionControl: getMissionControl(db),
   };
+}
+
+export interface ExtractedResumeLink {
+  label: string;
+  url: string;
+}
+
+const ExtractedResumeLinkSchema = z.object({
+  label: z.string(),
+  url: z.string().min(1),
+});
+
+export interface OnboardingResumeSourceRecord {
+  resumeHash: string;
+  title: string;
+  rawText: string;
+  links: ExtractedResumeLink[];
+  storedPath: string | null;
+  convertedPdfPath: string | null;
+  updatedAt: string;
+}
+
+export function hashResumeContent(content: string): string {
+  return crypto.createHash("sha256").update(content).digest("hex");
+}
+
+export function saveOnboardingResumeSource(
+  db: AppDatabase,
+  input: {
+    title: string;
+    rawText: string;
+    links?: ExtractedResumeLink[];
+    storedPath?: string | null;
+    resumeHash?: string;
+  },
+): OnboardingResumeSourceRecord {
+  const now = new Date().toISOString();
+  const resumeHash = input.resumeHash ?? hashResumeContent(input.rawText);
+  const links = (input.links ?? []).map((item) => ExtractedResumeLinkSchema.parse(item));
+
+  db.insert(onboardingResumeSources)
+    .values({
+      id: 1,
+      resumeHash,
+      title: input.title,
+      rawText: input.rawText,
+      linksJson: JSON.stringify(links),
+      storedPath: input.storedPath ?? null,
+      convertedPdfPath: null,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: onboardingResumeSources.id,
+      set: {
+        resumeHash,
+        title: input.title,
+        rawText: input.rawText,
+        linksJson: JSON.stringify(links),
+        storedPath: input.storedPath ?? null,
+        convertedPdfPath: null,
+        updatedAt: now,
+      },
+    })
+    .run();
+
+  return {
+    resumeHash,
+    title: input.title,
+    rawText: input.rawText,
+    links,
+    storedPath: input.storedPath ?? null,
+    convertedPdfPath: null,
+    updatedAt: now,
+  };
+}
+
+export function setOnboardingConvertedPdfPath(db: AppDatabase, pdfPath: string): void {
+  const now = new Date().toISOString();
+  db.update(onboardingResumeSources)
+    .set({
+      convertedPdfPath: pdfPath,
+      updatedAt: now,
+    })
+    .where(eq(onboardingResumeSources.id, 1))
+    .run();
+}
+
+export function getOnboardingResumeSource(db: AppDatabase): OnboardingResumeSourceRecord | null {
+  const row = db
+    .select()
+    .from(onboardingResumeSources)
+    .where(eq(onboardingResumeSources.id, 1))
+    .get();
+  if (!row) {
+    return null;
+  }
+
+  let links: ExtractedResumeLink[] = [];
+  try {
+    links = parseJsonArray(row.linksJson, ExtractedResumeLinkSchema);
+  } catch {
+    links = [];
+  }
+
+  return {
+    resumeHash: row.resumeHash,
+    title: row.title,
+    rawText: row.rawText,
+    links,
+    storedPath: row.storedPath,
+    convertedPdfPath: row.convertedPdfPath,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function upsertOnboardingAgentRun(db: AppDatabase, run: OnboardingAgentRun): void {
+  const validated = OnboardingAgentRunSchema.parse(run);
+  const serialized = JSON.stringify(validated);
+
+  db.insert(onboardingAgentRuns)
+    .values({
+      kind: validated.kind,
+      runId: validated.id,
+      status: validated.status,
+      resumeHash: validated.resumeHash,
+      snapshotJson: serialized,
+      updatedAt: validated.updatedAt,
+    })
+    .onConflictDoUpdate({
+      target: onboardingAgentRuns.kind,
+      set: {
+        runId: validated.id,
+        status: validated.status,
+        resumeHash: validated.resumeHash,
+        snapshotJson: serialized,
+        updatedAt: validated.updatedAt,
+      },
+    })
+    .run();
+}
+
+export function getOnboardingAgentRun(
+  db: AppDatabase,
+  kind: OnboardingAgentKind,
+): OnboardingAgentRun | null {
+  const row = db
+    .select({ snapshotJson: onboardingAgentRuns.snapshotJson })
+    .from(onboardingAgentRuns)
+    .where(eq(onboardingAgentRuns.kind, kind))
+    .get();
+
+  if (!row) {
+    return null;
+  }
+
+  try {
+    return OnboardingAgentRunSchema.parse(JSON.parse(row.snapshotJson));
+  } catch {
+    return null;
+  }
+}
+
+export function getOnboardingAgentsState(db: AppDatabase): OnboardingAgentsState {
+  return OnboardingAgentsStateSchema.parse({
+    conversion: getOnboardingAgentRun(db, "resume_conversion"),
+    research: getOnboardingAgentRun(db, "resume_research"),
+  });
+}
+
+export function clearOnboardingAgentRuns(db: AppDatabase): void {
+  db.delete(onboardingAgentRuns).run();
+}
+
+export function replaceOnboardingResearchDocs(
+  db: AppDatabase,
+  docs: Array<{ id: string; title: string; content: string; sourceUrl: string | null }>,
+): void {
+  const now = new Date().toISOString();
+  const existing = db
+    .select({ id: knowledgeDocs.id })
+    .from(knowledgeDocs)
+    .where(eq(knowledgeDocs.kind, "portfolio_snapshot"))
+    .all();
+
+  for (const row of existing) {
+    if (row.id.startsWith("doc-onboarding-research-")) {
+      db.delete(knowledgeDocs).where(eq(knowledgeDocs.id, row.id)).run();
+    }
+  }
+
+  for (const doc of docs) {
+    db.insert(knowledgeDocs)
+      .values({
+        id: doc.id,
+        kind: "portfolio_snapshot",
+        title: doc.title,
+        content: doc.content,
+        sourceUrl: doc.sourceUrl,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: knowledgeDocs.id,
+        set: {
+          title: doc.title,
+          content: doc.content,
+          sourceUrl: doc.sourceUrl,
+          updatedAt: now,
+        },
+      })
+      .run();
+  }
 }

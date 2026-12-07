@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { ExtractedResumeLink } from "../db/queries.js";
+
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const TEXT_EXTENSIONS = new Set([".tex", ".txt", ".md", ".markdown", ".json", ".csv"]);
 
@@ -15,18 +17,80 @@ export class UploadValidationError extends Error {
 export interface ExtractedUpload {
   title: string;
   content: string;
+  links: ExtractedResumeLink[];
   storedPath: string | null;
 }
 
-async function extractPdfText(bytes: Uint8Array): Promise<string> {
+function extractTextLinks(text: string): ExtractedResumeLink[] {
+  const seen = new Set<string>();
+  const links: ExtractedResumeLink[] = [];
+  const matches = text.matchAll(/https?:\/\/[^\s<>"')\]}]+/gi);
+  for (const match of matches) {
+    const raw = match[0]?.replace(/[.,;]+$/, "");
+    if (!raw || seen.has(raw)) {
+      continue;
+    }
+    seen.add(raw);
+    links.push({ label: raw, url: raw });
+  }
+  return links;
+}
+
+function findAnchorLabelForRect(
+  items: readonly unknown[],
+  rect: readonly number[] | undefined,
+): string {
+  if (!rect || rect.length < 4) {
+    return "";
+  }
+  const [x1, y1, x2, y2] = rect;
+  const minX = Math.min(x1 ?? 0, x2 ?? 0) - 2;
+  const maxX = Math.max(x1 ?? 0, x2 ?? 0) + 2;
+  const minY = Math.min(y1 ?? 0, y2 ?? 0) - 2;
+  const maxY = Math.max(y1 ?? 0, y2 ?? 0) + 2;
+
+  const parts: string[] = [];
+  for (const rawItem of items) {
+    if (
+      typeof rawItem !== "object" ||
+      rawItem === null ||
+      !("str" in rawItem) ||
+      !("transform" in rawItem)
+    ) {
+      continue;
+    }
+    const item = rawItem as { str: unknown; transform: unknown; width?: unknown; height?: unknown };
+    if (typeof item.str !== "string" || !Array.isArray(item.transform)) {
+      continue;
+    }
+    const x = Number(item.transform[4] ?? 0);
+    const y = Number(item.transform[5] ?? 0);
+    const width = typeof item.width === "number" ? Math.abs(item.width) : 0;
+    const height = typeof item.height === "number" && item.height > 0 ? Math.abs(item.height) : 10;
+    const overlapsX = x + width >= minX && x <= maxX;
+    const overlapsY = y + height >= minY && y <= maxY;
+    if (overlapsX && overlapsY && item.str.trim().length > 0) {
+      parts.push(item.str.trim());
+    }
+  }
+  return parts.join(" ").trim();
+}
+
+async function extractPdfTextAndLinks(
+  bytes: Uint8Array,
+): Promise<{ text: string; links: ExtractedResumeLink[] }> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const loadingTask = pdfjs.getDocument({
     data: bytes,
     useSystemFonts: true,
+    verbosity: 0,
   });
   const doc = await loadingTask.promise;
   try {
     const pages: string[] = [];
+    const links: ExtractedResumeLink[] = [];
+    const seenUrls = new Set<string>();
+
     for (let pageIndex = 1; pageIndex <= doc.numPages; pageIndex += 1) {
       const page = await doc.getPage(pageIndex);
       const textContent = await page.getTextContent();
@@ -42,8 +106,42 @@ async function extractPdfText(bytes: Uint8Array): Promise<string> {
       if (pageText.length > 0) {
         pages.push(pageText);
       }
+
+      try {
+        const annotations = await page.getAnnotations();
+        for (const annotation of annotations) {
+          if (
+            annotation &&
+            typeof annotation === "object" &&
+            annotation.subtype === "Link" &&
+            typeof annotation.url === "string" &&
+            annotation.url.trim().length > 0
+          ) {
+            const url = annotation.url.trim();
+            if (seenUrls.has(url)) {
+              continue;
+            }
+            seenUrls.add(url);
+            const label = findAnchorLabelForRect(
+              textContent.items,
+              Array.isArray(annotation.rect) ? (annotation.rect as number[]) : undefined,
+            );
+            links.push({ label: label || url, url });
+          }
+        }
+      } catch {
+        // Ignore annotation extraction errors on malformed PDFs.
+      }
     }
-    return pages.join("\n\n").trim();
+
+    const text = pages.join("\n\n").trim();
+    for (const inlineLink of extractTextLinks(text)) {
+      if (!seenUrls.has(inlineLink.url)) {
+        seenUrls.add(inlineLink.url);
+        links.push(inlineLink);
+      }
+    }
+    return { text, links };
   } finally {
     await loadingTask.destroy();
   }
@@ -82,17 +180,22 @@ export async function processUploadedDocument(options: {
   fs.writeFileSync(storedPath, rawBuffer);
 
   let content = "";
+  let links: ExtractedResumeLink[] = [];
   if (ext === ".pdf") {
     try {
-      content = await extractPdfText(new Uint8Array(rawBuffer));
+      const extracted = await extractPdfTextAndLinks(new Uint8Array(rawBuffer));
+      content = extracted.text;
+      links = extracted.links;
     } catch {
       content = "";
+      links = [];
     }
     if (content.length === 0) {
       content = `[Uploaded PDF: ${safeName}]`;
     }
   } else if (TEXT_EXTENSIONS.has(ext) || file.type.startsWith("text/")) {
     content = rawBuffer.toString("utf8").replaceAll("\0", "").trim();
+    links = extractTextLinks(content);
   } else {
     content = `[Uploaded file: ${safeName}]`;
   }
@@ -104,6 +207,7 @@ export async function processUploadedDocument(options: {
   return {
     title: safeName,
     content,
+    links,
     storedPath: path.relative(dataDir, storedPath),
   };
 }

@@ -1,3 +1,4 @@
+import { cn } from "@/lib/cn";
 import { FileWarning } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import { useEffect, useRef, useState } from "react";
@@ -22,9 +23,13 @@ type PreviewState =
 export function ResumePdfPreview({
   pdfUrl,
   versionKey,
+  altPrefix = "Tailored resume",
+  className,
 }: {
   pdfUrl: string;
   versionKey: string;
+  altPrefix?: string;
+  className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(760);
@@ -155,7 +160,7 @@ export function ResumePdfPreview({
   }, [pdfUrl, versionKey, containerWidth]);
 
   return (
-    <div ref={containerRef} className="w-full">
+    <div ref={containerRef} className={cn("w-full", className)}>
       {state.kind === "loading" ? (
         <div
           aria-label="Loading resume preview"
@@ -172,7 +177,7 @@ export function ResumePdfPreview({
             <img
               key={page.pageNumber}
               src={page.dataUrl}
-              alt={`Tailored resume page ${page.pageNumber}`}
+              alt={`${altPrefix} page ${page.pageNumber}`}
               width={page.width}
               height={page.height}
               className="block w-full rounded-lg border border-border bg-white shadow-sm select-none"

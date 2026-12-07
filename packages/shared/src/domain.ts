@@ -459,3 +459,95 @@ export const TailorResumeResultSchema = z.object({
   durationMs: z.number().int().nonnegative(),
 });
 export type TailorResumeResult = z.infer<typeof TailorResumeResultSchema>;
+
+export const OnboardingAgentKindSchema = z.enum(["resume_conversion", "resume_research"]);
+export type OnboardingAgentKind = z.infer<typeof OnboardingAgentKindSchema>;
+
+export const OnboardingAgentStatusSchema = z.enum(["queued", "running", "succeeded", "failed"]);
+export type OnboardingAgentStatus = z.infer<typeof OnboardingAgentStatusSchema>;
+
+export const OnboardingAgentSourceKindSchema = z.enum([
+  "github",
+  "linkedin",
+  "website",
+  "blog",
+  "resume",
+  "doc",
+]);
+export type OnboardingAgentSourceKind = z.infer<typeof OnboardingAgentSourceKindSchema>;
+
+export const OnboardingAgentSourceStatusSchema = z.enum(["searching", "done", "unavailable"]);
+export type OnboardingAgentSourceStatus = z.infer<typeof OnboardingAgentSourceStatusSchema>;
+
+export const OnboardingAgentSourceSchema = z.object({
+  id: z.string().min(1),
+  kind: OnboardingAgentSourceKindSchema,
+  label: z.string().min(1),
+  url: z.string().nullable().default(null),
+  status: OnboardingAgentSourceStatusSchema.default("done"),
+});
+export type OnboardingAgentSource = z.infer<typeof OnboardingAgentSourceSchema>;
+
+export const OnboardingAgentStepStatusSchema = z.enum(["running", "done", "failed"]);
+export type OnboardingAgentStepStatus = z.infer<typeof OnboardingAgentStepStatusSchema>;
+
+export const OnboardingAgentStepSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  status: OnboardingAgentStepStatusSchema,
+  detail: z.string().nullable().default(null),
+  timestamp: z.string().datetime({ offset: true }),
+});
+export type OnboardingAgentStep = z.infer<typeof OnboardingAgentStepSchema>;
+
+export const OnboardingContactSuggestionsSchema = z.object({
+  fullName: z.string().optional(),
+  email: z.string().optional(),
+  phone: z.string().optional(),
+  location: z.string().optional(),
+  linkedin: z.string().optional(),
+  github: z.string().optional(),
+  website: z.string().optional(),
+});
+export type OnboardingContactSuggestions = z.infer<typeof OnboardingContactSuggestionsSchema>;
+
+export const OnboardingResearchFactSchema = z.object({
+  sourceId: z.string().min(1),
+  sourceUrl: z.string().nullable().default(null),
+  quote: z.string().min(1),
+  strength: z.enum(["contribution", "scope", "background"]).default("background"),
+});
+export type OnboardingResearchFact = z.infer<typeof OnboardingResearchFactSchema>;
+
+export const OnboardingAgentRunSchema = z.object({
+  id: z.string().min(1),
+  kind: OnboardingAgentKindSchema,
+  title: z.string().min(1),
+  status: OnboardingAgentStatusSchema,
+  provider: CliProviderSchema.nullable(),
+  model: z.string().nullable(),
+  modelLabel: z.string().nullable().default(null),
+  stepNumber: z.number().int().nonnegative().default(0),
+  totalSteps: z.number().int().positive().nullable().default(null),
+  currentStepLabel: z.string().nullable().default(null),
+  sources: z.array(OnboardingAgentSourceSchema).default([]),
+  steps: z.array(OnboardingAgentStepSchema).default([]),
+  doneLabel: z.string().nullable().default(null),
+  warning: z.string().nullable().default(null),
+  error: z.string().nullable().default(null),
+  pdfAvailable: z.boolean().default(false),
+  contactSuggestions: OnboardingContactSuggestionsSchema.nullable().default(null),
+  factsCount: z.number().int().nonnegative().default(0),
+  resumeHash: z.string().nullable().default(null),
+  startedAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+  finishedAt: z.string().datetime({ offset: true }).nullable().default(null),
+  durationMs: z.number().int().nonnegative().default(0),
+});
+export type OnboardingAgentRun = z.infer<typeof OnboardingAgentRunSchema>;
+
+export const OnboardingAgentsStateSchema = z.object({
+  conversion: OnboardingAgentRunSchema.nullable().default(null),
+  research: OnboardingAgentRunSchema.nullable().default(null),
+});
+export type OnboardingAgentsState = z.infer<typeof OnboardingAgentsStateSchema>;

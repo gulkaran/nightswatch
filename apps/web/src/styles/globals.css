@@ -376,6 +376,80 @@
   animation: trace-hatch-scroll 0.9s linear infinite;
 }
 
+/* AffectUI-inspired Thinking State animations */
+@keyframes thinking-shimmer-sweep {
+  0% {
+    background-position: 180% 0;
+  }
+  100% {
+    background-position: -80% 0;
+  }
+}
+
+@keyframes thinking-grid-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.84);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes thinking-step-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.thinking-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 34%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 66%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: thinking-shimmer-sweep 2.1s linear infinite;
+}
+
+.thinking-grid-cell {
+  animation: thinking-grid-pulse 1.35s ease-in-out infinite;
+}
+
+.thinking-step-enter {
+  animation: thinking-step-reveal 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-shimmer {
+    animation: none;
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: var(--foreground);
+  }
+
+  .thinking-grid-cell,
+  .thinking-step-enter {
+    animation: none;
+  }
+}
+
 :where(:not(iframe))::-webkit-scrollbar {
   width: var(--app-scrollbar-width);
   height: var(--app-scrollbar-width);

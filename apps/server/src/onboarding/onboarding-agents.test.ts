@@ -1,0 +1,570 @@
+import fs from "node:fs";
+import { writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  OnboardingAgentsResponseSchema,
+  OnboardingStateResponseSchema,
+  type SseEvent,
+} from "@nightswatch/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ServerConfig } from "../config.js";
+import { openDatabase } from "../db/client.js";
+import { seedScenario } from "../db/fixtures/scenarios.js";
+import { getBaseResumeDoc, listKnowledgeDocs } from "../db/knowledge-repo.js";
+import { searchKnowledgeDocs } from "../db/knowledge-search.js";
+import { saveOnboardingResumeSource } from "../db/queries.js";
+import { EventBus } from "../events/bus.js";
+import { createApp } from "../http/app.js";
+import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
+import { RESUME_LATEX_TEMPLATE } from "../resume/template.js";
+import { buildTestPdf } from "../resume/test-pdf.js";
+import { runOnboardingResumeConversion } from "./convert-resume.js";
+import { createOnboardingAgentsManager } from "./manager.js";
+import { runOnboardingProfileResearch } from "./research-profile.js";
+import {
+  type ResearchPage,
+  extractResearchHtml,
+  publicResearchAddress,
+  publicResearchUrl,
+} from "./research-web.js";
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightswatch-onboarding-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("research-web SSRF & HTML extraction", () => {
+  it("accepts public https URLs and rejects private/localhost/http URLs", () => {
+    expect(publicResearchUrl("https://github.com/octocat?utm_source=test")?.href).toBe(
+      "https://github.com/octocat",
+    );
+    expect(publicResearchUrl("http://github.com/octocat")).toBeNull();
+    expect(publicResearchUrl("https://localhost/admin")).toBeNull();
+    expect(publicResearchUrl("https://127.0.0.1/secret")).toBeNull();
+    expect(publicResearchUrl("https://user:pass@github.com/octocat")).toBeNull();
+
+    expect(publicResearchAddress("93.184.216.34")).toBe(true);
+    expect(publicResearchAddress("127.0.0.1")).toBe(false);
+    expect(publicResearchAddress("10.0.0.1")).toBe(false);
+    expect(publicResearchAddress("192.168.1.5")).toBe(false);
+    expect(publicResearchAddress("169.254.169.254")).toBe(false);
+    expect(publicResearchAddress("::1")).toBe(false);
+    expect(publicResearchAddress("2606:2800:220:1:248:1893:25c8:1946")).toBe(true);
+  });
+
+  it("extracts readable text, title, blog links, and heading hints from HTML", () => {
+    const html = `<!doctype html>
+      <html>
+        <head><title>Jordan Lee — Portfolio</title></head>
+        <body>
+          <script>window.secret = 1;</script>
+          <h1>Featured Work</h1>
+          <p>Built a distributed tracing engine in Rust.</p>
+          <a href="/projects/tracer">Tracer Case Study</a>
+          <a href="https://blog.jordanlee.dev">My Blog</a>
+        </body>
+      </html>`;
+    const page = extractResearchHtml(html, "https://jordanlee.dev/");
+    expect(page.title).toBe("Jordan Lee — Portfolio");
+    expect(page.text).toContain("distributed tracing engine in Rust");
+    expect(page.text).not.toContain("window.secret");
+    expect(page.links).toContain("https://jordanlee.dev/projects/tracer");
+    expect(page.blogLinks).toContain("https://blog.jordanlee.dev/");
+    expect(page.linkHints?.["https://jordanlee.dev/projects/tracer"]).toEqual({
+      label: "Tracer Case Study",
+      heading: "Featured Work",
+    });
+  });
+});
+
+describe("Onboarding resume conversion & profile research agents", () => {
+  it("converts uploaded resume to template.tex format, validates PDF, and broadcasts SSE updates", async () => {
+    const dataDir = createTempDir();
+    const handle = openDatabase(":memory:");
+    const eventBus = new EventBus();
+    const events: SseEvent[] = [];
+    eventBus.subscribe((event) => events.push(event));
+
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      saveOnboardingResumeSource(handle.db, {
+        title: "Jordan_Lee_Resume.pdf",
+        rawText:
+          "Jordan Lee\njordan@example.com | https://github.com/jordanlee\nSenior Engineer at Acme Corp — Reduced p99 latency by 42%.",
+        links: [{ label: "GitHub", url: "https://github.com/jordanlee" }],
+      });
+
+      const convertedLatex = RESUME_LATEX_TEMPLATE.replace("Jake Ryan", "Jordan Lee");
+      const mockPdf = buildTestPdf([
+        [{ text: "Jordan Lee - Senior Engineer at Acme Corp", x: 72, y: 720 }],
+      ]);
+
+      const agenticRunner: AgenticProviderRunner = {
+        async runAgentic(req) {
+          expect(fs.existsSync(path.join(req.runDir, "template.tex"))).toBe(true);
+          expect(fs.existsSync(path.join(req.runDir, "uploaded-resume.txt"))).toBe(true);
+          await writeFile(path.join(req.runDir, "resume.tex"), convertedLatex, "utf8");
+          await writeFile(path.join(req.runDir, "resume.pdf"), mockPdf);
+          return {
+            provider: req.provider,
+            model: req.model ?? "claude-sonnet-4-6",
+            finalText: "Converted resume to Jake's LaTeX template. 1 page, 97% fill.",
+            toolTrace: [],
+            rawStdout: "",
+            rawStderr: "",
+            durationMs: 1200,
+            exitCode: 0,
+          };
+        },
+      };
+
+      const run = await runOnboardingResumeConversion({
+        db: handle.db,
+        dataDir,
+        eventBus,
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        agenticRunner,
+        tectonicBin: "/usr/bin/true",
+        validateFinalTex: async () => ({
+          metrics: {
+            ok: true,
+            pageCount: 1,
+            fillPct: 97.4,
+            remainingHeightPt: 18,
+            remainingLines: 1,
+            overflowLines: 0,
+            overfullBoxes: [],
+            marginIssues: [],
+            overlappingText: false,
+            errors: [],
+            hint: "PASS: 1 page, 97.4% filled, clean margins and layout.",
+          },
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 250,
+            pageCount: 1,
+            fillPct: 97.4,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        }),
+      });
+
+      expect(run.status).toBe("succeeded");
+      expect(run.provider).toBe("claude");
+      expect(run.pdfAvailable).toBe(true);
+      expect(run.doneLabel).toContain("97% fill");
+
+      const baseResume = getBaseResumeDoc(handle.db);
+      expect(baseResume?.content).toContain("\\textbf{\\Huge \\scshape Jordan Lee}");
+      expect(fs.existsSync(path.join(dataDir, "resumes", "base-resume.pdf"))).toBe(true);
+      expect(events.some((e) => e.type === "onboarding.agent_updated")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("crawls GitHub, handles LinkedIn authwall, crawls portfolio & blog, indexes FTS5, and extracts contact suggestions", async () => {
+    const handle = openDatabase(":memory:");
+    const eventBus = new EventBus();
+    const events: SseEvent[] = [];
+    eventBus.subscribe((event) => events.push(event));
+
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      const rawText = [
+        "Jordan Lee",
+        "San Francisco, CA | jordan@example.com | +1 415 555 0199",
+        "github.com/jordanlee | linkedin.com/in/jordanlee | https://jordanlee.dev",
+        "Projects: Built Tracer observability engine.",
+      ].join("\n");
+
+      saveOnboardingResumeSource(handle.db, {
+        title: "Jordan_Lee_Resume.pdf",
+        rawText,
+        links: [
+          { label: "GitHub", url: "https://github.com/jordanlee" },
+          { label: "LinkedIn", url: "https://linkedin.com/in/jordanlee" },
+          { label: "Portfolio", url: "https://jordanlee.dev" },
+        ],
+      });
+
+      const pages: Record<string, ResearchPage> = {
+        "https://api.github.com/users/jordanlee": {
+          url: "https://api.github.com/users/jordanlee",
+          text: JSON.stringify({
+            login: "jordanlee",
+            type: "User",
+            name: "Jordan Lee",
+            bio: "Systems & frontend engineer",
+            location: "San Francisco, CA",
+          }),
+          links: [],
+        },
+        "https://github.com/jordanlee": {
+          url: "https://github.com/jordanlee",
+          text: "Pinned repositories: tracer",
+          links: ["https://github.com/jordanlee/tracer"],
+        },
+        "https://api.github.com/users/jordanlee/repos?sort=updated&per_page=100&page=1": {
+          url: "https://api.github.com/users/jordanlee/repos?sort=updated&per_page=100&page=1",
+          text: JSON.stringify([
+            {
+              name: "tracer",
+              description: "Low-overhead distributed tracer",
+              owner: { login: "jordanlee" },
+              fork: false,
+              archived: false,
+            },
+          ]),
+          links: [],
+        },
+        "https://api.github.com/repos/jordanlee/tracer/readme": {
+          url: "https://api.github.com/repos/jordanlee/tracer/readme",
+          text: JSON.stringify({
+            encoding: "utf8",
+            content:
+              "# Tracer\nDesigned and shipped a zero-allocation span collector handling 120K spans/sec.",
+          }),
+          links: [],
+        },
+        "https://linkedin.com/in/jordanlee": {
+          url: "https://linkedin.com/in/jordanlee",
+          text: "Sign in to view Jordan Lee's full profile - authwall",
+          links: [],
+        },
+        "https://jordanlee.dev/": {
+          url: "https://jordanlee.dev/",
+          title: "Jordan Lee",
+          text: "Welcome to Jordan Lee's engineering portfolio.",
+          links: ["https://jordanlee.dev/projects/tracer", "https://blog.jordanlee.dev/"],
+          blogLinks: ["https://blog.jordanlee.dev/"],
+          linkHints: {
+            "https://jordanlee.dev/projects/tracer": {
+              label: "Tracer Case Study",
+              heading: "Projects",
+            },
+            "https://blog.jordanlee.dev/": { label: "My Blog", heading: "Writing" },
+          },
+        },
+        "https://jordanlee.dev/projects/tracer": {
+          url: "https://jordanlee.dev/projects/tracer",
+          title: "How I built Tracer",
+          text: "Cut trace ingestion memory by 58% by replacing JSON buffers with ring buffers.",
+          links: [],
+        },
+        "https://blog.jordanlee.dev/": {
+          url: "https://blog.jordanlee.dev/",
+          title: "Engineering Notes",
+          text: "Notes on high-throughput browser rendering and local-first SQLite.",
+          links: [],
+        },
+      };
+
+      const structuredRunner: StructuredProviderRunner = {
+        async runStructured(req) {
+          const input = JSON.parse(req.userPrompt) as {
+            sources: Array<{ id: string; text: string }>;
+          };
+          const readmeSource = input.sources.find((s) => s.text.includes("zero-allocation"));
+          const portfolioSource = input.sources.find((s) => s.text.includes("ring buffers"));
+          const parsed = req.schema.parse({
+            contacts: [
+              { field: "name", value: "Jordan Lee", sourceId: "resume", quote: "Jordan Lee" },
+              {
+                field: "email",
+                value: "jordan@example.com",
+                sourceId: "resume",
+                quote: "San Francisco, CA | jordan@example.com | +1 415 555 0199",
+              },
+              {
+                field: "phone",
+                value: "+1 415 555 0199",
+                sourceId: "resume",
+                quote: "San Francisco, CA | jordan@example.com | +1 415 555 0199",
+              },
+              {
+                field: "location",
+                value: "San Francisco, CA",
+                sourceId: "resume",
+                quote: "San Francisco, CA | jordan@example.com | +1 415 555 0199",
+              },
+            ],
+            facts: [
+              {
+                sourceId: readmeSource?.id ?? "missing",
+                quote:
+                  "Designed and shipped a zero-allocation span collector handling 120K spans/sec.",
+                strength: "contribution",
+              },
+              {
+                sourceId: portfolioSource?.id ?? "missing",
+                quote:
+                  "Cut trace ingestion memory by 58% by replacing JSON buffers with ring buffers.",
+                strength: "contribution",
+              },
+            ],
+          });
+          return {
+            data: parsed,
+            provider: req.provider,
+            model: req.model ?? "claude-sonnet-4-6",
+            durationMs: 300,
+            retries: 0,
+            rawOutput: JSON.stringify(parsed),
+          };
+        },
+      };
+
+      const run = await runOnboardingProfileResearch({
+        db: handle.db,
+        eventBus,
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        readPage: async (url) => {
+          const page = pages[url];
+          if (!page) {
+            throw new Error("404");
+          }
+          return page;
+        },
+        structuredRunner,
+      });
+
+      expect(run.status).toBe("succeeded");
+      expect(
+        run.sources.some((s) => s.label === "GitHub – @jordanlee" && s.status === "done"),
+      ).toBe(true);
+      expect(run.sources.some((s) => s.label === "GitHub – tracer" && s.status === "done")).toBe(
+        true,
+      );
+      expect(run.sources.some((s) => s.kind === "linkedin" && s.status === "unavailable")).toBe(
+        true,
+      );
+      expect(run.sources.some((s) => s.url === "https://jordanlee.dev/projects/tracer")).toBe(true);
+
+      expect(run.contactSuggestions).toMatchObject({
+        fullName: "Jordan Lee",
+        email: "jordan@example.com",
+        phone: "+1 415 555 0199",
+        location: "San Francisco, CA",
+        github: "https://github.com/jordanlee",
+        linkedin: "https://linkedin.com/in/jordanlee",
+        website: "https://jordanlee.dev/",
+      });
+      expect(run.factsCount).toBe(2);
+      expect(run.warning).toContain("LinkedIn");
+
+      const portfolioDocs = listKnowledgeDocs(handle.db, "portfolio_snapshot");
+      expect(portfolioDocs.length).toBeGreaterThanOrEqual(2);
+      const searchHits = searchKnowledgeDocs(handle.sqlite, "zero-allocation");
+      expect(searchHits.length).toBeGreaterThanOrEqual(1);
+      expect(events.some((e) => e.type === "onboarding.agent_updated")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("starts both onboarding agents over HTTP POST /api/onboarding/agents/start and exposes converted PDF", async () => {
+    const dataDir = createTempDir();
+    const handle = openDatabase(":memory:");
+    const eventBus = new EventBus();
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      const convertedLatex = RESUME_LATEX_TEMPLATE.replace("Jake Ryan", "Sam Chen");
+      const mockPdf = buildTestPdf([[{ text: "Sam Chen - Software Engineer", x: 72, y: 720 }]]);
+
+      const config: ServerConfig = {
+        host: "127.0.0.1",
+        port: 3000,
+        dataDir,
+        dbPath: ":memory:",
+        checkpointsDir: path.join(dataDir, "checkpoints"),
+        auth: { mode: "local" },
+        webDistDir: "/tmp/nonexistent",
+      };
+
+      const app = createApp({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        config,
+        eventBus,
+        tectonicBin: "/usr/bin/true",
+        providerWhichImpl: () => null,
+        agenticRunner: {
+          async runAgentic(req) {
+            await writeFile(path.join(req.runDir, "resume.tex"), convertedLatex, "utf8");
+            await writeFile(path.join(req.runDir, "resume.pdf"), mockPdf);
+            return {
+              provider: req.provider,
+              model: "claude-sonnet-4-6",
+              finalText: "Done",
+              toolTrace: [],
+              rawStdout: "",
+              rawStderr: "",
+              durationMs: 100,
+              exitCode: 0,
+            };
+          },
+        },
+        structuredRunner: {
+          async runStructured(req) {
+            return {
+              data: req.schema.parse({
+                contacts: [
+                  { field: "name", value: "Sam Chen", sourceId: "resume", quote: "Sam Chen" },
+                ],
+                facts: [],
+              }),
+              provider: req.provider,
+              model: "claude-sonnet-4-6",
+              durationMs: 50,
+              retries: 0,
+              rawOutput: "{}",
+            };
+          },
+        },
+        validateFinalTex: async () => ({
+          metrics: {
+            ok: true,
+            pageCount: 1,
+            fillPct: 96.2,
+            remainingHeightPt: 22,
+            remainingLines: 1,
+            overflowLines: 0,
+            overfullBoxes: [],
+            marginIssues: [],
+            overlappingText: false,
+            errors: [],
+            hint: "PASS",
+          },
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 50,
+            pageCount: 1,
+            fillPct: 96.2,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        }),
+        readResearchPage: async () => {
+          throw new Error("no network in test");
+        },
+      });
+
+      // Without a resume, starting agents returns 400.
+      const beforeUploadRes = await app.request("/api/onboarding/agents/start", {
+        method: "POST",
+      });
+      expect(beforeUploadRes.status).toBe(400);
+
+      // Upload a resume first.
+      const uploadRes = await app.request("/api/onboarding/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Sam_Chen_Resume.txt",
+          content: "Sam Chen\nsam@example.com\nBuilt TypeScript services.",
+        }),
+      });
+      expect(uploadRes.status).toBe(200);
+
+      // Kick off both onboarding agents.
+      const startRes = await app.request("/api/onboarding/agents/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "claude", model: "claude-sonnet-4-6" }),
+      });
+      expect(startRes.status).toBe(202);
+      const initial = OnboardingAgentsResponseSchema.parse(await startRes.json());
+      expect(initial.conversion).not.toBeNull();
+      expect(initial.research).not.toBeNull();
+
+      // Poll briefly until both background promises settle.
+      let settled = initial;
+      for (let i = 0; i < 40; i += 1) {
+        const pollRes = await app.request("/api/onboarding/agents");
+        settled = OnboardingAgentsResponseSchema.parse(await pollRes.json());
+        if (
+          settled.conversion?.status === "succeeded" &&
+          settled.research?.status === "succeeded"
+        ) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      expect(settled.conversion?.status).toBe("succeeded");
+      expect(settled.research?.status).toBe("succeeded");
+      expect(settled.research?.contactSuggestions?.fullName).toBe("Sam Chen");
+
+      // Converted PDF endpoint returns valid PDF bytes.
+      const pdfRes = await app.request("/api/onboarding/resume.pdf");
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+
+      // GET /api/onboarding reflects both completed agent runs.
+      const stateRes = await app.request("/api/onboarding");
+      const state = OnboardingStateResponseSchema.parse(await stateRes.json());
+      expect(state.agents.conversion?.status).toBe("succeeded");
+      expect(state.agents.research?.status).toBe("succeeded");
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("deduplicates concurrent manager starts for the same resume hash", async () => {
+    const dataDir = createTempDir();
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      saveOnboardingResumeSource(handle.db, {
+        title: "Resume.txt",
+        rawText: "Taylor Kim\ntaylor@example.com",
+      });
+      let calls = 0;
+      const manager = createOnboardingAgentsManager({
+        db: handle.db,
+        dataDir,
+        structuredRunner: {
+          async runStructured(req) {
+            calls += 1;
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            return {
+              data: req.schema.parse({ contacts: [], facts: [] }),
+              provider: req.provider,
+              model: "claude-sonnet-4-6",
+              durationMs: 40,
+              retries: 0,
+              rawOutput: "{}",
+            };
+          },
+        },
+        providerWhichImpl: () => null,
+      });
+
+      manager.start({ kinds: ["resume_research"], provider: "claude" });
+      manager.start({ kinds: ["resume_research"], provider: "claude" });
+      await manager.waitForIdle();
+      expect(calls).toBe(1);
+    } finally {
+      handle.close();
+    }
+  });
+});

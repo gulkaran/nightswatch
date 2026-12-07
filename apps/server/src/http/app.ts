@@ -12,12 +12,14 @@ import {
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
   KnowledgeDocResponseSchema,
+  OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
   RunAnywayResponseSchema,
   ScanNowResponseSchema,
   type SseEvent,
+  StartOnboardingAgentsRequestSchema,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
   TailorTraceResponseSchema,
@@ -34,23 +36,28 @@ import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/c
 import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
 import {
+  clearOnboardingAgentRuns,
   completeOnboarding,
   createSupportingDoc,
   deleteSupportingDoc,
   getApplicationDetail,
   getMissionControl,
+  getOnboardingResumeSource,
   getProviderPreferences,
   getRuntimeState,
   getTailorTrace,
+  hashResumeContent,
   listApplications,
   markRuntimeVisited,
   overrideFilteredApplication,
   saveBaseResumeDoc,
+  saveOnboardingResumeSource,
   updateApplicationAnswer,
   updateRuntimeState,
   upsertProviderPreference,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
+import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
 import {
   ingestJobByUrl,
   runBoardPoll,
@@ -62,6 +69,7 @@ import {
   ProviderExecutionError,
   ProviderNotInstalledError,
   ProviderTimeoutError,
+  type StructuredProviderRunner,
   type WhichResolver,
   inspectProvider,
   inspectProviders,
@@ -110,6 +118,8 @@ export interface CreateAppDependencies {
   fetchImpl?: typeof fetch;
   boardCatalog?: readonly BoardCatalogEntry[];
   agenticRunner?: AgenticProviderRunner;
+  structuredRunner?: StructuredProviderRunner;
+  readResearchPage?: typeof readResearchPage;
   tectonicBin?: string;
   validateFinalTex?: FinalResumeValidator;
   providerWhichImpl?: WhichResolver;
@@ -186,6 +196,18 @@ export function createApp(deps: CreateAppDependencies): Hono {
 
   const app = new Hono();
   let scanInFlight = false;
+  const onboardingAgents = createOnboardingAgentsManager({
+    db,
+    dataDir: config.dataDir,
+    eventBus,
+    agenticRunner: deps.agenticRunner,
+    structuredRunner: deps.structuredRunner,
+    tectonicBin: deps.tectonicBin,
+    validateFinalTex: deps.validateFinalTex,
+    readResearchPage: deps.readResearchPage,
+    providerWhichImpl: deps.providerWhichImpl,
+    providerExecutor: deps.providerExecutor,
+  });
 
   app.use("/api/*", createAuthMiddleware(config.auth));
 
@@ -256,6 +278,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     const profile = getCandidateProfile(db);
     const baseResume = getBaseResumeDoc(db);
     const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
+    const agents = onboardingAgents.getState();
     return c.json(
       OnboardingStateResponseSchema.parse({
         onboarded: runtime.onboarded,
@@ -263,12 +286,14 @@ export function createApp(deps: CreateAppDependencies): Hono {
         profile,
         baseResume,
         supportingDocs,
+        agents,
       }),
       200,
     );
   });
 
   app.post("/api/onboarding/resume", async (c) => {
+    const previousHash = getOnboardingResumeSource(db)?.resumeHash ?? null;
     const contentType = c.req.header("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {
       const formData = await c.req.formData();
@@ -281,6 +306,17 @@ export function createApp(deps: CreateAppDependencies): Hono {
           file,
           dataDir: config.dataDir,
           subdir: "resumes",
+        });
+        const resumeHash = hashResumeContent(extracted.content);
+        if (previousHash && previousHash !== resumeHash) {
+          clearOnboardingAgentRuns(db);
+        }
+        saveOnboardingResumeSource(db, {
+          title: extracted.title,
+          rawText: extracted.content,
+          links: extracted.links,
+          storedPath: extracted.storedPath,
+          resumeHash,
         });
         const doc = saveBaseResumeDoc(db, {
           title: extracted.title,
@@ -304,8 +340,78 @@ export function createApp(deps: CreateAppDependencies): Hono {
     if (!parsed.success) {
       return c.json({ error: "Invalid resume payload", issues: parsed.error.issues }, 400);
     }
+    const resumeHash = hashResumeContent(parsed.data.content);
+    if (previousHash && previousHash !== resumeHash) {
+      clearOnboardingAgentRuns(db);
+    }
+    saveOnboardingResumeSource(db, {
+      title: parsed.data.title,
+      rawText: parsed.data.content,
+      resumeHash,
+    });
     const doc = saveBaseResumeDoc(db, parsed.data);
     return c.json(KnowledgeDocResponseSchema.parse({ doc }), 200);
+  });
+
+  app.get("/api/onboarding/agents", (c) => {
+    return c.json(OnboardingAgentsResponseSchema.parse(onboardingAgents.getState()), 200);
+  });
+
+  app.post("/api/onboarding/agents/start", async (c) => {
+    const bodyResult = await readOptionalJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = StartOnboardingAgentsRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid onboarding agents request", issues: parsed.error.issues },
+        400,
+      );
+    }
+
+    if (!getOnboardingResumeSource(db)) {
+      const existingBase = getBaseResumeDoc(db);
+      if (!existingBase) {
+        return c.json({ error: "Upload a base resume before starting onboarding agents." }, 400);
+      }
+      saveOnboardingResumeSource(db, {
+        title: existingBase.title,
+        rawText: existingBase.content,
+        storedPath: existingBase.sourceUrl,
+      });
+    }
+
+    const { state } = onboardingAgents.start({
+      kinds: parsed.data.kinds,
+      force: parsed.data.force,
+      provider: parsed.data.provider,
+      model: parsed.data.model,
+    });
+    return c.json(OnboardingAgentsResponseSchema.parse(state), 202);
+  });
+
+  app.get("/api/onboarding/resume.pdf", (c) => {
+    const source = getOnboardingResumeSource(db);
+    const candidatePath = source?.convertedPdfPath
+      ? path.isAbsolute(source.convertedPdfPath)
+        ? source.convertedPdfPath
+        : path.resolve(config.dataDir, source.convertedPdfPath)
+      : path.resolve(config.dataDir, "resumes", "base-resume.pdf");
+
+    if (!fs.existsSync(candidatePath)) {
+      return c.json({ error: "Converted base resume PDF not found" }, 404);
+    }
+
+    const pdfBytes = fs.readFileSync(candidatePath);
+    return new Response(pdfBytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": 'inline; filename="base-resume.pdf"',
+        "Cache-Control": "no-store",
+      },
+    });
   });
 
   app.post("/api/onboarding/supporting-docs", async (c) => {
