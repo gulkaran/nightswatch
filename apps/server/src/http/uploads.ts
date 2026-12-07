@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ExtractedResumeLink } from "../db/queries.js";
+import { extractDocxTextAndLinks } from "./docx.js";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const TEXT_EXTENSIONS = new Set([".tex", ".txt", ".md", ".markdown", ".json", ".csv"]);
 
 export class UploadValidationError extends Error {
@@ -192,6 +194,18 @@ export async function processUploadedDocument(options: {
     }
     if (content.length === 0) {
       content = `[Uploaded PDF: ${safeName}]`;
+    }
+  } else if (ext === ".docx" || file.type === DOCX_MIME_TYPE) {
+    try {
+      const extracted = extractDocxTextAndLinks(rawBuffer);
+      content = extracted.text.replaceAll("\0", "").trim();
+      links = extracted.links;
+    } catch {
+      content = "";
+      links = [];
+    }
+    if (content.length === 0) {
+      content = `[Uploaded DOCX: ${safeName}]`;
     }
   } else if (TEXT_EXTENSIONS.has(ext) || file.type.startsWith("text/")) {
     content = rawBuffer.toString("utf8").replaceAll("\0", "").trim();
