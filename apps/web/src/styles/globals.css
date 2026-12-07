@@ -393,3 +393,40 @@
 :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
   background: var(--app-scrollbar-thumb-hover);
 }
+
+/* Dual-thumb range slider inputs (tracks are painted by the wrapper; thumbs stay interactive). */
+.range-slider-thumb {
+  pointer-events: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+
+.range-slider-thumb::-webkit-slider-thumb {
+  pointer-events: auto;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--primary);
+  background: var(--card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
+  cursor: pointer;
+  transition: transform 100ms ease-out;
+}
+
+.range-slider-thumb::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+.range-slider-thumb::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--primary);
+  background: var(--card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
+  cursor: pointer;
+}

@@ -13,13 +13,18 @@ import {
   type ApplicationSummary,
   ApplicationSummarySchema,
   type AtsProvider,
+  CandidateProfileDetailsSchema,
   type ChatCounts,
   ChatSectionSchema,
+  type CliProvider,
+  CliProviderSchema,
   type CompleteOnboardingRequest,
   type DaemonState,
   DaemonStateSchema,
   JobPostingSchema,
   KeywordSpanSchema,
+  type KnowledgeDoc,
+  KnowledgeDocSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
   type OperatingMode,
@@ -30,6 +35,7 @@ import {
   TailoredResumeSchema,
   TraceStepSchema,
   type UpdateOperatingModeRequest,
+  type UpdateProviderPreferenceRequest,
   getApplicationBucket,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
@@ -43,6 +49,7 @@ import {
   chatMessages,
   jobPostings,
   knowledgeDocs,
+  providerPreferences,
   runtimeState,
   tailorTraces,
   tailoredResumes,
@@ -651,48 +658,178 @@ export function overrideFilteredApplication(
   };
 }
 
-function escapeLatexText(value: string): string {
-  return value
-    .replace(/\\/g, "\\textbackslash{}")
-    .replace(/([#$%&_{}])/g, "\\$1")
-    .replace(/~/g, "\\textasciitilde{}")
-    .replace(/\^/g, "\\textasciicircum{}");
+export interface ProviderPreferenceRecord {
+  provider: CliProvider;
+  enabled: boolean;
+  favoriteModels: string[];
+  updatedAt: string;
 }
 
-function normalizeResumeToLatex(content: string, fullName: string): string {
-  const trimmed = content.trim();
-  if (/\\documentclass\b/.test(trimmed)) {
-    return trimmed;
+export function getProviderPreferences(
+  db: AppDatabase,
+): Map<CliProvider, ProviderPreferenceRecord> {
+  const rows = db.select().from(providerPreferences).all();
+  const result = new Map<CliProvider, ProviderPreferenceRecord>();
+  for (const row of rows) {
+    const parsedProvider = CliProviderSchema.safeParse(row.provider);
+    if (!parsedProvider.success) {
+      continue;
+    }
+    const favoriteModels = parseJsonArray(row.favoriteModelsJson, z.string().min(1));
+    result.set(parsedProvider.data, {
+      provider: parsedProvider.data,
+      enabled: row.enabled,
+      favoriteModels,
+      updatedAt: row.updatedAt,
+    });
+  }
+  return result;
+}
+
+export function upsertProviderPreference(
+  db: AppDatabase,
+  provider: CliProvider,
+  input: UpdateProviderPreferenceRequest,
+): ProviderPreferenceRecord {
+  const now = new Date().toISOString();
+  const existing = db
+    .select()
+    .from(providerPreferences)
+    .where(eq(providerPreferences.provider, provider))
+    .get();
+
+  const existingFavorites = existing
+    ? parseJsonArray(existing.favoriteModelsJson, z.string().min(1))
+    : [];
+  const nextEnabled = input.enabled ?? existing?.enabled ?? true;
+  const nextFavorites =
+    input.favoriteModels !== undefined
+      ? [...new Set(input.favoriteModels.map((item) => item.trim()).filter(Boolean))]
+      : existingFavorites;
+
+  if (existing) {
+    db.update(providerPreferences)
+      .set({
+        enabled: nextEnabled,
+        favoriteModelsJson: JSON.stringify(nextFavorites),
+        updatedAt: now,
+      })
+      .where(eq(providerPreferences.provider, provider))
+      .run();
+  } else {
+    db.insert(providerPreferences)
+      .values({
+        provider,
+        enabled: nextEnabled,
+        favoriteModelsJson: JSON.stringify(nextFavorites),
+        updatedAt: now,
+      })
+      .run();
   }
 
-  const paragraphs = trimmed
-    .split(/\r?\n\s*\r?\n/)
-    .map((block) => block.trim())
-    .filter((block) => block.length > 0);
+  return {
+    provider,
+    enabled: nextEnabled,
+    favoriteModels: nextFavorites,
+    updatedAt: now,
+  };
+}
 
-  const bodyLines = paragraphs.map((paragraph) => {
-    const lines = paragraph
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    const isBulletList = lines.length > 0 && lines.every((line) => /^[-*•]\s+/.test(line));
-    if (isBulletList) {
-      const items = lines.map(
-        (line) => `  \\item ${escapeLatexText(line.replace(/^[-*•]\s+/, ""))}`,
-      );
-      return `\\begin{itemize}\n${items.join("\n")}\n\\end{itemize}`;
-    }
-    return lines.map((line) => escapeLatexText(line)).join(" \\\\\n");
+export function saveBaseResumeDoc(
+  db: AppDatabase,
+  input: { title: string; content: string; sourceUrl?: string | null },
+): KnowledgeDoc {
+  const now = new Date().toISOString();
+  const existing = db
+    .select({ id: knowledgeDocs.id })
+    .from(knowledgeDocs)
+    .where(eq(knowledgeDocs.kind, "base_resume"))
+    .orderBy(desc(knowledgeDocs.updatedAt), asc(knowledgeDocs.id))
+    .limit(1)
+    .get();
+
+  if (existing) {
+    db.update(knowledgeDocs)
+      .set({
+        title: input.title,
+        content: input.content,
+        sourceUrl: input.sourceUrl ?? null,
+        updatedAt: now,
+      })
+      .where(eq(knowledgeDocs.id, existing.id))
+      .run();
+    return KnowledgeDocSchema.parse({
+      id: existing.id,
+      kind: "base_resume",
+      title: input.title,
+      content: input.content,
+      sourceUrl: input.sourceUrl ?? null,
+      updatedAt: now,
+    });
+  }
+
+  const id = "doc-base-resume";
+  db.insert(knowledgeDocs)
+    .values({
+      id,
+      kind: "base_resume",
+      title: input.title,
+      content: input.content,
+      sourceUrl: input.sourceUrl ?? null,
+      updatedAt: now,
+    })
+    .run();
+
+  return KnowledgeDocSchema.parse({
+    id,
+    kind: "base_resume",
+    title: input.title,
+    content: input.content,
+    sourceUrl: input.sourceUrl ?? null,
+    updatedAt: now,
   });
+}
 
-  return [
-    "\\documentclass[11pt]{article}",
-    "\\usepackage[margin=0.7in]{geometry}",
-    "\\begin{document}",
-    `\\section*{${escapeLatexText(fullName)}}`,
-    ...bodyLines,
-    "\\end{document}",
-  ].join("\n\n");
+export function createSupportingDoc(
+  db: AppDatabase,
+  input: { title: string; content: string; sourceUrl?: string | null },
+): KnowledgeDoc {
+  const now = new Date().toISOString();
+  const id = `doc-upload-${crypto.randomUUID().slice(0, 12)}`;
+  db.insert(knowledgeDocs)
+    .values({
+      id,
+      kind: "uploaded_doc",
+      title: input.title,
+      content: input.content,
+      sourceUrl: input.sourceUrl ?? null,
+      updatedAt: now,
+    })
+    .run();
+
+  return KnowledgeDocSchema.parse({
+    id,
+    kind: "uploaded_doc",
+    title: input.title,
+    content: input.content,
+    sourceUrl: input.sourceUrl ?? null,
+    updatedAt: now,
+  });
+}
+
+export function deleteSupportingDoc(db: AppDatabase, id: string): boolean {
+  const existing = db
+    .select({ id: knowledgeDocs.id })
+    .from(knowledgeDocs)
+    .where(and(eq(knowledgeDocs.id, id), eq(knowledgeDocs.kind, "uploaded_doc")))
+    .get();
+
+  if (!existing) {
+    return false;
+  }
+
+  db.delete(knowledgeDocs).where(eq(knowledgeDocs.id, id)).run();
+  return true;
 }
 
 export function completeOnboarding(
@@ -704,6 +841,22 @@ export function completeOnboarding(
     input.profile.targetRoles.length > 0
       ? input.profile.targetRoles
       : input.profile.discoveryRules.targetRoles;
+
+  const details = CandidateProfileDetailsSchema.parse({
+    phone: input.profile.phone,
+    linkedin: input.profile.linkedin,
+    github: input.profile.github,
+    website: input.profile.website,
+    yearsExperience: input.profile.yearsExperience,
+    experienceMinYears: input.profile.experienceMinYears,
+    experienceMaxYears: input.profile.experienceMaxYears,
+    salaryCurrency: input.profile.salaryCurrency,
+    authorizedCountries: input.profile.authorizedCountries,
+    sponsorshipNow: input.profile.sponsorshipNow,
+    sponsorshipLater: input.profile.sponsorshipLater,
+    willingToRelocate: input.profile.willingToRelocate,
+    noticePeriod: input.profile.noticePeriod,
+  });
 
   const existingProfile = db
     .select({ id: candidateProfiles.id })
@@ -722,6 +875,7 @@ export function completeOnboarding(
         workAuthorization: input.profile.workAuthorization,
         targetRolesJson: JSON.stringify(targetRoles),
         discoveryRulesJson: JSON.stringify(input.profile.discoveryRules),
+        detailsJson: JSON.stringify(details),
         updatedAt: now,
       })
       .where(eq(candidateProfiles.id, existingProfile.id))
@@ -737,40 +891,17 @@ export function completeOnboarding(
         workAuthorization: input.profile.workAuthorization,
         targetRolesJson: JSON.stringify(targetRoles),
         discoveryRulesJson: JSON.stringify(input.profile.discoveryRules),
+        detailsJson: JSON.stringify(details),
         updatedAt: now,
       })
       .run();
   }
 
-  const normalizedLatex = normalizeResumeToLatex(input.baseResume.content, input.profile.fullName);
-  const existingBaseResume = db
-    .select({ id: knowledgeDocs.id })
-    .from(knowledgeDocs)
-    .where(eq(knowledgeDocs.kind, "base_resume"))
-    .orderBy(desc(knowledgeDocs.updatedAt), asc(knowledgeDocs.id))
-    .limit(1)
-    .get();
-
-  if (existingBaseResume) {
-    db.update(knowledgeDocs)
-      .set({
-        title: input.baseResume.title,
-        content: normalizedLatex,
-        updatedAt: now,
-      })
-      .where(eq(knowledgeDocs.id, existingBaseResume.id))
-      .run();
-  } else {
-    db.insert(knowledgeDocs)
-      .values({
-        id: "doc-base-resume",
-        kind: "base_resume",
-        title: input.baseResume.title,
-        content: normalizedLatex,
-        sourceUrl: null,
-        updatedAt: now,
-      })
-      .run();
+  if (input.baseResume) {
+    saveBaseResumeDoc(db, {
+      title: input.baseResume.title,
+      content: input.baseResume.content,
+    });
   }
 
   const runtime = updateRuntimeState(db, {

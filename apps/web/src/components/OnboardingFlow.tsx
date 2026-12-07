@@ -1,77 +1,115 @@
-import { ProviderIcon } from "@/components/brand/ProviderIcon";
-import { Badge } from "@/components/ui/badge";
+import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { ExperienceLogisticsStep } from "@/components/onboarding/ExperienceLogisticsStep";
+import { JobPreferencesStep } from "@/components/onboarding/JobPreferencesStep";
+import { PersonalInfoStep } from "@/components/onboarding/PersonalInfoStep";
+import { ProvidersStep } from "@/components/onboarding/ProvidersStep";
+import { ResumeStep } from "@/components/onboarding/ResumeStep";
+import { SupportingDocsStep } from "@/components/onboarding/SupportingDocsStep";
+import type { ProfileFormState } from "@/components/onboarding/types";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { completeOnboarding, fetchOnboardingState, queryKeys } from "@/lib/api";
+import {
+  completeOnboarding,
+  deleteSupportingDoc,
+  fetchOnboardingState,
+  logoutProvider,
+  queryKeys,
+  saveSupportingDocText,
+  updateProviderPreference,
+  uploadOnboardingResume,
+  uploadSupportingDoc,
+} from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
   CliProvider,
   MissionControlResponse,
-  OperatingMode,
-  RemotePolicyKind,
+  OnboardingStateResponse,
+  ProviderHealth,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  CheckCircle2,
-  Copy,
-  FileText,
-  RefreshCw,
-  SlidersHorizontal,
-  Sparkles,
-  Terminal,
-  Upload,
-} from "lucide-react";
-import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { useEffect, useState } from "react";
 
-type OnboardingStep = 1 | 2 | 3;
+type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
 
-const REMOTE_POLICIES: ReadonlyArray<{ value: RemotePolicyKind; label: string }> = [
-  { value: "remote", label: "Remote" },
-  { value: "hybrid", label: "Hybrid" },
-  { value: "onsite", label: "On-site" },
-];
+const TOTAL_STEPS = 6;
 
-const INITIAL_MODES: ReadonlyArray<{ value: OperatingMode; label: string; hint: string }> = [
-  {
-    value: "approve_before_submit",
-    label: "Approve Before Submit",
-    hint: "Prepare resumes and answers, then pause for your review.",
+const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
+  1: {
+    title: "Connect your providers",
+    subtitle: "Sign in with your subscription CLIs and star your favourite models.",
   },
-  {
-    value: "discover",
-    label: "Discover",
-    hint: "Index and filter postings without tailoring or submitting.",
+  2: {
+    title: "Upload your resume",
+    subtitle: "We'll store it now and run LaTeX conversion and research later.",
   },
-  {
-    value: "full_autopilot",
-    label: "Full Autopilot",
-    hint: "Run the full pipeline automatically for matched postings.",
+  3: {
+    title: "Your personal info",
+    subtitle: "Click any field to edit. Used to pre-fill job applications.",
   },
-];
+  4: {
+    title: "What roles are you targeting?",
+    subtitle: "Type and press Enter to add roles, exclusions, seniority, and locations.",
+  },
+  5: {
+    title: "Experience & logistics",
+    subtitle: "Set your experience range, minimum salary, and work authorization.",
+  },
+  6: {
+    title: "Supporting documents",
+    subtitle: "Optional — add brag docs, project write-ups, or notes for tailoring.",
+  },
+};
 
-function parseCsv(value: string): string[] {
-  return value
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
+const DEFAULT_PROFILE_FORM: ProfileFormState = {
+  fullName: "",
+  email: "",
+  phone: "",
+  location: "",
+  linkedin: "",
+  github: "",
+  website: "",
+  yearsExperienceText: "3",
+  experienceMinYears: 0,
+  experienceMaxYears: 5,
+  minSalaryText: "150000",
+  salaryCurrency: "USD",
+  targetRoles: ["Software Engineer", "Full-Stack Engineer"],
+  excludedKeywords: ["Intern", "Sales"],
+  requiredSeniority: [],
+  targetLocations: ["San Francisco", "New York", "United States"],
+  allowedRemotePolicies: ["remote", "hybrid"],
+  workAuthorization: "Authorized to work without sponsorship",
+  authorizedCountries: ["United States"],
+  sponsorshipNow: "no",
+  sponsorshipLater: "no",
+  willingToRelocate: "unknown",
+  noticePeriod: "",
+  operatingMode: "approve_before_submit",
+};
+
+function parseNonNegativeNumber(value: string, fallback = 0): number {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return fallback;
+  }
+  return Math.min(65, parsed);
 }
 
-function formatProviderName(provider: CliProvider): string {
-  switch (provider) {
-    case "codex":
-      return "Codex CLI";
-    case "claude":
-      return "Claude Code";
-    case "agy":
-      return "Antigravity (agy)";
-    default: {
-      const _exhaustive: never = provider;
-      return _exhaustive;
-    }
+function replaceProviderInCache(
+  prev: OnboardingStateResponse | undefined,
+  updated: ProviderHealth,
+): OnboardingStateResponse | undefined {
+  if (!prev) {
+    return prev;
   }
+  return {
+    ...prev,
+    providers: prev.providers.map((item) => (item.provider === updated.provider ? updated : item)),
+  };
 }
 
 export function OnboardingFlow({
@@ -80,39 +118,16 @@ export function OnboardingFlow({
   onCompleted: (missionControl: MissionControlResponse) => void;
 }) {
   const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<OnboardingStep>(1);
-  const [copiedProvider, setCopiedProvider] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
-
-  // Step 2: Profile & Base Resume
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [location, setLocation] = useState("");
-  const [workAuthorization, setWorkAuthorization] = useState(
-    "Authorized to work without sponsorship",
-  );
-  const [summary, setSummary] = useState("");
-  const [resumeTitle, setResumeTitle] = useState("Base Resume (LaTeX)");
-  const [resumeContent, setResumeContent] = useState("");
-
-  // Step 3: Discovery Filters
-  const [targetRolesText, setTargetRolesText] = useState(
-    "Senior Software Engineer, Full-Stack Engineer",
-  );
-  const [excludedKeywordsText, setExcludedKeywordsText] = useState("Intern, Embedded, Sales");
-  const [requiredSeniorityText, setRequiredSeniorityText] = useState("Senior, Staff");
-  const [allowedRemotePolicies, setAllowedRemotePolicies] = useState<RemotePolicyKind[]>([
-    "remote",
-    "hybrid",
-  ]);
-  const [targetLocationsText, setTargetLocationsText] = useState(
-    "San Francisco, New York, United States",
-  );
-  const [minSalaryText, setMinSalaryText] = useState("180000");
-  const [operatingMode, setOperatingMode] = useState<OperatingMode>("approve_before_submit");
+  const [profileForm, setProfileForm] = useState<ProfileFormState>(DEFAULT_PROFILE_FORM);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [providerActionError, setProviderActionError] = useState<string | null>(null);
+  const [busyProvider, setBusyProvider] = useState<CliProvider | null>(null);
+  const [resumeUploadError, setResumeUploadError] = useState<string | null>(null);
+  const [docsError, setDocsError] = useState<string | null>(null);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
 
   const onboardingQuery = useQuery({
     queryKey: queryKeys.onboarding,
@@ -123,43 +138,184 @@ export function OnboardingFlow({
     if (hydrated || !onboardingQuery.data) {
       return;
     }
-    const { profile, baseResume } = onboardingQuery.data;
+    const { profile } = onboardingQuery.data;
     if (profile) {
-      setFullName(profile.fullName);
-      setEmail(profile.email);
-      setLocation(profile.location);
-      setWorkAuthorization(profile.workAuthorization);
-      setSummary(profile.summary);
-      if (profile.discoveryRules.targetRoles.length > 0) {
-        setTargetRolesText(profile.discoveryRules.targetRoles.join(", "));
-      }
-      if (profile.discoveryRules.excludedTitleKeywords.length > 0) {
-        setExcludedKeywordsText(profile.discoveryRules.excludedTitleKeywords.join(", "));
-      }
-      if (profile.discoveryRules.requiredSeniority.length > 0) {
-        setRequiredSeniorityText(profile.discoveryRules.requiredSeniority.join(", "));
-      }
-      if (profile.discoveryRules.allowedRemotePolicies.length > 0) {
-        setAllowedRemotePolicies(profile.discoveryRules.allowedRemotePolicies);
-      }
-      if (profile.discoveryRules.targetLocations.length > 0) {
-        setTargetLocationsText(profile.discoveryRules.targetLocations.join(", "));
-      }
-      if (profile.discoveryRules.minSalaryUsd !== null) {
-        setMinSalaryText(String(profile.discoveryRules.minSalaryUsd));
-      }
-    }
-    if (baseResume) {
-      setResumeTitle(baseResume.title);
-      setResumeContent(baseResume.content);
+      setProfileForm((prev) => ({
+        ...prev,
+        fullName: profile.fullName,
+        email: profile.email,
+        phone: profile.phone,
+        location: profile.location,
+        linkedin: profile.linkedin,
+        github: profile.github,
+        website: profile.website,
+        yearsExperienceText: String(profile.yearsExperience),
+        experienceMinYears: profile.experienceMinYears,
+        experienceMaxYears: profile.experienceMaxYears,
+        salaryCurrency: profile.salaryCurrency,
+        workAuthorization: profile.workAuthorization,
+        authorizedCountries:
+          profile.authorizedCountries.length > 0
+            ? profile.authorizedCountries
+            : prev.authorizedCountries,
+        sponsorshipNow: profile.sponsorshipNow,
+        sponsorshipLater: profile.sponsorshipLater,
+        willingToRelocate: profile.willingToRelocate,
+        noticePeriod: profile.noticePeriod,
+        targetRoles:
+          profile.discoveryRules.targetRoles.length > 0
+            ? profile.discoveryRules.targetRoles
+            : prev.targetRoles,
+        excludedKeywords:
+          profile.discoveryRules.excludedTitleKeywords.length > 0
+            ? profile.discoveryRules.excludedTitleKeywords
+            : prev.excludedKeywords,
+        requiredSeniority: profile.discoveryRules.requiredSeniority,
+        allowedRemotePolicies:
+          profile.discoveryRules.allowedRemotePolicies.length > 0
+            ? profile.discoveryRules.allowedRemotePolicies
+            : prev.allowedRemotePolicies,
+        targetLocations:
+          profile.discoveryRules.targetLocations.length > 0
+            ? profile.discoveryRules.targetLocations
+            : prev.targetLocations,
+        minSalaryText:
+          profile.discoveryRules.minSalaryUsd !== null
+            ? String(profile.discoveryRules.minSalaryUsd)
+            : "",
+      }));
     }
     setHydrated(true);
   }, [hydrated, onboardingQuery.data]);
 
+  const providers = onboardingQuery.data?.providers ?? [];
+  const baseResume = onboardingQuery.data?.baseResume ?? null;
+  const supportingDocs = onboardingQuery.data?.supportingDocs ?? [];
+
+  const providerPrefMutation = useMutation({
+    mutationFn: (input: {
+      provider: CliProvider;
+      enabled?: boolean;
+      favoriteModels?: string[];
+    }) =>
+      updateProviderPreference(input.provider, {
+        enabled: input.enabled,
+        favoriteModels: input.favoriteModels,
+      }),
+    onMutate: (input) => {
+      setBusyProvider(input.provider);
+      setProviderActionError(null);
+    },
+    onSuccess: (response) => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        replaceProviderInCache(prev, response.provider),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
+    },
+    onError: (error) => {
+      setProviderActionError(error.message);
+    },
+    onSettled: () => {
+      setBusyProvider(null);
+    },
+  });
+
+  const providerLogoutMutation = useMutation({
+    mutationFn: (provider: CliProvider) => logoutProvider(provider),
+    onMutate: (provider) => {
+      setBusyProvider(provider);
+      setProviderActionError(null);
+    },
+    onSuccess: (response) => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        replaceProviderInCache(prev, response.provider),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
+    },
+    onError: (error) => {
+      setProviderActionError(error.message);
+    },
+    onSettled: () => {
+      setBusyProvider(null);
+    },
+  });
+
+  const resumeUploadMutation = useMutation({
+    mutationFn: (file: File) => uploadOnboardingResume(file),
+    onMutate: () => {
+      setResumeUploadError(null);
+      setValidationError(null);
+    },
+    onSuccess: (response) => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        prev ? { ...prev, baseResume: response.doc } : prev,
+      );
+    },
+    onError: (error) => {
+      setResumeUploadError(error.message);
+    },
+  });
+
+  const supportingUploadMutation = useMutation({
+    mutationFn: async (
+      input:
+        | { kind: "files"; files: readonly File[] }
+        | { kind: "note"; title: string; content: string },
+    ) => {
+      if (input.kind === "note") {
+        const res = await saveSupportingDocText({ title: input.title, content: input.content });
+        return [res.doc];
+      }
+      const uploaded = [];
+      for (const file of input.files) {
+        const res = await uploadSupportingDoc(file);
+        uploaded.push(res.doc);
+      }
+      return uploaded;
+    },
+    onMutate: () => {
+      setDocsError(null);
+    },
+    onSuccess: (createdDocs) => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        prev ? { ...prev, supportingDocs: [...createdDocs, ...prev.supportingDocs] } : prev,
+      );
+    },
+    onError: (error) => {
+      setDocsError(error.message);
+    },
+  });
+
+  const deleteSupportingMutation = useMutation({
+    mutationFn: (id: string) => deleteSupportingDoc(id),
+    onMutate: (id) => {
+      setDeletingDocId(id);
+      setDocsError(null);
+    },
+    onSuccess: (response) => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        prev
+          ? {
+              ...prev,
+              supportingDocs: prev.supportingDocs.filter((doc) => doc.id !== response.id),
+            }
+          : prev,
+      );
+    },
+    onError: (error) => {
+      setDocsError(error.message);
+    },
+    onSettled: () => {
+      setDeletingDocId(null);
+    },
+  });
+
   const completeMutation = useMutation({
     mutationFn: () => {
-      const targetRoles = parseCsv(targetRolesText);
-      const parsedMinSalary = minSalaryText.trim().length > 0 ? Number(minSalaryText.trim()) : null;
+      const parsedMinSalary =
+        profileForm.minSalaryText.trim().length > 0
+          ? Number(profileForm.minSalaryText.trim())
+          : null;
       const minSalaryUsd =
         parsedMinSalary !== null && Number.isFinite(parsedMinSalary) && parsedMinSalary > 0
           ? Math.round(parsedMinSalary)
@@ -167,26 +323,35 @@ export function OnboardingFlow({
 
       return completeOnboarding({
         profile: {
-          fullName: fullName.trim(),
-          email: email.trim(),
-          location: location.trim(),
-          summary: summary.trim(),
-          workAuthorization: workAuthorization.trim(),
-          targetRoles,
+          fullName: profileForm.fullName.trim(),
+          email: profileForm.email.trim(),
+          phone: profileForm.phone.trim(),
+          location: profileForm.location.trim(),
+          linkedin: profileForm.linkedin.trim(),
+          github: profileForm.github.trim(),
+          website: profileForm.website.trim(),
+          summary: "",
+          yearsExperience: parseNonNegativeNumber(profileForm.yearsExperienceText, 0),
+          experienceMinYears: profileForm.experienceMinYears,
+          experienceMaxYears: profileForm.experienceMaxYears,
+          salaryCurrency: profileForm.salaryCurrency,
+          workAuthorization: profileForm.workAuthorization.trim() || "Unspecified",
+          authorizedCountries: profileForm.authorizedCountries,
+          sponsorshipNow: profileForm.sponsorshipNow,
+          sponsorshipLater: profileForm.sponsorshipLater,
+          willingToRelocate: profileForm.willingToRelocate,
+          noticePeriod: profileForm.noticePeriod.trim(),
+          targetRoles: profileForm.targetRoles,
           discoveryRules: {
-            targetRoles,
-            excludedTitleKeywords: parseCsv(excludedKeywordsText),
-            requiredSeniority: parseCsv(requiredSeniorityText),
-            allowedRemotePolicies,
-            targetLocations: parseCsv(targetLocationsText),
+            targetRoles: profileForm.targetRoles,
+            excludedTitleKeywords: profileForm.excludedKeywords,
+            requiredSeniority: profileForm.requiredSeniority,
+            allowedRemotePolicies: profileForm.allowedRemotePolicies,
+            targetLocations: profileForm.targetLocations,
             minSalaryUsd,
           },
         },
-        baseResume: {
-          title: resumeTitle.trim() || "Base Resume (LaTeX)",
-          content: resumeContent.trim(),
-        },
-        operatingMode,
+        operatingMode: profileForm.operatingMode,
         daemonState: "running",
       });
     },
@@ -197,511 +362,217 @@ export function OnboardingFlow({
     },
   });
 
-  const handleCopyCommand = async (provider: string, command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedProvider(provider);
-      setTimeout(() => {
-        setCopiedProvider((prev) => (prev === provider ? null : prev));
-      }, 1800);
-    } catch {
-      // Clipboard API may be unavailable in non-secure contexts; ignore silently.
-    }
-  };
-
-  const handleResumeFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) {
+  const handleToggleFavoriteModel = (provider: CliProvider, modelId: string) => {
+    const current = providers.find((item) => item.provider === provider);
+    if (!current) {
       return;
     }
-    const text = await file.text();
-    setResumeContent(text);
-    const cleanedTitle = file.name.replace(/\.[^.]+$/, "");
-    if (cleanedTitle.length > 0) {
-      setResumeTitle(cleanedTitle);
-    }
-    setValidationError(null);
+    const existingFavorites = current.models
+      .filter((model) => model.favorite)
+      .map((model) => model.id);
+    const nextFavorites = existingFavorites.includes(modelId)
+      ? existingFavorites.filter((id) => id !== modelId)
+      : [...existingFavorites, modelId];
+    providerPrefMutation.mutate({ provider, favoriteModels: nextFavorites });
   };
 
-  const toggleRemotePolicy = (policy: RemotePolicyKind) => {
-    setAllowedRemotePolicies((prev) =>
-      prev.includes(policy) ? prev.filter((item) => item !== policy) : [...prev, policy],
-    );
-  };
-
-  const validateStep2 = (): boolean => {
-    if (fullName.trim().length === 0) {
-      setValidationError("Enter your full name.");
-      return false;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setValidationError("Enter a valid email address.");
-      return false;
-    }
-    if (location.trim().length === 0) {
-      setValidationError("Enter your location.");
-      return false;
-    }
-    if (summary.trim().length === 0) {
-      setValidationError("Enter a short candidate summary.");
-      return false;
-    }
-    if (resumeContent.trim().length === 0) {
-      setValidationError("Upload or paste your base resume.");
+  const validateResumeStep = (): boolean => {
+    if (!baseResume) {
+      setValidationError("Upload your resume to continue.");
       return false;
     }
     setValidationError(null);
     return true;
   };
 
+  const validatePersonalInfoStep = (): boolean => {
+    if (profileForm.fullName.trim().length === 0) {
+      setValidationError("Enter your full name.");
+      return false;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profileForm.email.trim())) {
+      setValidationError("Enter a valid email address.");
+      return false;
+    }
+    if (profileForm.location.trim().length === 0) {
+      setValidationError("Enter your current location.");
+      return false;
+    }
+    setValidationError(null);
+    return true;
+  };
+
+  const handleContinue = () => {
+    if (step === 2 && !validateResumeStep()) {
+      return;
+    }
+    if (step === 3 && !validatePersonalInfoStep()) {
+      return;
+    }
+    setValidationError(null);
+    setStep((prev) => (prev < TOTAL_STEPS ? ((prev + 1) as OnboardingStep) : prev));
+  };
+
   const handleFinish = () => {
-    if (!validateStep2()) {
+    if (!validateResumeStep()) {
       setStep(2);
+      return;
+    }
+    if (!validatePersonalInfoStep()) {
+      setStep(3);
       return;
     }
     setValidationError(null);
     completeMutation.mutate();
   };
 
-  const providers = onboardingQuery.data?.providers ?? [];
-  const installedCount = providers.filter((item) => item.installed).length;
+  const copy = STEP_COPY[step];
 
   return (
-    <section
-      aria-label="Onboarding setup"
-      className="rounded-xl border border-border bg-card shadow-sm"
-    >
-      <div className="border-b border-border px-5 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-info-surface text-info-foreground">
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
-                Complete your Nightswatch setup
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Connect a CLI provider, add your base resume, and configure deterministic discovery
-                filters.
-              </p>
-            </div>
-          </div>
-
-          <nav aria-label="Onboarding steps" className="flex items-center gap-1.5">
-            {[
-              { id: 1 as const, label: "1. CLI Providers", icon: Terminal },
-              { id: 2 as const, label: "2. Base Resume", icon: FileText },
-              { id: 3 as const, label: "3. Discovery Filters", icon: SlidersHorizontal },
-            ].map((item) => {
-              const active = step === item.id;
-              const completed = step > item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setValidationError(null);
-                    setStep(item.id);
-                  }}
-                  aria-current={active ? "step" : undefined}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? "border-primary bg-accent text-foreground"
-                      : completed
-                        ? "border-border bg-background text-foreground hover:bg-accent"
-                        : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-                  )}
-                >
-                  {completed ? (
-                    <CheckCircle2
-                      className="h-3.5 w-3.5 text-success-foreground"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <item.icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-6 py-8 text-foreground">
+      {/* Subtle brand mark anchored top-left */}
+      <div className="fixed top-5 left-6 flex items-center gap-2">
+        <NightswatchLogo className="h-6 w-6" />
+        <span className="text-sm font-semibold tracking-tight lowercase text-foreground">
+          nightswatch
+        </span>
       </div>
 
-      <div className="p-5">
-        {step === 1 ? (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">
-                  Connect subscription CLI providers
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  Nightswatch runs keyword extraction and resume tailoring through your installed
-                  subscription CLIs. Detected {installedCount} of {providers.length || 3} on PATH.
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void onboardingQuery.refetch()}
-                disabled={onboardingQuery.isFetching}
-              >
-                <RefreshCw
-                  className={cn("h-3.5 w-3.5", onboardingQuery.isFetching && "animate-spin")}
-                  aria-hidden="true"
-                />
-                Re-check
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {providers.map((item) => (
-                <div
-                  key={item.provider}
-                  className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-background p-3.5"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <ProviderIcon provider={item.provider} className="h-4 w-4" />
-                        <span className="text-[13px] font-semibold text-foreground">
-                          {formatProviderName(item.provider)}
-                        </span>
-                      </div>
-                      <Badge variant={item.installed ? "matched" : "secondary"}>
-                        {item.installed ? "Installed" : "Not found"}
-                      </Badge>
-                    </div>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
-                      {item.resolvedPath ?? `Binary "${item.binary}" not on PATH`}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5">
-                    <code className="truncate font-mono text-[11px] text-foreground">
-                      {item.loginCommand}
-                    </code>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Copy ${item.provider} login command`}
-                      onClick={() => void handleCopyCommand(item.provider, item.loginCommand)}
-                    >
-                      {copiedProvider === item.provider ? (
-                        <Check className="h-3.5 w-3.5 text-success-foreground" aria-hidden="true" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {step === 2 ? (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">
-                  Upload base resume &amp; candidate profile
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  Upload a <code className="font-mono">.tex</code>,{" "}
-                  <code className="font-mono">.md</code>, or <code className="font-mono">.txt</code>{" "}
-                  resume or paste it below. Plain text is converted into clean LaTeX automatically.
-                </p>
-              </div>
-              <div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".tex,.txt,.md,text/plain"
-                  onChange={(event) => void handleResumeFileUpload(event)}
-                  className="hidden"
-                  aria-label="Upload base resume file"
-                />
-                <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  Upload file
-                </Button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1 text-xs">
-                <label htmlFor="onboard-full-name" className="block font-medium text-foreground">
-                  Full name
-                </label>
-                <Input
-                  id="onboard-full-name"
-                  value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
-                  placeholder="Alex Rivera"
-                  aria-label="Full name"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label htmlFor="onboard-email" className="block font-medium text-foreground">
-                  Email
-                </label>
-                <Input
-                  id="onboard-email"
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="alex@example.com"
-                  aria-label="Email"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label htmlFor="onboard-location" className="block font-medium text-foreground">
-                  Location
-                </label>
-                <Input
-                  id="onboard-location"
-                  value={location}
-                  onChange={(event) => setLocation(event.target.value)}
-                  placeholder="San Francisco, CA"
-                  aria-label="Location"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label htmlFor="onboard-work-auth" className="block font-medium text-foreground">
-                  Work authorization
-                </label>
-                <Input
-                  id="onboard-work-auth"
-                  value={workAuthorization}
-                  onChange={(event) => setWorkAuthorization(event.target.value)}
-                  placeholder="Authorized to work in the US without sponsorship"
-                  aria-label="Work authorization"
-                />
-              </div>
-            </div>
-
-            <label className="block space-y-1 text-xs">
-              <span className="font-medium text-foreground">Candidate summary</span>
-              <textarea
-                rows={2}
-                value={summary}
-                onChange={(event) => setSummary(event.target.value)}
-                placeholder="Staff full-stack engineer focused on TypeScript, React, and distributed systems."
-                aria-label="Candidate summary"
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      <section aria-label="Onboarding setup" className="flex w-full max-w-3xl flex-col">
+        {/* Horizontal dash progress indicator (non-clickable) */}
+        <div
+          aria-label={`Step ${step} of ${TOTAL_STEPS}`}
+          className="mb-6 flex items-center justify-center gap-1.5"
+        >
+          {Array.from({ length: TOTAL_STEPS }, (_, index) => {
+            const dashStep = index + 1;
+            const filled = dashStep <= step;
+            return (
+              <span
+                key={dashStep}
+                aria-hidden="true"
+                className={cn(
+                  "h-0.5 w-6 rounded-full transition-colors",
+                  filled ? "bg-foreground" : "bg-border",
+                )}
               />
-            </label>
+            );
+          })}
+        </div>
 
-            <div className="space-y-1 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-foreground">Base resume (LaTeX or text)</span>
-                <span className="text-[11px] text-muted-foreground">{resumeTitle}</span>
-              </div>
-              <textarea
-                rows={6}
-                value={resumeContent}
-                onChange={(event) => setResumeContent(event.target.value)}
-                placeholder="Paste your LaTeX resume or plain-text experience bullets..."
-                aria-label="Base resume content"
-                className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </div>
-          </div>
-        ) : null}
+        {/* Centered step heading */}
+        <header className="mb-7 space-y-1.5 text-center">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
+          <p className="text-base text-muted-foreground">{copy.subtitle}</p>
+        </header>
 
-        {step === 3 ? (
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">
-                Configure deterministic discovery filters
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Nightswatch pulls from the built-in Greenhouse, Ashby, and Lever catalog and filters
-                postings deterministically against these rules.
-              </p>
-            </div>
+        {/* Fixed-height content stage so Back / Continue stay in the same spot */}
+        <div className="min-h-[430px] flex flex-col justify-center">
+          {step === 1 ? (
+            <ProvidersStep
+              providers={providers}
+              isRefreshing={onboardingQuery.isFetching}
+              busyProvider={busyProvider}
+              actionError={providerActionError}
+              onRefresh={() => void onboardingQuery.refetch()}
+              onToggleEnabled={(provider, enabled) =>
+                providerPrefMutation.mutate({ provider, enabled })
+              }
+              onToggleFavoriteModel={handleToggleFavoriteModel}
+              onLogout={(provider) => providerLogoutMutation.mutate(provider)}
+            />
+          ) : null}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1 text-xs">
-                <label htmlFor="onboard-target-roles" className="block font-medium text-foreground">
-                  Target roles (comma-separated)
-                </label>
-                <Input
-                  id="onboard-target-roles"
-                  value={targetRolesText}
-                  onChange={(event) => setTargetRolesText(event.target.value)}
-                  placeholder="Frontend Engineer, Full-Stack Engineer"
-                  aria-label="Target roles"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label
-                  htmlFor="onboard-excluded-keywords"
-                  className="block font-medium text-foreground"
-                >
-                  Excluded title keywords (comma-separated)
-                </label>
-                <Input
-                  id="onboard-excluded-keywords"
-                  value={excludedKeywordsText}
-                  onChange={(event) => setExcludedKeywordsText(event.target.value)}
-                  placeholder="Intern, Embedded, Sales"
-                  aria-label="Excluded title keywords"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label
-                  htmlFor="onboard-required-seniority"
-                  className="block font-medium text-foreground"
-                >
-                  Required seniority (comma-separated)
-                </label>
-                <Input
-                  id="onboard-required-seniority"
-                  value={requiredSeniorityText}
-                  onChange={(event) => setRequiredSeniorityText(event.target.value)}
-                  placeholder="Senior, Staff, Lead"
-                  aria-label="Required seniority"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label
-                  htmlFor="onboard-target-locations"
-                  className="block font-medium text-foreground"
-                >
-                  Target locations (comma-separated)
-                </label>
-                <Input
-                  id="onboard-target-locations"
-                  value={targetLocationsText}
-                  onChange={(event) => setTargetLocationsText(event.target.value)}
-                  placeholder="San Francisco, New York, United States"
-                  aria-label="Target locations"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <label htmlFor="onboard-min-salary" className="block font-medium text-foreground">
-                  Minimum salary (USD)
-                </label>
-                <Input
-                  id="onboard-min-salary"
-                  type="number"
-                  min={0}
-                  step={5000}
-                  value={minSalaryText}
-                  onChange={(event) => setMinSalaryText(event.target.value)}
-                  placeholder="180000"
-                  aria-label="Minimum salary USD"
-                />
-              </div>
-              <div className="space-y-1 text-xs">
-                <span className="font-medium text-foreground">Allowed work policies</span>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {REMOTE_POLICIES.map((policy) => {
-                    const selected = allowedRemotePolicies.includes(policy.value);
-                    return (
-                      <button
-                        key={policy.value}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => toggleRemotePolicy(policy.value)}
-                        className={cn(
-                          "inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-                          selected
-                            ? "border-primary bg-accent text-foreground"
-                            : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-                        )}
-                      >
-                        {selected ? <Check className="h-3 w-3" aria-hidden="true" /> : null}
-                        {policy.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+          {step === 2 ? (
+            <ResumeStep
+              baseResume={baseResume}
+              isUploading={resumeUploadMutation.isPending}
+              uploadError={resumeUploadError}
+              onUploadFile={(file) => resumeUploadMutation.mutate(file)}
+            />
+          ) : null}
 
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-foreground">Starting operating mode</span>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {INITIAL_MODES.map((option) => {
-                  const selected = operatingMode === option.value;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setOperatingMode(option.value)}
-                      className={cn(
-                        "cursor-pointer rounded-lg border p-2.5 text-left transition-colors",
-                        selected
-                          ? "border-primary bg-accent"
-                          : "border-border bg-background hover:bg-accent",
-                      )}
-                    >
-                      <div className="text-xs font-semibold text-foreground">{option.label}</div>
-                      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                        {option.hint}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        ) : null}
+          {step === 3 ? (
+            <PersonalInfoStep
+              form={profileForm}
+              onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
+            />
+          ) : null}
 
-        {validationError ? (
-          <p role="alert" className="mt-3 text-xs text-error-foreground">
-            {validationError}
-          </p>
-        ) : null}
-        {completeMutation.isError ? (
-          <p role="alert" className="mt-3 text-xs text-error-foreground">
-            {completeMutation.error.message}
-          </p>
-        ) : null}
+          {step === 4 ? (
+            <JobPreferencesStep
+              form={profileForm}
+              onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
+            />
+          ) : null}
 
-        <div className="mt-5 flex items-center justify-between border-t border-border pt-4">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={step === 1}
-            onClick={() => {
-              setValidationError(null);
-              setStep((prev) => (prev === 3 ? 2 : 1));
-            }}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Back
-          </Button>
+          {step === 5 ? (
+            <ExperienceLogisticsStep
+              form={profileForm}
+              onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
+            />
+          ) : null}
 
-          {step < 3 ? (
+          {step === 6 ? (
+            <SupportingDocsStep
+              docs={supportingDocs}
+              isUploading={supportingUploadMutation.isPending}
+              deletingId={deletingDocId}
+              error={docsError}
+              onUploadFiles={(files) => supportingUploadMutation.mutate({ kind: "files", files })}
+              onAddNote={(input) => supportingUploadMutation.mutate({ kind: "note", ...input })}
+              onDeleteDoc={(id) => deleteSupportingMutation.mutate(id)}
+            />
+          ) : null}
+        </div>
+
+        {/* Inline error feedback */}
+        <div className="mt-3 min-h-6">
+          {validationError ? (
+            <p role="alert" className="text-center text-sm text-error-foreground">
+              {validationError}
+            </p>
+          ) : completeMutation.isError ? (
+            <p role="alert" className="text-center text-sm text-error-foreground">
+              {completeMutation.error.message}
+            </p>
+          ) : null}
+        </div>
+
+        {/* Fixed-position footer navigation */}
+        <div className="mt-4 flex items-center gap-3">
+          {step > 1 ? (
             <Button
-              size="sm"
+              variant="ghost"
+              size="lg"
               onClick={() => {
-                if (step === 2 && !validateStep2()) {
-                  return;
-                }
                 setValidationError(null);
-                setStep((prev) => (prev === 1 ? 2 : 3));
+                setStep((prev) => (prev > 1 ? ((prev - 1) as OnboardingStep) : prev));
               }}
             >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back
+            </Button>
+          ) : null}
+
+          {step < TOTAL_STEPS ? (
+            <Button size="lg" className="flex-1" onClick={handleContinue}>
               Continue
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Button>
           ) : (
-            <Button size="sm" disabled={completeMutation.isPending} onClick={handleFinish}>
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            <Button
+              size="lg"
+              className="flex-1"
+              disabled={completeMutation.isPending}
+              onClick={handleFinish}
+            >
+              <Check className="h-4 w-4" aria-hidden="true" />
               {completeMutation.isPending ? "Saving setup..." : "Finish setup"}
             </Button>
           )}
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

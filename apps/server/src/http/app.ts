@@ -5,11 +5,15 @@ import {
   ApplicationStatusSchema,
   AtsProviderSchema,
   type BoardCatalogEntry,
+  CliProviderSchema,
   CompleteOnboardingRequestSchema,
+  DeleteKnowledgeDocResponseSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
+  KnowledgeDocResponseSchema,
   OnboardingStateResponseSchema,
+  ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
   RunAnywayResponseSchema,
   ScanNowResponseSchema,
@@ -19,6 +23,7 @@ import {
   TailorTraceResponseSchema,
   UpdateAnswerRequestSchema,
   UpdateOperatingModeRequestSchema,
+  UpdateProviderPreferenceRequestSchema,
 } from "@nightswatch/shared";
 import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -26,19 +31,24 @@ import { z } from "zod";
 import { AtsJobNotFoundError, AtsRequestError, UnsupportedJobUrlError } from "../ats/index.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
-import { getBaseResumeDoc, getCandidateProfile } from "../db/knowledge-repo.js";
+import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
 import {
   completeOnboarding,
+  createSupportingDoc,
+  deleteSupportingDoc,
   getApplicationDetail,
   getMissionControl,
+  getProviderPreferences,
   getRuntimeState,
   getTailorTrace,
   listApplications,
   markRuntimeVisited,
   overrideFilteredApplication,
+  saveBaseResumeDoc,
   updateApplicationAnswer,
   updateRuntimeState,
+  upsertProviderPreference,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
 import {
@@ -48,10 +58,14 @@ import {
 } from "../pipeline/orchestrator.js";
 import {
   type AgenticProviderRunner,
+  type CliExecutor,
   ProviderExecutionError,
   ProviderNotInstalledError,
   ProviderTimeoutError,
-  detectInstalledProviders,
+  type WhichResolver,
+  inspectProvider,
+  inspectProviders,
+  logoutCliProvider,
 } from "../providers/index.js";
 import {
   ApplicationNotFoundError,
@@ -61,6 +75,7 @@ import {
   TectonicUnavailableError,
 } from "../resume/index.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
+import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
 const SERVER_VERSION = "0.1.0";
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
@@ -97,6 +112,8 @@ export interface CreateAppDependencies {
   agenticRunner?: AgenticProviderRunner;
   tectonicBin?: string;
   validateFinalTex?: FinalResumeValidator;
+  providerWhichImpl?: WhichResolver;
+  providerExecutor?: CliExecutor;
 }
 
 type JsonParseResult = { ok: true; data: unknown } | { ok: false };
@@ -223,20 +240,124 @@ export function createApp(deps: CreateAppDependencies): Hono {
     return c.json(getMissionControl(db), 200);
   });
 
+  const TextDocInputSchema = z.object({
+    title: z.string().trim().min(1),
+    content: z.string().trim().min(1),
+  });
+
   app.get("/api/onboarding", async (c) => {
     const runtime = getRuntimeState(db);
-    const providers = await detectInstalledProviders();
+    const preferences = getProviderPreferences(db);
+    const providers = await inspectProviders({
+      whichImpl: deps.providerWhichImpl,
+      executor: deps.providerExecutor,
+      preferences,
+    });
     const profile = getCandidateProfile(db);
     const baseResume = getBaseResumeDoc(db);
+    const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
     return c.json(
       OnboardingStateResponseSchema.parse({
         onboarded: runtime.onboarded,
         providers,
         profile,
         baseResume,
+        supportingDocs,
       }),
       200,
     );
+  });
+
+  app.post("/api/onboarding/resume", async (c) => {
+    const contentType = c.req.header("content-type") ?? "";
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await c.req.formData();
+      const file = formData.get("file");
+      if (!(file instanceof File)) {
+        return c.json({ error: "Expected a file upload in the 'file' field" }, 400);
+      }
+      try {
+        const extracted = await processUploadedDocument({
+          file,
+          dataDir: config.dataDir,
+          subdir: "resumes",
+        });
+        const doc = saveBaseResumeDoc(db, {
+          title: extracted.title,
+          content: extracted.content,
+          sourceUrl: extracted.storedPath,
+        });
+        return c.json(KnowledgeDocResponseSchema.parse({ doc }), 200);
+      } catch (error) {
+        if (error instanceof UploadValidationError) {
+          return c.json({ error: error.message }, 400);
+        }
+        throw error;
+      }
+    }
+
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = TextDocInputSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid resume payload", issues: parsed.error.issues }, 400);
+    }
+    const doc = saveBaseResumeDoc(db, parsed.data);
+    return c.json(KnowledgeDocResponseSchema.parse({ doc }), 200);
+  });
+
+  app.post("/api/onboarding/supporting-docs", async (c) => {
+    const contentType = c.req.header("content-type") ?? "";
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await c.req.formData();
+      const file = formData.get("file");
+      if (!(file instanceof File)) {
+        return c.json({ error: "Expected a file upload in the 'file' field" }, 400);
+      }
+      try {
+        const extracted = await processUploadedDocument({
+          file,
+          dataDir: config.dataDir,
+          subdir: "supporting-docs",
+        });
+        const doc = createSupportingDoc(db, {
+          title: extracted.title,
+          content: extracted.content,
+          sourceUrl: extracted.storedPath,
+        });
+        return c.json(KnowledgeDocResponseSchema.parse({ doc }), 201);
+      } catch (error) {
+        if (error instanceof UploadValidationError) {
+          return c.json({ error: error.message }, 400);
+        }
+        throw error;
+      }
+    }
+
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = TextDocInputSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid supporting document payload", issues: parsed.error.issues },
+        400,
+      );
+    }
+    const doc = createSupportingDoc(db, parsed.data);
+    return c.json(KnowledgeDocResponseSchema.parse({ doc }), 201);
+  });
+
+  app.delete("/api/onboarding/supporting-docs/:id", (c) => {
+    const id = c.req.param("id");
+    const deleted = deleteSupportingDoc(db, id);
+    if (!deleted) {
+      return c.json({ error: "Supporting document not found" }, 404);
+    }
+    return c.json(DeleteKnowledgeDocResponseSchema.parse({ deleted: true, id }), 200);
   });
 
   app.post("/api/onboarding/complete", async (c) => {
@@ -248,6 +369,10 @@ export function createApp(deps: CreateAppDependencies): Hono {
     const parsed = CompleteOnboardingRequestSchema.safeParse(bodyResult.data);
     if (!parsed.success) {
       return c.json({ error: "Invalid onboarding payload", issues: parsed.error.issues }, 400);
+    }
+
+    if (!parsed.data.baseResume && !getBaseResumeDoc(db)) {
+      return c.json({ error: "Upload a base resume before completing onboarding." }, 400);
     }
 
     const { runtime, missionControl } = completeOnboarding(db, parsed.data);
@@ -534,10 +659,64 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.get("/api/providers", async (c) => {
+    const preferences = getProviderPreferences(db);
     const payload = ProvidersHealthResponseSchema.parse({
-      providers: await detectInstalledProviders(),
+      providers: await inspectProviders({
+        whichImpl: deps.providerWhichImpl,
+        executor: deps.providerExecutor,
+        preferences,
+      }),
     });
     return c.json(payload, 200);
+  });
+
+  app.patch("/api/providers/:provider", async (c) => {
+    const parsedProvider = CliProviderSchema.safeParse(c.req.param("provider"));
+    if (!parsedProvider.success) {
+      return c.json({ error: "Unknown CLI provider" }, 404);
+    }
+
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+
+    const parsedBody = UpdateProviderPreferenceRequestSchema.safeParse(bodyResult.data);
+    if (!parsedBody.success) {
+      return c.json(
+        { error: "Invalid provider preference payload", issues: parsedBody.error.issues },
+        400,
+      );
+    }
+
+    upsertProviderPreference(db, parsedProvider.data, parsedBody.data);
+    const preferences = getProviderPreferences(db);
+    const provider = await inspectProvider(parsedProvider.data, {
+      whichImpl: deps.providerWhichImpl,
+      executor: deps.providerExecutor,
+      preferences,
+    });
+    return c.json(ProviderStatusResponseSchema.parse({ provider }), 200);
+  });
+
+  app.post("/api/providers/:provider/logout", async (c) => {
+    const parsedProvider = CliProviderSchema.safeParse(c.req.param("provider"));
+    if (!parsedProvider.success) {
+      return c.json({ error: "Unknown CLI provider" }, 404);
+    }
+
+    const logoutResult = await logoutCliProvider(parsedProvider.data, deps.providerExecutor);
+    if (!logoutResult.ok) {
+      return c.json({ error: logoutResult.message }, 400);
+    }
+
+    const preferences = getProviderPreferences(db);
+    const provider = await inspectProvider(parsedProvider.data, {
+      whichImpl: deps.providerWhichImpl,
+      executor: deps.providerExecutor,
+      preferences,
+    });
+    return c.json(ProviderStatusResponseSchema.parse({ provider }), 200);
   });
 
   app.post("/api/jobs/ingest-url", async (c) => {

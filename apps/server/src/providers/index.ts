@@ -15,6 +15,12 @@ export {
 } from "./agentic-runner.js";
 export { extractAndParseJson } from "./json-extract.js";
 export {
+  type InspectProvidersOptions,
+  inspectProvider,
+  inspectProviders,
+  logoutCliProvider,
+} from "./inspect.js";
+export {
   type BuildCommandInput,
   detectInstalledProviders,
   getProviderEntry,

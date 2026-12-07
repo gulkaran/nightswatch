@@ -12,16 +12,23 @@ import {
   AuthLoginRequestSchema,
   type AuthLoginResponse,
   AuthLoginResponseSchema,
-  type CompleteOnboardingRequest,
+  type CliProvider,
+  type CompleteOnboardingInput,
   CompleteOnboardingRequestSchema,
+  type DeleteKnowledgeDocResponse,
+  DeleteKnowledgeDocResponseSchema,
   type HealthResponse,
   HealthResponseSchema,
   type IngestJobUrlResponse,
   IngestJobUrlResponseSchema,
+  type KnowledgeDocResponse,
+  KnowledgeDocResponseSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
   type OnboardingStateResponse,
   OnboardingStateResponseSchema,
+  type ProviderStatusResponse,
+  ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
   ProvidersHealthResponseSchema,
   type RunAnywayResponse,
@@ -40,6 +47,8 @@ import {
   UpdateAnswerRequestSchema,
   type UpdateOperatingModeRequest,
   UpdateOperatingModeRequestSchema,
+  type UpdateProviderPreferenceRequest,
+  UpdateProviderPreferenceRequestSchema,
 } from "@nightswatch/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -51,8 +60,15 @@ export const API_ENDPOINTS = {
   runtime: "/api/runtime",
   runtimeVisit: "/api/runtime/visit",
   onboarding: "/api/onboarding",
+  onboardingResume: "/api/onboarding/resume",
+  onboardingSupportingDocs: "/api/onboarding/supporting-docs",
+  onboardingSupportingDoc: (id: string) =>
+    `/api/onboarding/supporting-docs/${encodeURIComponent(id)}`,
   onboardingComplete: "/api/onboarding/complete",
   providers: "/api/providers",
+  providerPreference: (provider: CliProvider) => `/api/providers/${encodeURIComponent(provider)}`,
+  providerLogout: (provider: CliProvider) =>
+    `/api/providers/${encodeURIComponent(provider)}/logout`,
   scan: "/api/scan",
   ingestJobUrl: "/api/jobs/ingest-url",
   applications: "/api/applications",
@@ -143,7 +159,7 @@ async function readJsonSafely(
 
 async function requestJson<T>(options: {
   url: string;
-  method?: "GET" | "PATCH" | "POST";
+  method?: "GET" | "PATCH" | "POST" | "DELETE";
   body?: unknown;
   parse: (payload: unknown) => T;
   fetchImpl?: FetchLike;
@@ -377,6 +393,142 @@ export function fetchProvidersHealth(fetchImpl?: FetchLike): Promise<ProvidersHe
   });
 }
 
+export function updateProviderPreference(
+  provider: CliProvider,
+  input: UpdateProviderPreferenceRequest,
+  fetchImpl?: FetchLike,
+): Promise<ProviderStatusResponse> {
+  const validated = UpdateProviderPreferenceRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid provider preference request: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.providerPreference(provider),
+    method: "PATCH",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(ProviderStatusResponseSchema, payload, "provider preference"),
+    fetchImpl,
+  });
+}
+
+export function logoutProvider(
+  provider: CliProvider,
+  fetchImpl?: FetchLike,
+): Promise<ProviderStatusResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.providerLogout(provider),
+    method: "POST",
+    parse: (payload) => parseApiResponse(ProviderStatusResponseSchema, payload, "provider logout"),
+    fetchImpl,
+  });
+}
+
+async function uploadMultipartFile<T>(options: {
+  url: string;
+  file: File;
+  parse: (payload: unknown) => T;
+  fetchImpl?: FetchLike;
+}): Promise<T> {
+  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const formData = new FormData();
+  formData.append("file", options.file);
+  const response = await fetchFn(options.url, {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    body: formData,
+  });
+  const parsedBody = await readJsonSafely(response);
+  if (!response.ok) {
+    const fallback = `Upload to ${options.url} failed with status ${response.status}`;
+    const message = parsedBody.ok ? extractServerErrorMessage(parsedBody.data, fallback) : fallback;
+    throw new ApiError({
+      message,
+      status: response.status,
+      code: "HTTP_ERROR",
+    });
+  }
+  if (!parsedBody.ok) {
+    throw new ApiError({
+      message: `Expected JSON body from ${options.url}`,
+      status: 502,
+      code: "INVALID_JSON",
+    });
+  }
+  return options.parse(parsedBody.data);
+}
+
+export function uploadOnboardingResume(
+  file: File,
+  fetchImpl?: FetchLike,
+): Promise<KnowledgeDocResponse> {
+  return uploadMultipartFile({
+    url: API_ENDPOINTS.onboardingResume,
+    file,
+    parse: (payload) => parseApiResponse(KnowledgeDocResponseSchema, payload, "uploaded resume"),
+    fetchImpl,
+  });
+}
+
+export function saveOnboardingResumeText(
+  input: { title: string; content: string },
+  fetchImpl?: FetchLike,
+): Promise<KnowledgeDocResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.onboardingResume,
+    method: "POST",
+    body: input,
+    parse: (payload) => parseApiResponse(KnowledgeDocResponseSchema, payload, "saved resume"),
+    fetchImpl,
+  });
+}
+
+export function uploadSupportingDoc(
+  file: File,
+  fetchImpl?: FetchLike,
+): Promise<KnowledgeDocResponse> {
+  return uploadMultipartFile({
+    url: API_ENDPOINTS.onboardingSupportingDocs,
+    file,
+    parse: (payload) =>
+      parseApiResponse(KnowledgeDocResponseSchema, payload, "uploaded supporting doc"),
+    fetchImpl,
+  });
+}
+
+export function saveSupportingDocText(
+  input: { title: string; content: string },
+  fetchImpl?: FetchLike,
+): Promise<KnowledgeDocResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.onboardingSupportingDocs,
+    method: "POST",
+    body: input,
+    parse: (payload) =>
+      parseApiResponse(KnowledgeDocResponseSchema, payload, "saved supporting doc"),
+    fetchImpl,
+  });
+}
+
+export function deleteSupportingDoc(
+  id: string,
+  fetchImpl?: FetchLike,
+): Promise<DeleteKnowledgeDocResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.onboardingSupportingDoc(id),
+    method: "DELETE",
+    parse: (payload) =>
+      parseApiResponse(DeleteKnowledgeDocResponseSchema, payload, "deleted supporting doc"),
+    fetchImpl,
+  });
+}
+
 export function fetchOnboardingState(fetchImpl?: FetchLike): Promise<OnboardingStateResponse> {
   return requestJson({
     url: API_ENDPOINTS.onboarding,
@@ -386,7 +538,7 @@ export function fetchOnboardingState(fetchImpl?: FetchLike): Promise<OnboardingS
 }
 
 export function completeOnboarding(
-  input: CompleteOnboardingRequest,
+  input: CompleteOnboardingInput,
   fetchImpl?: FetchLike,
 ): Promise<MissionControlResponse> {
   const validated = CompleteOnboardingRequestSchema.safeParse(input);

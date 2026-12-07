@@ -1,4 +1,3 @@
-import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -445,14 +444,6 @@ export function MissionControlPage() {
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </output>
-      ) : null}
-
-      {!data.onboarded ? (
-        <OnboardingFlow
-          onCompleted={(updated) => {
-            queryClient.setQueryData(queryKeys.missionControl, updated);
-          }}
-        />
       ) : null}
 
       <section aria-label="Paste job URL" className="rounded-xl border border-border bg-card p-4">

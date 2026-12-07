@@ -19,6 +19,14 @@ export const candidateProfiles = sqliteTable("candidate_profiles", {
   workAuthorization: text("work_authorization").notNull(),
   targetRolesJson: text("target_roles_json").notNull(),
   discoveryRulesJson: text("discovery_rules_json").notNull().default("{}"),
+  detailsJson: text("details_json").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const providerPreferences = sqliteTable("provider_preferences", {
+  provider: text("provider").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  favoriteModelsJson: text("favorite_models_json").notNull().default("[]"),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -162,6 +170,7 @@ export const tailorTraces = sqliteTable("tailor_traces", {
 export const schema = {
   runtimeState,
   candidateProfiles,
+  providerPreferences,
   knowledgeDocs,
   jobPostings,
   applications,

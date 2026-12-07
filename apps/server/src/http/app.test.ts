@@ -85,6 +85,7 @@ function createTestHarness(
     agenticRunner: options.agenticRunner,
     tectonicBin: options.tectonicBin,
     validateFinalTex: options.validateFinalTex,
+    providerWhichImpl: () => null,
   });
 
   return { app, handle, eventBus, config };
@@ -107,7 +108,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(4);
+      expect(health.schemaVersion).toBe(5);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -709,7 +710,7 @@ describe("HTTP API & SSE", () => {
     }
   });
 
-  it("reads onboarding state via GET /api/onboarding and completes setup via POST /api/onboarding/complete", async () => {
+  it("reads onboarding state, manages providers, uploads resume & supporting docs, and completes setup", async () => {
     const { app, handle } = createTestHarness({ scenario: "fresh" });
     try {
       const stateRes = await app.request("/api/onboarding");
@@ -718,7 +719,66 @@ describe("HTTP API & SSE", () => {
       expect(state.onboarded).toBe(false);
       expect(state.profile).toBeNull();
       expect(state.baseResume).toBeNull();
+      expect(state.supportingDocs).toEqual([]);
       expect(state.providers.map((p) => p.provider)).toEqual(["codex", "claude", "agy"]);
+
+      // Toggle provider enabled + favourite models
+      const prefRes = await app.request("/api/providers/codex", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: false,
+          favoriteModels: ["gpt-6.2-sol", "gpt-6.1-terra"],
+        }),
+      });
+      expect(prefRes.status).toBe(200);
+      const prefBody = (await prefRes.json()) as {
+        provider: { enabled: boolean; models: Array<{ id: string; favorite: boolean }> };
+      };
+      expect(prefBody.provider.enabled).toBe(false);
+      expect(prefBody.provider.models.filter((m) => m.favorite).map((m) => m.id)).toEqual([
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+      ]);
+
+      // Upload base resume (plain text; LaTeX conversion is deferred)
+      const resumeRes = await app.request("/api/onboarding/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Jordan Lee Resume.txt",
+          content: "- Built high-throughput TypeScript APIs\n- Led React design system migration",
+        }),
+      });
+      expect(resumeRes.status).toBe(200);
+
+      // Upload and delete a supporting doc, plus keep one supporting doc
+      const docRes1 = await app.request("/api/onboarding/supporting-docs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Brag Doc",
+          content: "Reduced p99 latency by 42% on payment ingestion.",
+        }),
+      });
+      expect(docRes1.status).toBe(201);
+      const doc1 = ((await docRes1.json()) as { doc: { id: string } }).doc;
+
+      const docRes2 = await app.request("/api/onboarding/supporting-docs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Temporary Note",
+          content: "Delete me.",
+        }),
+      });
+      expect(docRes2.status).toBe(201);
+      const doc2 = ((await docRes2.json()) as { doc: { id: string } }).doc;
+
+      const deleteRes = await app.request(`/api/onboarding/supporting-docs/${doc2.id}`, {
+        method: "DELETE",
+      });
+      expect(deleteRes.status).toBe(200);
 
       const completeRes = await app.request("/api/onboarding/complete", {
         method: "POST",
@@ -727,9 +787,22 @@ describe("HTTP API & SSE", () => {
           profile: {
             fullName: "Jordan Lee",
             email: "jordan@example.com",
+            phone: "+1 415 555 0199",
             location: "New York, NY",
+            linkedin: "https://linkedin.com/in/jordanlee",
+            github: "https://github.com/jordanlee",
+            website: "https://jordanlee.dev",
             summary: "Senior full-stack engineer focused on TypeScript and distributed systems.",
+            yearsExperience: 6,
+            experienceMinYears: 3,
+            experienceMaxYears: 8,
+            salaryCurrency: "USD",
             workAuthorization: "US Citizen",
+            authorizedCountries: ["United States", "Canada"],
+            sponsorshipNow: "no",
+            sponsorshipLater: "no",
+            willingToRelocate: "yes",
+            noticePeriod: "2 weeks",
             targetRoles: ["Senior Software Engineer", "Staff Frontend Engineer"],
             discoveryRules: {
               targetRoles: ["Software Engineer", "Frontend Engineer"],
@@ -739,10 +812,6 @@ describe("HTTP API & SSE", () => {
               targetLocations: ["New York", "US"],
               minSalaryUsd: 190000,
             },
-          },
-          baseResume: {
-            title: "Jordan Lee Resume",
-            content: "- Built high-throughput TypeScript APIs\n- Led React design system migration",
           },
           operatingMode: "approve_before_submit",
           daemonState: "running",
@@ -758,10 +827,17 @@ describe("HTTP API & SSE", () => {
       const afterState = OnboardingStateResponseSchema.parse(await afterStateRes.json());
       expect(afterState.onboarded).toBe(true);
       expect(afterState.profile?.fullName).toBe("Jordan Lee");
-      expect(afterState.baseResume?.content).toContain("\\documentclass[11pt]{article}");
+      expect(afterState.profile?.yearsExperience).toBe(6);
+      expect(afterState.profile?.experienceMinYears).toBe(3);
+      expect(afterState.profile?.experienceMaxYears).toBe(8);
+      expect(afterState.profile?.salaryCurrency).toBe("USD");
+      expect(afterState.profile?.sponsorshipNow).toBe("no");
+      expect(afterState.profile?.willingToRelocate).toBe("yes");
+      expect(afterState.profile?.noticePeriod).toBe("2 weeks");
       expect(afterState.baseResume?.content).toContain("high-throughput TypeScript APIs");
+      expect(afterState.supportingDocs.map((d) => d.id)).toEqual([doc1.id]);
 
-      // Verify FTS5 trigger indexed the newly saved base resume
+      // Verify FTS5 trigger indexed the newly saved base resume and supporting doc
       const searchRes = await app.request("/api/knowledge/search?q=TypeScript");
       expect(searchRes.status).toBe(200);
       const searchPayload = z

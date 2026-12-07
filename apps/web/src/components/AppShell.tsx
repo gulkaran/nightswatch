@@ -1,3 +1,4 @@
+import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,24 @@ export function AppShell() {
       <TokenLoginGate
         onAuthenticated={() => {
           void queryClient.invalidateQueries();
+        }}
+      />
+    );
+  }
+
+  if (authCheckQuery.isPending) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <NightswatchLogo className="h-9 w-9 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (authCheckQuery.data && !authCheckQuery.data.onboarded) {
+    return (
+      <OnboardingFlow
+        onCompleted={(updated) => {
+          queryClient.setQueryData(queryKeys.missionControl, updated);
         }}
       />
     );

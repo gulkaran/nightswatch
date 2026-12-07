@@ -14,11 +14,13 @@ import {
   NeedsInputReasonSchema,
   OperatingModeSchema,
   PipelineStageSchema,
+  SalaryCurrencySchema,
   StageStatusSchema,
   TailorResumeResultSchema,
   TailorTraceSnapshotSchema,
   TailoredResumeSchema,
   TraceStepSchema,
+  YesNoUnknownSchema,
 } from "./domain.js";
 
 /** Most recent pipeline stage recorded for an application, used for compact status rows. */
@@ -132,12 +134,25 @@ export const IngestJobUrlResponseSchema = z.object({
 });
 export type IngestJobUrlResponse = z.infer<typeof IngestJobUrlResponseSchema>;
 
+export const ProviderModelSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  favorite: z.boolean().default(false),
+});
+export type ProviderModel = z.infer<typeof ProviderModelSchema>;
+
 export const ProviderHealthSchema = z.object({
   provider: CliProviderSchema,
   binary: z.string().min(1),
   installed: z.boolean(),
+  version: z.string().nullable().default(null),
   resolvedPath: z.string().nullable(),
+  authenticated: z.boolean().default(false),
+  authDetail: z.string().nullable().default(null),
   loginCommand: z.string().min(1),
+  logoutSupported: z.boolean().default(false),
+  enabled: z.boolean().default(true),
+  models: z.array(ProviderModelSchema).default([]),
 });
 export type ProviderHealth = z.infer<typeof ProviderHealthSchema>;
 
@@ -145,6 +160,17 @@ export const ProvidersHealthResponseSchema = z.object({
   providers: z.array(ProviderHealthSchema),
 });
 export type ProvidersHealthResponse = z.infer<typeof ProvidersHealthResponseSchema>;
+
+export const UpdateProviderPreferenceRequestSchema = z.object({
+  enabled: z.boolean().optional(),
+  favoriteModels: z.array(z.string().min(1)).optional(),
+});
+export type UpdateProviderPreferenceRequest = z.infer<typeof UpdateProviderPreferenceRequestSchema>;
+
+export const ProviderStatusResponseSchema = z.object({
+  provider: ProviderHealthSchema,
+});
+export type ProviderStatusResponse = z.infer<typeof ProviderStatusResponseSchema>;
 
 export const TailorResumeRequestSchema = z.object({
   provider: CliProviderSchema.optional(),
@@ -190,26 +216,54 @@ export const OnboardingStateResponseSchema = z.object({
   providers: z.array(ProviderHealthSchema),
   profile: CandidateProfileSchema.nullable(),
   baseResume: KnowledgeDocSchema.nullable(),
+  supportingDocs: z.array(KnowledgeDocSchema).default([]),
 });
 export type OnboardingStateResponse = z.infer<typeof OnboardingStateResponseSchema>;
+
+export const KnowledgeDocResponseSchema = z.object({
+  doc: KnowledgeDocSchema,
+});
+export type KnowledgeDocResponse = z.infer<typeof KnowledgeDocResponseSchema>;
+
+export const DeleteKnowledgeDocResponseSchema = z.object({
+  deleted: z.boolean(),
+  id: z.string().min(1),
+});
+export type DeleteKnowledgeDocResponse = z.infer<typeof DeleteKnowledgeDocResponseSchema>;
 
 export const CompleteOnboardingRequestSchema = z.object({
   profile: z.object({
     fullName: z.string().trim().min(1),
     email: z.string().trim().email(),
+    phone: z.string().trim().default(""),
     location: z.string().trim().min(1),
-    summary: z.string().trim().min(1),
+    linkedin: z.string().trim().default(""),
+    github: z.string().trim().default(""),
+    website: z.string().trim().default(""),
+    summary: z.string().trim().default(""),
+    yearsExperience: z.number().min(0).max(65).default(0),
+    experienceMinYears: z.number().min(0).max(65).default(0),
+    experienceMaxYears: z.number().min(0).max(65).nullable().default(null),
+    salaryCurrency: SalaryCurrencySchema.default("USD"),
     workAuthorization: z.string().trim().min(1),
+    authorizedCountries: z.array(z.string().trim().min(1)).default([]),
+    sponsorshipNow: YesNoUnknownSchema.default("unknown"),
+    sponsorshipLater: YesNoUnknownSchema.default("unknown"),
+    willingToRelocate: YesNoUnknownSchema.default("unknown"),
+    noticePeriod: z.string().trim().default(""),
     targetRoles: z.array(z.string().trim().min(1)).default([]),
     discoveryRules: DiscoveryFilterRulesSchema.default({}),
   }),
-  baseResume: z.object({
-    title: z.string().trim().min(1).default("Base Resume (LaTeX)"),
-    content: z.string().trim().min(1),
-  }),
+  baseResume: z
+    .object({
+      title: z.string().trim().min(1).default("Base Resume"),
+      content: z.string().trim().min(1),
+    })
+    .optional(),
   operatingMode: OperatingModeSchema.optional(),
   daemonState: DaemonStateSchema.optional(),
 });
+export type CompleteOnboardingInput = z.input<typeof CompleteOnboardingRequestSchema>;
 export type CompleteOnboardingRequest = z.infer<typeof CompleteOnboardingRequestSchema>;
 
 export const AuthLoginRequestSchema = z.object({

@@ -271,13 +271,49 @@ export const DiscoveryFilterRulesSchema = z.object({
 });
 export type DiscoveryFilterRules = z.infer<typeof DiscoveryFilterRulesSchema>;
 
+export const YesNoUnknownSchema = z.enum(["yes", "no", "unknown"]);
+export type YesNoUnknown = z.infer<typeof YesNoUnknownSchema>;
+
+export const SalaryCurrencySchema = z.enum(["USD", "CAD", "EUR", "GBP"]);
+export type SalaryCurrency = z.infer<typeof SalaryCurrencySchema>;
+
+export const CandidateProfileDetailsSchema = z.object({
+  phone: z.string().default(""),
+  linkedin: z.string().default(""),
+  github: z.string().default(""),
+  website: z.string().default(""),
+  yearsExperience: z.number().min(0).max(65).default(0),
+  experienceMinYears: z.number().min(0).max(65).default(0),
+  experienceMaxYears: z.number().min(0).max(65).nullable().default(null),
+  salaryCurrency: SalaryCurrencySchema.default("USD"),
+  authorizedCountries: z.array(z.string().min(1)).default([]),
+  sponsorshipNow: YesNoUnknownSchema.default("unknown"),
+  sponsorshipLater: YesNoUnknownSchema.default("unknown"),
+  willingToRelocate: YesNoUnknownSchema.default("unknown"),
+  noticePeriod: z.string().default(""),
+});
+export type CandidateProfileDetails = z.infer<typeof CandidateProfileDetailsSchema>;
+
 export const CandidateProfileSchema = z.object({
   id: z.string().min(1),
   fullName: z.string().min(1),
   email: z.string().email(),
+  phone: z.string().default(""),
   location: z.string().min(1),
-  summary: z.string().min(1),
+  linkedin: z.string().default(""),
+  github: z.string().default(""),
+  website: z.string().default(""),
+  summary: z.string().default(""),
+  yearsExperience: z.number().min(0).max(65).default(0),
+  experienceMinYears: z.number().min(0).max(65).default(0),
+  experienceMaxYears: z.number().min(0).max(65).nullable().default(null),
+  salaryCurrency: SalaryCurrencySchema.default("USD"),
   workAuthorization: z.string().min(1),
+  authorizedCountries: z.array(z.string().min(1)).default([]),
+  sponsorshipNow: YesNoUnknownSchema.default("unknown"),
+  sponsorshipLater: YesNoUnknownSchema.default("unknown"),
+  willingToRelocate: YesNoUnknownSchema.default("unknown"),
+  noticePeriod: z.string().default(""),
   targetRoles: z.array(z.string().min(1)),
   discoveryRules: DiscoveryFilterRulesSchema,
   updatedAt: z.string().datetime({ offset: true }),

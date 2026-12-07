@@ -1,5 +1,6 @@
 import {
   type CandidateProfile,
+  CandidateProfileDetailsSchema,
   CandidateProfileSchema,
   DiscoveryFilterRulesSchema,
   type KnowledgeDoc,
@@ -46,14 +47,28 @@ export function getCandidateProfile(db: AppDatabase): CandidateProfile | null {
 
   const targetRoles = TargetRolesJsonSchema.parse(JSON.parse(row.targetRolesJson));
   const discoveryRules = DiscoveryFilterRulesSchema.parse(JSON.parse(row.discoveryRulesJson));
+  const details = CandidateProfileDetailsSchema.parse(JSON.parse(row.detailsJson || "{}"));
 
   return CandidateProfileSchema.parse({
     id: row.id,
     fullName: row.fullName,
     email: row.email,
+    phone: details.phone,
     location: row.location,
+    linkedin: details.linkedin,
+    github: details.github,
+    website: details.website,
     summary: row.summary,
+    yearsExperience: details.yearsExperience,
+    experienceMinYears: details.experienceMinYears,
+    experienceMaxYears: details.experienceMaxYears,
+    salaryCurrency: details.salaryCurrency,
     workAuthorization: row.workAuthorization,
+    authorizedCountries: details.authorizedCountries,
+    sponsorshipNow: details.sponsorshipNow,
+    sponsorshipLater: details.sponsorshipLater,
+    willingToRelocate: details.willingToRelocate,
+    noticePeriod: details.noticePeriod,
     targetRoles,
     discoveryRules,
     updatedAt: row.updatedAt,

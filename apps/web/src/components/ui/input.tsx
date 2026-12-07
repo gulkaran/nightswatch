@@ -11,10 +11,13 @@ export const inputVariants = cva(
           "border-border bg-card focus:border-ring focus:ring-1 focus:ring-ring/40 dark:bg-muted",
         ghost:
           "cursor-pointer border-transparent bg-transparent hover:bg-accent focus:cursor-text focus:border-ring focus:bg-muted focus:hover:bg-muted",
+        glass:
+          "border-border/80 bg-background/60 hover:bg-accent/60 focus:border-ring focus:bg-card dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] dark:focus:border-ring dark:focus:bg-white/[0.09]",
       },
       size: {
         default: "h-8 px-2.5",
         sm: "h-7 px-2 text-xs",
+        lg: "h-10 px-3 text-base",
       },
       hasStartIcon: {
         true: "pl-8",
