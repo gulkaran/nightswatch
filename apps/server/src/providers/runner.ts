@@ -51,6 +51,7 @@ export async function spawnCliExecutor(
 
     const stdoutChunks: string[] = [];
     const stderrChunks: string[] = [];
+    let stdoutLineBuffer = "";
     let timedOut = false;
     let settled = false;
     let forceKillTimer: NodeJS.Timeout | undefined;
@@ -78,6 +79,16 @@ export async function spawnCliExecutor(
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       stdoutChunks.push(chunk);
+      if (options.onStdoutLine) {
+        stdoutLineBuffer += chunk;
+        let newlineIdx = stdoutLineBuffer.indexOf("\n");
+        while (newlineIdx !== -1) {
+          const line = stdoutLineBuffer.slice(0, newlineIdx);
+          stdoutLineBuffer = stdoutLineBuffer.slice(newlineIdx + 1);
+          options.onStdoutLine(line);
+          newlineIdx = stdoutLineBuffer.indexOf("\n");
+        }
+      }
     });
 
     child.stderr.setEncoding("utf8");
@@ -109,6 +120,11 @@ export async function spawnCliExecutor(
       }
       settled = true;
       clearTimers();
+
+      if (options.onStdoutLine && stdoutLineBuffer.length > 0) {
+        options.onStdoutLine(stdoutLineBuffer);
+        stdoutLineBuffer = "";
+      }
 
       resolve({
         exitCode,

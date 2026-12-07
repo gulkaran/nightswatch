@@ -149,6 +149,16 @@ export const chatMessages = sqliteTable(
   ],
 );
 
+export const tailorTraces = sqliteTable("tailor_traces", {
+  applicationId: text("application_id")
+    .primaryKey()
+    .references(() => applications.id, { onDelete: "cascade" }),
+  runId: text("run_id").notNull(),
+  status: text("status").notNull(),
+  snapshotJson: text("snapshot_json").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const schema = {
   runtimeState,
   candidateProfiles,
@@ -156,6 +166,7 @@ export const schema = {
   jobPostings,
   applications,
   tailoredResumes,
+  tailorTraces,
   applicationAnswers,
   traceSteps,
   chatMessages,

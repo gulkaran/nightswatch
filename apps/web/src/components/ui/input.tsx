@@ -1,6 +1,6 @@
 import { cn } from "@/lib/cn";
 import { type VariantProps, cva } from "class-variance-authority";
-import type { InputHTMLAttributes, ReactNode } from "react";
+import type { InputHTMLAttributes, ReactNode, Ref } from "react";
 
 export const inputVariants = cva(
   "w-full rounded-md border text-sm text-foreground placeholder:text-placeholder focus:outline-none disabled:pointer-events-none disabled:opacity-45 [&::-webkit-search-cancel-button]:hidden",
@@ -33,13 +33,14 @@ export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> &
   Omit<VariantProps<typeof inputVariants>, "hasStartIcon"> & {
     /** Decorative icon rendered inside the leading edge of the field. */
     startIcon?: ReactNode;
+    ref?: Ref<HTMLInputElement>;
   };
 
 /**
  * Text input primitive. `className` lands on the wrapper so call sites only pass
  * layout classes; the field itself owns its look through `variant` and `size`.
  */
-export function Input({ className, variant, size, startIcon, ...props }: InputProps) {
+export function Input({ className, variant, size, startIcon, ref, ...props }: InputProps) {
   return (
     <div className={cn("relative flex items-center", className)}>
       {startIcon ? (
@@ -51,6 +52,7 @@ export function Input({ className, variant, size, startIcon, ...props }: InputPr
         </span>
       ) : null}
       <input
+        ref={ref}
         className={inputVariants({ variant, size, hasStartIcon: startIcon !== undefined })}
         {...props}
       />

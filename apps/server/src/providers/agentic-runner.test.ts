@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgenticMcpServerConfig,
   DEFAULT_AGENTIC_TIMEOUT_MS,
   buildAgenticCommand,
+  createAgenticStreamTracker,
   createCliAgenticRunner,
   formatCodexMcpConfigOverride,
   parseAgenticStreamOutput,
@@ -98,7 +101,7 @@ describe("buildAgenticCommand", () => {
     expect(spec.stdin).toContain("USER");
   });
 
-  it("builds agy -p --output-format stream-json command with --add-dir and --settings", () => {
+  it("builds agy --output-format stream-json command with --add-dir and -p=<prompt>", () => {
     const spec = buildAgenticCommand({
       provider: "agy",
       systemPrompt: "SYS",
@@ -106,22 +109,21 @@ describe("buildAgenticCommand", () => {
       runDir: "/tmp/run-1",
       knowledgeDir: "/data/knowledge",
       mcpServer: SAMPLE_MCP,
-      agySettingsPath: "/tmp/cfg/agy-settings.json",
     });
 
     expect(spec.command).toBe("agy");
-    expect(spec.args).toEqual([
-      "-p",
+    expect(spec.args.slice(0, -1)).toEqual([
       "--output-format",
       "stream-json",
       "--dangerously-skip-permissions",
       "--add-dir",
       "/data/knowledge",
-      "--settings",
-      "/tmp/cfg/agy-settings.json",
     ]);
-    expect(spec.stdin).toContain("SYS");
-    expect(spec.stdin).toContain("USER");
+    const promptArg = spec.args.at(-1);
+    expect(promptArg).toMatch(/^-p=/);
+    expect(promptArg).toContain("SYS");
+    expect(promptArg).toContain("USER");
+    expect(spec.stdin).toBeUndefined();
   });
 });
 
@@ -191,6 +193,99 @@ describe("parseAgenticStreamOutput", () => {
     expect(parsed.finalText).toContain("Rust | Not in sources");
     expect(parsed.toolTrace.filter((e) => e.kind === "validate")).toHaveLength(2);
   });
+
+  it("tracks live Claude waterfall spans, deduplicated token counts, and validate status incrementally", () => {
+    const tracker = createAgenticStreamTracker({
+      provider: "claude",
+      model: null,
+      runId: "run-1",
+      applicationId: "app-1",
+      startedAt: "2026-12-07T14:00:00.000Z",
+      startedAtPerfMs: performance.now() - 1000,
+    });
+
+    tracker.pushLine(JSON.stringify({ type: "system", model: "claude-sonnet-4-6" }));
+    tracker.pushLine(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "msg_01",
+          model: "claude-sonnet-4-6",
+          usage: {
+            input_tokens: 1200,
+            cache_read_input_tokens: 3000,
+            output_tokens: 250,
+          },
+          content: [
+            { type: "text", text: "Reading base resume." },
+            {
+              type: "tool_use",
+              id: "tu_read",
+              name: "Read",
+              input: { file_path: "/tmp/run/resume.tex" },
+            },
+          ],
+        },
+      }),
+    );
+
+    const midSnapshot = tracker.getSnapshot("running");
+    expect(midSnapshot.model).toBe("claude-sonnet-4-6");
+    expect(midSnapshot.totalTokens).toBe(4450);
+    expect(midSnapshot.llmCalls).toBe(1);
+    expect(midSnapshot.toolCalls).toBe(1);
+    expect(midSnapshot.spans.find((s) => s.name === "Read")?.status).toBe("running");
+    expect(midSnapshot.spans.find((s) => s.name === "Read")?.detail).toBe("resume.tex");
+
+    tracker.pushLine(
+      JSON.stringify({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "tu_read", content: "\\documentclass..." }],
+        },
+      }),
+    );
+    tracker.pushLine(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "msg_02",
+          usage: { input_tokens: 1500, output_tokens: 400 },
+          content: [
+            {
+              type: "tool_use",
+              id: "tu_val",
+              name: "mcp__nightswatch__resume_validate",
+              input: {},
+            },
+          ],
+        },
+      }),
+    );
+    tracker.pushLine(
+      JSON.stringify({
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "tu_val",
+              content: '{"ok":true,"pageCount":1,"fillPct":94.2}',
+            },
+          ],
+        },
+      }),
+    );
+    tracker.pushLine(JSON.stringify({ type: "result", result: "Done!" }));
+
+    const doneSnapshot = tracker.getSnapshot("succeeded");
+    expect(doneSnapshot.totalTokens).toBe(6350);
+    expect(doneSnapshot.toolCalls).toBe(2);
+    expect(doneSnapshot.errors).toBe(0);
+    const valSpan = doneSnapshot.spans.find((s) => s.kind === "validate");
+    expect(valSpan?.status).toBe("succeeded");
+    expect(valSpan?.detail).toBe("1 page · 94% fill");
+  });
 });
 
 describe("createCliAgenticRunner", () => {
@@ -229,6 +324,103 @@ describe("createCliAgenticRunner", () => {
     expect(fs.existsSync(configPathUsed)).toBe(false);
     expect(result.finalText).toBe("Done tailoring");
     expect(result.durationMs).toBe(310);
+  });
+
+  it("parses agy stream-json init, step_update, and result events", () => {
+    const stdout = [
+      JSON.stringify({ event: "init", conversation_id: "conv-1", init: { cwd: "/tmp/run-1" } }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 1,
+          state: "DONE",
+          step_type: "agent_response",
+          usage: { input_tokens: 1000, output_tokens: 120, cache_read_tokens: 200 },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 2,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "resume_validate",
+          tool_info: { name: "resume_validate", parameters: {} },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 2,
+          state: "DONE",
+          step_type: "tool",
+          tool_name: "resume_validate",
+          duration_seconds: 0.5,
+          tool_info: {
+            name: "resume_validate",
+            output: '{"ok":true,"pageCount":1,"fillPct":88.5,"warnings":[]}',
+          },
+        },
+      }),
+      JSON.stringify({
+        event: "result",
+        result: {
+          status: "SUCCESS",
+          response: '{"summary":"Tailored via agy","changes":[]}',
+          duration_seconds: 3.2,
+          usage: { input_tokens: 1500, output_tokens: 250, cache_read_tokens: 200 },
+        },
+      }),
+    ].join("\n");
+
+    const parsed = parseAgenticStreamOutput("agy", stdout);
+    expect(parsed.finalText).toBe('{"summary":"Tailored via agy","changes":[]}');
+    expect(parsed.toolTrace.some((e) => e.kind === "validate")).toBe(true);
+  });
+
+  it("stages workspace .agents/plugins/<name> MCP config for agy and cleans up after run", async () => {
+    const tempRunDir = fs.mkdtempSync(path.join(os.tmpdir(), "nw-agy-test-"));
+    try {
+      let pluginJsonExisted = false;
+      let mcpConfigContents = "";
+      const executor: CliExecutor = vi.fn(async () => {
+        const pluginDir = path.join(tempRunDir, ".agents", "plugins", SAMPLE_MCP.name);
+        pluginJsonExisted = fs.existsSync(path.join(pluginDir, "plugin.json"));
+        mcpConfigContents = fs.readFileSync(path.join(pluginDir, "mcp_config.json"), "utf8");
+        return makeResult({
+          stdout: JSON.stringify({
+            event: "result",
+            result: { status: "SUCCESS", response: "Done via agy" },
+          }),
+          durationMs: 210,
+        });
+      });
+
+      const runner = createCliAgenticRunner({ executor });
+      const result = await runner.runAgentic({
+        provider: "agy",
+        systemPrompt: "SYS",
+        userPrompt: "USER",
+        runDir: tempRunDir,
+        knowledgeDir: tempRunDir,
+        mcpServer: SAMPLE_MCP,
+      });
+
+      expect(pluginJsonExisted).toBe(true);
+      expect(JSON.parse(mcpConfigContents)).toEqual({
+        mcpServers: {
+          nightswatch: {
+            command: SAMPLE_MCP.command,
+            args: SAMPLE_MCP.args,
+            env: SAMPLE_MCP.env,
+          },
+        },
+      });
+      expect(fs.existsSync(path.join(tempRunDir, ".agents"))).toBe(false);
+      expect(result.finalText).toBe("Done via agy");
+    } finally {
+      fs.rmSync(tempRunDir, { recursive: true, force: true });
+    }
   });
 
   it("throws ProviderTimeoutError, ProviderNotInstalledError, and ProviderExecutionError without retrying", async () => {

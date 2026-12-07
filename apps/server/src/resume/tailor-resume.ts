@@ -12,6 +12,8 @@ import {
   ResumeValidationMetricsSchema,
   type TailorResumeResult,
   TailorResumeResultSchema,
+  type TailorTraceSnapshot,
+  TailorTraceSnapshotSchema,
   type ValidationAttempt,
   ValidationAttemptSchema,
 } from "@nightswatch/shared";
@@ -19,6 +21,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
 import { getBaseResumeDoc } from "../db/knowledge-repo.js";
+import { upsertTailorTrace } from "../db/queries.js";
 import { applications, jobPostings, tailoredResumes, traceSteps } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import {
@@ -182,9 +185,41 @@ export async function tailorResumeForApplication(
   const cacheDir = path.join(resolvedDataDir, "cache");
   const startedAt = new Date().toISOString();
   const startedMs = performance.now();
+  const runId = makeId("tailor");
 
   let runDir: string | null = null;
   let resolvedModel: string | null = input.model ?? null;
+  let latestTrace: TailorTraceSnapshot = TailorTraceSnapshotSchema.parse({
+    runId,
+    applicationId: input.applicationId,
+    provider,
+    model: resolvedModel,
+    status: "running",
+    startedAt,
+    updatedAt: startedAt,
+    finishedAt: null,
+    durationMs: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    llmCalls: 0,
+    toolCalls: 0,
+    errors: 0,
+    spans: [],
+    error: null,
+  });
+
+  const publishTrace = (snapshot: TailorTraceSnapshot): void => {
+    latestTrace = snapshot;
+    upsertTailorTrace(input.db, snapshot);
+    input.eventBus?.publish({
+      type: "tailor.trace_updated",
+      applicationId: input.applicationId,
+      trace: snapshot,
+    });
+  };
+
+  publishTrace(latestTrace);
 
   try {
     const knowledge = await syncKnowledgeToDisk({
@@ -237,6 +272,18 @@ export async function tailorResumeForApplication(
       runDir,
       knowledgeDir: knowledge.knowledgeDir,
       timeoutMs: input.timeoutMs ?? DEFAULT_AGENTIC_TIMEOUT_MS,
+      traceContext: {
+        runId,
+        applicationId: input.applicationId,
+        startedAt,
+        startedAtPerfMs: startedMs,
+      },
+      onTraceUpdate: (snapshot) => {
+        if (snapshot.model) {
+          resolvedModel = snapshot.model;
+        }
+        publishTrace(snapshot);
+      },
       mcpServer: {
         name: "nightswatch",
         command: mcpLaunch.command,
@@ -382,6 +429,27 @@ export async function tailorResumeForApplication(
       })
       .run();
 
+    publishTrace(
+      TailorTraceSnapshotSchema.parse({
+        ...latestTrace,
+        model: agentResult.model,
+        status: "succeeded",
+        updatedAt: finishedAt,
+        finishedAt,
+        durationMs: totalDurationMs,
+        spans: latestTrace.spans.map((span) =>
+          span.status === "running"
+            ? {
+                ...span,
+                status: "succeeded" as const,
+                durationMs: Math.max(1, totalDurationMs - span.startedAtMs),
+              }
+            : span,
+        ),
+        error: null,
+      }),
+    );
+
     input.eventBus?.publish({
       type: "application.updated",
       applicationId: input.applicationId,
@@ -405,6 +473,29 @@ export async function tailorResumeForApplication(
   } catch (error) {
     const finishedAt = new Date().toISOString();
     const message = error instanceof Error ? error.message : String(error);
+    const totalDurationMs = Math.max(0, Math.round(performance.now() - startedMs));
+    publishTrace(
+      TailorTraceSnapshotSchema.parse({
+        ...latestTrace,
+        model: resolvedModel,
+        status: "failed",
+        updatedAt: finishedAt,
+        finishedAt,
+        durationMs: totalDurationMs,
+        errors: Math.max(1, latestTrace.errors),
+        spans: latestTrace.spans.map((span) =>
+          span.status === "running"
+            ? {
+                ...span,
+                status: "failed" as const,
+                durationMs: Math.max(1, totalDurationMs - span.startedAtMs),
+                error: span.error ?? message,
+              }
+            : span,
+        ),
+        error: message,
+      }),
+    );
     input.db
       .insert(traceSteps)
       .values({
@@ -414,7 +505,7 @@ export async function tailorResumeForApplication(
         status: "failed",
         provider,
         model: resolvedModel,
-        durationMs: Math.max(0, Math.round(performance.now() - startedMs)),
+        durationMs: totalDurationMs,
         retries: 0,
         error: message,
         startedAt,

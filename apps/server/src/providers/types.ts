@@ -11,6 +11,7 @@ export interface CliExecOptions {
   timeoutMs: number;
   cwd?: string;
   killGraceMs?: number;
+  onStdoutLine?: (line: string) => void;
 }
 
 export interface CliExecResult {

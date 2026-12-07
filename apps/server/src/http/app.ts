@@ -9,6 +9,7 @@ import {
   type SseEvent,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
+  TailorTraceResponseSchema,
   UpdateAnswerRequestSchema,
   UpdateOperatingModeRequestSchema,
 } from "@nightswatch/shared";
@@ -23,6 +24,7 @@ import {
   getApplicationDetail,
   getMissionControl,
   getRuntimeState,
+  getTailorTrace,
   listApplications,
   updateApplicationAnswer,
   updateRuntimeState,
@@ -220,6 +222,20 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Application not found" }, 404);
     }
     return c.json(detail, 200);
+  });
+
+  app.get("/api/applications/:id/tailor/trace", (c) => {
+    const applicationId = c.req.param("id");
+    const detail = getApplicationDetail(db, applicationId);
+    if (!detail) {
+      return c.json({ error: "Application not found" }, 404);
+    }
+    return c.json(
+      TailorTraceResponseSchema.parse({
+        trace: getTailorTrace(db, applicationId),
+      }),
+      200,
+    );
   });
 
   app.post("/api/applications/:id/tailor", async (c) => {

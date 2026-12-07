@@ -172,7 +172,7 @@ describe("createCliProviderRunner", () => {
     expect(result.retries).toBe(0);
   });
 
-  it("invokes agy with -p --output-format text (omitting --model when unspecified) and combined system + user prompt on stdin", async () => {
+  it("invokes agy with --output-format text (omitting --model when unspecified) and combined system + user prompt via -p=<prompt>", async () => {
     const captured: CliCommandSpec[] = [];
     const executor: CliExecutor = vi.fn(async (spec) => {
       captured.push(spec);
@@ -192,9 +192,12 @@ describe("createCliProviderRunner", () => {
 
     expect(captured).toHaveLength(1);
     expect(captured[0]?.command).toBe("agy");
-    expect(captured[0]?.args).toEqual(["-p", "--output-format", "text"]);
-    expect(captured[0]?.stdin).toContain("Output JSON.");
-    expect(captured[0]?.stdin).toContain("Extract skills.");
+    expect(captured[0]?.args.slice(0, -1)).toEqual(["--output-format", "text"]);
+    const promptArg = captured[0]?.args.at(-1);
+    expect(promptArg).toMatch(/^-p=/);
+    expect(promptArg).toContain("Output JSON.");
+    expect(promptArg).toContain("Extract skills.");
+    expect(captured[0]?.stdin).toBeUndefined();
     expect(result.provider).toBe("agy");
     expect(result.model).toBeNull();
     expect(result.data).toEqual({ summary: "Agy result", keywords: ["Playwright"] });

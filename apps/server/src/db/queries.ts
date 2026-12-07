@@ -22,6 +22,8 @@ import {
   type OperatingMode,
   OperatingModeSchema,
   ResumeDiffHunkSchema,
+  type TailorTraceSnapshot,
+  TailorTraceSnapshotSchema,
   TailoredResumeSchema,
   TraceStepSchema,
   type UpdateOperatingModeRequest,
@@ -37,6 +39,7 @@ import {
   chatMessages,
   jobPostings,
   runtimeState,
+  tailorTraces,
   tailoredResumes,
   traceSteps,
 } from "./schema.js";
@@ -508,4 +511,46 @@ export function updateApplicationAnswer(
     applicationStatus: status,
     updatedAt,
   };
+}
+
+export function upsertTailorTrace(db: AppDatabase, snapshot: TailorTraceSnapshot): void {
+  const validated = TailorTraceSnapshotSchema.parse(snapshot);
+  const serialized = JSON.stringify(validated);
+
+  db.insert(tailorTraces)
+    .values({
+      applicationId: validated.applicationId,
+      runId: validated.runId,
+      status: validated.status,
+      snapshotJson: serialized,
+      updatedAt: validated.updatedAt,
+    })
+    .onConflictDoUpdate({
+      target: tailorTraces.applicationId,
+      set: {
+        runId: validated.runId,
+        status: validated.status,
+        snapshotJson: serialized,
+        updatedAt: validated.updatedAt,
+      },
+    })
+    .run();
+}
+
+export function getTailorTrace(db: AppDatabase, applicationId: string): TailorTraceSnapshot | null {
+  const row = db
+    .select({ snapshotJson: tailorTraces.snapshotJson })
+    .from(tailorTraces)
+    .where(eq(tailorTraces.applicationId, applicationId))
+    .get();
+
+  if (!row) {
+    return null;
+  }
+
+  try {
+    return TailorTraceSnapshotSchema.parse(JSON.parse(row.snapshotJson));
+  } catch {
+    return null;
+  }
 }

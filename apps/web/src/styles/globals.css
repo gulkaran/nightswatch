@@ -355,6 +355,27 @@
   }
 }
 
+@keyframes trace-hatch-scroll {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 16px 0;
+  }
+}
+
+.trace-bar-running {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--info) 38%, transparent) 0px,
+    color-mix(in srgb, var(--info) 38%, transparent) 4px,
+    color-mix(in srgb, var(--info) 14%, transparent) 4px,
+    color-mix(in srgb, var(--info) 14%, transparent) 8px
+  );
+  background-size: 16px 16px;
+  animation: trace-hatch-scroll 0.9s linear infinite;
+}
+
 :where(:not(iframe))::-webkit-scrollbar {
   width: var(--app-scrollbar-width);
   height: var(--app-scrollbar-width);

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { ApplicationStatusSchema, DaemonStateSchema, OperatingModeSchema } from "./domain.js";
+import {
+  ApplicationStatusSchema,
+  DaemonStateSchema,
+  OperatingModeSchema,
+  TailorTraceSnapshotSchema,
+} from "./domain.js";
 
 export const SseConnectedEventSchema = z.object({
   type: z.literal("connected"),
@@ -31,10 +36,18 @@ export const SseDaemonStateChangedEventSchema = z.object({
 });
 export type SseDaemonStateChangedEvent = z.infer<typeof SseDaemonStateChangedEventSchema>;
 
+export const SseTailorTraceUpdatedEventSchema = z.object({
+  type: z.literal("tailor.trace_updated"),
+  applicationId: z.string().min(1),
+  trace: TailorTraceSnapshotSchema,
+});
+export type SseTailorTraceUpdatedEvent = z.infer<typeof SseTailorTraceUpdatedEventSchema>;
+
 export const SseEventSchema = z.discriminatedUnion("type", [
   SseConnectedEventSchema,
   SseHeartbeatEventSchema,
   SseApplicationUpdatedEventSchema,
   SseDaemonStateChangedEventSchema,
+  SseTailorTraceUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

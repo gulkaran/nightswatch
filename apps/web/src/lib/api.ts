@@ -9,6 +9,12 @@ import {
   MissionControlResponseSchema,
   type SseEvent,
   SseEventSchema,
+  type TailorResumeRequest,
+  TailorResumeRequestSchema,
+  type TailorResumeResponse,
+  TailorResumeResponseSchema,
+  type TailorTraceResponse,
+  TailorTraceResponseSchema,
   type UpdateAnswerRequest,
   UpdateAnswerRequestSchema,
   type UpdateOperatingModeRequest,
@@ -22,6 +28,9 @@ export const API_ENDPOINTS = {
   missionControl: "/api/mission-control",
   runtime: "/api/runtime",
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
+  applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
+  applicationTailorTrace: (id: string) =>
+    `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
   applicationAnswer: (applicationId: string, answerId: string) =>
     `/api/applications/${encodeURIComponent(applicationId)}/answers/${encodeURIComponent(answerId)}`,
@@ -32,6 +41,7 @@ export const queryKeys = {
   health: ["health"] as const,
   missionControl: ["mission-control"] as const,
   application: (id: string) => ["application", id] as const,
+  tailorTrace: (id: string) => ["tailor-trace", id] as const,
 };
 
 export interface ResponseSchema<T> {
@@ -166,6 +176,42 @@ export function fetchApplicationDetail(
   });
 }
 
+export function fetchTailorTrace(
+  applicationId: string,
+  fetchImpl?: FetchLike,
+): Promise<TailorTraceResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationTailorTrace(applicationId),
+    parse: (payload) => parseApiResponse(TailorTraceResponseSchema, payload, "tailor trace"),
+    fetchImpl,
+  });
+}
+
+export function tailorApplicationResume(
+  applicationId: string,
+  input: TailorResumeRequest = {},
+  fetchImpl?: FetchLike,
+): Promise<TailorResumeResponse> {
+  const validated = TailorResumeRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid tailor resume request: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+
+  return requestJson({
+    url: API_ENDPOINTS.applicationTailor(applicationId),
+    method: "POST",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(TailorResumeResponseSchema, payload, "tailor resume"),
+    fetchImpl,
+  });
+}
+
 export function updateOperatingMode(
   input: UpdateOperatingModeRequest,
   fetchImpl?: FetchLike,
@@ -236,6 +282,7 @@ const SSE_EVENT_NAMES = [
   "heartbeat",
   "application.updated",
   "daemon.state_changed",
+  "tailor.trace_updated",
 ] as const;
 
 export function useNightswatchEvents(): SseConnectionStatus {
@@ -277,6 +324,13 @@ export function useNightswatchEvents(): SseConnectionStatus {
           void queryClient.invalidateQueries({
             queryKey: queryKeys.application(parsed.applicationId),
           });
+          break;
+        case "tailor.trace_updated":
+          setStatus("connected");
+          queryClient.setQueryData<TailorTraceResponse>(
+            queryKeys.tailorTrace(parsed.applicationId),
+            { trace: parsed.trace },
+          );
           break;
         default: {
           const _exhaustive: never = parsed;

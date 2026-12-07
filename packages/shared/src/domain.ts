@@ -364,6 +364,51 @@ export const TailorToolTraceEventSchema = z.object({
 });
 export type TailorToolTraceEvent = z.infer<typeof TailorToolTraceEventSchema>;
 
+export const TailorTraceSpanKindSchema = z.enum(["llm", "tool", "validate", "error"]);
+export type TailorTraceSpanKind = z.infer<typeof TailorTraceSpanKindSchema>;
+
+export const TailorTraceSpanStatusSchema = z.enum(["running", "succeeded", "failed"]);
+export type TailorTraceSpanStatus = z.infer<typeof TailorTraceSpanStatusSchema>;
+
+export const TailorTraceSpanSchema = z.object({
+  id: z.string().min(1),
+  kind: TailorTraceSpanKindSchema,
+  name: z.string().min(1),
+  detail: z.string().nullable().default(null),
+  summary: z.string(),
+  status: TailorTraceSpanStatusSchema,
+  startedAtMs: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative().nullable().default(null),
+  outputTokens: z.number().int().nonnegative().nullable().default(null),
+  error: z.string().nullable().default(null),
+});
+export type TailorTraceSpan = z.infer<typeof TailorTraceSpanSchema>;
+
+export const TailorTraceRunStatusSchema = z.enum(["running", "succeeded", "failed"]);
+export type TailorTraceRunStatus = z.infer<typeof TailorTraceRunStatusSchema>;
+
+export const TailorTraceSnapshotSchema = z.object({
+  runId: z.string().min(1),
+  applicationId: z.string().min(1),
+  provider: CliProviderSchema,
+  model: z.string().nullable(),
+  status: TailorTraceRunStatusSchema,
+  startedAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+  finishedAt: z.string().datetime({ offset: true }).nullable(),
+  durationMs: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+  llmCalls: z.number().int().nonnegative(),
+  toolCalls: z.number().int().nonnegative(),
+  errors: z.number().int().nonnegative(),
+  spans: z.array(TailorTraceSpanSchema),
+  error: z.string().nullable(),
+});
+export type TailorTraceSnapshot = z.infer<typeof TailorTraceSnapshotSchema>;
+
 export const TailorResumeResultSchema = z.object({
   applicationId: z.string().min(1),
   pdfPath: z.string().min(1),

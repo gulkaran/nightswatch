@@ -64,10 +64,10 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     binary: "agy",
     loginCommand: "agy auth login",
     buildCommand({ model, systemPrompt, userPrompt }) {
+      const prompt = combineSystemAndUserPrompts(systemPrompt, userPrompt);
       return {
         command: "agy",
-        args: ["-p", "--output-format", "text", ...(model ? ["--model", model] : [])],
-        stdin: combineSystemAndUserPrompts(systemPrompt, userPrompt),
+        args: ["--output-format", "text", ...(model ? ["--model", model] : []), `-p=${prompt}`],
       };
     },
   },

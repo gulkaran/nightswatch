@@ -13,6 +13,7 @@ import {
   PipelineStageSchema,
   StageStatusSchema,
   TailorResumeResultSchema,
+  TailorTraceSnapshotSchema,
   TailoredResumeSchema,
   TraceStepSchema,
 } from "./domain.js";
@@ -147,3 +148,8 @@ export type TailorResumeRequest = z.infer<typeof TailorResumeRequestSchema>;
 
 export const TailorResumeResponseSchema = TailorResumeResultSchema;
 export type TailorResumeResponse = z.infer<typeof TailorResumeResponseSchema>;
+
+export const TailorTraceResponseSchema = z.object({
+  trace: TailorTraceSnapshotSchema.nullable(),
+});
+export type TailorTraceResponse = z.infer<typeof TailorTraceResponseSchema>;

@@ -1,10 +1,15 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import {
   type CliProvider,
   type TailorToolTraceEvent,
   TailorToolTraceEventSchema,
+  type TailorTraceSnapshot,
+  TailorTraceSnapshotSchema,
+  type TailorTraceSpan,
 } from "@nightswatch/shared";
 import { getProviderEntry } from "./registry.js";
 import { spawnCliExecutor } from "./runner.js";
@@ -34,6 +39,13 @@ export interface AgenticRunRequest {
   knowledgeDir: string;
   mcpServer: AgenticMcpServerConfig;
   timeoutMs?: number;
+  traceContext?: {
+    runId: string;
+    applicationId: string;
+    startedAt: string;
+    startedAtPerfMs: number;
+  };
+  onTraceUpdate?: (snapshot: TailorTraceSnapshot) => void;
 }
 
 export interface AgenticRunResult {
@@ -60,7 +72,6 @@ export interface BuildAgenticCommandInput {
   knowledgeDir: string;
   mcpServer: AgenticMcpServerConfig;
   mcpConfigPath?: string;
-  agySettingsPath?: string;
 }
 
 function isErrnoException(error: unknown, code: string): boolean {
@@ -161,23 +172,18 @@ export function buildAgenticCommand(input: BuildAgenticCommandInput): CliCommand
     }
 
     case "agy": {
-      if (!input.agySettingsPath) {
-        throw new Error("agySettingsPath is required for agy agentic runs.");
-      }
+      const prompt = combinePrompts(input.systemPrompt, input.userPrompt);
       return {
         command: "agy",
         args: [
-          "-p",
           "--output-format",
           "stream-json",
           "--dangerously-skip-permissions",
           ...(model ? ["--model", model] : []),
           "--add-dir",
           input.knowledgeDir,
-          "--settings",
-          input.agySettingsPath,
+          `-p=${prompt}`,
         ],
-        stdin: combinePrompts(input.systemPrompt, input.userPrompt),
       };
     }
 
@@ -234,30 +240,277 @@ export interface ParsedAgenticStream {
   toolTrace: TailorToolTraceEvent[];
 }
 
-export function parseAgenticStreamOutput(
-  provider: CliProvider,
-  rawStdout: string,
-  nowIso: string = new Date().toISOString(),
-): ParsedAgenticStream {
+interface UsageNumbers {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+function readUsageNumbers(raw: unknown): UsageNumbers | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const baseInput =
+    typeof raw.input_tokens === "number" && Number.isFinite(raw.input_tokens)
+      ? Math.max(0, Math.round(raw.input_tokens))
+      : 0;
+  const cacheRead =
+    typeof raw.cache_read_input_tokens === "number" && Number.isFinite(raw.cache_read_input_tokens)
+      ? Math.max(0, Math.round(raw.cache_read_input_tokens))
+      : typeof raw.cached_input_tokens === "number" && Number.isFinite(raw.cached_input_tokens)
+        ? Math.max(0, Math.round(raw.cached_input_tokens))
+        : typeof raw.cache_read_tokens === "number" && Number.isFinite(raw.cache_read_tokens)
+          ? Math.max(0, Math.round(raw.cache_read_tokens))
+          : 0;
+  const cacheCreation =
+    typeof raw.cache_creation_input_tokens === "number" &&
+    Number.isFinite(raw.cache_creation_input_tokens)
+      ? Math.max(0, Math.round(raw.cache_creation_input_tokens))
+      : 0;
+  const outputTokens =
+    typeof raw.output_tokens === "number" && Number.isFinite(raw.output_tokens)
+      ? Math.max(0, Math.round(raw.output_tokens))
+      : 0;
+
+  const inputTokens = baseInput + cacheRead + cacheCreation;
+  if (inputTokens === 0 && outputTokens === 0) {
+    return null;
+  }
+  return { inputTokens, outputTokens };
+}
+
+function formatToolDisplayName(rawName: string): string {
+  if (rawName.includes("resume_validate")) {
+    return "resume_validate";
+  }
+  const stripped = rawName.replace(/^mcp__[^_]+__/, "");
+  return stripped.length > 0 ? stripped : rawName;
+}
+
+function extractShortPath(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, "/").trim();
+  if (normalized.length === 0) {
+    return "";
+  }
+  const segments = normalized.split("/").filter((s) => s.length > 0);
+  if (segments.length <= 2) {
+    return segments.join("/");
+  }
+  const tail = segments.slice(-2).join("/");
+  if (tail.startsWith("knowledge/")) {
+    return tail;
+  }
+  return segments.at(-1) ?? normalized;
+}
+
+function extractToolDetail(toolName: string, input: unknown): string | null {
+  if (!isRecord(input)) {
+    return null;
+  }
+  const filePath =
+    typeof input.file_path === "string"
+      ? input.file_path
+      : typeof input.path === "string"
+        ? input.path
+        : typeof input.texFile === "string"
+          ? input.texFile
+          : null;
+  if (filePath) {
+    return extractShortPath(filePath);
+  }
+  if (typeof input.command === "string" && input.command.trim().length > 0) {
+    return truncateSummary(input.command, 64);
+  }
+  if (typeof input.pattern === "string" && input.pattern.trim().length > 0) {
+    return truncateSummary(input.pattern, 64);
+  }
+  if (typeof input.query === "string" && input.query.trim().length > 0) {
+    return truncateSummary(input.query, 64);
+  }
+  if (toolName.includes("resume_validate")) {
+    return "resume.tex";
+  }
+  return null;
+}
+
+function parseValidateResultSummary(text: string): {
+  ok: boolean;
+  detail: string;
+} | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed)) {
+      return null;
+    }
+    const ok = parsed.ok === true;
+    const pageCount = typeof parsed.pageCount === "number" ? parsed.pageCount : null;
+    const fillPct = typeof parsed.fillPct === "number" ? parsed.fillPct : null;
+    const parts: string[] = [];
+    if (pageCount !== null) {
+      parts.push(`${pageCount} ${pageCount === 1 ? "page" : "pages"}`);
+    }
+    if (fillPct !== null) {
+      parts.push(`${Math.round(fillPct)}% fill`);
+    }
+    if (parts.length === 0) {
+      return { ok, detail: ok ? "Validation passed" : "Validation failed" };
+    }
+    return { ok, detail: parts.join(" · ") };
+  } catch {
+    return null;
+  }
+}
+
+export interface AgenticStreamTrackerOptions {
+  provider: CliProvider;
+  model?: string | null;
+  runId: string;
+  applicationId: string;
+  startedAt: string;
+  startedAtPerfMs: number;
+}
+
+export interface AgenticStreamTracker {
+  pushLine(rawLine: string, nowIso?: string): boolean;
+  getSnapshot(
+    statusOverride?: "running" | "succeeded" | "failed",
+    error?: string | null,
+  ): TailorTraceSnapshot;
+  finalize(rawStdout?: string): ParsedAgenticStream;
+}
+
+export function createAgenticStreamTracker(
+  options: AgenticStreamTrackerOptions,
+): AgenticStreamTracker {
   const toolTrace: TailorToolTraceEvent[] = [];
   const assistantMessages: string[] = [];
   let explicitResultText: string | null = null;
-  let detectedModel: string | null = null;
+  let detectedModel: string | null = options.model?.trim() ? options.model.trim() : null;
   let parsedAnyJsonLine = false;
 
-  const pushTrace = (event: {
-    kind: TailorToolTraceEvent["kind"];
-    name?: string;
-    summary: string;
-    timestamp?: unknown;
-    durationMs?: number;
+  const spans: TailorTraceSpan[] = [];
+  const spanByExternalId = new Map<string, TailorTraceSpan>();
+  let spanCounter = 0;
+  let activeLlmSpan: TailorTraceSpan | null = null;
+  let llmTurnCount = 0;
+  const usageByMessageId = new Map<string, UsageNumbers>();
+  let resultUsage: UsageNumbers | null = null;
+
+  const elapsedMs = (): number =>
+    Math.max(0, Math.round(performance.now() - options.startedAtPerfMs));
+
+  const nextSpanId = (prefix: string): string => {
+    spanCounter += 1;
+    return `${prefix}-${spanCounter}`;
+  };
+
+  const openLlmSpan = (detail: string): TailorTraceSpan => {
+    if (activeLlmSpan && activeLlmSpan.status === "running") {
+      return activeLlmSpan;
+    }
+    llmTurnCount += 1;
+    const span: TailorTraceSpan = {
+      id: nextSpanId("llm"),
+      kind: "llm",
+      name: llmTurnCount === 1 ? "Analyze & plan" : `Model turn ${llmTurnCount}`,
+      detail,
+      summary: detail,
+      status: "running",
+      startedAtMs: elapsedMs(),
+      durationMs: 0,
+      inputTokens: null,
+      outputTokens: null,
+      error: null,
+    };
+    spans.push(span);
+    activeLlmSpan = span;
+    return span;
+  };
+
+  const closeLlmSpan = (updates?: {
+    detail?: string | null;
+    summary?: string;
+    usage?: UsageNumbers | null;
+    status?: "succeeded" | "failed";
+    error?: string | null;
   }): void => {
+    if (!activeLlmSpan || activeLlmSpan.status !== "running") {
+      return;
+    }
+    const nowOffset = elapsedMs();
+    activeLlmSpan.durationMs = Math.max(1, nowOffset - activeLlmSpan.startedAtMs);
+    activeLlmSpan.status = updates?.status ?? "succeeded";
+    if (updates?.detail !== undefined) {
+      activeLlmSpan.detail = updates.detail;
+    }
+    if (updates?.summary !== undefined && updates.summary.trim().length > 0) {
+      activeLlmSpan.summary = truncateSummary(updates.summary, 280);
+    }
+    if (updates?.usage) {
+      activeLlmSpan.inputTokens = updates.usage.inputTokens;
+      activeLlmSpan.outputTokens = updates.usage.outputTokens;
+    }
+    if (updates?.error !== undefined) {
+      activeLlmSpan.error = updates.error;
+    }
+    activeLlmSpan = null;
+  };
+
+  const hasRunningToolSpan = (): boolean =>
+    spans.some((s) => s.kind !== "llm" && s.status === "running");
+
+  const recordUsage = (messageKey: string, usage: UsageNumbers | null): void => {
+    if (!usage) {
+      return;
+    }
+    const existing = usageByMessageId.get(messageKey);
+    if (
+      !existing ||
+      usage.inputTokens + usage.outputTokens > existing.inputTokens + existing.outputTokens
+    ) {
+      usageByMessageId.set(messageKey, usage);
+    }
+  };
+
+  const computeTotals = (): { inputTokens: number; outputTokens: number; totalTokens: number } => {
+    let inputTokens = 0;
+    let outputTokens = 0;
+    for (const usage of usageByMessageId.values()) {
+      inputTokens += usage.inputTokens;
+      outputTokens += usage.outputTokens;
+    }
+    if (
+      resultUsage &&
+      resultUsage.inputTokens + resultUsage.outputTokens > inputTokens + outputTokens
+    ) {
+      inputTokens = resultUsage.inputTokens;
+      outputTokens = resultUsage.outputTokens;
+    }
+    return {
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+    };
+  };
+
+  // Start with the initial model turn running so the waterfall shows activity right away.
+  openLlmSpan("Reading job posting & base resume");
+
+  const pushTrace = (
+    event: {
+      kind: TailorToolTraceEvent["kind"];
+      name?: string;
+      summary: string;
+      timestamp?: unknown;
+      durationMs?: number;
+    },
+    fallbackIso: string,
+  ): void => {
     toolTrace.push(
       TailorToolTraceEventSchema.parse({
         kind: event.kind,
         ...(event.name ? { name: event.name } : {}),
         summary: truncateSummary(event.summary || event.kind),
-        timestamp: normalizeTimestamp(event.timestamp, nowIso),
+        timestamp: normalizeTimestamp(event.timestamp, fallbackIso),
         ...(event.durationMs !== undefined && Number.isFinite(event.durationMs)
           ? { durationMs: Math.max(0, Math.round(event.durationMs)) }
           : {}),
@@ -265,51 +518,96 @@ export function parseAgenticStreamOutput(
     );
   };
 
-  for (const rawLine of rawStdout.split("\n")) {
+  const pushLine = (rawLine: string, nowIso: string = new Date().toISOString()): boolean => {
     const line = rawLine.trim();
     if (line.length === 0 || !line.startsWith("{")) {
-      continue;
+      return false;
     }
 
     let event: unknown;
     try {
       event = JSON.parse(line);
     } catch {
-      continue;
+      return false;
     }
     if (!isRecord(event)) {
-      continue;
+      return false;
     }
     parsedAnyJsonLine = true;
 
     const eventType = typeof event.type === "string" ? event.type : "";
     const timestamp = event.timestamp;
+    const nowOffset = elapsedMs();
 
     if (typeof event.model === "string" && event.model.trim().length > 0 && !detectedModel) {
       detectedModel = event.model.trim();
     }
 
     // Codex exec --json events
-    if (provider === "codex") {
+    if (options.provider === "codex") {
+      if (eventType === "turn.started") {
+        openLlmSpan("Planning next edit");
+        return true;
+      }
+      if (eventType === "turn.completed") {
+        const usage = readUsageNumbers(event.usage);
+        if (usage) {
+          recordUsage(`codex-turn-${llmTurnCount}`, usage);
+        }
+        closeLlmSpan({ usage });
+        return true;
+      }
       if (eventType === "item.started" || eventType === "item.completed") {
         const item = isRecord(event.item) ? event.item : null;
         if (!item) {
-          continue;
+          return false;
         }
         const itemType = typeof item.type === "string" ? item.type : "";
+        const itemId = typeof item.id === "string" ? item.id : null;
+
         if (itemType === "agent_message" && typeof item.text === "string") {
           assistantMessages.push(item.text);
-          pushTrace({ kind: "message", summary: item.text, timestamp });
-        } else if (itemType === "mcp_tool_call") {
-          const toolName = typeof item.tool === "string" ? item.tool : "mcp_tool";
+          pushTrace({ kind: "message", summary: item.text, timestamp }, nowIso);
+          closeLlmSpan({
+            detail: truncateSummary(item.text, 72),
+            summary: item.text,
+          });
+          return true;
+        }
+
+        if (itemType === "mcp_tool_call") {
+          const rawTool = typeof item.tool === "string" ? item.tool : "mcp_tool";
+          const toolName = formatToolDisplayName(rawTool);
           const isValidate = toolName.includes("resume_validate");
+          const key = itemId ?? `codex-mcp-${toolName}`;
           if (eventType === "item.started") {
-            pushTrace({
-              kind: isValidate ? "validate" : "tool_call",
+            closeLlmSpan();
+            pushTrace(
+              {
+                kind: isValidate ? "validate" : "tool_call",
+                name: rawTool,
+                summary: `Calling ${rawTool}`,
+                timestamp,
+              },
+              nowIso,
+            );
+            const detail =
+              extractToolDetail(rawTool, item.arguments) ?? (isValidate ? "resume.tex" : null);
+            const span: TailorTraceSpan = {
+              id: nextSpanId(isValidate ? "val" : "tool"),
+              kind: isValidate ? "validate" : "tool",
               name: toolName,
-              summary: `Calling ${toolName}`,
-              timestamp,
-            });
+              detail,
+              summary: detail ? `${toolName} (${detail})` : `Calling ${toolName}`,
+              status: "running",
+              startedAtMs: nowOffset,
+              durationMs: 0,
+              inputTokens: null,
+              outputTokens: null,
+              error: null,
+            };
+            spans.push(span);
+            spanByExternalId.set(key, span);
           } else {
             const errorMsg =
               isRecord(item.error) && typeof item.error.message === "string"
@@ -320,37 +618,112 @@ export function parseAgenticStreamOutput(
             const resultText = extractTextFromContent(
               isRecord(item.result) ? item.result.content : item.result,
             );
-            pushTrace({
-              kind: errorMsg ? "error" : isValidate ? "validate" : "tool_result",
-              name: toolName,
-              summary: errorMsg ?? (resultText || `Completed ${toolName}`),
-              timestamp,
-            });
+            pushTrace(
+              {
+                kind: errorMsg ? "error" : isValidate ? "validate" : "tool_result",
+                name: rawTool,
+                summary: errorMsg ?? (resultText || `Completed ${rawTool}`),
+                timestamp,
+              },
+              nowIso,
+            );
+            const existing = spanByExternalId.get(key);
+            const validateSummary = isValidate ? parseValidateResultSummary(resultText) : null;
+            const failed = Boolean(errorMsg) || (validateSummary !== null && !validateSummary.ok);
+            if (existing) {
+              existing.status = failed ? "failed" : "succeeded";
+              existing.durationMs = Math.max(1, nowOffset - existing.startedAtMs);
+              if (validateSummary) {
+                existing.detail = validateSummary.detail;
+              }
+              existing.summary = truncateSummary(errorMsg ?? (resultText || existing.summary), 280);
+              existing.error = errorMsg ?? (failed ? "Validation check failed" : null);
+              spanByExternalId.delete(key);
+            }
+            if (!hasRunningToolSpan()) {
+              openLlmSpan("Reviewing tool output");
+            }
           }
-        } else if (itemType === "command_execution") {
+          return true;
+        }
+
+        if (itemType === "command_execution") {
           const cmd = typeof item.command === "string" ? item.command : "shell";
+          const key = itemId ?? `codex-cmd-${cmd}`;
           if (eventType === "item.started") {
-            pushTrace({ kind: "tool_call", name: "shell", summary: cmd, timestamp });
+            closeLlmSpan();
+            pushTrace({ kind: "tool_call", name: "shell", summary: cmd, timestamp }, nowIso);
+            const span: TailorTraceSpan = {
+              id: nextSpanId("tool"),
+              kind: "tool",
+              name: "Bash",
+              detail: truncateSummary(cmd, 64),
+              summary: truncateSummary(cmd, 240),
+              status: "running",
+              startedAtMs: nowOffset,
+              durationMs: 0,
+              inputTokens: null,
+              outputTokens: null,
+              error: null,
+            };
+            spans.push(span);
+            spanByExternalId.set(key, span);
           } else {
+            const exitCode = typeof item.exit_code === "number" ? item.exit_code : 0;
             const code = typeof item.exit_code === "number" ? `exit ${item.exit_code}` : "done";
-            pushTrace({
-              kind: "tool_result",
-              name: "shell",
-              summary: `${cmd} (${code})`,
-              timestamp,
-            });
+            pushTrace(
+              {
+                kind: "tool_result",
+                name: "shell",
+                summary: `${cmd} (${code})`,
+                timestamp,
+              },
+              nowIso,
+            );
+            const existing = spanByExternalId.get(key);
+            if (existing) {
+              existing.status = exitCode === 0 ? "succeeded" : "failed";
+              existing.durationMs = Math.max(1, nowOffset - existing.startedAtMs);
+              existing.error = exitCode === 0 ? null : `Exited with code ${exitCode}`;
+              spanByExternalId.delete(key);
+            }
+            if (!hasRunningToolSpan()) {
+              openLlmSpan("Reviewing command output");
+            }
           }
-        } else if (itemType === "file_change" && eventType === "item.completed") {
+          return true;
+        }
+
+        if (itemType === "file_change" && eventType === "item.completed") {
+          closeLlmSpan();
           const changes = Array.isArray(item.changes) ? item.changes : [];
           const paths = changes
-            .map((c) => (isRecord(c) && typeof c.path === "string" ? c.path : ""))
+            .map((c) => (isRecord(c) && typeof c.path === "string" ? extractShortPath(c.path) : ""))
             .filter((p) => p.length > 0);
-          pushTrace({
-            kind: "tool_result",
-            name: "file_change",
-            summary: paths.length > 0 ? `Updated ${paths.join(", ")}` : "Updated files",
-            timestamp,
+          const summary = paths.length > 0 ? `Updated ${paths.join(", ")}` : "Updated files";
+          pushTrace(
+            {
+              kind: "tool_result",
+              name: "file_change",
+              summary,
+              timestamp,
+            },
+            nowIso,
+          );
+          spans.push({
+            id: nextSpanId("tool"),
+            kind: "tool",
+            name: "Edit",
+            detail: paths.join(", ") || "resume.tex",
+            summary,
+            status: "succeeded",
+            startedAtMs: nowOffset,
+            durationMs: 1,
+            inputTokens: null,
+            outputTokens: null,
+            error: null,
           });
+          return true;
         }
       } else if (eventType === "error" || eventType === "turn.failed") {
         const msg =
@@ -359,32 +732,273 @@ export function parseAgenticStreamOutput(
             : isRecord(event.error) && typeof event.error.message === "string"
               ? event.error.message
               : "Codex turn error";
-        pushTrace({ kind: "error", summary: msg, timestamp });
+        pushTrace({ kind: "error", summary: msg, timestamp }, nowIso);
+        closeLlmSpan({ status: "failed", error: msg });
+        spans.push({
+          id: nextSpanId("err"),
+          kind: "error",
+          name: "Error",
+          detail: truncateSummary(msg, 72),
+          summary: truncateSummary(msg, 280),
+          status: "failed",
+          startedAtMs: nowOffset,
+          durationMs: 1,
+          inputTokens: null,
+          outputTokens: null,
+          error: msg,
+        });
+        return true;
       }
-      continue;
+      return false;
+    }
+
+    // Agy stream-json events ({ event: "init" | "step_update" | "result", ... })
+    if (options.provider === "agy" && typeof event.event === "string") {
+      const agyEvent = event.event;
+
+      if (agyEvent === "init") {
+        openLlmSpan("Planning next edit");
+        return true;
+      }
+
+      if (agyEvent === "step_update" && isRecord(event.step_update)) {
+        const step = event.step_update;
+        const stepType = typeof step.step_type === "string" ? step.step_type : "";
+        const state = typeof step.state === "string" ? step.state : "";
+        const stepIndex = typeof step.step_index === "number" ? step.step_index : spans.length;
+        const stepKey = `agy-step-${stepIndex}`;
+
+        if (stepType === "agent_response") {
+          if (state === "DONE") {
+            const usage = readUsageNumbers(step.usage);
+            if (usage) {
+              recordUsage(stepKey, usage);
+            }
+            closeLlmSpan({ usage });
+            return true;
+          }
+          return false;
+        }
+
+        if (stepType === "tool") {
+          const toolInfo = isRecord(step.tool_info) ? step.tool_info : null;
+          const rawTool =
+            typeof step.tool_name === "string"
+              ? step.tool_name
+              : typeof toolInfo?.name === "string"
+                ? toolInfo.name
+                : "tool";
+          const displayName = formatToolDisplayName(rawTool);
+          const isValidate = rawTool.includes("resume_validate");
+
+          if (state === "ACTIVE") {
+            if (spanByExternalId.has(stepKey)) {
+              return false;
+            }
+            closeLlmSpan();
+            pushTrace(
+              {
+                kind: isValidate ? "validate" : "tool_call",
+                name: rawTool,
+                summary: `Calling ${rawTool}`,
+                timestamp,
+              },
+              nowIso,
+            );
+            const detail =
+              extractToolDetail(rawTool, toolInfo?.parameters) ??
+              (isValidate ? "resume.tex" : null);
+            const span: TailorTraceSpan = {
+              id: nextSpanId(isValidate ? "val" : "tool"),
+              kind: isValidate ? "validate" : "tool",
+              name: displayName,
+              detail,
+              summary: detail ? `${displayName} (${detail})` : `Calling ${displayName}`,
+              status: "running",
+              startedAtMs: nowOffset,
+              durationMs: 0,
+              inputTokens: null,
+              outputTokens: null,
+              error: null,
+            };
+            spans.push(span);
+            spanByExternalId.set(stepKey, span);
+            return true;
+          }
+
+          if (state === "DONE" || state === "ERROR" || state === "FAILED") {
+            const outputText = extractTextFromContent(
+              toolInfo?.output ?? toolInfo?.error ?? step.error,
+            );
+            const durationMs =
+              typeof step.duration_seconds === "number" && Number.isFinite(step.duration_seconds)
+                ? Math.max(1, Math.round(step.duration_seconds * 1000))
+                : undefined;
+            const validateSummary =
+              isValidate || spanByExternalId.get(stepKey)?.kind === "validate"
+                ? parseValidateResultSummary(outputText)
+                : null;
+            const failed =
+              state === "ERROR" ||
+              state === "FAILED" ||
+              Boolean(toolInfo?.error) ||
+              (validateSummary !== null && !validateSummary.ok);
+
+            pushTrace(
+              {
+                kind: failed ? "error" : isValidate ? "validate" : "tool_result",
+                name: rawTool,
+                summary: outputText || `Completed ${rawTool}`,
+                timestamp,
+                durationMs,
+              },
+              nowIso,
+            );
+
+            const targetSpan =
+              spanByExternalId.get(stepKey) ??
+              [...spans].reverse().find((s) => s.kind !== "llm" && s.status === "running");
+            if (targetSpan) {
+              targetSpan.status = failed ? "failed" : "succeeded";
+              targetSpan.durationMs = durationMs ?? Math.max(1, nowOffset - targetSpan.startedAtMs);
+              if (validateSummary) {
+                targetSpan.detail = validateSummary.detail;
+              }
+              targetSpan.summary = truncateSummary(outputText || targetSpan.summary, 280);
+              targetSpan.error = failed ? truncateSummary(outputText || "Tool failed", 200) : null;
+              spanByExternalId.delete(stepKey);
+            }
+
+            if (!hasRunningToolSpan()) {
+              openLlmSpan("Reviewing tool output");
+            }
+            return true;
+          }
+        }
+
+        return false;
+      }
+
+      if (agyEvent === "result" && isRecord(event.result)) {
+        const res = event.result;
+        if (typeof res.response === "string" && res.response.trim().length > 0) {
+          explicitResultText = res.response;
+        }
+        const usage = readUsageNumbers(res.usage);
+        if (usage) {
+          resultUsage = usage;
+        }
+        const status = typeof res.status === "string" ? res.status.toUpperCase() : "SUCCESS";
+        if (status !== "SUCCESS") {
+          const errMsg =
+            typeof res.error === "string" && res.error.trim().length > 0
+              ? res.error
+              : typeof res.response === "string" && res.response.trim().length > 0
+                ? res.response
+                : `Agent returned ${status} result`;
+          pushTrace(
+            {
+              kind: "error",
+              summary: errMsg,
+              timestamp,
+              durationMs:
+                typeof res.duration_seconds === "number" && Number.isFinite(res.duration_seconds)
+                  ? Math.round(res.duration_seconds * 1000)
+                  : undefined,
+            },
+            nowIso,
+          );
+          closeLlmSpan({ status: "failed", error: errMsg, usage });
+        } else if (
+          activeLlmSpan &&
+          activeLlmSpan.status === "running" &&
+          activeLlmSpan.inputTokens === null &&
+          spans.length > 1 &&
+          nowOffset - activeLlmSpan.startedAtMs < 250
+        ) {
+          const idx = spans.indexOf(activeLlmSpan);
+          if (idx >= 0) {
+            spans.splice(idx, 1);
+          }
+          activeLlmSpan = null;
+        } else {
+          closeLlmSpan({
+            detail: "Completed tailoring summary",
+            summary: explicitResultText ?? "Completed resume tailoring",
+            usage,
+          });
+        }
+        return true;
+      }
+
+      return false;
     }
 
     // Claude / Agy stream-json events
+    if (eventType === "system") {
+      return true;
+    }
+
     if (eventType === "result") {
       if (typeof event.result === "string" && event.result.trim().length > 0) {
         explicitResultText = event.result;
       }
-      if (event.is_error === true) {
-        pushTrace({
-          kind: "error",
-          summary: typeof event.result === "string" ? event.result : "Agent returned error result",
-          timestamp,
-          durationMs: typeof event.duration_ms === "number" ? event.duration_ms : undefined,
-        });
+      const usage = readUsageNumbers(event.usage);
+      if (usage) {
+        resultUsage = usage;
       }
-      continue;
+      if (event.is_error === true) {
+        const errMsg =
+          typeof event.result === "string" ? event.result : "Agent returned error result";
+        pushTrace(
+          {
+            kind: "error",
+            summary: errMsg,
+            timestamp,
+            durationMs: typeof event.duration_ms === "number" ? event.duration_ms : undefined,
+          },
+          nowIso,
+        );
+        closeLlmSpan({ status: "failed", error: errMsg });
+      } else {
+        // If we had an empty synthetic trailing "Thinking..." span with no output, pop it cleanly.
+        if (
+          activeLlmSpan &&
+          activeLlmSpan.status === "running" &&
+          activeLlmSpan.inputTokens === null &&
+          spans.length > 1 &&
+          nowOffset - activeLlmSpan.startedAtMs < 250
+        ) {
+          const idx = spans.indexOf(activeLlmSpan);
+          if (idx >= 0) {
+            spans.splice(idx, 1);
+          }
+          activeLlmSpan = null;
+        } else {
+          closeLlmSpan({
+            detail: "Completed tailoring summary",
+            summary: explicitResultText ?? "Completed resume tailoring",
+            usage,
+          });
+        }
+      }
+      return true;
     }
 
     if (eventType === "assistant" && isRecord(event.message)) {
       if (typeof event.message.model === "string" && !detectedModel) {
         detectedModel = event.message.model;
       }
+      const msgId = typeof event.message.id === "string" ? event.message.id : `msg-${llmTurnCount}`;
+      const usage = readUsageNumbers(event.message.usage);
+      if (usage) {
+        recordUsage(msgId, usage);
+      }
+
       const content = event.message.content;
+      let textSnippet: string | null = null;
+      const newToolSpans: TailorTraceSpan[] = [];
+
       if (Array.isArray(content)) {
         for (const block of content) {
           if (!isRecord(block)) {
@@ -392,62 +1006,167 @@ export function parseAgenticStreamOutput(
           }
           if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
             assistantMessages.push(block.text);
-            pushTrace({ kind: "message", summary: block.text, timestamp });
+            pushTrace({ kind: "message", summary: block.text, timestamp }, nowIso);
+            if (!textSnippet) {
+              textSnippet = block.text.trim();
+            }
           } else if (block.type === "tool_use" && typeof block.name === "string") {
             const isValidate = block.name.includes("resume_validate");
             const inputSummary = isRecord(block.input) ? JSON.stringify(block.input) : "";
-            pushTrace({
-              kind: isValidate ? "validate" : "tool_call",
-              name: block.name,
+            pushTrace(
+              {
+                kind: isValidate ? "validate" : "tool_call",
+                name: block.name,
+                summary:
+                  inputSummary && inputSummary !== "{}"
+                    ? `${block.name} ${inputSummary}`
+                    : `Calling ${block.name}`,
+                timestamp,
+              },
+              nowIso,
+            );
+            const displayName = formatToolDisplayName(block.name);
+            const detail = extractToolDetail(block.name, block.input);
+            const span: TailorTraceSpan = {
+              id: nextSpanId(isValidate ? "val" : "tool"),
+              kind: isValidate ? "validate" : "tool",
+              name: displayName,
+              detail,
               summary:
                 inputSummary && inputSummary !== "{}"
-                  ? `${block.name} ${inputSummary}`
-                  : `Calling ${block.name}`,
-              timestamp,
-            });
+                  ? truncateSummary(`${displayName} ${inputSummary}`, 280)
+                  : `Calling ${displayName}`,
+              status: "running",
+              startedAtMs: nowOffset,
+              durationMs: 0,
+              inputTokens: null,
+              outputTokens: null,
+              error: null,
+            };
+            newToolSpans.push(span);
+            if (typeof block.id === "string" && block.id.length > 0) {
+              spanByExternalId.set(block.id, span);
+            }
           }
         }
       } else if (typeof content === "string" && content.trim()) {
         assistantMessages.push(content);
-        pushTrace({ kind: "message", summary: content, timestamp });
+        pushTrace({ kind: "message", summary: content, timestamp }, nowIso);
+        textSnippet = content.trim();
       }
-      continue;
+
+      // Close the active LLM turn before appending any newly invoked tool spans.
+      if (activeLlmSpan) {
+        const firstTool = newToolSpans[0];
+        const llmDetail = textSnippet
+          ? truncateSummary(textSnippet, 72)
+          : firstTool
+            ? `Called ${firstTool.name}${firstTool.detail ? ` (${firstTool.detail})` : ""}`
+            : activeLlmSpan.detail;
+        closeLlmSpan({
+          detail: llmDetail,
+          summary: textSnippet ?? llmDetail ?? "Model turn",
+          usage,
+        });
+      }
+
+      for (const toolSpan of newToolSpans) {
+        spans.push(toolSpan);
+      }
+      return true;
     }
 
     if (eventType === "user" && isRecord(event.message) && Array.isArray(event.message.content)) {
+      let matchedAny = false;
       for (const block of event.message.content) {
         if (!isRecord(block) || block.type !== "tool_result") {
           continue;
         }
+        matchedAny = true;
         const text = extractTextFromContent(block.content);
         const isValidate = text.includes('"fillPct"') && text.includes('"pageCount"');
-        pushTrace({
-          kind: block.is_error === true ? "error" : isValidate ? "validate" : "tool_result",
-          name: isValidate ? "resume_validate" : undefined,
-          summary: text || "Tool completed",
-          timestamp,
-        });
+        pushTrace(
+          {
+            kind: block.is_error === true ? "error" : isValidate ? "validate" : "tool_result",
+            name: isValidate ? "resume_validate" : undefined,
+            summary: text || "Tool completed",
+            timestamp,
+          },
+          nowIso,
+        );
+
+        const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : null;
+        const targetSpan =
+          (toolUseId ? spanByExternalId.get(toolUseId) : undefined) ??
+          [...spans].reverse().find((s) => s.kind !== "llm" && s.status === "running");
+
+        const validateSummary =
+          isValidate || targetSpan?.kind === "validate" ? parseValidateResultSummary(text) : null;
+        const failed = block.is_error === true || (validateSummary !== null && !validateSummary.ok);
+
+        if (targetSpan) {
+          targetSpan.status = failed ? "failed" : "succeeded";
+          targetSpan.durationMs = Math.max(1, nowOffset - targetSpan.startedAtMs);
+          if (validateSummary) {
+            targetSpan.detail = validateSummary.detail;
+          }
+          targetSpan.summary = truncateSummary(text || targetSpan.summary, 280);
+          targetSpan.error = failed ? truncateSummary(text || "Tool failed", 200) : null;
+          if (toolUseId) {
+            spanByExternalId.delete(toolUseId);
+          }
+        }
       }
-      continue;
+
+      if (matchedAny && !hasRunningToolSpan()) {
+        openLlmSpan("Thinking...");
+      }
+      return matchedAny;
     }
 
     // Flat event shapes emitted by agy or future stream-json versions
     if (eventType === "tool_call" || eventType === "tool_use") {
-      const toolName =
+      closeLlmSpan();
+      const rawTool =
         typeof event.name === "string"
           ? event.name
           : typeof event.tool === "string"
             ? event.tool
             : "tool";
-      const isValidate = toolName.includes("resume_validate");
-      pushTrace({
-        kind: isValidate ? "validate" : "tool_call",
-        name: toolName,
-        summary: `Calling ${toolName}`,
-        timestamp,
-      });
-    } else if (eventType === "tool_result") {
-      const toolName =
+      const isValidate = rawTool.includes("resume_validate");
+      pushTrace(
+        {
+          kind: isValidate ? "validate" : "tool_call",
+          name: rawTool,
+          summary: `Calling ${rawTool}`,
+          timestamp,
+        },
+        nowIso,
+      );
+      const displayName = formatToolDisplayName(rawTool);
+      const detail = extractToolDetail(rawTool, event.input ?? event.args);
+      const span: TailorTraceSpan = {
+        id: nextSpanId(isValidate ? "val" : "tool"),
+        kind: isValidate ? "validate" : "tool",
+        name: displayName,
+        detail,
+        summary: detail ? `${displayName} (${detail})` : `Calling ${displayName}`,
+        status: "running",
+        startedAtMs: nowOffset,
+        durationMs: 0,
+        inputTokens: null,
+        outputTokens: null,
+        error: null,
+      };
+      spans.push(span);
+      if (typeof event.id === "string") {
+        spanByExternalId.set(event.id, span);
+      }
+      return true;
+    }
+
+    if (eventType === "tool_result") {
+      const rawTool =
         typeof event.name === "string"
           ? event.name
           : typeof event.tool === "string"
@@ -455,45 +1174,171 @@ export function parseAgenticStreamOutput(
             : undefined;
       const text = extractTextFromContent(event.content ?? event.result ?? event.output);
       const isValidate =
-        (toolName?.includes("resume_validate") ?? false) ||
+        (rawTool?.includes("resume_validate") ?? false) ||
         (text.includes('"fillPct"') && text.includes('"pageCount"'));
-      pushTrace({
-        kind: event.is_error === true ? "error" : isValidate ? "validate" : "tool_result",
-        name: toolName ?? (isValidate ? "resume_validate" : undefined),
-        summary: text || "Tool completed",
-        timestamp,
-        durationMs: typeof event.duration_ms === "number" ? event.duration_ms : undefined,
-      });
-    } else if (eventType === "message" || eventType === "text") {
+      pushTrace(
+        {
+          kind: event.is_error === true ? "error" : isValidate ? "validate" : "tool_result",
+          name: rawTool ?? (isValidate ? "resume_validate" : undefined),
+          summary: text || "Tool completed",
+          timestamp,
+          durationMs: typeof event.duration_ms === "number" ? event.duration_ms : undefined,
+        },
+        nowIso,
+      );
+      const extId = typeof event.id === "string" ? event.id : null;
+      const targetSpan =
+        (extId ? spanByExternalId.get(extId) : undefined) ??
+        [...spans].reverse().find((s) => s.kind !== "llm" && s.status === "running");
+      const validateSummary =
+        isValidate || targetSpan?.kind === "validate" ? parseValidateResultSummary(text) : null;
+      const failed = event.is_error === true || (validateSummary !== null && !validateSummary.ok);
+      if (targetSpan) {
+        targetSpan.status = failed ? "failed" : "succeeded";
+        targetSpan.durationMs =
+          typeof event.duration_ms === "number" && Number.isFinite(event.duration_ms)
+            ? Math.max(1, Math.round(event.duration_ms))
+            : Math.max(1, nowOffset - targetSpan.startedAtMs);
+        if (validateSummary) {
+          targetSpan.detail = validateSummary.detail;
+        }
+        targetSpan.summary = truncateSummary(text || targetSpan.summary, 280);
+        targetSpan.error = failed ? truncateSummary(text || "Tool failed", 200) : null;
+        if (extId) {
+          spanByExternalId.delete(extId);
+        }
+      }
+      if (!hasRunningToolSpan()) {
+        openLlmSpan("Thinking...");
+      }
+      return true;
+    }
+
+    if (eventType === "message" || eventType === "text") {
       const text = extractTextFromContent(event.text ?? event.content);
+      const usage = readUsageNumbers(event.usage);
+      if (usage) {
+        recordUsage(`flat-msg-${llmTurnCount}`, usage);
+      }
       if (text.trim()) {
         assistantMessages.push(text);
-        pushTrace({ kind: "message", summary: text, timestamp });
+        pushTrace({ kind: "message", summary: text, timestamp }, nowIso);
+        closeLlmSpan({ detail: truncateSummary(text, 72), summary: text, usage });
+        return true;
       }
-    } else if (eventType === "error") {
+      return false;
+    }
+
+    if (eventType === "error") {
       const msg =
         typeof event.message === "string"
           ? event.message
           : typeof event.error === "string"
             ? event.error
             : "Agent stream error";
-      pushTrace({ kind: "error", summary: msg, timestamp });
+      pushTrace({ kind: "error", summary: msg, timestamp }, nowIso);
+      closeLlmSpan({ status: "failed", error: msg });
+      spans.push({
+        id: nextSpanId("err"),
+        kind: "error",
+        name: "Error",
+        detail: truncateSummary(msg, 72),
+        summary: truncateSummary(msg, 280),
+        status: "failed",
+        startedAtMs: nowOffset,
+        durationMs: 1,
+        inputTokens: null,
+        outputTokens: null,
+        error: msg,
+      });
+      return true;
     }
-  }
 
-  const finalText =
-    explicitResultText ??
-    (assistantMessages.length > 0
-      ? assistantMessages.join("\n\n")
-      : parsedAnyJsonLine
-        ? ""
-        : rawStdout.trim());
+    return false;
+  };
+
+  const getSnapshot = (
+    statusOverride: "running" | "succeeded" | "failed" = "running",
+    error: string | null = null,
+  ): TailorTraceSnapshot => {
+    const nowIso = new Date().toISOString();
+    const nowOffset = elapsedMs();
+    const totals = computeTotals();
+
+    const serializedSpans = spans.map((span) => ({
+      ...span,
+      durationMs:
+        span.status === "running" ? Math.max(0, nowOffset - span.startedAtMs) : span.durationMs,
+    }));
+
+    const llmCalls = serializedSpans.filter((s) => s.kind === "llm").length;
+    const toolCalls = serializedSpans.filter(
+      (s) => s.kind === "tool" || s.kind === "validate",
+    ).length;
+    const errors = serializedSpans.filter(
+      (s) => s.status === "failed" || s.kind === "error",
+    ).length;
+
+    return TailorTraceSnapshotSchema.parse({
+      runId: options.runId,
+      applicationId: options.applicationId,
+      provider: options.provider,
+      model: detectedModel,
+      status: statusOverride,
+      startedAt: options.startedAt,
+      updatedAt: nowIso,
+      finishedAt: statusOverride === "running" ? null : nowIso,
+      durationMs: nowOffset,
+      inputTokens: totals.inputTokens,
+      outputTokens: totals.outputTokens,
+      totalTokens: totals.totalTokens,
+      llmCalls,
+      toolCalls,
+      errors,
+      spans: serializedSpans,
+      error,
+    });
+  };
+
+  const finalize = (rawStdout = ""): ParsedAgenticStream => {
+    const finalText =
+      explicitResultText ??
+      (assistantMessages.length > 0
+        ? assistantMessages.join("\n\n")
+        : parsedAnyJsonLine
+          ? ""
+          : rawStdout.trim());
+
+    return {
+      finalText,
+      detectedModel,
+      toolTrace,
+    };
+  };
 
   return {
-    finalText,
-    detectedModel,
-    toolTrace,
+    pushLine,
+    getSnapshot,
+    finalize,
   };
+}
+
+export function parseAgenticStreamOutput(
+  provider: CliProvider,
+  rawStdout: string,
+  nowIso: string = new Date().toISOString(),
+): ParsedAgenticStream {
+  const tracker = createAgenticStreamTracker({
+    provider,
+    runId: "parse",
+    applicationId: "parse",
+    startedAt: nowIso,
+    startedAtPerfMs: performance.now(),
+  });
+  for (const line of rawStdout.split("\n")) {
+    tracker.pushLine(line, nowIso);
+  }
+  return tracker.finalize(rawStdout);
 }
 
 export interface CliAgenticRunnerOptions {
@@ -517,20 +1362,31 @@ export function createCliAgenticRunner(
       const timeoutMs = request.timeoutMs ?? defaultTimeoutMs;
 
       let tempConfigDir: string | null = null;
+      let agyCleanupDir: string | null = null;
       try {
         let mcpConfigPath: string | undefined;
-        let agySettingsPath: string | undefined;
 
-        if (request.provider === "claude" || request.provider === "agy") {
+        if (request.provider === "claude") {
           tempConfigDir = await mkdtemp(path.join(os.tmpdir(), "nightswatch-agent-cfg-"));
-          const configJson = buildMcpServersJson(request.mcpServer);
-          if (request.provider === "claude") {
-            mcpConfigPath = path.join(tempConfigDir, "mcp-config.json");
-            await writeFile(mcpConfigPath, configJson, "utf8");
-          } else {
-            agySettingsPath = path.join(tempConfigDir, "agy-settings.json");
-            await writeFile(agySettingsPath, configJson, "utf8");
-          }
+          mcpConfigPath = path.join(tempConfigDir, "mcp-config.json");
+          await writeFile(mcpConfigPath, buildMcpServersJson(request.mcpServer), "utf8");
+        } else if (request.provider === "agy") {
+          // agy discovers workspace MCP servers via .agents/plugins/<name>/{plugin.json,mcp_config.json}
+          const agentsDir = path.join(request.runDir, ".agents");
+          const agentsDirExisted = fs.existsSync(agentsDir);
+          const pluginDir = path.join(agentsDir, "plugins", request.mcpServer.name);
+          await mkdir(pluginDir, { recursive: true });
+          agyCleanupDir = agentsDirExisted ? pluginDir : agentsDir;
+          await writeFile(
+            path.join(pluginDir, "plugin.json"),
+            `${JSON.stringify({ name: request.mcpServer.name }, null, 2)}\n`,
+            "utf8",
+          );
+          await writeFile(
+            path.join(pluginDir, "mcp_config.json"),
+            buildMcpServersJson(request.mcpServer),
+            "utf8",
+          );
         }
 
         const commandSpec = buildAgenticCommand({
@@ -542,14 +1398,36 @@ export function createCliAgenticRunner(
           knowledgeDir: request.knowledgeDir,
           mcpServer: request.mcpServer,
           mcpConfigPath,
-          agySettingsPath,
         });
+
+        const tracker = createAgenticStreamTracker({
+          provider: entry.provider,
+          model: requestedModel ?? null,
+          runId: request.traceContext?.runId ?? "run",
+          applicationId: request.traceContext?.applicationId ?? "app",
+          startedAt: request.traceContext?.startedAt ?? new Date().toISOString(),
+          startedAtPerfMs: request.traceContext?.startedAtPerfMs ?? performance.now(),
+        });
+
+        let streamedAnyLine = false;
+        if (request.onTraceUpdate) {
+          request.onTraceUpdate(tracker.getSnapshot("running"));
+        }
 
         let execResult: Awaited<ReturnType<CliExecutor>>;
         try {
           execResult = await executor(commandSpec, {
             timeoutMs,
             cwd: request.runDir,
+            onStdoutLine: request.onTraceUpdate
+              ? (line: string) => {
+                  streamedAnyLine = true;
+                  const changed = tracker.pushLine(line);
+                  if (changed) {
+                    request.onTraceUpdate?.(tracker.getSnapshot("running"));
+                  }
+                }
+              : undefined,
           });
         } catch (error) {
           if (error instanceof ProviderNotInstalledError) {
@@ -582,7 +1460,9 @@ export function createCliAgenticRunner(
           });
         }
 
-        const parsedStream = parseAgenticStreamOutput(entry.provider, execResult.stdout);
+        const parsedStream = streamedAnyLine
+          ? tracker.finalize(execResult.stdout)
+          : parseAgenticStreamOutput(entry.provider, execResult.stdout);
 
         if (execResult.exitCode !== 0) {
           const stderrSnippet = execResult.stderr.trim();
@@ -612,6 +1492,9 @@ export function createCliAgenticRunner(
       } finally {
         if (tempConfigDir) {
           await rm(tempConfigDir, { recursive: true, force: true });
+        }
+        if (agyCleanupDir) {
+          await rm(agyCleanupDir, { recursive: true, force: true });
         }
       }
     },
