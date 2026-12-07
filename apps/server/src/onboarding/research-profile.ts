@@ -108,6 +108,59 @@ function kindOfUrl(url: URL): "github" | "linkedin" | "website" {
   return "website";
 }
 
+const BARE_DOMAIN_BLOCKLIST = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "yahoo.com",
+  "outlook.com",
+  "hotmail.com",
+  "icloud.com",
+  "proton.me",
+  "protonmail.com",
+  "live.com",
+  "me.com",
+  "msn.com",
+  "socket.io",
+  "asp.net",
+  "vb.net",
+  "ado.net",
+  "dot.net",
+  "fly.io",
+  "crates.io",
+  "github.io",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "web.app",
+  "firebaseapp.com",
+  "herokuapp.com",
+  "amazonaws.com",
+  "cloudfront.net",
+  "googleusercontent.com",
+  "w3.org",
+  "schema.org",
+]);
+
+function normalizePublicCandidateUrl(raw: string): URL | null {
+  const cleaned = raw.trim().replace(/[.,;]+$/, "");
+  if (!cleaned) {
+    return null;
+  }
+  const withProtocol = /^https?:\/\//i.test(cleaned)
+    ? cleaned.replace(/^http:\/\//i, "https://")
+    : cleaned.includes(".")
+      ? `https://${cleaned}`
+      : cleaned;
+  const parsed = publicResearchUrl(withProtocol);
+  if (!parsed) {
+    return null;
+  }
+  if (parsed.hostname === "www.github.com") {
+    parsed.hostname = "github.com";
+  }
+  return parsed;
+}
+
 function normalizeCandidateUrls(
   rawText: string,
   extractedLinks: ExtractedResumeLink[],
@@ -132,21 +185,34 @@ function normalizeCandidateUrls(
     }
   }
 
+  // Detect bare personal portfolio domains (e.g. "gulkaran.ca" or "blog.example.dev") in plain text resumes.
+  for (const match of rawText.matchAll(
+    /(?:^|[\s(|;,•·])((?:www\.)?[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*\.(?:com|dev|io|ca|me|co|org|net|app|ai|xyz|site|tech|uk|de|fr|au|nz|nl|se|ch|sg|design|blog|page|info|gg|cc|eu|us)(?:\/[a-z\d._~:/?#[\]@!$&'*+,;=-]*)?)(?=$|[\s)|;,•·])/gi,
+  )) {
+    const rawDomain = match[1]?.replace(/[.,;]+$/, "");
+    if (!rawDomain) {
+      continue;
+    }
+    const parsed = normalizePublicCandidateUrl(rawDomain);
+    if (!parsed) {
+      continue;
+    }
+    const bareHost = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    if (BARE_DOMAIN_BLOCKLIST.has(bareHost)) {
+      continue;
+    }
+    if (kindOfUrl(parsed) !== "website") {
+      continue;
+    }
+    candidates.push(parsed.href);
+  }
+
   const normalized: URL[] = [];
   const seenHref = new Set<string>();
   const addUrl = (raw: string, front = false) => {
-    const cleaned = raw.trim().replace(/[.,;]+$/, "");
-    const withProtocol = /^https?:\/\//i.test(cleaned)
-      ? cleaned.replace(/^http:\/\//i, "https://")
-      : cleaned.includes(".")
-        ? `https://${cleaned}`
-        : cleaned;
-    const parsed = publicResearchUrl(withProtocol);
+    const parsed = normalizePublicCandidateUrl(raw);
     if (!parsed) {
       return;
-    }
-    if (parsed.hostname === "www.github.com") {
-      parsed.hostname = "github.com";
     }
     if (seenHref.has(parsed.href)) {
       return;
@@ -178,6 +244,9 @@ function portfolioLinkPriority(
   linkedBlog: boolean,
   resumeWords: string,
 ): number {
+  if (/\.(?:pdf|png|jpe?g|gif|webp|svg|ico|zip|tar|gz|mp4|mp3|mov|woff2?)$/i.test(link.pathname)) {
+    return 0;
+  }
   const words = (value: string) => value.toLowerCase().replace(/[-_/+.]/g, " ");
   const title = words(`${link.pathname} ${hint?.label ?? ""}`);
   const section = words(hint?.heading ?? "");
@@ -205,7 +274,11 @@ function portfolioLinkPriority(
   if (slug.length > 2 && resumeWords.includes(slug)) {
     return 3;
   }
-  return /\b(blogs?|writing|articles?|posts?|engineering|architecture)\b/.test(title) ? 2 : 0;
+  return /\b(blogs?|writing|articles?|posts?|engineering|architecture)\b/.test(
+    `${title} ${section}`,
+  )
+    ? 2
+    : 0;
 }
 
 function readableGitHubPage(page: ResearchPage): ResearchPage {
@@ -320,7 +393,20 @@ function validateAndMergeResearchOutput(
       continue;
     }
 
-    if (!normalizeWhitespace(quote).includes(normalizeWhitespace(value))) {
+    const isUrlField =
+      item.field === "linkedin" || item.field === "github" || item.field === "website";
+    const normalizedQuote = normalizeWhitespace(quote);
+    const normalizedValue = normalizeWhitespace(value);
+    const strippedUrlValue = isUrlField
+      ? normalizedValue
+          .replace(/^https?:\/\//, "")
+          .replace(/^www\./, "")
+          .replace(/\/+$/, "")
+      : normalizedValue;
+    if (
+      !normalizedQuote.includes(normalizedValue) &&
+      !(isUrlField && strippedUrlValue.length >= 4 && normalizedQuote.includes(strippedUrlValue))
+    ) {
       continue;
     }
 
@@ -641,6 +727,8 @@ export async function runOnboardingProfileResearch(
     }
 
     const portfolios: Array<{ url: URL; page: ResearchPage }> = [];
+    const seenRootHrefs = new Set(rootUrls.map((u) => u.href));
+    const discoveredPortfolios: URL[] = [];
 
     if (rootUrls.length > 0) {
       setActiveStep(
@@ -673,6 +761,24 @@ export async function runOnboardingProfileResearch(
           });
           if (!profilePage) {
             continue;
+          }
+
+          try {
+            const profileJson = JSON.parse(profilePage.text) as Record<string, unknown>;
+            if (typeof profileJson.blog === "string" && profileJson.blog.trim().length > 0) {
+              const blogUrl = normalizePublicCandidateUrl(profileJson.blog);
+              if (blogUrl && kindOfUrl(blogUrl) === "website") {
+                if (!directUrlContacts.website) {
+                  directUrlContacts.website = blogUrl.href;
+                }
+                if (!seenRootHrefs.has(blogUrl.href)) {
+                  seenRootHrefs.add(blogUrl.href);
+                  discoveredPortfolios.push(blogUrl);
+                }
+              }
+            }
+          } catch {
+            // Ignore malformed GitHub profile JSON.
           }
 
           const highlights = await fetchAndRecordSource({
@@ -805,6 +911,25 @@ export async function runOnboardingProfileResearch(
         if (page) {
           portfolios.push({ url, page });
         }
+      }
+    }
+
+    for (const url of discoveredPortfolios) {
+      setActiveStep(
+        "res-portfolio",
+        `Reading portfolio at ${url.hostname.replace(/^www\./, "")}`,
+        2,
+      );
+      const page = await fetchAndRecordSource({
+        fetchUrl: url.href,
+        displayUrl: url.href,
+        chipId: `site-${url.href}`,
+        chipLabel: formatSiteChipLabel(url),
+        kind: "website",
+        contacts: url.pathname === "/" || url.pathname === "",
+      });
+      if (page) {
+        portfolios.push({ url, page });
       }
     }
 

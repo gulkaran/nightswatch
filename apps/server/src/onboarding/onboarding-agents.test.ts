@@ -380,6 +380,251 @@ describe("Onboarding resume conversion & profile research agents", () => {
     }
   });
 
+  it("discovers bare portfolio domains in resume text, crawls blog posts, ignores email/tech domains, and validates protocol-stripped website quotes", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      const rawText = [
+        "Gulkaran Singh",
+        "647-512-8096 | gulkaransingh.m@gmail.com | linkedin.com/in/gulkaran | github.com/gulkaran | gulkaran.ca",
+        "Skills: TypeScript, Node.js, Next.js, Socket.io, ASP.NET, Rust",
+      ].join("\n");
+
+      saveOnboardingResumeSource(handle.db, {
+        title: "Gulkaran_Singh_Resume.pdf",
+        rawText,
+        links: [],
+      });
+
+      const fetchedUrls: string[] = [];
+      const pages: Record<string, ResearchPage> = {
+        "https://api.github.com/users/gulkaran": {
+          url: "https://api.github.com/users/gulkaran",
+          text: JSON.stringify({
+            login: "gulkaran",
+            type: "User",
+            name: "Gulkaran Singh",
+            blog: "https://gulkaran.ca/",
+            html_url: "https://github.com/gulkaran",
+          }),
+          links: [],
+        },
+        "https://github.com/gulkaran": {
+          url: "https://github.com/gulkaran",
+          text: "Gulkaran Singh GitHub",
+          links: [],
+        },
+        "https://api.github.com/users/gulkaran/repos?sort=updated&per_page=100&page=1": {
+          url: "https://api.github.com/users/gulkaran/repos?sort=updated&per_page=100&page=1",
+          text: "[]",
+          links: [],
+        },
+        "https://linkedin.com/in/gulkaran": {
+          url: "https://linkedin.com/in/gulkaran",
+          text: "Sign in to view profile - authwall",
+          links: [],
+        },
+        "https://gulkaran.ca/": {
+          url: "https://gulkaran.ca/",
+          title: "Gulkaran Singh",
+          text: "Software engineer portfolio and technical writing.",
+          links: ["https://gulkaran.ca/blog/fluid-sim"],
+          linkHints: {
+            "https://gulkaran.ca/blog/fluid-sim": {
+              label: "How I built a GPU fluid simulator",
+              heading: "Blog",
+            },
+          },
+        },
+        "https://gulkaran.ca/blog/fluid-sim": {
+          url: "https://gulkaran.ca/blog/fluid-sim",
+          title: "How I built a GPU fluid simulator",
+          text: "Implemented a 60fps SPH fluid solver in Rust and WebGPU.",
+          links: [],
+        },
+      };
+
+      const structuredRunner: StructuredProviderRunner = {
+        async runStructured(req) {
+          const input = JSON.parse(req.userPrompt) as {
+            sources: Array<{ id: string; text: string }>;
+          };
+          const blogSource = input.sources.find((s) => s.text.includes("SPH fluid solver"));
+          const parsed = req.schema.parse({
+            contacts: [
+              {
+                field: "website",
+                value: "https://gulkaran.ca/",
+                sourceId: "resume",
+                quote: "gulkaran.ca",
+              },
+            ],
+            facts: [
+              {
+                sourceId: blogSource?.id ?? "missing",
+                quote: "Implemented a 60fps SPH fluid solver in Rust and WebGPU.",
+                strength: "contribution",
+              },
+            ],
+          });
+          return {
+            data: parsed,
+            provider: req.provider,
+            model: req.model ?? "claude-sonnet-4-6",
+            durationMs: 120,
+            retries: 0,
+            rawOutput: JSON.stringify(parsed),
+          };
+        },
+      };
+
+      const run = await runOnboardingProfileResearch({
+        db: handle.db,
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        readPage: async (url) => {
+          fetchedUrls.push(url);
+          const page = pages[url];
+          if (!page) {
+            throw new Error("404");
+          }
+          return page;
+        },
+        structuredRunner,
+      });
+
+      expect(run.status).toBe("succeeded");
+      expect(run.sources.some((s) => s.url === "https://gulkaran.ca/" && s.status === "done")).toBe(
+        true,
+      );
+      expect(
+        run.sources.some(
+          (s) => s.url === "https://gulkaran.ca/blog/fluid-sim" && s.status === "done",
+        ),
+      ).toBe(true);
+      expect(run.contactSuggestions?.website).toBe("https://gulkaran.ca/");
+      expect(run.factsCount).toBe(1);
+      // Should never try to fetch email or tech-stack false positives.
+      expect(fetchedUrls.some((u) => u.includes("gmail.com"))).toBe(false);
+      expect(fetchedUrls.some((u) => u.includes("socket.io"))).toBe(false);
+      expect(fetchedUrls.some((u) => u.includes("asp.net"))).toBe(false);
+      expect(fetchedUrls.some((u) => u.includes("node.js"))).toBe(false);
+      // Should deduplicate gulkaran.ca across resume bare domain and GitHub blog field.
+      expect(fetchedUrls.filter((u) => u === "https://gulkaran.ca/")).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("discovers and crawls portfolio from GitHub profile blog field when absent from resume", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      saveOnboardingResumeSource(handle.db, {
+        title: "Minimal_Resume.txt",
+        rawText: "Alex Kim\nalex@example.com | github.com/alexkim",
+        links: [],
+      });
+
+      const pages: Record<string, ResearchPage> = {
+        "https://api.github.com/users/alexkim": {
+          url: "https://api.github.com/users/alexkim",
+          text: JSON.stringify({
+            login: "alexkim",
+            type: "User",
+            name: "Alex Kim",
+            blog: "alexkim.dev",
+            html_url: "https://github.com/alexkim",
+          }),
+          links: [],
+        },
+        "https://github.com/alexkim": {
+          url: "https://github.com/alexkim",
+          text: "Alex Kim GitHub",
+          links: [],
+        },
+        "https://api.github.com/users/alexkim/repos?sort=updated&per_page=100&page=1": {
+          url: "https://api.github.com/users/alexkim/repos?sort=updated&per_page=100&page=1",
+          text: "[]",
+          links: [],
+        },
+        "https://alexkim.dev/": {
+          url: "https://alexkim.dev/",
+          title: "Alex Kim — Site",
+          text: "Personal portfolio of Alex Kim.",
+          links: ["https://alexkim.dev/posts/compiler"],
+          linkHints: {
+            "https://alexkim.dev/posts/compiler": {
+              label: "Writing a bytecode compiler",
+              heading: "Posts",
+            },
+          },
+        },
+        "https://alexkim.dev/posts/compiler": {
+          url: "https://alexkim.dev/posts/compiler",
+          title: "Writing a bytecode compiler",
+          text: "Built a register-based VM with 3x faster dispatch.",
+          links: [],
+        },
+      };
+
+      const structuredRunner: StructuredProviderRunner = {
+        async runStructured(req) {
+          const input = JSON.parse(req.userPrompt) as {
+            sources: Array<{ id: string; text: string }>;
+          };
+          const postSource = input.sources.find((s) => s.text.includes("register-based VM"));
+          const parsed = req.schema.parse({
+            contacts: [],
+            facts: [
+              {
+                sourceId: postSource?.id ?? "missing",
+                quote: "Built a register-based VM with 3x faster dispatch.",
+                strength: "contribution",
+              },
+            ],
+          });
+          return {
+            data: parsed,
+            provider: req.provider,
+            model: req.model ?? "claude-sonnet-4-6",
+            durationMs: 100,
+            retries: 0,
+            rawOutput: JSON.stringify(parsed),
+          };
+        },
+      };
+
+      const run = await runOnboardingProfileResearch({
+        db: handle.db,
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        readPage: async (url) => {
+          const page = pages[url];
+          if (!page) {
+            throw new Error("404");
+          }
+          return page;
+        },
+        structuredRunner,
+      });
+
+      expect(run.status).toBe("succeeded");
+      expect(run.sources.some((s) => s.url === "https://alexkim.dev/" && s.status === "done")).toBe(
+        true,
+      );
+      expect(
+        run.sources.some(
+          (s) => s.url === "https://alexkim.dev/posts/compiler" && s.status === "done",
+        ),
+      ).toBe(true);
+      expect(run.contactSuggestions?.website).toBe("https://alexkim.dev/");
+      expect(run.factsCount).toBe(1);
+    } finally {
+      handle.close();
+    }
+  });
+
   it("starts both onboarding agents over HTTP POST /api/onboarding/agents/start and exposes converted PDF", async () => {
     const dataDir = createTempDir();
     const handle = openDatabase(":memory:");
