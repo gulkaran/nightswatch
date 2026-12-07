@@ -5,11 +5,15 @@ import {
   ApplicationAnswerSchema,
   ApplicationDetailSchema,
   ApplicationSummarySchema,
+  type BoardCatalogEntry,
   HealthResponseSchema,
   IngestJobUrlResponseSchema,
   KnowledgeDocSchema,
   MissionControlResponseSchema,
+  OnboardingStateResponseSchema,
   ProvidersHealthResponseSchema,
+  RunAnywayResponseSchema,
+  ScanNowResponseSchema,
   SseEventSchema,
   TailorResumeResponseSchema,
 } from "@nightswatch/shared";
@@ -48,6 +52,7 @@ function createTestHarness(
     dataDir?: string;
     webDistDir?: string;
     fetchImpl?: typeof fetch;
+    boardCatalog?: readonly BoardCatalogEntry[];
     agenticRunner?: AgenticProviderRunner;
     tectonicBin?: string;
     validateFinalTex?: FinalResumeValidator;
@@ -76,6 +81,7 @@ function createTestHarness(
     startedAtMs: Date.now() - 5_000,
     heartbeatIntervalMs: 60_000,
     fetchImpl: options.fetchImpl,
+    boardCatalog: options.boardCatalog,
     agenticRunner: options.agenticRunner,
     tectonicBin: options.tectonicBin,
     validateFinalTex: options.validateFinalTex,
@@ -562,6 +568,206 @@ describe("HTTP API & SSE", () => {
       expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
       const received = Buffer.from(await pdfRes.arrayBuffer());
       expect(received.equals(pdfBytes)).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("supports company, status, and ats query filters on GET /api/applications", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    try {
+      const atsRes = await app.request("/api/applications?ats=ashby");
+      expect(atsRes.status).toBe(200);
+      const ashbyApps = z.array(ApplicationSummarySchema).parse(await atsRes.json());
+      expect(ashbyApps.length).toBeGreaterThanOrEqual(1);
+      expect(ashbyApps.every((item) => item.ats === "ashby")).toBe(true);
+
+      const companyRes = await app.request("/api/applications?company=Stripe&status=needs_input");
+      expect(companyRes.status).toBe(200);
+      const stripeApps = z.array(ApplicationSummarySchema).parse(await companyRes.json());
+      expect(stripeApps).toHaveLength(1);
+      expect(stripeApps[0]?.id).toBe("app-stripe-staff-fe");
+
+      const badAtsRes = await app.request("/api/applications?ats=workday");
+      expect(badAtsRes.status).toBe(400);
+
+      const badStatusRes = await app.request("/api/applications?status=unknown");
+      expect(badStatusRes.status).toBe(400);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("overrides a filtered application via POST /api/applications/:id/run-anyway and emits SSE", async () => {
+    const { app, handle, eventBus } = createTestHarness({ scenario: "active-autopilot" });
+    const events: Array<{ type: string; applicationId?: string; status?: string }> = [];
+    const unsubscribe = eventBus.subscribe((event) => {
+      if (event.type === "application.updated") {
+        events.push({
+          type: event.type,
+          applicationId: event.applicationId,
+          status: event.status,
+        });
+      }
+    });
+
+    try {
+      const beforeMc = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      const filteredApp = beforeMc.filtered[0];
+      expect(filteredApp).toBeDefined();
+      if (!filteredApp) {
+        return;
+      }
+
+      const runAnywayRes = await app.request(`/api/applications/${filteredApp.id}/run-anyway`, {
+        method: "POST",
+      });
+      expect(runAnywayRes.status).toBe(200);
+      const payload = RunAnywayResponseSchema.parse(await runAnywayRes.json());
+      expect(payload.detail.application.status).toBe("working");
+      expect(events).toContainEqual({
+        type: "application.updated",
+        applicationId: filteredApp.id,
+        status: "working",
+      });
+
+      const repeatRes = await app.request(`/api/applications/${filteredApp.id}/run-anyway`, {
+        method: "POST",
+      });
+      expect(repeatRes.status).toBe(409);
+
+      const missingRes = await app.request("/api/applications/does-not-exist/run-anyway", {
+        method: "POST",
+      });
+      expect(missingRes.status).toBe(404);
+    } finally {
+      unsubscribe();
+      handle.close();
+    }
+  });
+
+  it("updates lastVisitedAt checkpoint via POST /api/runtime/visit", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    try {
+      const before = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      const visitRes = await app.request("/api/runtime/visit", { method: "POST" });
+      expect(visitRes.status).toBe(200);
+      const after = MissionControlResponseSchema.parse(await visitRes.json());
+      expect(after.lastVisitedAt).not.toBeNull();
+      expect(after.lastVisitedAt).not.toBe(before.lastVisitedAt);
+      expect(after.sinceLastVisited.submitted).toBe(0);
+      expect(after.sinceLastVisited.needsInput).toBe(0);
+      expect(after.sinceLastVisited.matched).toBe(0);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("triggers board scan via POST /api/scan", async () => {
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("boards-api.greenhouse.io/v1/boards/stripe/jobs")) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 99123,
+                title: "Staff Frontend Engineer",
+                absolute_url: "https://boards.greenhouse.io/stripe/jobs/99123",
+                location: { name: "San Francisco, CA (Hybrid)" },
+                content: "<p>Build TypeScript and React interfaces.</p>",
+                updated_at: "2026-04-16T10:00:00Z",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    const { app, handle } = createTestHarness({
+      scenario: "onboarded",
+      fetchImpl,
+      boardCatalog: [
+        { ats: "greenhouse", boardToken: "stripe", company: "Stripe", companyLogoUrl: null },
+      ],
+    });
+    try {
+      const scanRes = await app.request("/api/scan", { method: "POST" });
+      expect(scanRes.status).toBe(200);
+      const scan = ScanNowResponseSchema.parse(await scanRes.json());
+      expect(scan.boardsPolled).toBe(1);
+      expect(scan.discoveredCount).toBe(1);
+      expect(scan.boardErrors).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("reads onboarding state via GET /api/onboarding and completes setup via POST /api/onboarding/complete", async () => {
+    const { app, handle } = createTestHarness({ scenario: "fresh" });
+    try {
+      const stateRes = await app.request("/api/onboarding");
+      expect(stateRes.status).toBe(200);
+      const state = OnboardingStateResponseSchema.parse(await stateRes.json());
+      expect(state.onboarded).toBe(false);
+      expect(state.profile).toBeNull();
+      expect(state.baseResume).toBeNull();
+      expect(state.providers.map((p) => p.provider)).toEqual(["codex", "claude", "agy"]);
+
+      const completeRes = await app.request("/api/onboarding/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profile: {
+            fullName: "Jordan Lee",
+            email: "jordan@example.com",
+            location: "New York, NY",
+            summary: "Senior full-stack engineer focused on TypeScript and distributed systems.",
+            workAuthorization: "US Citizen",
+            targetRoles: ["Senior Software Engineer", "Staff Frontend Engineer"],
+            discoveryRules: {
+              targetRoles: ["Software Engineer", "Frontend Engineer"],
+              excludedTitleKeywords: ["Intern"],
+              requiredSeniority: ["Senior", "Staff"],
+              allowedRemotePolicies: ["remote", "hybrid"],
+              targetLocations: ["New York", "US"],
+              minSalaryUsd: 190000,
+            },
+          },
+          baseResume: {
+            title: "Jordan Lee Resume",
+            content: "- Built high-throughput TypeScript APIs\n- Led React design system migration",
+          },
+          operatingMode: "approve_before_submit",
+          daemonState: "running",
+        }),
+      });
+      expect(completeRes.status).toBe(200);
+      const missionControl = MissionControlResponseSchema.parse(await completeRes.json());
+      expect(missionControl.onboarded).toBe(true);
+      expect(missionControl.operatingMode).toBe("approve_before_submit");
+      expect(missionControl.daemonState).toBe("running");
+
+      const afterStateRes = await app.request("/api/onboarding");
+      const afterState = OnboardingStateResponseSchema.parse(await afterStateRes.json());
+      expect(afterState.onboarded).toBe(true);
+      expect(afterState.profile?.fullName).toBe("Jordan Lee");
+      expect(afterState.baseResume?.content).toContain("\\documentclass[11pt]{article}");
+      expect(afterState.baseResume?.content).toContain("high-throughput TypeScript APIs");
+
+      // Verify FTS5 trigger indexed the newly saved base resume
+      const searchRes = await app.request("/api/knowledge/search?q=TypeScript");
+      expect(searchRes.status).toBe(200);
+      const searchPayload = z
+        .object({ results: z.array(KnowledgeDocSchema) })
+        .parse(await searchRes.json());
+      expect(searchPayload.results.length).toBeGreaterThanOrEqual(1);
     } finally {
       handle.close();
     }

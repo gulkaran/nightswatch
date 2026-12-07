@@ -2,10 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ApplicationBucketSchema,
+  ApplicationStatusSchema,
+  AtsProviderSchema,
+  type BoardCatalogEntry,
+  CompleteOnboardingRequestSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
+  OnboardingStateResponseSchema,
   ProvidersHealthResponseSchema,
+  RunAnywayResponseSchema,
+  ScanNowResponseSchema,
   type SseEvent,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
@@ -19,18 +26,26 @@ import { z } from "zod";
 import { AtsJobNotFoundError, AtsRequestError, UnsupportedJobUrlError } from "../ats/index.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
+import { getBaseResumeDoc, getCandidateProfile } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
 import {
+  completeOnboarding,
   getApplicationDetail,
   getMissionControl,
   getRuntimeState,
   getTailorTrace,
   listApplications,
+  markRuntimeVisited,
+  overrideFilteredApplication,
   updateApplicationAnswer,
   updateRuntimeState,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
-import { ingestJobByUrl, runResumeTailoringForApplication } from "../pipeline/orchestrator.js";
+import {
+  ingestJobByUrl,
+  runBoardPoll,
+  runResumeTailoringForApplication,
+} from "../pipeline/orchestrator.js";
 import {
   type AgenticProviderRunner,
   ProviderExecutionError,
@@ -78,6 +93,7 @@ export interface CreateAppDependencies {
   startedAtMs?: number;
   heartbeatIntervalMs?: number;
   fetchImpl?: typeof fetch;
+  boardCatalog?: readonly BoardCatalogEntry[];
   agenticRunner?: AgenticProviderRunner;
   tectonicBin?: string;
   validateFinalTex?: FinalResumeValidator;
@@ -152,6 +168,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
   const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
 
   const app = new Hono();
+  let scanInFlight = false;
 
   app.use("/api/*", createAuthMiddleware(config.auth));
 
@@ -195,8 +212,79 @@ export function createApp(deps: CreateAppDependencies): Hono {
     return c.json(getMissionControl(db), 200);
   });
 
+  app.post("/api/runtime/visit", (c) => {
+    const updated = markRuntimeVisited(db);
+    eventBus.publish({
+      type: "daemon.state_changed",
+      daemonState: updated.daemonState,
+      operatingMode: updated.operatingMode,
+      updatedAt: updated.updatedAt,
+    });
+    return c.json(getMissionControl(db), 200);
+  });
+
+  app.get("/api/onboarding", async (c) => {
+    const runtime = getRuntimeState(db);
+    const providers = await detectInstalledProviders();
+    const profile = getCandidateProfile(db);
+    const baseResume = getBaseResumeDoc(db);
+    return c.json(
+      OnboardingStateResponseSchema.parse({
+        onboarded: runtime.onboarded,
+        providers,
+        profile,
+        baseResume,
+      }),
+      200,
+    );
+  });
+
+  app.post("/api/onboarding/complete", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+
+    const parsed = CompleteOnboardingRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid onboarding payload", issues: parsed.error.issues }, 400);
+    }
+
+    const { runtime, missionControl } = completeOnboarding(db, parsed.data);
+    eventBus.publish({
+      type: "daemon.state_changed",
+      daemonState: runtime.daemonState,
+      operatingMode: runtime.operatingMode,
+      updatedAt: runtime.updatedAt,
+    });
+    return c.json(missionControl, 200);
+  });
+
+  app.post("/api/scan", async (c) => {
+    if (scanInFlight) {
+      return c.json({ error: "A board scan is already in progress" }, 409);
+    }
+
+    scanInFlight = true;
+    try {
+      const result = await runBoardPoll({
+        db,
+        sqlite,
+        eventBus,
+        catalog: deps.boardCatalog,
+        fetchImpl: deps.fetchImpl,
+      });
+      return c.json(ScanNowResponseSchema.parse(result), 200);
+    } finally {
+      scanInFlight = false;
+    }
+  });
+
   app.get("/api/applications", (c) => {
     const rawBucket = c.req.query("bucket");
+    const rawStatus = c.req.query("status");
+    const rawAts = c.req.query("ats");
+    const company = c.req.query("company");
     const queryText = c.req.query("q");
 
     let bucket: z.infer<typeof ApplicationBucketSchema> | undefined;
@@ -208,8 +296,29 @@ export function createApp(deps: CreateAppDependencies): Hono {
       bucket = parsedBucket.data;
     }
 
+    let status: z.infer<typeof ApplicationStatusSchema> | undefined;
+    if (rawStatus !== undefined && rawStatus.length > 0) {
+      const parsedStatus = ApplicationStatusSchema.safeParse(rawStatus);
+      if (!parsedStatus.success) {
+        return c.json({ error: `Invalid status filter: ${rawStatus}` }, 400);
+      }
+      status = parsedStatus.data;
+    }
+
+    let ats: z.infer<typeof AtsProviderSchema> | undefined;
+    if (rawAts !== undefined && rawAts.length > 0) {
+      const parsedAts = AtsProviderSchema.safeParse(rawAts);
+      if (!parsedAts.success) {
+        return c.json({ error: `Invalid ats filter: ${rawAts}` }, 400);
+      }
+      ats = parsedAts.data;
+    }
+
     const results = listApplications(db, {
       bucket,
+      status,
+      ats,
+      company,
       q: queryText,
     });
     return c.json(results, 200);
@@ -222,6 +331,35 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Application not found" }, 404);
     }
     return c.json(detail, 200);
+  });
+
+  app.post("/api/applications/:id/run-anyway", (c) => {
+    const applicationId = c.req.param("id");
+    const result = overrideFilteredApplication(db, applicationId);
+    switch (result.kind) {
+      case "not_found":
+        return c.json({ error: "Application not found" }, 404);
+      case "not_filtered":
+        return c.json(
+          {
+            error: `Application in status "${result.status}" is not filtered`,
+            status: result.status,
+          },
+          409,
+        );
+      case "updated":
+        eventBus.publish({
+          type: "application.updated",
+          applicationId,
+          status: result.detail.application.status,
+          updatedAt: result.updatedAt,
+        });
+        return c.json(RunAnywayResponseSchema.parse({ detail: result.detail }), 200);
+      default: {
+        const _exhaustive: never = result;
+        return _exhaustive;
+      }
+    }
   });
 
   app.get("/api/applications/:id/tailor/trace", (c) => {

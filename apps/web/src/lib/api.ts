@@ -1,12 +1,33 @@
 import {
   type ApplicationAnswer,
   ApplicationAnswerSchema,
+  type ApplicationBucket,
   type ApplicationDetail,
   ApplicationDetailSchema,
+  type ApplicationStatus,
+  type ApplicationSummary,
+  ApplicationSummaryListSchema,
+  type AtsProvider,
+  type AuthLoginRequest,
+  AuthLoginRequestSchema,
+  type AuthLoginResponse,
+  AuthLoginResponseSchema,
+  type CompleteOnboardingRequest,
+  CompleteOnboardingRequestSchema,
   type HealthResponse,
   HealthResponseSchema,
+  type IngestJobUrlResponse,
+  IngestJobUrlResponseSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
+  type OnboardingStateResponse,
+  OnboardingStateResponseSchema,
+  type ProvidersHealthResponse,
+  ProvidersHealthResponseSchema,
+  type RunAnywayResponse,
+  RunAnywayResponseSchema,
+  type ScanNowResponse,
+  ScanNowResponseSchema,
   type SseEvent,
   SseEventSchema,
   type TailorResumeRequest,
@@ -24,10 +45,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 export const API_ENDPOINTS = {
+  authLogin: "/api/auth/login",
   health: "/api/health",
   missionControl: "/api/mission-control",
   runtime: "/api/runtime",
+  runtimeVisit: "/api/runtime/visit",
+  onboarding: "/api/onboarding",
+  onboardingComplete: "/api/onboarding/complete",
+  providers: "/api/providers",
+  scan: "/api/scan",
+  ingestJobUrl: "/api/jobs/ingest-url",
+  applications: "/api/applications",
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
+  applicationRunAnyway: (id: string) => `/api/applications/${encodeURIComponent(id)}/run-anyway`,
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
@@ -40,6 +70,15 @@ export const API_ENDPOINTS = {
 export const queryKeys = {
   health: ["health"] as const,
   missionControl: ["mission-control"] as const,
+  onboarding: ["onboarding"] as const,
+  providers: ["providers"] as const,
+  applications: (filters?: {
+    bucket?: ApplicationBucket;
+    status?: ApplicationStatus;
+    ats?: AtsProvider;
+    company?: string;
+    q?: string;
+  }) => ["applications", filters ?? {}] as const,
   application: (id: string) => ["application", id] as const,
   tailorTrace: (id: string) => ["tailor-trace", id] as const,
 };
@@ -260,6 +299,136 @@ export function updateApplicationAnswer(
     method: "PATCH",
     body: validated.data,
     parse: (payload) => parseApiResponse(ApplicationAnswerSchema, payload, "updated answer"),
+    fetchImpl,
+  });
+}
+
+export function fetchApplications(
+  filters: {
+    bucket?: ApplicationBucket;
+    status?: ApplicationStatus;
+    ats?: AtsProvider;
+    company?: string;
+    q?: string;
+  } = {},
+  fetchImpl?: FetchLike,
+): Promise<ApplicationSummary[]> {
+  const params = new URLSearchParams();
+  if (filters.bucket) params.set("bucket", filters.bucket);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.ats) params.set("ats", filters.ats);
+  if (filters.company) params.set("company", filters.company);
+  if (filters.q) params.set("q", filters.q);
+  const query = params.toString();
+  const url =
+    query.length > 0 ? `${API_ENDPOINTS.applications}?${query}` : API_ENDPOINTS.applications;
+  return requestJson({
+    url,
+    parse: (payload) => parseApiResponse(ApplicationSummaryListSchema, payload, "applications"),
+    fetchImpl,
+  });
+}
+
+export function ingestJobUrl(url: string, fetchImpl?: FetchLike): Promise<IngestJobUrlResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.ingestJobUrl,
+    method: "POST",
+    body: { url },
+    parse: (payload) => parseApiResponse(IngestJobUrlResponseSchema, payload, "ingest job URL"),
+    fetchImpl,
+  });
+}
+
+export function triggerBoardScan(fetchImpl?: FetchLike): Promise<ScanNowResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.scan,
+    method: "POST",
+    parse: (payload) => parseApiResponse(ScanNowResponseSchema, payload, "board scan"),
+    fetchImpl,
+  });
+}
+
+export function runApplicationAnyway(
+  applicationId: string,
+  fetchImpl?: FetchLike,
+): Promise<RunAnywayResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationRunAnyway(applicationId),
+    method: "POST",
+    parse: (payload) => parseApiResponse(RunAnywayResponseSchema, payload, "run anyway"),
+    fetchImpl,
+  });
+}
+
+export function markMissionControlVisited(fetchImpl?: FetchLike): Promise<MissionControlResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.runtimeVisit,
+    method: "POST",
+    parse: (payload) => parseApiResponse(MissionControlResponseSchema, payload, "mission control"),
+    fetchImpl,
+  });
+}
+
+export function fetchProvidersHealth(fetchImpl?: FetchLike): Promise<ProvidersHealthResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.providers,
+    parse: (payload) => parseApiResponse(ProvidersHealthResponseSchema, payload, "providers"),
+    fetchImpl,
+  });
+}
+
+export function fetchOnboardingState(fetchImpl?: FetchLike): Promise<OnboardingStateResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.onboarding,
+    parse: (payload) => parseApiResponse(OnboardingStateResponseSchema, payload, "onboarding"),
+    fetchImpl,
+  });
+}
+
+export function completeOnboarding(
+  input: CompleteOnboardingRequest,
+  fetchImpl?: FetchLike,
+): Promise<MissionControlResponse> {
+  const validated = CompleteOnboardingRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid onboarding request: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+
+  return requestJson({
+    url: API_ENDPOINTS.onboardingComplete,
+    method: "POST",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(MissionControlResponseSchema, payload, "mission control"),
+    fetchImpl,
+  });
+}
+
+export function loginWithToken(
+  input: AuthLoginRequest,
+  fetchImpl?: FetchLike,
+): Promise<AuthLoginResponse> {
+  const validated = AuthLoginRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: "Please enter an access token.",
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+
+  return requestJson({
+    url: API_ENDPOINTS.authLogin,
+    method: "POST",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(AuthLoginResponseSchema, payload, "auth login"),
     fetchImpl,
   });
 }

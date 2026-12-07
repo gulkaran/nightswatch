@@ -9,16 +9,36 @@ import { SidebarDock } from "./SidebarDock";
 import { SidebarGroup, SidebarList } from "./SidebarGroup";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
-import { SidebarSearch } from "./SidebarSearch";
+import {
+  EMPTY_SIDEBAR_FILTERS,
+  type SidebarFilterState,
+  SidebarSearch,
+  type SidebarStatusFacet,
+  countActiveSidebarFilters,
+} from "./SidebarSearch";
 
 const COLLAPSED_WIDTH = 56;
 
-function matchesSearch(app: ApplicationSummary, query: string): boolean {
-  if (query.length === 0) {
-    return true;
+function matchesSidebarCriteria(
+  app: ApplicationSummary,
+  query: string,
+  filters: SidebarFilterState,
+  bucketStatus: SidebarStatusFacet,
+): boolean {
+  if (filters.statuses.length > 0 && !filters.statuses.includes(bucketStatus)) {
+    return false;
   }
-  const haystack = `${app.company} ${app.title} ${app.ats}`.toLowerCase();
-  return haystack.includes(query);
+  if (filters.ats.length > 0 && !filters.ats.includes(app.ats)) {
+    return false;
+  }
+  if (filters.companies.length > 0 && !filters.companies.includes(app.company)) {
+    return false;
+  }
+  if (query.length > 0) {
+    const haystack = `${app.company} ${app.title} ${app.ats}`.toLowerCase();
+    return haystack.includes(query);
+  }
+  return true;
 }
 
 export function AppSidebar() {
@@ -26,6 +46,7 @@ export function AppSidebar() {
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
   const [searchTerm, setSearchTerm] = useState("");
+  const [filters, setFilters] = useState<SidebarFilterState>(EMPTY_SIDEBAR_FILTERS);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
 
   const missionQuery = useQuery({
@@ -33,17 +54,35 @@ export function AppSidebar() {
     queryFn: () => fetchMissionControl(),
   });
 
+  const availableCompanies = useMemo(() => {
+    const data = missionQuery.data;
+    if (!data) {
+      return [];
+    }
+    const set = new Set<string>();
+    for (const app of [...data.needsInput, ...data.working, ...data.submitted]) {
+      set.add(app.company);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [missionQuery.data]);
+
   const normalizedQuery = searchTerm.trim().toLowerCase();
+  const hasActiveFilter = normalizedQuery.length > 0 || countActiveSidebarFilters(filters) > 0;
+
   const { needsInput, working, submitted } = useMemo(() => {
     const data = missionQuery.data;
-    const filter = (apps: ApplicationSummary[] | undefined) =>
-      (apps ?? []).filter((app) => matchesSearch(app, normalizedQuery));
     return {
-      needsInput: filter(data?.needsInput),
-      working: filter(data?.working),
-      submitted: filter(data?.submitted),
+      needsInput: (data?.needsInput ?? []).filter((app) =>
+        matchesSidebarCriteria(app, normalizedQuery, filters, "needs_input"),
+      ),
+      working: (data?.working ?? []).filter((app) =>
+        matchesSidebarCriteria(app, normalizedQuery, filters, "working"),
+      ),
+      submitted: (data?.submitted ?? []).filter((app) =>
+        matchesSidebarCriteria(app, normalizedQuery, filters, "submitted"),
+      ),
     };
-  }, [missionQuery.data, normalizedQuery]);
+  }, [missionQuery.data, normalizedQuery, filters]);
 
   const activeAppId = useMemo(() => {
     const match = /^\/apps\/([^/]+)/.exec(pathname);
@@ -67,7 +106,13 @@ export function AppSidebar() {
       ) : (
         <>
           <div className="pt-1 pb-2">
-            <SidebarSearch value={searchTerm} onChange={setSearchTerm} />
+            <SidebarSearch
+              value={searchTerm}
+              onChange={setSearchTerm}
+              filters={filters}
+              onFiltersChange={setFilters}
+              availableCompanies={availableCompanies}
+            />
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2">
@@ -82,7 +127,7 @@ export function AppSidebar() {
                     />
                   ))}
                 </SidebarList>
-              ) : normalizedQuery.length > 0 ? (
+              ) : hasActiveFilter ? (
                 <p className="px-2.5 py-1.5 text-xs text-sidebar-muted-foreground">
                   No matching applications
                 </p>

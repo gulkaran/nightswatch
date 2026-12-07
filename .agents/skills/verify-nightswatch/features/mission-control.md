@@ -7,8 +7,12 @@ Mission Control is the home page at `/` where you inspect pipeline buckets, swit
 - `mc-overview` loads bucket counts, operating mode, daemon state, and application lists from `/api/mission-control`.
 - `mc-mode-switch` changes `operatingMode` between `full_autopilot`, `approve_before_submit`, and `discover` and emits `daemon.state_changed` over `/api/events`.
 - `mc-daemon-toggle` pauses and resumes the daemon via `PATCH /api/runtime` and updates the header status badge.
-- `mc-sidebar` toggles the left sidebar and filters sidebar items with the **Search applications** input.
-- `mc-onboarding` displays the **Onboarding setup** banner when `onboarded` is `false`.
+- `mc-sidebar` toggles the left sidebar, searches applications via **Search applications**, and filters by status, ATS, and company via **Filter applications**.
+- `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
+- `mc-paste-url` ingests a single Greenhouse, Ashby, or Lever job URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
+- `mc-run-anyway` displays deterministic skip reasons in **Filtered / Skipped** and overrides a filtered application to `working` via **Run Anyway** (`POST /api/applications/<id>/run-anyway`).
+- `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
+- `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`).
 
 ## How to get to it (user POV)
 

@@ -1,21 +1,41 @@
+import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { fetchMissionControl, queryKeys, updateOperatingMode } from "@/lib/api";
+import { Input } from "@/components/ui/input";
+import {
+  fetchMissionControl,
+  ingestJobUrl,
+  markMissionControlVisited,
+  queryKeys,
+  runApplicationAnyway,
+  triggerBoardScan,
+  updateOperatingMode,
+} from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { ApplicationStatus, ApplicationSummary, OperatingMode } from "@nightswatch/shared";
+import type {
+  ApplicationStatus,
+  ApplicationSummary,
+  OperatingMode,
+  ScanNowResponse,
+} from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowUpRight,
+  CheckCheck,
   Compass,
+  Link2,
   Pause,
   Play,
+  Radar,
+  RotateCcw,
   ShieldCheck,
-  Sparkles,
+  X,
   Zap,
 } from "lucide-react";
+import { type FormEvent, useState } from "react";
 
 interface ModeOption {
   value: OperatingMode;
@@ -121,12 +141,18 @@ function ApplicationSection({
   items,
   emptyLabel,
   highlightPriority = false,
+  showFilterReason = false,
+  onRunAnyway,
+  runningAnywayId,
 }: {
   title: string;
   description: string;
   items: readonly ApplicationSummary[];
   emptyLabel: string;
   highlightPriority?: boolean;
+  showFilterReason?: boolean;
+  onRunAnyway?: (applicationId: string) => void;
+  runningAnywayId?: string | null;
 }) {
   return (
     <section className="rounded-xl border border-border bg-card">
@@ -145,11 +171,11 @@ function ApplicationSection({
       ) : (
         <ul className="divide-y divide-border">
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} className="flex items-center justify-between gap-3 pr-4">
               <Link
                 to="/apps/$id"
                 params={{ id: item.id }}
-                className="group flex items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-accent"
+                className="group flex min-w-0 flex-1 items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-accent"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <CompanyAvatar
@@ -161,7 +187,17 @@ function ApplicationSection({
                     <div className="truncate text-[13px] font-medium text-foreground">
                       {item.title}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">{item.company}</div>
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">{item.company}</span>
+                      {showFilterReason && item.filterReason ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate text-error-foreground">
+                            {item.filterReason}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -174,6 +210,19 @@ function ApplicationSection({
                   />
                 </div>
               </Link>
+              {onRunAnyway ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  aria-label={`Run anyway for ${item.company} ${item.title}`}
+                  disabled={runningAnywayId === item.id}
+                  onClick={() => onRunAnyway(item.id)}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  {runningAnywayId === item.id ? "Queueing..." : "Run Anyway"}
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -184,6 +233,12 @@ function ApplicationSection({
 
 export function MissionControlPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+
+  const [jobUrlInput, setJobUrlInput] = useState("");
+  const [lastScanResult, setLastScanResult] = useState<ScanNowResponse | null>(null);
+  const [runningAnywayId, setRunningAnywayId] = useState<string | null>(null);
+  const [runAnywayError, setRunAnywayError] = useState<string | null>(null);
 
   const missionQuery = useQuery({
     queryKey: queryKeys.missionControl,
@@ -197,6 +252,62 @@ export function MissionControlPage() {
       queryClient.setQueryData(queryKeys.missionControl, updated);
     },
   });
+
+  const scanMutation = useMutation({
+    mutationFn: () => triggerBoardScan(),
+    onSuccess: (result) => {
+      setLastScanResult(result);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+    },
+  });
+
+  const ingestUrlMutation = useMutation({
+    mutationFn: (url: string) => ingestJobUrl(url),
+    onSuccess: (result) => {
+      setJobUrlInput("");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      void navigate({
+        to: "/apps/$id",
+        params: { id: result.detail.application.id },
+      });
+    },
+  });
+
+  const visitMutation = useMutation({
+    mutationFn: () => markMissionControlVisited(),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.missionControl, updated);
+    },
+  });
+
+  const runAnywayMutation = useMutation({
+    mutationFn: (applicationId: string) => runApplicationAnyway(applicationId),
+    onMutate: (applicationId) => {
+      setRunningAnywayId(applicationId);
+      setRunAnywayError(null);
+    },
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.application(result.detail.application.id),
+      });
+    },
+    onError: (error) => {
+      setRunAnywayError(error.message);
+    },
+    onSettled: () => {
+      setRunningAnywayId(null);
+    },
+  });
+
+  const handlePasteUrlSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = jobUrlInput.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    ingestUrlMutation.mutate(trimmed);
+  };
 
   if (missionQuery.isPending) {
     return (
@@ -253,60 +364,130 @@ export function MissionControlPage() {
           </p>
         </div>
 
-        <Button
-          variant={isPaused ? "default" : "destructive"}
-          size="default"
-          aria-label={isPaused ? "Resume daemon" : "Pause daemon"}
-          disabled={modeMutation.isPending}
-          onClick={() =>
-            modeMutation.mutate({
-              daemonState: isPaused ? "running" : "paused",
-            })
-          }
-        >
-          {isPaused ? (
-            <>
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              Resume daemon
-            </>
-          ) : (
-            <>
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-              Pause daemon
-            </>
-          )}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="default"
+            aria-label="Scan now"
+            disabled={scanMutation.isPending}
+            onClick={() => scanMutation.mutate()}
+          >
+            <Radar
+              className={cn("h-3.5 w-3.5", scanMutation.isPending && "animate-spin")}
+              aria-hidden="true"
+            />
+            {scanMutation.isPending ? "Scanning..." : "Scan Now"}
+          </Button>
+
+          <Button
+            variant={isPaused ? "default" : "destructive"}
+            size="default"
+            aria-label={isPaused ? "Resume daemon" : "Pause daemon"}
+            disabled={modeMutation.isPending}
+            onClick={() =>
+              modeMutation.mutate({
+                daemonState: isPaused ? "running" : "paused",
+              })
+            }
+          >
+            {isPaused ? (
+              <>
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                Resume daemon
+              </>
+            ) : (
+              <>
+                <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                Pause daemon
+              </>
+            )}
+          </Button>
+        </div>
       </header>
 
-      {!data.onboarded ? (
-        <section
-          aria-label="Onboarding setup"
-          className="rounded-xl border border-info/30 bg-info-surface p-5 text-info-foreground"
+      {scanMutation.isError ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
         >
-          <div className="flex items-start gap-3">
-            <Sparkles className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-            <div className="space-y-1.5">
-              <h2 className="text-[15px] font-semibold">Complete your Nightswatch setup</h2>
-              <p className="text-[13px] leading-relaxed opacity-90">
-                Add your base LaTeX resume, target role criteria, and preferred CLI model provider
-                before starting autonomous runs. Until onboarding finishes, Nightswatch stays ready
-                to verify your profile and rules.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1 text-xs font-medium">
-                <span className="rounded-full border border-current/25 px-2.5 py-0.5">
-                  1. Base resume &amp; stories
-                </span>
-                <span className="rounded-full border border-current/25 px-2.5 py-0.5">
-                  2. Deterministic filter rules
-                </span>
-                <span className="rounded-full border border-current/25 px-2.5 py-0.5">
-                  3. ATS credentials &amp; mode
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
+          <span>Scan failed: {scanMutation.error.message}</span>
+          <Button variant="ghost" size="icon-sm" onClick={() => scanMutation.reset()}>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
       ) : null}
+
+      {lastScanResult ? (
+        <output className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
+            <span className="font-semibold">
+              {lastScanResult.isFirstSync
+                ? "Initial catalog index complete"
+                : "Board scan complete"}
+            </span>
+            <span className="tabular-nums text-muted-foreground">
+              {lastScanResult.boardsPolled} boards · {lastScanResult.discoveredCount} new ·{" "}
+              {lastScanResult.passedCount} passed · {lastScanResult.skippedCount} skipped
+            </span>
+            {lastScanResult.boardErrors.length > 0 ? (
+              <Badge variant="missing">
+                {lastScanResult.boardErrors.length} board error
+                {lastScanResult.boardErrors.length === 1 ? "" : "s"}
+              </Badge>
+            ) : null}
+          </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Dismiss scan summary"
+            onClick={() => setLastScanResult(null)}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </output>
+      ) : null}
+
+      {!data.onboarded ? (
+        <OnboardingFlow
+          onCompleted={(updated) => {
+            queryClient.setQueryData(queryKeys.missionControl, updated);
+          }}
+        />
+      ) : null}
+
+      <section aria-label="Paste job URL" className="rounded-xl border border-border bg-card p-4">
+        <form
+          onSubmit={handlePasteUrlSubmit}
+          className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
+        >
+          <Input
+            type="url"
+            value={jobUrlInput}
+            onChange={(event) => {
+              setJobUrlInput(event.target.value);
+              if (ingestUrlMutation.isError) {
+                ingestUrlMutation.reset();
+              }
+            }}
+            placeholder="Paste a Greenhouse, Ashby, or Lever job URL to run Nightswatch..."
+            aria-label="Paste job URL"
+            startIcon={<Link2 />}
+            className="min-w-0 flex-1"
+          />
+          <Button
+            type="submit"
+            disabled={ingestUrlMutation.isPending || jobUrlInput.trim().length === 0}
+            className="shrink-0"
+          >
+            {ingestUrlMutation.isPending ? "Ingesting..." : "Paste Job URL"}
+          </Button>
+        </form>
+        {ingestUrlMutation.isError ? (
+          <p role="alert" className="mt-2 text-xs text-error-foreground">
+            {ingestUrlMutation.error.message}
+          </p>
+        ) : null}
+      </section>
 
       <section aria-label="Operating mode" className="rounded-xl border border-border bg-card p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -355,11 +536,23 @@ export function MissionControlPage() {
       </section>
 
       <section aria-label="Since you last visited" className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <h2 className="text-[13px] font-semibold text-foreground">Since You Last Visited</h2>
-          <span className="tabular-nums text-xs text-secondary-label">
-            {formatTimestamp(data.lastVisitedAt)}
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="tabular-nums text-xs text-secondary-label">
+              {formatTimestamp(data.lastVisitedAt)}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Mark caught up"
+              disabled={visitMutation.isPending}
+              onClick={() => visitMutation.mutate()}
+            >
+              <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Mark caught up
+            </Button>
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-border bg-card p-4">
@@ -392,6 +585,15 @@ export function MissionControlPage() {
         </div>
       </section>
 
+      {runAnywayError ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
+        >
+          Unable to override filtered application: {runAnywayError}
+        </div>
+      ) : null}
+
       <div className="space-y-5">
         <ApplicationSection
           title="Needs Your Input"
@@ -413,13 +615,16 @@ export function MissionControlPage() {
           emptyLabel="No recent pipeline runs yet."
         />
         <ApplicationSection
-          title="Filtered"
+          title="Filtered / Skipped"
           description="Postings skipped by deterministic filter rules."
           items={data.filtered}
           emptyLabel="No filtered postings."
+          showFilterReason
+          onRunAnyway={(applicationId) => runAnywayMutation.mutate(applicationId)}
+          runningAnywayId={runningAnywayId}
         />
         <ApplicationSection
-          title="Closed"
+          title="Closed / Archived"
           description="Rejected, withdrawn, or dismissed applications."
           items={data.closed}
           emptyLabel="No closed applications."

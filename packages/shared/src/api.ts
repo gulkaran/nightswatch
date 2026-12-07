@@ -4,10 +4,13 @@ import {
   type ApplicationBucket,
   ApplicationStatusSchema,
   AtsProviderSchema,
+  CandidateProfileSchema,
   type ChatSection,
   CliProviderSchema,
   DaemonStateSchema,
+  DiscoveryFilterRulesSchema,
   JobPostingSchema,
+  KnowledgeDocSchema,
   NeedsInputReasonSchema,
   OperatingModeSchema,
   PipelineStageSchema,
@@ -41,6 +44,9 @@ export const ApplicationSummarySchema = z.object({
   latestStep: ApplicationLatestStepSchema.nullable(),
 });
 export type ApplicationSummary = z.infer<typeof ApplicationSummarySchema>;
+
+export const ApplicationSummaryListSchema = z.array(ApplicationSummarySchema);
+export type ApplicationSummaryList = z.infer<typeof ApplicationSummaryListSchema>;
 
 export const ChatCountsSchema = z.object({
   job_posting: z.number().int().nonnegative(),
@@ -153,3 +159,66 @@ export const TailorTraceResponseSchema = z.object({
   trace: TailorTraceSnapshotSchema.nullable(),
 });
 export type TailorTraceResponse = z.infer<typeof TailorTraceResponseSchema>;
+
+export const BoardScanErrorSchema = z.object({
+  ats: z.string(),
+  boardToken: z.string(),
+  company: z.string(),
+  error: z.string(),
+});
+export type BoardScanError = z.infer<typeof BoardScanErrorSchema>;
+
+export const ScanNowResponseSchema = z.object({
+  isFirstSync: z.boolean(),
+  boardsPolled: z.number().int().nonnegative(),
+  discoveredCount: z.number().int().nonnegative(),
+  existingCount: z.number().int().nonnegative(),
+  passedCount: z.number().int().nonnegative(),
+  skippedCount: z.number().int().nonnegative(),
+  createdApplicationIds: z.array(z.string().min(1)),
+  boardErrors: z.array(BoardScanErrorSchema),
+});
+export type ScanNowResponse = z.infer<typeof ScanNowResponseSchema>;
+
+export const RunAnywayResponseSchema = z.object({
+  detail: ApplicationDetailSchema,
+});
+export type RunAnywayResponse = z.infer<typeof RunAnywayResponseSchema>;
+
+export const OnboardingStateResponseSchema = z.object({
+  onboarded: z.boolean(),
+  providers: z.array(ProviderHealthSchema),
+  profile: CandidateProfileSchema.nullable(),
+  baseResume: KnowledgeDocSchema.nullable(),
+});
+export type OnboardingStateResponse = z.infer<typeof OnboardingStateResponseSchema>;
+
+export const CompleteOnboardingRequestSchema = z.object({
+  profile: z.object({
+    fullName: z.string().trim().min(1),
+    email: z.string().trim().email(),
+    location: z.string().trim().min(1),
+    summary: z.string().trim().min(1),
+    workAuthorization: z.string().trim().min(1),
+    targetRoles: z.array(z.string().trim().min(1)).default([]),
+    discoveryRules: DiscoveryFilterRulesSchema.default({}),
+  }),
+  baseResume: z.object({
+    title: z.string().trim().min(1).default("Base Resume (LaTeX)"),
+    content: z.string().trim().min(1),
+  }),
+  operatingMode: OperatingModeSchema.optional(),
+  daemonState: DaemonStateSchema.optional(),
+});
+export type CompleteOnboardingRequest = z.infer<typeof CompleteOnboardingRequestSchema>;
+
+export const AuthLoginRequestSchema = z.object({
+  token: z.string().min(1),
+});
+export type AuthLoginRequest = z.infer<typeof AuthLoginRequestSchema>;
+
+export const AuthLoginResponseSchema = z.object({
+  authenticated: z.boolean(),
+  authMode: z.enum(["local", "token"]),
+});
+export type AuthLoginResponse = z.infer<typeof AuthLoginResponseSchema>;

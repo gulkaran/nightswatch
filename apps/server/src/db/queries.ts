@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   type ApplicationAnswer,
   ApplicationAnswerSchema,
@@ -11,8 +12,10 @@ import {
   ApplicationStatusSchema,
   type ApplicationSummary,
   ApplicationSummarySchema,
+  type AtsProvider,
   type ChatCounts,
   ChatSectionSchema,
+  type CompleteOnboardingRequest,
   type DaemonState,
   DaemonStateSchema,
   JobPostingSchema,
@@ -36,8 +39,10 @@ import type { AppDatabase } from "./client.js";
 import {
   applicationAnswers,
   applications,
+  candidateProfiles,
   chatMessages,
   jobPostings,
+  knowledgeDocs,
   runtimeState,
   tailorTraces,
   tailoredResumes,
@@ -107,30 +112,40 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
 
 export function updateRuntimeState(
   db: AppDatabase,
-  patch: UpdateOperatingModeRequest & { firstSyncCompleted?: boolean },
+  patch: UpdateOperatingModeRequest & {
+    onboarded?: boolean;
+    firstSyncCompleted?: boolean;
+    lastVisitedAt?: string | null;
+  },
 ): RuntimeStateRecord {
   const current = getRuntimeState(db);
   const now = new Date().toISOString();
   const next: RuntimeStateRecord = {
-    onboarded: current.onboarded,
+    onboarded: patch.onboarded ?? current.onboarded,
     firstSyncCompleted: patch.firstSyncCompleted ?? current.firstSyncCompleted,
     operatingMode: patch.operatingMode ?? current.operatingMode,
     daemonState: patch.daemonState ?? current.daemonState,
-    lastVisitedAt: current.lastVisitedAt,
+    lastVisitedAt: patch.lastVisitedAt !== undefined ? patch.lastVisitedAt : current.lastVisitedAt,
     updatedAt: now,
   };
 
   db.update(runtimeState)
     .set({
+      onboarded: next.onboarded,
       firstSyncCompleted: next.firstSyncCompleted,
       operatingMode: next.operatingMode,
       daemonState: next.daemonState,
+      lastVisitedAt: next.lastVisitedAt,
       updatedAt: next.updatedAt,
     })
     .where(eq(runtimeState.id, 1))
     .run();
 
   return next;
+}
+
+export function markRuntimeVisited(db: AppDatabase): RuntimeStateRecord {
+  return updateRuntimeState(db, { lastVisitedAt: new Date().toISOString() });
 }
 
 function listLatestSteps(db: AppDatabase): Map<string, ApplicationLatestStep> {
@@ -170,7 +185,13 @@ function getLatestStep(db: AppDatabase, applicationId: string): ApplicationLates
 
 export function listApplications(
   db: AppDatabase,
-  filters: { bucket?: ApplicationBucket; q?: string } = {},
+  filters: {
+    bucket?: ApplicationBucket;
+    status?: ApplicationStatus;
+    ats?: AtsProvider;
+    company?: string;
+    q?: string;
+  } = {},
 ): ApplicationSummary[] {
   const rows = db
     .select({
@@ -196,9 +217,19 @@ export function listApplications(
     ApplicationSummarySchema.parse({ ...row, latestStep: latestSteps.get(row.id) ?? null }),
   );
   const query = filters.q?.trim().toLowerCase() ?? "";
+  const companyFilter = filters.company?.trim().toLowerCase() ?? "";
 
   return summaries.filter((item) => {
     if (filters.bucket && getApplicationBucket(item.status) !== filters.bucket) {
+      return false;
+    }
+    if (filters.status && item.status !== filters.status) {
+      return false;
+    }
+    if (filters.ats && item.ats !== filters.ats) {
+      return false;
+    }
+    if (companyFilter.length > 0 && item.company.toLowerCase() !== companyFilter) {
       return false;
     }
     if (query.length > 0) {
@@ -553,4 +584,203 @@ export function getTailorTrace(db: AppDatabase, applicationId: string): TailorTr
   } catch {
     return null;
   }
+}
+
+export type RunAnywayResult =
+  | { kind: "not_found" }
+  | { kind: "not_filtered"; status: ApplicationStatus }
+  | { kind: "updated"; detail: ApplicationDetail; updatedAt: string };
+
+export function overrideFilteredApplication(
+  db: AppDatabase,
+  applicationId: string,
+): RunAnywayResult {
+  const row = db
+    .select({
+      id: applications.id,
+      status: applications.status,
+    })
+    .from(applications)
+    .where(eq(applications.id, applicationId))
+    .get();
+
+  if (!row) {
+    return { kind: "not_found" };
+  }
+
+  const currentStatus = ApplicationStatusSchema.parse(row.status);
+  if (currentStatus !== "filtered") {
+    return { kind: "not_filtered", status: currentStatus };
+  }
+
+  const updatedAt = new Date().toISOString();
+  db.update(applications)
+    .set({
+      status: "working",
+      needsInputReason: null,
+      updatedAt,
+    })
+    .where(eq(applications.id, applicationId))
+    .run();
+
+  db.insert(traceSteps)
+    .values({
+      id: `step-${crypto.randomUUID().slice(0, 12)}`,
+      applicationId,
+      stage: "filter",
+      status: "succeeded",
+      provider: null,
+      model: null,
+      durationMs: 0,
+      retries: 0,
+      error: "Manual Run Anyway override",
+      startedAt: updatedAt,
+      finishedAt: updatedAt,
+    })
+    .run();
+
+  const detail = getApplicationDetail(db, applicationId);
+  if (!detail) {
+    return { kind: "not_found" };
+  }
+
+  return {
+    kind: "updated",
+    detail,
+    updatedAt,
+  };
+}
+
+function escapeLatexText(value: string): string {
+  return value
+    .replace(/\\/g, "\\textbackslash{}")
+    .replace(/([#$%&_{}])/g, "\\$1")
+    .replace(/~/g, "\\textasciitilde{}")
+    .replace(/\^/g, "\\textasciicircum{}");
+}
+
+function normalizeResumeToLatex(content: string, fullName: string): string {
+  const trimmed = content.trim();
+  if (/\\documentclass\b/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const paragraphs = trimmed
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => block.length > 0);
+
+  const bodyLines = paragraphs.map((paragraph) => {
+    const lines = paragraph
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const isBulletList = lines.length > 0 && lines.every((line) => /^[-*•]\s+/.test(line));
+    if (isBulletList) {
+      const items = lines.map(
+        (line) => `  \\item ${escapeLatexText(line.replace(/^[-*•]\s+/, ""))}`,
+      );
+      return `\\begin{itemize}\n${items.join("\n")}\n\\end{itemize}`;
+    }
+    return lines.map((line) => escapeLatexText(line)).join(" \\\\\n");
+  });
+
+  return [
+    "\\documentclass[11pt]{article}",
+    "\\usepackage[margin=0.7in]{geometry}",
+    "\\begin{document}",
+    `\\section*{${escapeLatexText(fullName)}}`,
+    ...bodyLines,
+    "\\end{document}",
+  ].join("\n\n");
+}
+
+export function completeOnboarding(
+  db: AppDatabase,
+  input: CompleteOnboardingRequest,
+): { runtime: RuntimeStateRecord; missionControl: MissionControlResponse } {
+  const now = new Date().toISOString();
+  const targetRoles =
+    input.profile.targetRoles.length > 0
+      ? input.profile.targetRoles
+      : input.profile.discoveryRules.targetRoles;
+
+  const existingProfile = db
+    .select({ id: candidateProfiles.id })
+    .from(candidateProfiles)
+    .orderBy(desc(candidateProfiles.updatedAt), asc(candidateProfiles.id))
+    .limit(1)
+    .get();
+
+  if (existingProfile) {
+    db.update(candidateProfiles)
+      .set({
+        fullName: input.profile.fullName,
+        email: input.profile.email,
+        location: input.profile.location,
+        summary: input.profile.summary,
+        workAuthorization: input.profile.workAuthorization,
+        targetRolesJson: JSON.stringify(targetRoles),
+        discoveryRulesJson: JSON.stringify(input.profile.discoveryRules),
+        updatedAt: now,
+      })
+      .where(eq(candidateProfiles.id, existingProfile.id))
+      .run();
+  } else {
+    db.insert(candidateProfiles)
+      .values({
+        id: "profile-primary",
+        fullName: input.profile.fullName,
+        email: input.profile.email,
+        location: input.profile.location,
+        summary: input.profile.summary,
+        workAuthorization: input.profile.workAuthorization,
+        targetRolesJson: JSON.stringify(targetRoles),
+        discoveryRulesJson: JSON.stringify(input.profile.discoveryRules),
+        updatedAt: now,
+      })
+      .run();
+  }
+
+  const normalizedLatex = normalizeResumeToLatex(input.baseResume.content, input.profile.fullName);
+  const existingBaseResume = db
+    .select({ id: knowledgeDocs.id })
+    .from(knowledgeDocs)
+    .where(eq(knowledgeDocs.kind, "base_resume"))
+    .orderBy(desc(knowledgeDocs.updatedAt), asc(knowledgeDocs.id))
+    .limit(1)
+    .get();
+
+  if (existingBaseResume) {
+    db.update(knowledgeDocs)
+      .set({
+        title: input.baseResume.title,
+        content: normalizedLatex,
+        updatedAt: now,
+      })
+      .where(eq(knowledgeDocs.id, existingBaseResume.id))
+      .run();
+  } else {
+    db.insert(knowledgeDocs)
+      .values({
+        id: "doc-base-resume",
+        kind: "base_resume",
+        title: input.baseResume.title,
+        content: normalizedLatex,
+        sourceUrl: null,
+        updatedAt: now,
+      })
+      .run();
+  }
+
+  const runtime = updateRuntimeState(db, {
+    onboarded: true,
+    operatingMode: input.operatingMode,
+    daemonState: input.daemonState,
+  });
+
+  return {
+    runtime,
+    missionControl: getMissionControl(db),
+  };
 }

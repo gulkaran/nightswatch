@@ -1,10 +1,17 @@
 import {
   ApiError,
   type FetchLike,
+  completeOnboarding,
   fetchApplicationDetail,
+  fetchApplications,
   fetchHealth,
   fetchMissionControl,
+  ingestJobUrl,
+  loginWithToken,
+  markMissionControlVisited,
   parseSseEvent,
+  runApplicationAnyway,
+  triggerBoardScan,
   updateApplicationAnswer,
   updateOperatingMode,
 } from "@/lib/api";
@@ -355,6 +362,112 @@ describe("API boundary validation", () => {
     expect(seenUrl).toBe("/api/applications/app-1/answers/ans-1");
     expect(seenMethod).toBe("PATCH");
     expect(result.answer).toBe(updated.answer);
+  });
+
+  it("serializes query filters for GET /api/applications", async () => {
+    let seenUrl = "";
+    const result = await fetchApplications(
+      { bucket: "needs_input", ats: "greenhouse", company: "Stripe", q: "staff" },
+      createJsonFetch(200, [], (url) => {
+        seenUrl = url;
+      }),
+    );
+    expect(result).toEqual([]);
+    expect(seenUrl).toBe(
+      "/api/applications?bucket=needs_input&ats=greenhouse&company=Stripe&q=staff",
+    );
+  });
+
+  it("calls POST /api/scan, POST /api/runtime/visit, POST /api/jobs/ingest-url, and POST /api/auth/login", async () => {
+    const scanResult = await triggerBoardScan(
+      createJsonFetch(200, {
+        isFirstSync: false,
+        boardsPolled: 3,
+        discoveredCount: 2,
+        existingCount: 5,
+        passedCount: 1,
+        skippedCount: 1,
+        createdApplicationIds: ["app-1"],
+        boardErrors: [],
+      }),
+    );
+    expect(scanResult.boardsPolled).toBe(3);
+
+    const visitResult = await markMissionControlVisited(
+      createJsonFetch(200, {
+        onboarded: true,
+        operatingMode: "approve_before_submit",
+        daemonState: "running",
+        lastVisitedAt: "2026-12-07T15:00:00.000Z",
+        sinceLastVisited: { submitted: 0, needsInput: 0, matched: 0 },
+        counts: {
+          needs_input: 0,
+          working: 0,
+          submitted: 0,
+          active: 0,
+          filtered: 0,
+          closed: 0,
+        },
+        needsInput: [],
+        working: [],
+        active: [],
+        recentRuns: [],
+        filtered: [],
+        closed: [],
+        submitted: [],
+      }),
+    );
+    expect(visitResult.sinceLastVisited.submitted).toBe(0);
+
+    const loginResult = await loginWithToken(
+      { token: "secret-token" },
+      createJsonFetch(200, { authenticated: true, authMode: "token" }),
+    );
+    expect(loginResult.authenticated).toBe(true);
+
+    let ingestBody = "";
+    await expect(
+      ingestJobUrl(
+        "https://example.com/nope",
+        createJsonFetch(400, { error: "Unsupported job board URL" }, (_url, init) => {
+          ingestBody = typeof init?.body === "string" ? init.body : "";
+        }),
+      ),
+    ).rejects.toThrow("Unsupported job board URL");
+    expect(JSON.parse(ingestBody)).toEqual({ url: "https://example.com/nope" });
+
+    let runAnywayUrl = "";
+    await expect(
+      runApplicationAnyway(
+        "app-missing",
+        createJsonFetch(404, { error: "Application not found" }, (url) => {
+          runAnywayUrl = url;
+        }),
+      ),
+    ).rejects.toThrow("Application not found");
+    expect(runAnywayUrl).toBe("/api/applications/app-missing/run-anyway");
+
+    await expect(
+      completeOnboarding({
+        profile: {
+          fullName: "",
+          email: "not-an-email",
+          location: "",
+          summary: "",
+          workAuthorization: "",
+          targetRoles: [],
+          discoveryRules: {
+            targetRoles: [],
+            excludedTitleKeywords: [],
+            requiredSeniority: [],
+            allowedRemotePolicies: [],
+            targetLocations: [],
+            minSalaryUsd: null,
+          },
+        },
+        baseResume: { title: "Base", content: "" },
+      }),
+    ).rejects.toThrow("Invalid onboarding request");
   });
 });
 
