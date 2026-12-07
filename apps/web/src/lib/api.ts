@@ -22,6 +22,7 @@ export const API_ENDPOINTS = {
   missionControl: "/api/mission-control",
   runtime: "/api/runtime",
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
+  applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
   applicationAnswer: (applicationId: string, answerId: string) =>
     `/api/applications/${encodeURIComponent(applicationId)}/answers/${encodeURIComponent(answerId)}`,
   events: "/api/events",

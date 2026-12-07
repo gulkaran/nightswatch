@@ -1,27 +1,26 @@
+import { FloatingContextCard } from "@/components/FloatingContextCard";
+import { LeftSectionToc } from "@/components/LeftSectionToc";
+import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { fetchApplicationDetail, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type {
-  ApplicationDetail,
-  ApplicationStatus,
-  PipelineStage,
-  StageStatus,
-} from "@nightswatch/shared";
+import { AnswersSection } from "@/routes/AnswersSection";
+import { JobPostingSection } from "@/routes/JobPostingSection";
+import { ResumeSection } from "@/routes/ResumeSection";
+import type { ApplicationDetail, ApplicationStatus } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useParams, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { AlertTriangle, ChevronRight, Lock, PanelRight } from "lucide-react";
 import {
-  Activity,
-  AlertTriangle,
-  ChevronDown,
-  ChevronRight,
-  ExternalLink,
-  FileCode2,
-  FileText,
-  Lock,
-  MessageSquareText,
-} from "lucide-react";
-import { createContext, useContext, useState } from "react";
+  type WheelEvent,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 const ApplicationDetailContext = createContext<ApplicationDetail | null>(null);
 
@@ -33,9 +32,15 @@ export function useApplicationDetail(): ApplicationDetail {
   return detail;
 }
 
-type ActiveSection = "job_posting" | "resume" | "answers";
+export type ActiveApplicationSection = "job_posting" | "resume" | "answers";
 
-function resolveActiveSection(pathname: string): ActiveSection {
+const SECTION_ORDER: readonly ActiveApplicationSection[] = ["job_posting", "resume", "answers"];
+
+const OVERSCROLL_SNAP_THRESHOLD_PX = 140;
+const OVERSCROLL_RESET_MS = 240;
+const SNAP_COOLDOWN_MS = 500;
+
+function resolveActiveSection(pathname: string): ActiveApplicationSection {
   if (pathname.endsWith("/resume")) {
     return "resume";
   }
@@ -43,6 +48,23 @@ function resolveActiveSection(pathname: string): ActiveSection {
     return "answers";
   }
   return "job_posting";
+}
+
+function getSectionRouteTarget(
+  section: ActiveApplicationSection,
+): "/apps/$id" | "/apps/$id/resume" | "/apps/$id/answers" {
+  switch (section) {
+    case "job_posting":
+      return "/apps/$id";
+    case "resume":
+      return "/apps/$id/resume";
+    case "answers":
+      return "/apps/$id/answers";
+    default: {
+      const _exhaustive: never = section;
+      return _exhaustive;
+    }
+  }
 }
 
 function formatStatusLabel(status: ApplicationStatus): string {
@@ -76,73 +98,150 @@ function formatStatusLabel(status: ApplicationStatus): string {
   }
 }
 
-function formatStageLabel(stage: PipelineStage): string {
-  switch (stage) {
-    case "discover":
-      return "Discover";
-    case "filter":
-      return "Filter";
-    case "extract_keywords":
-      return "Extract Keywords";
-    case "tailor_resume":
-      return "Tailor Resume";
-    case "autofill":
-      return "Autofill";
-    case "submit":
-      return "Submit";
-    default: {
-      const _exhaustive: never = stage;
-      return _exhaustive;
-    }
-  }
-}
-
-function getStageBadgeVariant(
-  status: StageStatus,
-): "matched" | "missing" | "info" | "secondary" | "stretch" {
-  switch (status) {
-    case "succeeded":
-      return "matched";
-    case "failed":
-      return "missing";
-    case "running":
-      return "info";
-    case "pending":
-      return "stretch";
-    case "skipped":
-      return "secondary";
-    default: {
-      const _exhaustive: never = status;
-      return _exhaustive;
-    }
-  }
-}
-
-function formatDuration(durationMs: number): string {
-  if (durationMs < 1000) {
-    return `${durationMs}ms`;
-  }
-  return `${(durationMs / 1000).toFixed(1)}s`;
-}
-
 export function ApplicationLayout() {
   const { id } = useParams({ from: "/apps/$id" });
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const [traceOpen, setTraceOpen] = useState(false);
+  const navigate = useNavigate();
+
+  const activeSection = resolveActiveSection(pathname);
+  const activeIndex = SECTION_ORDER.indexOf(activeSection);
+  const [mobileContextOpen, setMobileContextOpen] = useState(false);
+
+  const panelRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
+  const prevAppIdRef = useRef<string>(id);
+  const overscrollRef = useRef(0);
+  const overscrollResetTimerRef = useRef<number | null>(null);
+  const cooldownUntilRef = useRef(0);
 
   const detailQuery = useQuery({
     queryKey: queryKeys.application(id),
     queryFn: () => fetchApplicationDetail(id),
   });
 
+  // Reset overscroll state and scroll positions when switching applications.
+  useEffect(() => {
+    if (prevAppIdRef.current === id) {
+      return;
+    }
+    prevAppIdRef.current = id;
+    overscrollRef.current = 0;
+    cooldownUntilRef.current = 0;
+    for (const panel of panelRefs.current) {
+      if (panel) {
+        panel.scrollTop = 0;
+      }
+    }
+  }, [id]);
+
+  // Clear pending timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (overscrollResetTimerRef.current !== null) {
+        window.clearTimeout(overscrollResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const navigateToSection = useCallback(
+    (target: ActiveApplicationSection, options: { replace: boolean; scrollTop?: boolean }) => {
+      if (target === activeSection) {
+        if (options.scrollTop) {
+          const panel = panelRefs.current[SECTION_ORDER.indexOf(target)];
+          panel?.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        return;
+      }
+
+      if (options.scrollTop) {
+        const targetPanel = panelRefs.current[SECTION_ORDER.indexOf(target)];
+        if (targetPanel) {
+          targetPanel.scrollTop = 0;
+        }
+      }
+
+      void navigate({
+        to: getSectionRouteTarget(target),
+        params: { id },
+        replace: options.replace,
+      });
+    },
+    [activeSection, id, navigate],
+  );
+
+  const handleExplicitSelectSection = useCallback(
+    (target: ActiveApplicationSection) => {
+      navigateToSection(target, { replace: false, scrollTop: true });
+    },
+    [navigateToSection],
+  );
+
+  const handlePanelWheel = useCallback(
+    (panelIndex: number, event: WheelEvent<HTMLDivElement>) => {
+      if (panelIndex !== activeIndex) {
+        return;
+      }
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
+        return;
+      }
+      if (Date.now() < cooldownUntilRef.current) {
+        return;
+      }
+
+      const panel = event.currentTarget;
+      const atTop = panel.scrollTop <= 2;
+      const atBottom = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 2;
+
+      const scheduleReset = () => {
+        if (overscrollResetTimerRef.current !== null) {
+          window.clearTimeout(overscrollResetTimerRef.current);
+        }
+        overscrollResetTimerRef.current = window.setTimeout(() => {
+          overscrollRef.current = 0;
+        }, OVERSCROLL_RESET_MS);
+      };
+
+      if (atBottom && event.deltaY > 0 && activeIndex < SECTION_ORDER.length - 1) {
+        overscrollRef.current = Math.max(0, overscrollRef.current) + event.deltaY;
+        scheduleReset();
+
+        if (overscrollRef.current >= OVERSCROLL_SNAP_THRESHOLD_PX) {
+          const nextSection = SECTION_ORDER[activeIndex + 1];
+          overscrollRef.current = 0;
+          cooldownUntilRef.current = Date.now() + SNAP_COOLDOWN_MS;
+          if (nextSection) {
+            navigateToSection(nextSection, { replace: true, scrollTop: true });
+          }
+        }
+        return;
+      }
+
+      if (atTop && event.deltaY < 0 && activeIndex > 0) {
+        overscrollRef.current = Math.min(0, overscrollRef.current) + event.deltaY;
+        scheduleReset();
+
+        if (overscrollRef.current <= -OVERSCROLL_SNAP_THRESHOLD_PX) {
+          const prevSection = SECTION_ORDER[activeIndex - 1];
+          overscrollRef.current = 0;
+          cooldownUntilRef.current = Date.now() + SNAP_COOLDOWN_MS;
+          if (prevSection) {
+            navigateToSection(prevSection, { replace: true, scrollTop: false });
+          }
+        }
+        return;
+      }
+
+      overscrollRef.current = 0;
+    },
+    [activeIndex, navigateToSection],
+  );
+
   if (detailQuery.isPending) {
     return (
-      <div className="mx-auto max-w-6xl space-y-6 px-6 py-8">
+      <div className="mx-auto max-w-5xl space-y-6 px-6 py-8">
         <div className="h-5 w-72 animate-pulse rounded-md bg-muted" />
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[180px_minmax(0,1fr)_280px]">
-          <div className="h-32 animate-pulse rounded-lg bg-muted" />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_264px]">
           <div className="h-96 animate-pulse rounded-xl bg-muted" />
-          <div className="h-64 animate-pulse rounded-xl bg-muted" />
+          <div className="h-64 animate-pulse rounded-2xl bg-muted" />
         </div>
       </div>
     );
@@ -174,14 +273,12 @@ export function ApplicationLayout() {
   }
 
   const detail = detailQuery.data;
-  const activeSection = resolveActiveSection(pathname);
   const appBreadcrumbLabel = `${detail.application.company} - ${detail.application.title}`;
-  const totalDurationMs = detail.traceSteps.reduce((acc, step) => acc + step.durationMs, 0);
 
   return (
     <ApplicationDetailContext.Provider value={detail}>
-      <div>
-        <header className="sticky top-0 z-10 flex h-[var(--workspace-topbar-height)] items-center justify-between gap-3 bg-background/95 px-6 backdrop-blur-xs">
+      <div className="flex h-screen flex-col overflow-hidden">
+        <header className="z-20 flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/90 px-6 backdrop-blur-xs">
           <nav
             aria-label="Breadcrumb"
             className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm"
@@ -194,13 +291,19 @@ export function ApplicationLayout() {
               to="/apps/$id"
               params={{ id: detail.application.id }}
               className={cn(
-                "truncate",
+                "flex min-w-0 items-center gap-1.5 truncate",
                 activeSection === "job_posting"
                   ? "font-semibold text-foreground"
                   : "font-medium text-muted-foreground hover:text-foreground",
               )}
             >
-              {appBreadcrumbLabel}
+              <CompanyAvatar
+                company={detail.application.company}
+                logoUrl={detail.application.companyLogoUrl}
+                postingUrl={detail.jobPosting.url}
+                className="h-4 w-4 shrink-0 rounded-[4px]"
+              />
+              <span className="truncate">{appBreadcrumbLabel}</span>
             </Link>
             {activeSection === "resume" ? (
               <>
@@ -230,195 +333,112 @@ export function ApplicationLayout() {
             <Badge variant={detail.readOnly ? "matched" : "stretch"}>
               {formatStatusLabel(detail.application.status)}
             </Badge>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Toggle application context"
+              aria-expanded={mobileContextOpen}
+              onClick={() => setMobileContextOpen((prev) => !prev)}
+              className="lg:hidden"
+            >
+              <PanelRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
           </div>
         </header>
 
-        <div className="mx-auto max-w-6xl px-6 py-4">
-          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[180px_minmax(0,1fr)_280px]">
-            <nav
-              aria-label="Application sections"
-              className="sticky top-[calc(var(--workspace-topbar-height)+1rem)] flex flex-row gap-1 overflow-x-auto lg:flex-col"
+        {/* Snap Viewport */}
+        <div className="relative flex-1 overflow-hidden">
+          <LeftSectionToc
+            activeSection={activeSection}
+            onSelectSection={handleExplicitSelectSection}
+          />
+
+          {/* Vertical Snap Track */}
+          <div
+            className="h-full w-full transition-transform duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform motion-reduce:transition-none"
+            style={{ transform: `translate3d(0, -${activeIndex * 100}%, 0)` }}
+          >
+            {/* Panel 0: Job Posting */}
+            <div
+              ref={(el) => {
+                panelRefs.current[0] = el;
+              }}
+              data-section="job_posting"
+              aria-hidden={activeSection !== "job_posting"}
+              inert={activeSection !== "job_posting"}
+              onWheel={(event) => handlePanelWheel(0, event)}
+              className="h-full w-full overflow-y-auto overscroll-y-contain"
             >
-              <Link
-                to="/apps/$id"
-                params={{ id: detail.application.id }}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium",
-                  activeSection === "job_posting"
-                    ? "border-l-primary bg-accent text-foreground"
-                    : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                  Job Posting
-                </span>
-                {detail.chatCounts.job_posting > 0 ? (
-                  <span className="tabular-nums text-2xs text-secondary-label">
-                    {detail.chatCounts.job_posting}
-                  </span>
-                ) : null}
-              </Link>
-
-              <Link
-                to="/apps/$id/resume"
-                params={{ id: detail.application.id }}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium",
-                  activeSection === "resume"
-                    ? "border-l-primary bg-accent text-foreground"
-                    : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Resume
-                </span>
-                {detail.chatCounts.resume > 0 ? (
-                  <span className="tabular-nums text-2xs text-secondary-label">
-                    {detail.chatCounts.resume}
-                  </span>
-                ) : null}
-              </Link>
-
-              <Link
-                to="/apps/$id/answers"
-                params={{ id: detail.application.id }}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-md border-l-2 px-3 py-2 text-[13px] font-medium",
-                  activeSection === "answers"
-                    ? "border-l-primary bg-accent text-foreground"
-                    : "border-l-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
-                  Answers
-                </span>
-                <span className="tabular-nums text-2xs text-secondary-label">
-                  {detail.answers.length}
-                </span>
-              </Link>
-            </nav>
-
-            <div className="min-w-0">
-              <Outlet />
+              <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
+                <div className="mx-auto max-w-[720px]">
+                  <JobPostingSection />
+                </div>
+              </div>
             </div>
 
-            <aside
-              aria-label="Application context"
-              className="sticky top-[calc(var(--workspace-topbar-height)+1rem)] space-y-4 rounded-xl border border-border bg-card p-4"
+            {/* Panel 1: Tailored Resume */}
+            <div
+              ref={(el) => {
+                panelRefs.current[1] = el;
+              }}
+              data-section="resume"
+              aria-hidden={activeSection !== "resume"}
+              inert={activeSection !== "resume"}
+              onWheel={(event) => handlePanelWheel(1, event)}
+              className="h-full w-full overflow-y-auto overscroll-y-contain"
             >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-2xs font-semibold tracking-wider text-secondary-label uppercase">
-                    Context
-                  </span>
-                  <Badge variant="outline" className="uppercase">
-                    {detail.application.ats}
-                  </Badge>
+              <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
+                <div className="mx-auto max-w-[720px]">
+                  <ResumeSection />
                 </div>
-                <div className="space-y-1 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-secondary-label">Location</span>
-                    <span className="truncate font-medium text-foreground">
-                      {detail.jobPosting.location || "Unspecified"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-secondary-label">Work Policy</span>
-                    <span className="truncate font-medium text-foreground">
-                      {detail.jobPosting.remotePolicy || "Unspecified"}
-                    </span>
-                  </div>
-                  {detail.jobPosting.salaryRange ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-secondary-label">Compensation</span>
-                      <span className="tabular-nums truncate font-medium text-foreground">
-                        {detail.jobPosting.salaryRange}
-                      </span>
-                    </div>
-                  ) : null}
+              </div>
+            </div>
+
+            {/* Panel 2: Application Answers */}
+            <div
+              ref={(el) => {
+                panelRefs.current[2] = el;
+              }}
+              data-section="answers"
+              aria-hidden={activeSection !== "answers"}
+              inert={activeSection !== "answers"}
+              onWheel={(event) => handlePanelWheel(2, event)}
+              className="h-full w-full overflow-y-auto overscroll-y-contain"
+            >
+              <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
+                <div className="mx-auto max-w-[720px]">
+                  <AnswersSection />
                 </div>
-
-                <a
-                  href={detail.jobPosting.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                >
-                  Open original posting
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
               </div>
-
-              <div className="border-t border-border pt-3">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  aria-expanded={traceOpen}
-                  onClick={() => setTraceOpen((prev) => !prev)}
-                  className="w-full justify-between"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-                    Trace
-                  </span>
-                  <span className="flex items-center gap-1 text-2xs text-secondary-label">
-                    <span className="tabular-nums">{formatDuration(totalDurationMs)}</span>
-                    <ChevronDown
-                      className={cn(
-                        "h-3.5 w-3.5 transition-transform duration-100 ease-out",
-                        traceOpen && "rotate-180",
-                      )}
-                      aria-hidden="true"
-                    />
-                  </span>
-                </Button>
-
-                {traceOpen ? (
-                  <div className="mt-3 space-y-2">
-                    {detail.traceSteps.length === 0 ? (
-                      <p className="text-xs text-secondary-label">
-                        No pipeline steps recorded yet.
-                      </p>
-                    ) : (
-                      detail.traceSteps.map((step) => (
-                        <div
-                          key={step.id}
-                          className="rounded-md border border-border bg-background p-2.5 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-foreground">
-                              {formatStageLabel(step.stage)}
-                            </span>
-                            <Badge variant={getStageBadgeVariant(step.status)}>{step.status}</Badge>
-                          </div>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-secondary-label">
-                            <span className="tabular-nums">{formatDuration(step.durationMs)}</span>
-                            {step.model ? (
-                              <span className="font-mono text-muted-foreground">{step.model}</span>
-                            ) : null}
-                            {step.provider ? (
-                              <span className="uppercase">{step.provider}</span>
-                            ) : null}
-                            <span className="tabular-nums">
-                              {step.retries} {step.retries === 1 ? "retry" : "retries"}
-                            </span>
-                          </div>
-                          {step.error ? (
-                            <p className="mt-1.5 rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground">
-                              {step.error}
-                            </p>
-                          ) : null}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            </aside>
+            </div>
           </div>
+
+          {/* Floating Right Context Box */}
+          <div className="pointer-events-none absolute top-5 right-5 z-20 hidden lg:block">
+            <FloatingContextCard
+              detail={detail}
+              activeSection={activeSection}
+              onSelectSection={handleExplicitSelectSection}
+              className="pointer-events-auto w-[280px]"
+            />
+          </div>
+
+          {mobileContextOpen ? (
+            <div className="absolute top-3 right-3 z-30 lg:hidden">
+              <FloatingContextCard
+                detail={detail}
+                activeSection={activeSection}
+                onSelectSection={(section) => {
+                  setMobileContextOpen(false);
+                  handleExplicitSelectSection(section);
+                }}
+                className="w-[280px] shadow-2xl"
+              />
+            </div>
+          ) : null}
+
+          {/* Keep router outlet mounted for nested route matching */}
+          <Outlet />
         </div>
       </div>
     </ApplicationDetailContext.Provider>

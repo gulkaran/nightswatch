@@ -1,0 +1,359 @@
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/cn";
+import type { ActiveApplicationSection } from "@/routes/ApplicationLayout";
+import type {
+  ApplicationDetail,
+  ApplicationStatus,
+  PipelineStage,
+  StageStatus,
+} from "@nightswatch/shared";
+import {
+  Activity,
+  CheckCircle2,
+  ChevronDown,
+  CircleDot,
+  Clock,
+  ExternalLink,
+  FileCode2,
+  FileText,
+  Lock,
+  MessageSquareText,
+  XCircle,
+} from "lucide-react";
+import { useState } from "react";
+
+function formatStageLabel(stage: PipelineStage): string {
+  switch (stage) {
+    case "discover":
+      return "Discover";
+    case "filter":
+      return "Filter";
+    case "extract_keywords":
+      return "Extract Keywords";
+    case "tailor_resume":
+      return "Tailor Resume";
+    case "autofill":
+      return "Autofill";
+    case "submit":
+      return "Submit";
+    default: {
+      const _exhaustive: never = stage;
+      return _exhaustive;
+    }
+  }
+}
+
+function getStageBadgeVariant(
+  status: StageStatus,
+): "matched" | "missing" | "info" | "secondary" | "stretch" {
+  switch (status) {
+    case "succeeded":
+      return "matched";
+    case "failed":
+      return "missing";
+    case "running":
+      return "info";
+    case "pending":
+      return "stretch";
+    case "skipped":
+      return "secondary";
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+function formatDuration(durationMs: number): string {
+  if (durationMs < 1000) {
+    return `${durationMs}ms`;
+  }
+  return `${(durationMs / 1000).toFixed(1)}s`;
+}
+
+function getStatusMeta(status: ApplicationStatus): {
+  label: string;
+  tone: "success" | "warning" | "error" | "info" | "muted";
+} {
+  switch (status) {
+    case "needs_input":
+      return { label: "Needs your input", tone: "warning" };
+    case "working":
+      return { label: "Working", tone: "info" };
+    case "submitted":
+      return { label: "Submitted", tone: "success" };
+    case "screening":
+      return { label: "Screening", tone: "success" };
+    case "interviewing":
+      return { label: "Interviewing", tone: "success" };
+    case "post_interview":
+      return { label: "Post-Interview", tone: "success" };
+    case "offer":
+      return { label: "Offer", tone: "success" };
+    case "filtered":
+      return { label: "Skipped by filter", tone: "error" };
+    case "rejected":
+      return { label: "Rejected", tone: "error" };
+    case "withdrawn":
+      return { label: "Withdrawn", tone: "muted" };
+    case "dismissed":
+      return { label: "Dismissed", tone: "muted" };
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+function StatusIcon({ tone }: { tone: "success" | "warning" | "error" | "info" | "muted" }) {
+  switch (tone) {
+    case "success":
+      return (
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-success-foreground" aria-hidden="true" />
+      );
+    case "warning":
+      return <CircleDot className="h-4 w-4 shrink-0 text-warning-foreground" aria-hidden="true" />;
+    case "error":
+      return <XCircle className="h-4 w-4 shrink-0 text-error-foreground" aria-hidden="true" />;
+    case "info":
+      return <Clock className="h-4 w-4 shrink-0 text-info-foreground" aria-hidden="true" />;
+    case "muted":
+      return <Lock className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />;
+  }
+}
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}m`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}k`;
+  }
+  return `${tokens}`;
+}
+
+const CONTEXT_LIMIT_TOKENS = 200_000;
+
+export function FloatingContextCard({
+  detail,
+  activeSection,
+  onSelectSection,
+  className,
+}: {
+  detail: ApplicationDetail;
+  activeSection: ActiveApplicationSection;
+  onSelectSection: (section: ActiveApplicationSection) => void;
+  className?: string;
+}) {
+  const [traceOpen, setTraceOpen] = useState(false);
+
+  const totalDurationMs = detail.traceSteps.reduce((acc, step) => acc + step.durationMs, 0);
+  const statusMeta = getStatusMeta(detail.application.status);
+  const resumeChangesCount = detail.tailoredResume?.diffHunks.length ?? 0;
+
+  // Estimate active thread context usage from section content + chat turns.
+  const activeChatCount = detail.chatCounts[activeSection];
+  const baseSectionTokens =
+    activeSection === "job_posting"
+      ? Math.round(detail.jobPosting.description.length / 4)
+      : activeSection === "resume"
+        ? Math.round((detail.tailoredResume?.latexSource.length ?? 0) / 4)
+        : Math.round(
+            detail.answers.reduce(
+              (acc, item) => acc + item.question.length + item.answer.length,
+              0,
+            ) / 4,
+          );
+  const estimatedTokens = Math.min(
+    CONTEXT_LIMIT_TOKENS,
+    baseSectionTokens + activeChatCount * 1_200,
+  );
+  const contextPercent = Math.max(
+    estimatedTokens > 0 ? 3 : 0,
+    Math.min(100, (estimatedTokens / CONTEXT_LIMIT_TOKENS) * 100),
+  );
+
+  return (
+    <aside
+      aria-label="Application context"
+      className={cn(
+        "context-glass overflow-hidden rounded-[18px] text-[13px] text-foreground",
+        className,
+      )}
+    >
+      <div className="divide-y divide-border">
+        {/* Group 1: Status + External Posting */}
+        <div className="py-2.5">
+          <div className="flex items-center justify-between gap-3 px-4 py-2">
+            <span className="flex min-w-0 items-center gap-3">
+              <StatusIcon tone={statusMeta.tone} />
+              <span className="truncate font-medium text-foreground">{statusMeta.label}</span>
+            </span>
+            <span className="shrink-0 text-2xs font-medium tracking-wide text-secondary-label uppercase">
+              {detail.application.ats}
+            </span>
+          </div>
+
+          <a
+            href={detail.jobPosting.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex w-full items-center justify-between gap-3 px-4 py-2 text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <ExternalLink className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+              <span className="truncate">Open original posting</span>
+            </span>
+          </a>
+        </div>
+
+        {/* Group 2: Section Jump Buttons */}
+        <div className="py-2.5">
+          <button
+            type="button"
+            onClick={() => onSelectSection("job_posting")}
+            aria-current={activeSection === "job_posting" ? "page" : undefined}
+            className={cn(
+              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors",
+              activeSection === "job_posting"
+                ? "bg-accent/70 font-medium text-foreground"
+                : "text-foreground/85 hover:bg-accent/50 hover:text-foreground",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <FileText className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+              <span className="truncate">Job Posting</span>
+            </span>
+            {detail.jobPosting.keywordSpans.length > 0 ? (
+              <span className="tabular-nums text-xs text-secondary-label">
+                {detail.jobPosting.keywordSpans.length}
+              </span>
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectSection("resume")}
+            aria-current={activeSection === "resume" ? "page" : undefined}
+            className={cn(
+              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors",
+              activeSection === "resume"
+                ? "bg-accent/70 font-medium text-foreground"
+                : "text-foreground/85 hover:bg-accent/50 hover:text-foreground",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <FileCode2 className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+              <span className="truncate">Resume</span>
+            </span>
+            {detail.tailoredResume ? (
+              <span className="tabular-nums text-xs text-success-foreground">
+                {resumeChangesCount > 0 ? `${resumeChangesCount} edits` : "Ready"}
+              </span>
+            ) : (
+              <span className="text-xs text-secondary-label">—</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectSection("answers")}
+            aria-current={activeSection === "answers" ? "page" : undefined}
+            className={cn(
+              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors",
+              activeSection === "answers"
+                ? "bg-accent/70 font-medium text-foreground"
+                : "text-foreground/85 hover:bg-accent/50 hover:text-foreground",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <MessageSquareText className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+              <span className="truncate">Answers</span>
+            </span>
+            <span className="tabular-nums text-xs text-secondary-label">
+              {detail.answers.length}
+            </span>
+          </button>
+        </div>
+
+        {/* Group 3: Trace Dropdown */}
+        <div className="py-2.5">
+          <button
+            type="button"
+            aria-expanded={traceOpen}
+            onClick={() => setTraceOpen((prev) => !prev)}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground"
+          >
+            <span className="flex min-w-0 items-center gap-3">
+              <Activity className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+              <span className="truncate">Trace</span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-secondary-label">
+              <span className="tabular-nums">{formatDuration(totalDurationMs)}</span>
+              <ChevronDown
+                className={cn(
+                  "h-3.5 w-3.5 transition-transform duration-150 ease-out",
+                  traceOpen && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </span>
+          </button>
+
+          {traceOpen ? (
+            <div className="max-h-[240px] space-y-2 overflow-y-auto px-3.5 pt-2 pb-1.5">
+              {detail.traceSteps.length === 0 ? (
+                <p className="px-1 py-1 text-xs text-secondary-label">
+                  No pipeline steps recorded yet.
+                </p>
+              ) : (
+                detail.traceSteps.map((step) => (
+                  <div
+                    key={step.id}
+                    className="rounded-lg border border-border bg-background/70 p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground">
+                        {formatStageLabel(step.stage)}
+                      </span>
+                      <Badge variant={getStageBadgeVariant(step.status)}>{step.status}</Badge>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-secondary-label">
+                      <span className="tabular-nums">{formatDuration(step.durationMs)}</span>
+                      {step.model ? (
+                        <span className="font-mono text-muted-foreground">{step.model}</span>
+                      ) : null}
+                      {step.provider ? <span className="uppercase">{step.provider}</span> : null}
+                      <span className="tabular-nums">
+                        {step.retries} {step.retries === 1 ? "retry" : "retries"}
+                      </span>
+                    </div>
+                    {step.error ? (
+                      <p className="mt-1.5 rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground">
+                        {step.error}
+                      </p>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Group 4: Context Window Bar */}
+        <div className="flex items-center gap-3.5 px-4 py-3.5">
+          <span className="shrink-0 text-xs text-secondary-label">Context</span>
+          <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-foreground/15">
+            <div
+              className="h-full rounded-full bg-foreground/70 transition-[width] duration-200 ease-out"
+              style={{ width: `${contextPercent}%` }}
+            />
+          </div>
+          <span className="tabular-nums shrink-0 text-xs text-foreground/85">
+            {formatCompactTokens(estimatedTokens)} / {formatCompactTokens(CONTEXT_LIMIT_TOKENS)}
+          </span>
+        </div>
+      </div>
+    </aside>
+  );
+}

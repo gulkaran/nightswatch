@@ -1,10 +1,11 @@
 import { AppShell } from "@/components/AppShell";
-import { AnswersSection } from "@/routes/AnswersSection";
 import { ApplicationLayout } from "@/routes/ApplicationLayout";
-import { JobPostingSection } from "@/routes/JobPostingSection";
 import { MissionControlPage } from "@/routes/MissionControlPage";
-import { ResumeSection } from "@/routes/ResumeSection";
 import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
+
+function ApplicationSectionSlot() {
+  return null;
+}
 
 const rootRoute = createRootRoute({
   component: AppShell,
@@ -25,19 +26,19 @@ const applicationRoute = createRoute({
 const applicationPostingRoute = createRoute({
   getParentRoute: () => applicationRoute,
   path: "/",
-  component: JobPostingSection,
+  component: ApplicationSectionSlot,
 });
 
 const applicationResumeRoute = createRoute({
   getParentRoute: () => applicationRoute,
   path: "/resume",
-  component: ResumeSection,
+  component: ApplicationSectionSlot,
 });
 
 const applicationAnswersRoute = createRoute({
   getParentRoute: () => applicationRoute,
   path: "/answers",
-  component: AnswersSection,
+  component: ApplicationSectionSlot,
 });
 
 const routeTree = rootRoute.addChildren([

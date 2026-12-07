@@ -1,5 +1,7 @@
+import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
-import { buildHighlightSegments } from "@/lib/highlight";
+import { formatPostingBlocks } from "@/lib/format-posting";
+import type { HighlightSegment } from "@/lib/highlight";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
 import type { KeywordMatchKind } from "@nightswatch/shared";
 import { CheckCircle2, XCircle } from "lucide-react";
@@ -22,23 +24,42 @@ function getHighlightClass(kind: KeywordMatchKind): string {
   }
 }
 
+function HighlightedText({ segments }: { segments: HighlightSegment[] }) {
+  return (
+    <>
+      {segments.map((segment) =>
+        segment.kind === "plain" ? (
+          <span key={segment.key}>{segment.text}</span>
+        ) : (
+          <mark
+            key={segment.key}
+            data-keyword-kind={segment.matchKind}
+            title={`Keyword (${segment.matchKind})`}
+            className={getHighlightClass(segment.matchKind)}
+          >
+            {segment.text}
+          </mark>
+        ),
+      )}
+    </>
+  );
+}
+
 export function JobPostingSection() {
   const { jobPosting } = useApplicationDetail();
 
-  const segments = useMemo(
-    () => buildHighlightSegments(jobPosting.description, jobPosting.keywordSpans),
+  const blocks = useMemo(
+    () => formatPostingBlocks(jobPosting.description, jobPosting.keywordSpans),
     [jobPosting.description, jobPosting.keywordSpans],
   );
 
   const counts = useMemo(() => {
-    let extracted = 0;
     let matched = 0;
     let missing = 0;
     let stretch = 0;
     for (const span of jobPosting.keywordSpans) {
       switch (span.kind) {
         case "extracted":
-          extracted += 1;
           break;
         case "matched":
           matched += 1;
@@ -55,21 +76,36 @@ export function JobPostingSection() {
         }
       }
     }
-    return { extracted, matched, missing, stretch };
+    return {
+      total: jobPosting.keywordSpans.length,
+      matched,
+      stretch,
+      missing,
+    };
   }, [jobPosting.keywordSpans]);
 
   const passedFilter = jobPosting.filterVerdict === "passed";
+  const keywordTooltipText = `Matched: ${counts.matched}\nStretch: ${counts.stretch}\nMissing: ${counts.missing}`;
 
   return (
-    <article className="space-y-5 rounded-xl border border-border bg-card p-6">
-      <header className="space-y-2 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+    <article className="space-y-6 py-2">
+      <header className="space-y-3 border-b border-border pb-5">
+        <div>
+          <div className="flex items-center gap-2">
+            <CompanyAvatar
+              company={jobPosting.company}
+              logoUrl={jobPosting.companyLogoUrl}
+              postingUrl={jobPosting.url}
+              className="h-5 w-5 rounded-[5px]"
+            />
             <p className="text-xs font-medium text-muted-foreground">{jobPosting.company}</p>
-            <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
-              {jobPosting.title}
-            </h1>
           </div>
+          <h1 className="mt-1.5 text-[22px] font-semibold tracking-tight text-foreground">
+            {jobPosting.title}
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant={passedFilter ? "matched" : "missing"} className="gap-1">
             {passedFilter ? (
               <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
@@ -78,48 +114,75 @@ export function JobPostingSection() {
             )}
             {passedFilter ? "Passed filter" : "Skipped by filter"}
           </Badge>
-        </div>
 
-        {jobPosting.filterReason ? (
-          <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
-            <span className="font-semibold text-foreground">Filter verdict: </span>
-            {jobPosting.filterReason}
-          </p>
-        ) : null}
-
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {counts.extracted > 0 ? (
-            <Badge variant="info">
-              <span className="tabular-nums">{counts.extracted}</span> keywords
-            </Badge>
+          {counts.total > 0 ? (
+            <span className="group relative inline-flex" title={keywordTooltipText}>
+              <Badge variant="info" className="cursor-default">
+                <span className="tabular-nums">{counts.total}</span>{" "}
+                {counts.total === 1 ? "keyword" : "keywords"}
+              </Badge>
+              <span
+                role="tooltip"
+                className="dropdown-glass pointer-events-none absolute top-full left-0 z-30 mt-1.5 min-w-[132px] rounded-lg px-2.5 py-2 text-2xs leading-relaxed text-foreground opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100"
+              >
+                <span className="flex items-center justify-between gap-4">
+                  <span className="text-success-foreground">Matched</span>
+                  <span className="tabular-nums font-medium">{counts.matched}</span>
+                </span>
+                <span className="flex items-center justify-between gap-4">
+                  <span className="text-warning-foreground">Stretch</span>
+                  <span className="tabular-nums font-medium">{counts.stretch}</span>
+                </span>
+                <span className="flex items-center justify-between gap-4">
+                  <span className="text-error-foreground">Missing</span>
+                  <span className="tabular-nums font-medium">{counts.missing}</span>
+                </span>
+              </span>
+            </span>
           ) : null}
-          <Badge variant="matched">
-            <span className="tabular-nums">{counts.matched}</span> matched
-          </Badge>
-          <Badge variant="stretch">
-            <span className="tabular-nums">{counts.stretch}</span> stretch
-          </Badge>
-          <Badge variant="missing">
-            <span className="tabular-nums">{counts.missing}</span> missing
-          </Badge>
         </div>
       </header>
 
-      <div className="whitespace-pre-wrap text-sm leading-7 text-foreground">
-        {segments.map((segment) =>
-          segment.kind === "plain" ? (
-            <span key={segment.key}>{segment.text}</span>
-          ) : (
-            <mark
-              key={segment.key}
-              data-keyword-kind={segment.matchKind}
-              title={`Keyword (${segment.matchKind})`}
-              className={getHighlightClass(segment.matchKind)}
-            >
-              {segment.text}
-            </mark>
-          ),
-        )}
+      <div className="space-y-1 text-[14px] leading-7 text-foreground/90">
+        {blocks.map((block) => {
+          switch (block.kind) {
+            case "heading":
+              return (
+                <h3
+                  key={block.key}
+                  className="pt-5 pb-1 text-[17px] font-semibold tracking-tight text-foreground first:pt-0"
+                >
+                  <HighlightedText segments={block.content.segments} />
+                </h3>
+              );
+            case "list":
+              return (
+                <ul
+                  key={block.key}
+                  className="my-2.5 list-disc space-y-1.5 pl-5 text-[14px] leading-7 text-foreground/90 marker:text-muted-foreground"
+                >
+                  {block.items.map((item) => (
+                    <li key={`${block.key}-${item.startOffset}`}>
+                      <HighlightedText segments={item.segments} />
+                    </li>
+                  ))}
+                </ul>
+              );
+            case "paragraph":
+              return (
+                <p
+                  key={block.key}
+                  className="my-2.5 whitespace-pre-wrap text-[14px] leading-7 text-foreground/90"
+                >
+                  <HighlightedText segments={block.content.segments} />
+                </p>
+              );
+            default: {
+              const _exhaustive: never = block;
+              return _exhaustive;
+            }
+          }
+        })}
       </div>
     </article>
   );

@@ -1,4 +1,6 @@
+import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { ProviderIcon } from "@/components/brand/ProviderIcon";
+export { CompanyAvatar };
 import { cn } from "@/lib/cn";
 import { formatRelativeTime } from "@/lib/time";
 import type {
@@ -100,31 +102,6 @@ export function ApplicationRowTime({
     >
       {formatRelativeTime(timestamp)}
     </time>
-  );
-}
-
-export function CompanyAvatar({
-  company,
-  logoUrl,
-  className,
-}: {
-  company: string;
-  logoUrl: string | null;
-  className?: string;
-}) {
-  // TODO: Resolve company logos through the Hunter free logo API
-  // (https://logos.hunter.io/<domain>) once postings carry a company domain.
-  const initial = company.trim().charAt(0).toUpperCase() || "?";
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-sidebar-row-active text-3xs font-semibold text-sidebar-foreground",
-        className,
-      )}
-    >
-      {logoUrl ? <img src={logoUrl} alt="" className="h-full w-full object-cover" /> : initial}
-    </span>
   );
 }
 
