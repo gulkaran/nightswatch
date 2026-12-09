@@ -797,6 +797,21 @@ export function saveBaseResumeDoc(
   });
 }
 
+export function deleteBaseResumeDoc(db: AppDatabase): string | null {
+  const existing = db
+    .select({ id: knowledgeDocs.id })
+    .from(knowledgeDocs)
+    .where(eq(knowledgeDocs.kind, "base_resume"))
+    .get();
+
+  if (!existing) {
+    return null;
+  }
+
+  db.delete(knowledgeDocs).where(eq(knowledgeDocs.id, existing.id)).run();
+  return existing.id;
+}
+
 export function createSupportingDoc(
   db: AppDatabase,
   input: { title: string; content: string; sourceUrl?: string | null },

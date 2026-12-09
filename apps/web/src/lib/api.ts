@@ -682,6 +682,16 @@ export function uploadOnboardingResume(
   });
 }
 
+export function deleteOnboardingResume(fetchImpl?: FetchLike): Promise<DeleteKnowledgeDocResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.onboardingResume,
+    method: "DELETE",
+    parse: (payload) =>
+      parseApiResponse(DeleteKnowledgeDocResponseSchema, payload, "deleted resume"),
+    fetchImpl,
+  });
+}
+
 export function saveOnboardingResumeText(
   input: { title: string; content: string },
   fetchImpl?: FetchLike,

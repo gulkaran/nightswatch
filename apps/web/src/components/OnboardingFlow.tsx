@@ -10,12 +10,12 @@ import type { ProfileFormState } from "@/components/onboarding/types";
 import { Button } from "@/components/ui/button";
 import {
   completeOnboarding,
+  deleteOnboardingResume,
   deleteSupportingDoc,
   fetchOnboardingAgents,
   fetchOnboardingState,
   logoutProvider,
   queryKeys,
-  saveSupportingDocText,
   startOnboardingAgents,
   updateProviderPreference,
   uploadOnboardingResume,
@@ -130,7 +130,12 @@ export function OnboardingFlow({
   const [providerActionError, setProviderActionError] = useState<string | null>(null);
   const [busyProvider, setBusyProvider] = useState<CliProvider | null>(null);
   const [resumeUploadError, setResumeUploadError] = useState<string | null>(null);
+  const [resumeSuccessPulse, setResumeSuccessPulse] = useState(0);
+  const [resumeErrorPulse, setResumeErrorPulse] = useState(0);
   const [docsError, setDocsError] = useState<string | null>(null);
+  const [docsLastUploadedTitles, setDocsLastUploadedTitles] = useState<string[]>([]);
+  const [docsSuccessPulse, setDocsSuccessPulse] = useState(0);
+  const [docsErrorPulse, setDocsErrorPulse] = useState(0);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [retryingKind, setRetryingKind] = useState<OnboardingAgentKind | null>(null);
   const editedContactFieldsRef = useRef(new Set<string>());
@@ -353,39 +358,75 @@ export function OnboardingFlow({
           : prev,
       );
       appliedSuggestionsRunIdRef.current = null;
+      setResumeSuccessPulse((prev) => prev + 1);
     },
     onError: (error) => {
       setResumeUploadError(error.message);
+      setResumeErrorPulse((prev) => prev + 1);
+    },
+  });
+
+  const resumeDeleteMutation = useMutation({
+    mutationFn: () => deleteOnboardingResume(),
+    onMutate: () => {
+      setResumeUploadError(null);
+      setValidationError(null);
+    },
+    onSuccess: () => {
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+        prev
+          ? {
+              ...prev,
+              baseResume: null,
+              agents: { conversion: null, research: null },
+            }
+          : prev,
+      );
+      appliedSuggestionsRunIdRef.current = null;
+    },
+    onError: (error) => {
+      setResumeUploadError(error.message);
+      setResumeErrorPulse((prev) => prev + 1);
     },
   });
 
   const supportingUploadMutation = useMutation({
-    mutationFn: async (
-      input:
-        | { kind: "files"; files: readonly File[] }
-        | { kind: "note"; title: string; content: string },
-    ) => {
-      if (input.kind === "note") {
-        const res = await saveSupportingDocText({ title: input.title, content: input.content });
-        return [res.doc];
-      }
+    mutationFn: async (files: readonly File[]) => {
       const uploaded = [];
-      for (const file of input.files) {
-        const res = await uploadSupportingDoc(file);
-        uploaded.push(res.doc);
+      let failedMessage: string | null = null;
+      for (const file of files) {
+        try {
+          const res = await uploadSupportingDoc(file);
+          uploaded.push(res.doc);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : `Failed to upload ${file.name}.`;
+          failedMessage = failedMessage ? `${failedMessage} ${msg}` : msg;
+        }
       }
-      return uploaded;
+      return { uploaded, failedMessage };
     },
     onMutate: () => {
       setDocsError(null);
     },
-    onSuccess: (createdDocs) => {
-      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
-        prev ? { ...prev, supportingDocs: [...createdDocs, ...prev.supportingDocs] } : prev,
-      );
+    onSuccess: ({ uploaded, failedMessage }) => {
+      if (uploaded.length > 0) {
+        queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+          prev ? { ...prev, supportingDocs: [...uploaded, ...prev.supportingDocs] } : prev,
+        );
+      }
+      if (failedMessage) {
+        setDocsError(failedMessage);
+        setDocsLastUploadedTitles([]);
+        setDocsErrorPulse((prev) => prev + 1);
+      } else if (uploaded.length > 0) {
+        setDocsLastUploadedTitles(uploaded.map((doc) => doc.title));
+        setDocsSuccessPulse((prev) => prev + 1);
+      }
     },
     onError: (error) => {
       setDocsError(error.message);
+      setDocsLastUploadedTitles([]);
+      setDocsErrorPulse((prev) => prev + 1);
     },
   });
 
@@ -396,14 +437,20 @@ export function OnboardingFlow({
       setDocsError(null);
     },
     onSuccess: (response) => {
-      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
-        prev
-          ? {
-              ...prev,
-              supportingDocs: prev.supportingDocs.filter((doc) => doc.id !== response.id),
-            }
-          : prev,
-      );
+      let deletedTitle: string | null = null;
+      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        deletedTitle = prev.supportingDocs.find((doc) => doc.id === response.id)?.title ?? null;
+        return {
+          ...prev,
+          supportingDocs: prev.supportingDocs.filter((doc) => doc.id !== response.id),
+        };
+      });
+      if (deletedTitle) {
+        setDocsLastUploadedTitles((prev) => prev.filter((title) => title !== deletedTitle));
+      }
     },
     onError: (error) => {
       setDocsError(error.message);
@@ -606,8 +653,12 @@ export function OnboardingFlow({
             <ResumeStep
               baseResume={baseResume}
               isUploading={resumeUploadMutation.isPending}
+              isDeleting={resumeDeleteMutation.isPending}
               uploadError={resumeUploadError}
+              uploadSuccessPulse={resumeSuccessPulse}
+              uploadErrorPulse={resumeErrorPulse}
               onUploadFile={(file) => resumeUploadMutation.mutate(file)}
+              onDeleteResume={() => resumeDeleteMutation.mutate()}
             />
           ) : null}
 
@@ -678,8 +729,10 @@ export function OnboardingFlow({
               isUploading={supportingUploadMutation.isPending}
               deletingId={deletingDocId}
               error={docsError}
-              onUploadFiles={(files) => supportingUploadMutation.mutate({ kind: "files", files })}
-              onAddNote={(input) => supportingUploadMutation.mutate({ kind: "note", ...input })}
+              lastUploadedTitles={docsLastUploadedTitles}
+              uploadSuccessPulse={docsSuccessPulse}
+              uploadErrorPulse={docsErrorPulse}
+              onUploadFiles={(files) => supportingUploadMutation.mutate(files)}
               onDeleteDoc={(id) => deleteSupportingMutation.mutate(id)}
             />
           ) : null}

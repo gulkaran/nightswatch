@@ -1,110 +1,117 @@
-import { cn } from "@/lib/cn";
+import {
+  Attachment,
+  AttachmentIcon,
+  AttachmentInfo,
+  AttachmentMeta,
+  AttachmentName,
+  AttachmentRemove,
+  formatFileSize,
+} from "@/components/ui/attachment";
+import { MagneticDropzone, formatUploadSuccessMessage } from "@/components/ui/magnetic-dropzone";
 import type { KnowledgeDoc } from "@nightswatch/shared";
-import { Check, FileText, Upload } from "lucide-react";
-import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+const RESUME_ACCEPT = ".pdf,.docx,.tex,.txt,.md,.markdown,application/pdf,text/plain";
+const RESUME_EXTENSIONS = [".pdf", ".docx", ".tex", ".txt", ".md", ".markdown"] as const;
 
 export interface ResumeStepProps {
   baseResume: KnowledgeDoc | null;
   isUploading: boolean;
+  isDeleting?: boolean;
   uploadError: string | null;
+  uploadSuccessPulse?: number;
+  uploadErrorPulse?: number;
   onUploadFile: (file: File) => void;
+  onDeleteResume?: () => void;
 }
 
 export function ResumeStep({
   baseResume,
   isUploading,
+  isDeleting = false,
   uploadError,
+  uploadSuccessPulse = 0,
+  uploadErrorPulse = 0,
   onUploadFile,
+  onDeleteResume,
 }: ResumeStepProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
+  const [pendingFileName, setPendingFileName] = useState<string | null>(null);
+  const [fileSizesByName, setFileSizesByName] = useState<Record<string, number>>({});
+  const lastSizeRef = useRef<{ name: string; size: number } | null>(null);
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  useEffect(() => {
+    if (!isUploading) {
+      setPendingFileName(null);
+    }
+  }, [isUploading]);
+
+  useEffect(() => {
+    if (baseResume && lastSizeRef.current) {
+      const { name, size } = lastSizeRef.current;
+      if (baseResume.title === name || baseResume.title.includes(name)) {
+        setFileSizesByName((prev) =>
+          prev[baseResume.id] === size ? prev : { ...prev, [baseResume.id]: size },
+        );
+      }
+    }
+  }, [baseResume]);
+
+  const handleFilesAccepted = (files: File[]) => {
+    const file = files[0];
     if (!file) {
       return;
     }
+    setPendingFileName(file.name);
+    lastSizeRef.current = { name: file.name, size: file.size };
     onUploadFile(file);
   };
 
-  const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    setDragging(false);
-    const file = event.dataTransfer.files?.[0];
-    if (!file) {
-      return;
-    }
-    onUploadFile(file);
-  };
+  const successMessage = baseResume ? formatUploadSuccessMessage([baseResume.title]) : null;
+  const knownSize = baseResume ? fileSizesByName[baseResume.id] : undefined;
 
   return (
-    <div className="space-y-4 rounded-xl context-glass p-6">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".pdf,.docx,.tex,.txt,.md,application/pdf,text/plain"
-        onChange={handleFileChange}
-        className="hidden"
-        aria-label="Upload base resume file"
+    <div className="space-y-4">
+      <MagneticDropzone
+        accept={RESUME_ACCEPT}
+        acceptedExtensions={RESUME_EXTENSIONS}
+        multiple={false}
+        isUploading={isUploading}
+        uploadingLabel={pendingFileName ? `Uploading ${pendingFileName}...` : "Uploading resume..."}
+        title={
+          baseResume
+            ? "Drop a new resume here or click to replace"
+            : "Drop your resume here or click to browse"
+        }
+        subtitle="PDF, DOCX, .tex, .md, or .txt · 10 MB limit"
+        inputAriaLabel="Upload base resume file"
+        error={uploadError}
+        successMessage={successMessage}
+        successPulse={uploadSuccessPulse}
+        errorPulse={uploadErrorPulse}
+        onFilesAccepted={handleFilesAccepted}
       />
 
-      <button
-        type="button"
-        disabled={isUploading}
-        onClick={() => fileInputRef.current?.click()}
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-        className={cn(
-          "flex w-full cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-          dragging
-            ? "border-primary bg-accent"
-            : "border-border bg-secondary/30 hover:border-input hover:bg-secondary/60",
-        )}
-      >
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-foreground">
-          <Upload className="h-5 w-5" aria-hidden="true" />
-        </div>
-        <div className="space-y-1">
-          <p className="text-base font-medium text-foreground">
-            {isUploading
-              ? "Uploading resume..."
-              : baseResume
-                ? "Drop a new resume here or click to replace"
-                : "Drop your resume here or browse files"}
-          </p>
-          <p className="text-sm text-muted-foreground">PDF, DOCX, .tex, .md, or .txt up to 10 MB</p>
-        </div>
-      </button>
-
       {baseResume ? (
-        <div className="flex items-center justify-between gap-3 px-2 py-2">
-          <div className="flex min-w-0 items-center gap-3">
-            <FileText className="h-5 w-5 shrink-0 text-info-foreground" aria-hidden="true" />
-            <div className="min-w-0">
-              <div className="truncate text-[15px] font-medium text-foreground">
-                {baseResume.title}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {baseResume.content.length.toLocaleString()} characters saved
-              </div>
-            </div>
-          </div>
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-success-surface px-3 py-1 text-xs font-medium text-success-foreground">
-            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-            Uploaded
-          </span>
+        <div className="flex justify-center pt-1">
+          <Attachment className="max-w-full sm:max-w-md">
+            <AttachmentIcon filename={baseResume.title} />
+            <AttachmentInfo>
+              <AttachmentName title={baseResume.title}>{baseResume.title}</AttachmentName>
+              <AttachmentMeta>
+                {knownSize !== undefined
+                  ? formatFileSize(knownSize)
+                  : `${baseResume.content.length.toLocaleString()} chars`}
+              </AttachmentMeta>
+            </AttachmentInfo>
+            {onDeleteResume ? (
+              <AttachmentRemove
+                aria-label={`Remove ${baseResume.title}`}
+                disabled={isDeleting || isUploading}
+                onClick={onDeleteResume}
+              />
+            ) : null}
+          </Attachment>
         </div>
-      ) : null}
-
-      {uploadError ? (
-        <p role="alert" className="text-center text-sm text-error-foreground">
-          {uploadError}
-        </p>
       ) : null}
     </div>
   );

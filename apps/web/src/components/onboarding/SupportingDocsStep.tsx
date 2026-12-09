@@ -1,17 +1,38 @@
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/cn";
+import {
+  Attachment,
+  AttachmentIcon,
+  AttachmentInfo,
+  AttachmentMeta,
+  AttachmentName,
+  AttachmentRemove,
+  formatFileSize,
+} from "@/components/ui/attachment";
+import { MagneticDropzone, formatUploadSuccessMessage } from "@/components/ui/magnetic-dropzone";
 import type { KnowledgeDoc } from "@nightswatch/shared";
-import { FileText, Plus, Trash2, Upload } from "lucide-react";
-import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+
+const SUPPORTING_ACCEPT =
+  ".pdf,.docx,.tex,.txt,.md,.markdown,.csv,.json,application/pdf,text/plain";
+const SUPPORTING_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".tex",
+  ".txt",
+  ".md",
+  ".markdown",
+  ".csv",
+  ".json",
+] as const;
 
 export interface SupportingDocsStepProps {
   docs: readonly KnowledgeDoc[];
   isUploading: boolean;
   deletingId: string | null;
   error: string | null;
+  lastUploadedTitles?: readonly string[];
+  uploadSuccessPulse?: number;
+  uploadErrorPulse?: number;
   onUploadFiles: (files: readonly File[]) => void;
-  onAddNote: (input: { title: string; content: string }) => void;
   onDeleteDoc: (id: string) => void;
 }
 
@@ -20,180 +41,90 @@ export function SupportingDocsStep({
   isUploading,
   deletingId,
   error,
+  lastUploadedTitles = [],
+  uploadSuccessPulse = 0,
+  uploadErrorPulse = 0,
   onUploadFiles,
-  onAddNote,
   onDeleteDoc,
 }: SupportingDocsStepProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const [showNoteForm, setShowNoteForm] = useState(false);
-  const [noteTitle, setNoteTitle] = useState("");
-  const [noteContent, setNoteContent] = useState("");
+  const [pendingLabel, setPendingLabel] = useState<string | null>(null);
+  const [fileSizesByTitle, setFileSizesByTitle] = useState<Record<string, number>>({});
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    event.target.value = "";
+  useEffect(() => {
+    if (!isUploading) {
+      setPendingLabel(null);
+    }
+  }, [isUploading]);
+
+  const handleFilesAccepted = (files: File[]) => {
     if (files.length === 0) {
       return;
     }
+    setPendingLabel(
+      files.length === 1
+        ? `Uploading ${files[0]?.name ?? "file"}...`
+        : `Uploading ${files.length} files...`,
+    );
+    setFileSizesByTitle((prev) => {
+      const next = { ...prev };
+      for (const file of files) {
+        next[file.name] = file.size;
+      }
+      return next;
+    });
     onUploadFiles(files);
   };
 
-  const handleDrop = (event: DragEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    setDragging(false);
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length === 0) {
-      return;
-    }
-    onUploadFiles(files);
-  };
-
-  const handleAddNote = () => {
-    const trimmedTitle = noteTitle.trim();
-    const trimmedContent = noteContent.trim();
-    if (trimmedTitle.length === 0 || trimmedContent.length === 0) {
-      return;
-    }
-    onAddNote({ title: trimmedTitle, content: trimmedContent });
-    setNoteTitle("");
-    setNoteContent("");
-    setShowNoteForm(false);
-  };
+  const successMessage =
+    lastUploadedTitles.length > 0 ? formatUploadSuccessMessage(lastUploadedTitles) : null;
 
   return (
-    <div className="space-y-4 rounded-xl context-glass p-6">
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept=".pdf,.docx,.tex,.txt,.md,application/pdf,text/plain"
-        onChange={handleFileChange}
-        className="hidden"
-        aria-label="Upload supporting documents"
+    <div className="space-y-4">
+      <MagneticDropzone
+        accept={SUPPORTING_ACCEPT}
+        acceptedExtensions={SUPPORTING_EXTENSIONS}
+        multiple={true}
+        isUploading={isUploading}
+        uploadingLabel={pendingLabel ?? "Uploading..."}
+        title="Drop supporting documents here or click to browse"
+        subtitle="PDF, DOCX, .md, .txt, .tex, .csv, or .json · 10 MB limit · Multiple files"
+        inputAriaLabel="Upload supporting documents"
+        error={error}
+        successMessage={successMessage}
+        successPulse={uploadSuccessPulse}
+        errorPulse={uploadErrorPulse}
+        onFilesAccepted={handleFilesAccepted}
       />
 
-      {!showNoteForm ? (
-        <button
-          type="button"
-          disabled={isUploading}
-          onClick={() => fileInputRef.current?.click()}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={handleDrop}
-          className={cn(
-            "flex w-full cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-11 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-            dragging
-              ? "border-primary bg-accent"
-              : "border-border bg-secondary/30 hover:border-input hover:bg-secondary/60",
-          )}
-        >
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-card text-foreground">
-            <Upload className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div className="space-y-1">
-            <p className="text-base font-medium text-foreground">
-              {isUploading ? "Uploading..." : "Drop supporting documents here or browse"}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              PDF, DOCX, .md, .txt, or .tex · Multiple files supported
-            </p>
-          </div>
-        </button>
-      ) : (
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-note-title"
-              className="block text-sm font-medium text-foreground"
-            >
-              Title
-            </label>
-            <Input
-              id="onboard-note-title"
-              variant="glass"
-              size="lg"
-              value={noteTitle}
-              onChange={(event) => setNoteTitle(event.target.value)}
-              placeholder="e.g., Distributed Systems Migration Write-up"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-note-content"
-              className="block text-sm font-medium text-foreground"
-            >
-              Content
-            </label>
-            <textarea
-              id="onboard-note-content"
-              rows={4}
-              value={noteContent}
-              onChange={(event) => setNoteContent(event.target.value)}
-              placeholder="Paste project details, metrics, or stories..."
-              className="w-full rounded-md border border-border bg-secondary/40 px-3 py-2.5 text-base text-foreground placeholder:text-placeholder focus:border-ring focus:bg-muted focus:outline-none focus:ring-1 focus:ring-ring/40"
-            />
-          </div>
-          <div className="flex justify-end">
-            <Button
-              size="default"
-              disabled={
-                isUploading || noteTitle.trim().length === 0 || noteContent.trim().length === 0
-              }
-              onClick={handleAddNote}
-            >
-              Save note
-            </Button>
-          </div>
-        </div>
-      )}
-
       {docs.length > 0 ? (
-        <ul className="max-h-40 divide-y divide-border overflow-y-auto rounded-xl border border-border">
-          {docs.map((doc) => (
-            <li
-              key={doc.id}
-              className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <div className="min-w-0">
-                  <div className="truncate text-[15px] font-medium text-foreground">
-                    {doc.title}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {doc.content.length.toLocaleString()} characters
-                  </div>
-                </div>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Remove ${doc.title}`}
-                disabled={deletingId === doc.id}
-                onClick={() => onDeleteDoc(doc.id)}
-              >
-                <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              </Button>
-            </li>
-          ))}
+        <ul
+          aria-label="Uploaded supporting documents"
+          className="flex flex-wrap justify-center gap-2.5 py-0.5"
+        >
+          {docs.map((doc) => {
+            const knownSize = fileSizesByTitle[doc.title];
+            return (
+              <li key={doc.id} className="max-w-full">
+                <Attachment className="max-w-[260px]">
+                  <AttachmentIcon filename={doc.title} />
+                  <AttachmentInfo>
+                    <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
+                    <AttachmentMeta>
+                      {knownSize !== undefined
+                        ? formatFileSize(knownSize)
+                        : `${doc.content.length.toLocaleString()} chars`}
+                    </AttachmentMeta>
+                  </AttachmentInfo>
+                  <AttachmentRemove
+                    aria-label={`Remove ${doc.title}`}
+                    disabled={deletingId === doc.id}
+                    onClick={() => onDeleteDoc(doc.id)}
+                  />
+                </Attachment>
+              </li>
+            );
+          })}
         </ul>
-      ) : null}
-
-      <div className="flex justify-center">
-        <Button variant="ghost" size="sm" onClick={() => setShowNoteForm((prev) => !prev)}>
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          {showNoteForm ? "Upload files instead" : "Or add a text note"}
-        </Button>
-      </div>
-
-      {error ? (
-        <p role="alert" className="text-center text-sm text-error-foreground">
-          {error}
-        </p>
       ) : null}
     </div>
   );

@@ -411,6 +411,44 @@
   }
 }
 
+@keyframes dropzone-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(5px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes attachment-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.dropzone-shake {
+  animation: dropzone-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.attachment-chip-enter {
+  animation: attachment-chip-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
 .thinking-shimmer {
   background-image: linear-gradient(
     90deg,
@@ -445,7 +483,9 @@
   }
 
   .thinking-grid-cell,
-  .thinking-step-enter {
+  .thinking-step-enter,
+  .dropzone-shake,
+  .attachment-chip-enter {
     animation: none;
   }
 }

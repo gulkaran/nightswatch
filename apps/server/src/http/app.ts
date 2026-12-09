@@ -53,6 +53,7 @@ import {
   clearOnboardingAgentRuns,
   completeOnboarding,
   createSupportingDoc,
+  deleteBaseResumeDoc,
   deleteSupportingDoc,
   getApplicationDetail,
   getMissionControl,
@@ -454,6 +455,14 @@ export function createApp(deps: CreateAppDependencies): Hono {
       model: parsed.data.model,
     });
     return c.json(OnboardingAgentsResponseSchema.parse(state), 202);
+  });
+
+  app.delete("/api/onboarding/resume", (c) => {
+    const deletedId = deleteBaseResumeDoc(db);
+    if (!deletedId) {
+      return c.json({ error: "Base resume not found" }, 404);
+    }
+    return c.json(DeleteKnowledgeDocResponseSchema.parse({ deleted: true, id: deletedId }), 200);
   });
 
   app.get("/api/onboarding/resume.pdf", (c) => {
