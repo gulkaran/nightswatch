@@ -167,11 +167,11 @@ function ApplicationSection({
                           </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="flex shrink-0 items-center gap-2.5">
                         <Badge variant={getStatusVariant(item.status)}>
                           {formatStatusLabel(item.status)}
                         </Badge>
-                        <span className="hidden w-14 text-right tabular-nums text-xs text-secondary-label sm:inline">
+                        <span className="hidden shrink-0 tabular-nums text-xs text-secondary-label sm:inline">
                           {formatRelativeTime(item.updatedAt)}
                         </span>
                         <ArrowUpRight
