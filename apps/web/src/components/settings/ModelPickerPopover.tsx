@@ -13,10 +13,57 @@ const THINKING_LEVELS: readonly { value: ThinkingLevel; label: string }[] = [
 
 const PROVIDER_ORDER: readonly CliProvider[] = ["codex", "claude", "agy"];
 
+const PROVIDER_DISPLAY_NAMES: Readonly<Record<CliProvider, string>> = {
+  codex: "Codex",
+  claude: "Claude",
+  agy: "Antigravity",
+};
+
+const RAIL_INDICATOR_Y: Readonly<Record<"favorites" | CliProvider, number>> = {
+  favorites: 14,
+  codex: 58,
+  claude: 94,
+  agy: 130,
+};
+
+export function isProviderSelectable(entry: ProviderHealth | undefined): boolean {
+  return Boolean(entry?.enabled && entry.installed && entry.authenticated);
+}
+
+export function resolveInitialPickerTab(
+  providers: readonly ProviderHealth[],
+  currentProvider: CliProvider,
+): "favorites" | CliProvider {
+  const hasFavorites = providers.some((entry) => entry.models.some((model) => model.favorite));
+  if (hasFavorites) {
+    return "favorites";
+  }
+  const byKey = new Map<CliProvider, ProviderHealth>(providers.map((p) => [p.provider, p]));
+  if (isProviderSelectable(byKey.get(currentProvider))) {
+    return currentProvider;
+  }
+  const firstSelectable = PROVIDER_ORDER.find((key) => isProviderSelectable(byKey.get(key)));
+  return firstSelectable ?? "favorites";
+}
+
+export function getProviderUnavailableReason(
+  provider: CliProvider,
+  entry: ProviderHealth | undefined,
+): string {
+  const name = PROVIDER_DISPLAY_NAMES[provider];
+  if (!entry || !entry.installed) {
+    return `${name} is not installed`;
+  }
+  if (!entry.authenticated) {
+    return `${name} is not connected`;
+  }
+  return `${name} is disabled in Providers`;
+}
+
 export function formatShortModelLabel(label: string): string {
   return label
     .replace(/^Gemini\s+/i, "")
-    .replace(/\s*\((Low|Medium|High|Extra)\)\s*$/i, "")
+    .replace(/\s*\((Low|Medium|High|XHigh|Extra)\)\s*$/i, "")
     .trim();
 }
 
@@ -59,18 +106,26 @@ export function ModelPickerPopover({
   onToggleFavorite?: (provider: CliProvider, modelId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"favorites" | CliProvider>(value.provider);
+  const [activeTab, setActiveTab] = useState<"favorites" | CliProvider>(() =>
+    resolveInitialPickerTab(providers, value.provider),
+  );
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const providerByKey = useMemo(() => {
+    const map = new Map<CliProvider, ProviderHealth>();
+    for (const entry of providers) {
+      map.set(entry.provider, entry);
+    }
+    return map;
+  }, [providers]);
 
   useEffect(() => {
     if (!open) {
       return;
     }
-    setActiveTab(value.provider);
-    setSearch("");
-    const timer = window.setTimeout(() => searchRef.current?.focus(), 20);
+    const rafId = window.requestAnimationFrame(() => searchRef.current?.focus());
 
     const handlePointerDown = (event: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
@@ -87,17 +142,30 @@ export function ModelPickerPopover({
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(rafId);
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [open, value.provider]);
+  }, [open]);
 
-  const currentModelLabel = useMemo(() => {
-    const providerEntry = providers.find((p) => p.provider === value.provider);
-    const found = providerEntry?.models.find((m) => m.id === value.model);
-    return formatShortModelLabel(found?.label ?? value.model);
-  }, [providers, value.provider, value.model]);
+  const currentModel = useMemo(() => {
+    const providerEntry = providerByKey.get(value.provider);
+    return providerEntry?.models.find((m) => m.id === value.model);
+  }, [providerByKey, value.provider, value.model]);
+
+  const currentModelLabel = useMemo(
+    () => formatShortModelLabel(currentModel?.label ?? value.model),
+    [currentModel, value.model],
+  );
+
+  const availableThinkingLevels = useMemo(() => {
+    const supported = currentModel?.thinkingLevels;
+    if (!supported || supported.length === 0) {
+      return THINKING_LEVELS;
+    }
+    const allowed = new Set(supported);
+    return THINKING_LEVELS.filter((level) => allowed.has(level.value));
+  }, [currentModel]);
 
   const displayedModels = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -107,16 +175,24 @@ export function ModelPickerPopover({
       label: string;
       shortLabel: string;
       favorite: boolean;
+      selectable: boolean;
+      unavailableReason: string | null;
+      thinkingLevels?: readonly ThinkingLevel[];
     }> = [];
 
     for (const providerKey of PROVIDER_ORDER) {
-      const entry = providers.find((p) => p.provider === providerKey);
+      const entry = providerByKey.get(providerKey);
       if (!entry) {
         continue;
       }
       if (activeTab !== "favorites" && activeTab !== providerKey) {
         continue;
       }
+      const selectable = isProviderSelectable(entry);
+      const unavailableReason = selectable
+        ? null
+        : getProviderUnavailableReason(providerKey, entry);
+
       for (const model of entry.models) {
         if (activeTab === "favorites" && !model.favorite) {
           continue;
@@ -136,11 +212,26 @@ export function ModelPickerPopover({
           label: model.label,
           shortLabel,
           favorite: model.favorite,
+          selectable,
+          unavailableReason,
+          thinkingLevels: model.thinkingLevels,
         });
       }
     }
     return list;
-  }, [providers, activeTab, search]);
+  }, [providerByKey, activeTab, search]);
+
+  const handleToggleOpen = () => {
+    setOpen((prev) => {
+      if (!prev) {
+        setActiveTab(resolveInitialPickerTab(providers, value.provider));
+        setSearch("");
+      }
+      return !prev;
+    });
+  };
+
+  const indicatorY = RAIL_INDICATOR_Y[activeTab];
 
   return (
     <div ref={containerRef} className="relative">
@@ -149,10 +240,10 @@ export function ModelPickerPopover({
         aria-label={ariaLabel}
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={handleToggleOpen}
         className={cn(
-          "inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 dark:bg-muted/80",
-          open && "border-ring bg-accent",
+          "inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-transparent bg-transparent px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45",
+          open && "bg-accent",
         )}
       >
         <ProviderIcon provider={value.provider} className="h-3.5 w-3.5" />
@@ -164,16 +255,22 @@ export function ModelPickerPopover({
       {open ? (
         <div
           aria-label="Choose model and thinking level"
-          className="dropdown-glass absolute top-full right-0 z-50 mt-1.5 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl shadow-2xl"
+          className="absolute top-full right-0 z-50 mt-1.5 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
         >
           {/* Leftmost provider icon rail */}
-          <div className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-card/70 py-2">
+          <div className="relative flex w-11 shrink-0 flex-col items-center border-r border-border bg-card/70 py-2">
+            <span
+              aria-hidden="true"
+              style={{ transform: `translateY(${indicatorY}px)` }}
+              className="pointer-events-none absolute top-0 right-0 h-5 w-0.5 rounded-full bg-primary transition-transform duration-220 ease-[cubic-bezier(0.45,0,0.2,1)] motion-reduce:transition-none"
+            />
+
             <button
               type="button"
               aria-label="Favorite models"
               onClick={() => setActiveTab("favorites")}
               className={cn(
-                "relative flex h-8 w-full cursor-pointer items-center justify-center transition-colors",
+                "flex h-8 w-full cursor-pointer items-center justify-center",
                 activeTab === "favorites"
                   ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -183,38 +280,51 @@ export function ModelPickerPopover({
                 className={cn("h-4 w-4", activeTab === "favorites" && "fill-current")}
                 aria-hidden="true"
               />
-              {activeTab === "favorites" ? (
-                <span className="absolute top-1.5 right-0 bottom-1.5 w-0.5 rounded-full bg-primary" />
-              ) : null}
             </button>
 
-            <div className="my-1 h-px w-6 bg-border" />
+            <div className="flex h-3 w-full items-center justify-center">
+              <div className="h-px w-6 bg-border" />
+            </div>
 
-            {PROVIDER_ORDER.map((providerKey) => {
-              const selected = activeTab === providerKey;
-              return (
-                <button
-                  key={providerKey}
-                  type="button"
-                  aria-label={`Filter ${providerKey} models`}
-                  onClick={() => setActiveTab(providerKey)}
-                  className={cn(
-                    "relative flex h-8 w-full cursor-pointer items-center justify-center transition-opacity",
-                    selected ? "opacity-100" : "opacity-55 hover:opacity-90",
-                  )}
-                >
-                  <ProviderIcon provider={providerKey} className="h-4 w-4" />
-                  {selected ? (
-                    <span className="absolute top-1.5 right-0 bottom-1.5 w-0.5 rounded-full bg-primary" />
-                  ) : null}
-                </button>
-              );
-            })}
+            <div className="flex w-full flex-col gap-1">
+              {PROVIDER_ORDER.map((providerKey) => {
+                const entry = providerByKey.get(providerKey);
+                const selectable = isProviderSelectable(entry);
+                const selected = activeTab === providerKey;
+                const reason = selectable
+                  ? PROVIDER_DISPLAY_NAMES[providerKey]
+                  : getProviderUnavailableReason(providerKey, entry);
+                return (
+                  <button
+                    key={providerKey}
+                    type="button"
+                    aria-label={`Filter ${providerKey} models`}
+                    title={reason}
+                    disabled={!selectable}
+                    onClick={() => {
+                      if (selectable) {
+                        setActiveTab(providerKey);
+                      }
+                    }}
+                    className={cn(
+                      "flex h-8 w-full items-center justify-center",
+                      !selectable
+                        ? "cursor-not-allowed opacity-25"
+                        : selected
+                          ? "cursor-pointer opacity-100"
+                          : "cursor-pointer opacity-55 hover:opacity-90",
+                    )}
+                  >
+                    <ProviderIcon provider={providerKey} className="h-4 w-4" />
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Middle model search & list */}
           <div className="flex min-w-0 flex-1 flex-col border-r border-border">
-            <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+            <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
                 ref={searchRef}
@@ -227,7 +337,7 @@ export function ModelPickerPopover({
               />
             </div>
 
-            <ul className="max-h-64 flex-1 overflow-y-auto p-1">
+            <ul className="max-h-64 flex-1 overflow-y-auto p-1 [contain:layout_style_paint]">
               {displayedModels.length === 0 ? (
                 <li className="px-3 py-6 text-center text-xs text-muted-foreground">
                   {activeTab === "favorites"
@@ -241,20 +351,41 @@ export function ModelPickerPopover({
                     <li key={`${item.provider}:${item.id}`}>
                       <div
                         className={cn(
-                          "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors",
-                          isSelected ? "bg-accent text-foreground" : "hover:bg-accent/60",
+                          "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5",
+                          !item.selectable
+                            ? "opacity-45"
+                            : isSelected
+                              ? "bg-accent text-foreground"
+                              : "hover:bg-accent/60",
                         )}
                       >
                         <button
                           type="button"
-                          onClick={() =>
+                          disabled={!item.selectable}
+                          title={item.unavailableReason ?? undefined}
+                          onClick={() => {
+                            if (!item.selectable) {
+                              return;
+                            }
+                            const supported = item.thinkingLevels;
+                            const nextThinkingLevel =
+                              supported &&
+                              supported.length > 0 &&
+                              !supported.includes(value.thinkingLevel)
+                                ? supported.includes("medium")
+                                  ? "medium"
+                                  : (supported[0] ?? value.thinkingLevel)
+                                : value.thinkingLevel;
                             onChange({
                               provider: item.provider,
                               model: item.id,
-                              thinkingLevel: value.thinkingLevel,
-                            })
-                          }
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+                              thinkingLevel: nextThinkingLevel,
+                            });
+                          }}
+                          className={cn(
+                            "flex min-w-0 flex-1 items-center gap-2 text-left",
+                            item.selectable ? "cursor-pointer" : "cursor-not-allowed",
+                          )}
                         >
                           <ProviderIcon provider={item.provider} className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate text-xs font-medium text-foreground">
@@ -295,19 +426,27 @@ export function ModelPickerPopover({
           </div>
 
           {/* Right thinking level pane */}
-          <div className="flex w-40 shrink-0 flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 text-2xs">
-              <span className="font-medium text-muted-foreground">Thinking Level</span>
-              <span className="truncate text-muted-foreground/80">{currentModelLabel}</span>
+          <div className="flex w-36 shrink-0 flex-col">
+            <div className="flex h-9 shrink-0 items-center border-b border-border px-3 text-2xs">
+              <span className="whitespace-nowrap font-medium text-muted-foreground">
+                Thinking Level
+              </span>
             </div>
             <ul className="space-y-0.5 p-1">
-              {THINKING_LEVELS.map((level) => {
+              {availableThinkingLevels.map((level) => {
                 const isSelected = value.thinkingLevel === level.value;
+                const currentProviderSelectable = isProviderSelectable(
+                  providerByKey.get(value.provider),
+                );
                 return (
                   <li key={level.value}>
                     <button
                       type="button"
+                      disabled={!currentProviderSelectable}
                       onClick={() => {
+                        if (!currentProviderSelectable) {
+                          return;
+                        }
                         onChange({
                           provider: value.provider,
                           model: value.model,
@@ -316,10 +455,12 @@ export function ModelPickerPopover({
                         setOpen(false);
                       }}
                       className={cn(
-                        "flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition-colors",
-                        isSelected
-                          ? "bg-accent font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                        "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs",
+                        !currentProviderSelectable
+                          ? "cursor-not-allowed text-muted-foreground/50"
+                          : isSelected
+                            ? "cursor-pointer bg-accent font-medium text-foreground"
+                            : "cursor-pointer text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
                     >
                       <span>{level.label}</span>

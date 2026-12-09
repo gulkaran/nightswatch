@@ -165,6 +165,7 @@ export function SettingsModal({
   const [providerError, setProviderError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const statusTimerRef = useRef<number | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: queryKeys.settings,
@@ -218,8 +219,12 @@ export function SettingsModal({
 
   const flashSaved = (label = "Saved") => {
     setStatusMessage(label);
-    window.setTimeout(() => {
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    statusTimerRef.current = window.setTimeout(() => {
       setStatusMessage((prev) => (prev === label ? null : prev));
+      statusTimerRef.current = null;
     }, 1800);
   };
 

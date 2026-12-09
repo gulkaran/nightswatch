@@ -20,8 +20,11 @@ export function ProviderIcon({
   if (provider === "agy") {
     return (
       <img
-        src="/providers/antigravity.svg"
+        src="/providers/antigravity.png"
         alt={label}
+        width={16}
+        height={16}
+        decoding="async"
         className={cn("h-4 w-4 shrink-0 object-contain", className)}
       />
     );

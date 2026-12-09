@@ -94,12 +94,12 @@ export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
 > = {
   extract_keywords: {
     provider: "agy",
-    model: "gemini-4-hydrogen-medium",
+    model: "gemini-4-hydrogen",
     thinkingLevel: "low",
   },
   tailor_resume: {
     provider: "agy",
-    model: "gemini-4-neon-medium",
+    model: "gemini-4-neon",
     thinkingLevel: "medium",
   },
   autofill: {
@@ -109,12 +109,12 @@ export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
   },
   onboarding_conversion: {
     provider: "agy",
-    model: "gemini-4-neon-medium",
+    model: "gemini-4-neon",
     thinkingLevel: "medium",
   },
   onboarding_research: {
     provider: "agy",
-    model: "gemini-4-hydrogen-medium",
+    model: "gemini-4-hydrogen",
     thinkingLevel: "low",
   },
 };

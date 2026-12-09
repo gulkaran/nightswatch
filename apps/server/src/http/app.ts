@@ -89,6 +89,7 @@ import {
   inspectProvider,
   inspectProviders,
   logoutCliProvider,
+  resolveAgyModelId,
 } from "../providers/index.js";
 import {
   ApplicationNotFoundError,
@@ -709,14 +710,20 @@ export function createApp(deps: CreateAppDependencies): Hono {
 
     try {
       const configuredRoute = getStageModelRoute(db, "tailor_resume");
+      const resolvedProvider = parsed.data.provider ?? configuredRoute.provider;
+      const rawModel = parsed.data.model ?? configuredRoute.model;
+      const resolvedModel =
+        resolvedProvider === "agy"
+          ? resolveAgyModelId(rawModel, configuredRoute.thinkingLevel)
+          : rawModel;
       const customPrompt = getCustomStagePrompt(db, "tailor_resume");
       const result = await runResumeTailoringForApplication({
         db,
         dataDir: config.dataDir,
         eventBus,
         applicationId,
-        provider: parsed.data.provider ?? configuredRoute.provider,
-        model: parsed.data.model ?? configuredRoute.model,
+        provider: resolvedProvider,
+        model: resolvedModel,
         promptOverride: customPrompt,
         agenticRunner: deps.agenticRunner,
         tectonicBin: deps.tectonicBin,

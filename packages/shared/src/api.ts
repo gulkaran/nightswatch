@@ -183,6 +183,7 @@ export const ProviderModelSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   favorite: z.boolean().default(false),
+  thinkingLevels: z.array(ThinkingLevelSchema).optional(),
 });
 export type ProviderModel = z.infer<typeof ProviderModelSchema>;
 

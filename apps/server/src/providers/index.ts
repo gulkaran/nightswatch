@@ -19,6 +19,8 @@ export {
   inspectProvider,
   inspectProviders,
   logoutCliProvider,
+  parseAgyModelsOutput,
+  resolveAgyModelId,
 } from "./inspect.js";
 export {
   type BuildCommandInput,

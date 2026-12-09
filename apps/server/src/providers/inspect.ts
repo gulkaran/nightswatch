@@ -7,6 +7,7 @@ import {
   type ProviderHealth,
   ProviderHealthSchema,
   type ProviderModel,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import type { ProviderPreferenceRecord } from "../db/queries.js";
 import { PROVIDER_REGISTRY, type WhichResolver, resolveBinaryOnPath } from "./registry.js";
@@ -18,6 +19,40 @@ const INSPECT_TIMEOUT_MS = 4_000;
 interface ModelCatalogItem {
   id: string;
   label: string;
+  thinkingLevels?: readonly ThinkingLevel[];
+}
+
+const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ["low", "medium", "high", "extra"];
+const AGY_THINKING_ID_SUFFIX_RE = /-(low|medium|high|xhigh|extra)$/i;
+const AGY_THINKING_LABEL_SUFFIX_RE = /\s*\((low|medium|high|xhigh|extra)\)\s*$/i;
+
+function normalizeThinkingSuffix(raw: string): ThinkingLevel | null {
+  switch (raw.toLowerCase()) {
+    case "low":
+      return "low";
+    case "medium":
+      return "medium";
+    case "high":
+      return "high";
+    case "xhigh":
+    case "extra":
+      return "extra";
+    default:
+      return null;
+  }
+}
+
+export function resolveAgyModelId(model: string, thinkingLevel: ThinkingLevel): string {
+  const trimmed = model.trim();
+  if (
+    trimmed.length === 0 ||
+    AGY_THINKING_ID_SUFFIX_RE.test(trimmed) ||
+    trimmed.startsWith("gemini-pro-orchestrator")
+  ) {
+    return trimmed;
+  }
+  const suffix = thinkingLevel === "extra" ? "xhigh" : thinkingLevel;
+  return `${trimmed}-${suffix}`;
 }
 
 const DEFAULT_PROVIDER_MODELS: Readonly<Record<CliProvider, readonly ModelCatalogItem[]>> = {
@@ -35,12 +70,31 @@ const DEFAULT_PROVIDER_MODELS: Readonly<Record<CliProvider, readonly ModelCatalo
     { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
   ],
   agy: [
-    { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
-    { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
-    { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
-    { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" },
-    { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 (Medium)" },
-    { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
+    {
+      id: "gemini-4-neon",
+      label: "Gemini 4 Neon",
+      thinkingLevels: ["low", "medium", "high", "extra"],
+    },
+    {
+      id: "gemini-4-carbon",
+      label: "Gemini 4 Carbon",
+      thinkingLevels: ["low", "medium", "high"],
+    },
+    {
+      id: "gemini-4-hydrogen",
+      label: "Gemini 4 Hydrogen",
+      thinkingLevels: ["low", "medium", "high", "extra"],
+    },
+    {
+      id: "claude-opus-5-5",
+      label: "Claude Opus 5.5",
+      thinkingLevels: ["low", "medium", "high"],
+    },
+    {
+      id: "claude-sonnet-5-5",
+      label: "Claude Sonnet 5.5",
+      thinkingLevels: ["low", "medium", "high"],
+    },
   ],
 };
 
@@ -93,24 +147,64 @@ function parseVersionString(raw: string): string | null {
   return match?.[1] ?? null;
 }
 
-function parseAgyModelsOutput(stdout: string): ModelCatalogItem[] {
-  const models: ModelCatalogItem[] = [];
-  const seen = new Set<string>();
-  for (const rawLine of stdout.split(/\r?\n/)) {
+export function parseAgyModelsOutput(stdout: string): ModelCatalogItem[] {
+  const byBaseId = new Map<string, { id: string; label: string; levels: Set<ThinkingLevel> }>();
+  for (const rawLine of stdout.split(/\r?\n|\r/)) {
     const line = rawLine.trim();
-    if (line.length === 0 || line.startsWith("Fetching ")) {
+    if (
+      line.length === 0 ||
+      line.startsWith("Fetching ") ||
+      /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+Fetching\b/.test(line)
+    ) {
       continue;
     }
-    const parts = line.split("\t");
-    const id = parts[0]?.trim();
-    const label = parts[1]?.trim() || id;
-    if (!id || !label || seen.has(id)) {
+    const parts = line.split(/\t+|\s{2,}/);
+    const rawId = parts[0]?.trim();
+    const rawLabel = parts[1]?.trim() || rawId;
+    if (!rawId || !rawLabel) {
       continue;
     }
-    seen.add(id);
-    models.push({ id, label });
+
+    const idSuffixMatch = rawId.match(AGY_THINKING_ID_SUFFIX_RE);
+    const labelSuffixMatch = rawLabel.match(AGY_THINKING_LABEL_SUFFIX_RE);
+    const levelFromId = idSuffixMatch?.[1] ? normalizeThinkingSuffix(idSuffixMatch[1]) : null;
+    const levelFromLabel = labelSuffixMatch?.[1]
+      ? normalizeThinkingSuffix(labelSuffixMatch[1])
+      : null;
+    const thinkingLevel = levelFromId ?? levelFromLabel;
+
+    const baseId = levelFromId ? rawId.replace(AGY_THINKING_ID_SUFFIX_RE, "") : rawId;
+    const baseLabel = (
+      levelFromLabel ? rawLabel.replace(AGY_THINKING_LABEL_SUFFIX_RE, "") : rawLabel
+    ).trim();
+
+    const existing = byBaseId.get(baseId);
+    if (existing) {
+      if (thinkingLevel) {
+        existing.levels.add(thinkingLevel);
+      }
+      continue;
+    }
+
+    const levels = new Set<ThinkingLevel>();
+    if (thinkingLevel) {
+      levels.add(thinkingLevel);
+    }
+    byBaseId.set(baseId, {
+      id: baseId,
+      label: baseLabel || baseId,
+      levels,
+    });
   }
-  return models;
+
+  return Array.from(byBaseId.values()).map((entry) => {
+    const orderedLevels = THINKING_LEVEL_ORDER.filter((level) => entry.levels.has(level));
+    return {
+      id: entry.id,
+      label: entry.label,
+      ...(orderedLevels.length > 0 ? { thinkingLevels: orderedLevels } : {}),
+    };
+  });
 }
 
 export interface InspectProvidersOptions {
@@ -211,6 +305,9 @@ async function inspectSingleProvider(
     id: item.id,
     label: item.label,
     favorite: favoriteSet.has(item.id),
+    ...(item.thinkingLevels && item.thinkingLevels.length > 0
+      ? { thinkingLevels: [...item.thinkingLevels] }
+      : {}),
   }));
 
   return ProviderHealthSchema.parse({
