@@ -260,6 +260,23 @@ describe("API schemas", () => {
       daemonState: "running",
       lastVisitedAt: NOW,
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+      activity: {
+        days: [{ date: "2026-04-15", count: 2 }],
+        totalSubmitted: 2,
+        totalMatched: 5,
+        totalInterviews: 1,
+      },
+      usage: {
+        submittedToday: 2,
+        dailyLimit: 25,
+        resetsAt: NOW,
+      },
+      thisMonth: {
+        submitted: 2,
+        submittedDelta: 2,
+        matched: 5,
+        matchedDelta: 3,
+      },
       counts: {
         needs_input: 1,
         working: 0,

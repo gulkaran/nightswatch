@@ -1,64 +1,25 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
+import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { ActivityHeatmapCard } from "@/components/mission-control/ActivityHeatmapCard";
+import { JobUrlComposer } from "@/components/mission-control/JobUrlComposer";
+import { ThisMonthCard, UsageCard } from "@/components/mission-control/StatsCards";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   fetchMissionControl,
   ingestJobUrl,
-  markMissionControlVisited,
   queryKeys,
   runApplicationAnyway,
   triggerBoardScan,
   updateOperatingMode,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type {
-  ApplicationStatus,
-  ApplicationSummary,
-  OperatingMode,
-  ScanNowResponse,
-} from "@nightswatch/shared";
+import { formatRelativeTime } from "@/lib/time";
+import type { ApplicationStatus, ApplicationSummary, ScanNowResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  CheckCheck,
-  Compass,
-  Link2,
-  Pause,
-  Play,
-  Radar,
-  RotateCcw,
-  ShieldCheck,
-  X,
-  Zap,
-} from "lucide-react";
+import { AlertTriangle, ArrowUpRight, ChevronRight, RotateCcw, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
-
-interface ModeOption {
-  value: OperatingMode;
-  label: string;
-  description: string;
-}
-
-const OPERATING_MODES: readonly ModeOption[] = [
-  {
-    value: "full_autopilot",
-    label: "Full Autopilot",
-    description: "Tailor, autofill, and submit matched roles automatically.",
-  },
-  {
-    value: "approve_before_submit",
-    label: "Approve Before Submit",
-    description: "Prepare every application and pause for your sign-off.",
-  },
-  {
-    value: "discover",
-    label: "Discover",
-    description: "Scan boards and score postings without autofilling.",
-  },
-];
 
 function formatStatusLabel(status: ApplicationStatus): string {
   switch (status) {
@@ -118,114 +79,128 @@ function getStatusVariant(
   }
 }
 
-function formatTimestamp(iso: string | null): string {
-  if (iso === null) {
-    return "First visit";
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
-}
-
 function ApplicationSection({
   title,
-  description,
   items,
   emptyLabel,
+  defaultOpen = true,
   highlightPriority = false,
   showFilterReason = false,
   onRunAnyway,
   runningAnywayId,
 }: {
   title: string;
-  description: string;
   items: readonly ApplicationSummary[];
   emptyLabel: string;
+  defaultOpen?: boolean;
   highlightPriority?: boolean;
   showFilterReason?: boolean;
   onRunAnyway?: (applicationId: string) => void;
   runningAnywayId?: string | null;
 }) {
-  return (
-    <section className="rounded-xl border border-border bg-card">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">{title}</h2>
-          <p className="text-xs text-muted-foreground">{description}</p>
-        </div>
-        <Badge variant={highlightPriority && items.length > 0 ? "stretch" : "secondary"}>
-          <span className="tabular-nums">{items.length}</span>
-        </Badge>
-      </div>
+  const [isOpen, setIsOpen] = useState(defaultOpen);
 
-      {items.length === 0 ? (
-        <div className="px-4 py-6 text-[13px] text-muted-foreground">{emptyLabel}</div>
-      ) : (
-        <ul className="divide-y divide-border">
-          {items.map((item) => (
-            <li key={item.id} className="flex items-center justify-between gap-3 pr-4">
-              <Link
-                to="/apps/$id"
-                params={{ id: item.id }}
-                className="group flex min-w-0 flex-1 items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-accent"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <CompanyAvatar
-                    company={item.company}
-                    logoUrl={item.companyLogoUrl}
-                    className="h-7 w-7 rounded-md text-xs"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium text-foreground">
-                      {item.title}
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span className="truncate">{item.company}</span>
-                      {showFilterReason && item.filterReason ? (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate text-error-foreground">
-                            {item.filterReason}
-                          </span>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Badge variant={getStatusVariant(item.status)}>
-                    {formatStatusLabel(item.status)}
-                  </Badge>
-                  <ArrowUpRight
-                    className="h-4 w-4 text-icon-muted transition-transform duration-100 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
-                    aria-hidden="true"
-                  />
-                </div>
-              </Link>
-              {onRunAnyway ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  aria-label={`Run anyway for ${item.company} ${item.title}`}
-                  disabled={runningAnywayId === item.id}
-                  onClick={() => onRunAnyway(item.id)}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  {runningAnywayId === item.id ? "Queueing..." : "Run Anyway"}
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+  return (
+    <section className="mission-card-glass overflow-hidden rounded-2xl">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate text-[13px] font-semibold tracking-tight text-foreground">
+            {title}
+          </h2>
+          <Badge variant={highlightPriority && items.length > 0 ? "stretch" : "secondary"}>
+            <span className="tabular-nums">{items.length}</span>
+          </Badge>
+        </div>
+        <ChevronRight
+          className={cn(
+            "h-4 w-4 shrink-0 text-icon-muted transition-transform duration-150 ease-out",
+            isOpen && "rotate-90",
+          )}
+          aria-hidden="true"
+        />
+      </button>
+
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
+          isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div className="overflow-hidden">
+          <div className="border-t border-border/70">
+            {items.length === 0 ? (
+              <div className="px-4 py-5 text-[13px] text-muted-foreground">{emptyLabel}</div>
+            ) : (
+              <ul className="divide-y divide-border/60">
+                {items.map((item) => (
+                  <li key={item.id} className="flex items-center justify-between">
+                    <Link
+                      to="/apps/$id"
+                      params={{ id: item.id }}
+                      className="group flex min-w-0 flex-1 items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-accent/70"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <CompanyAvatar
+                          company={item.company}
+                          logoUrl={item.companyLogoUrl}
+                          className="h-7 w-7 rounded-md text-xs"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-medium text-foreground">
+                            {item.title}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <span className="truncate">{item.company}</span>
+                            {showFilterReason && item.filterReason ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate text-error-foreground">
+                                  {item.filterReason}
+                                </span>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <Badge variant={getStatusVariant(item.status)}>
+                          {formatStatusLabel(item.status)}
+                        </Badge>
+                        <span className="hidden w-14 text-right tabular-nums text-xs text-secondary-label sm:inline">
+                          {formatRelativeTime(item.updatedAt)}
+                        </span>
+                        <ArrowUpRight
+                          className="h-4 w-4 text-icon-muted transition-transform duration-100 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </Link>
+                    {onRunAnyway ? (
+                      <div className="shrink-0 pr-4">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Run anyway for ${item.company} ${item.title}`}
+                          disabled={runningAnywayId === item.id}
+                          onClick={() => onRunAnyway(item.id)}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          {runningAnywayId === item.id ? "Queueing..." : "Run Anyway"}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   );
 }
@@ -272,13 +247,6 @@ export function MissionControlPage() {
     },
   });
 
-  const visitMutation = useMutation({
-    mutationFn: () => markMissionControlVisited(),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.missionControl, updated);
-    },
-  });
-
   const runAnywayMutation = useMutation({
     mutationFn: (applicationId: string) => runApplicationAnyway(applicationId),
     onMutate: (applicationId) => {
@@ -310,13 +278,15 @@ export function MissionControlPage() {
 
   if (missionQuery.isPending) {
     return (
-      <div className="mx-auto max-w-5xl space-y-4 px-6 py-8">
-        <div className="h-8 w-56 animate-pulse rounded-md bg-muted" />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="h-24 animate-pulse rounded-xl bg-muted" />
-          <div className="h-24 animate-pulse rounded-xl bg-muted" />
-          <div className="h-24 animate-pulse rounded-xl bg-muted" />
+      <div className="mx-auto max-w-5xl space-y-6 px-6 py-10">
+        <div className="mx-auto h-7 w-40 animate-pulse rounded-md bg-muted" />
+        <div className="mx-auto h-28 max-w-2xl animate-pulse rounded-2xl bg-muted" />
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-12">
+          <div className="h-44 animate-pulse rounded-2xl bg-muted md:col-span-2 lg:col-span-6" />
+          <div className="h-44 animate-pulse rounded-2xl bg-muted lg:col-span-3" />
+          <div className="h-44 animate-pulse rounded-2xl bg-muted lg:col-span-3" />
         </div>
+        <div className="h-48 animate-pulse rounded-2xl bg-muted" />
       </div>
     );
   }
@@ -324,7 +294,7 @@ export function MissionControlPage() {
   if (missionQuery.isError) {
     return (
       <div className="mx-auto max-w-3xl px-6 py-12">
-        <div className="rounded-xl border border-error/30 bg-error-surface p-5 text-error-foreground">
+        <div className="rounded-2xl border border-error/30 bg-error-surface p-5 text-error-foreground">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             Unable to load Mission Control
@@ -347,67 +317,45 @@ export function MissionControlPage() {
   const isPaused = data.daemonState === "paused";
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 px-6 py-8">
-      <header className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
-              Mission Control
-            </h1>
-            <Badge variant={isPaused ? "missing" : "matched"}>
-              {isPaused ? "Paused" : "Running"}
-            </Badge>
-          </div>
-          <p className="text-[13px] text-muted-foreground">
-            Autonomous job discovery, resume tailoring, and submission review.
-          </p>
+    <div className="mx-auto max-w-5xl space-y-6 px-6 py-10">
+      <header className="flex flex-col items-center gap-5 pt-2">
+        <div className="flex items-center gap-2.5">
+          <NightswatchLogo className="h-7 w-7" />
+          <h1 className="text-[22px] font-semibold tracking-tight lowercase text-foreground">
+            nightswatch
+          </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="default"
-            aria-label="Scan now"
-            disabled={scanMutation.isPending}
-            onClick={() => scanMutation.mutate()}
-          >
-            <Radar
-              className={cn("h-3.5 w-3.5", scanMutation.isPending && "animate-spin")}
-              aria-hidden="true"
-            />
-            {scanMutation.isPending ? "Scanning..." : "Scan Now"}
-          </Button>
-
-          <Button
-            variant={isPaused ? "default" : "destructive"}
-            size="default"
-            aria-label={isPaused ? "Resume daemon" : "Pause daemon"}
-            disabled={modeMutation.isPending}
-            onClick={() =>
-              modeMutation.mutate({
-                daemonState: isPaused ? "running" : "paused",
-              })
+        <JobUrlComposer
+          jobUrlInput={jobUrlInput}
+          onJobUrlChange={(value) => {
+            setJobUrlInput(value);
+            if (ingestUrlMutation.isError) {
+              ingestUrlMutation.reset();
             }
-          >
-            {isPaused ? (
-              <>
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                Resume daemon
-              </>
-            ) : (
-              <>
-                <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                Pause daemon
-              </>
-            )}
-          </Button>
-        </div>
+          }}
+          onSubmit={handlePasteUrlSubmit}
+          isIngesting={ingestUrlMutation.isPending}
+          ingestError={ingestUrlMutation.isError ? ingestUrlMutation.error.message : null}
+          operatingMode={data.operatingMode}
+          daemonState={data.daemonState}
+          isUpdatingMode={modeMutation.isPending}
+          modeError={modeMutation.isError ? modeMutation.error.message : null}
+          onModeChange={(operatingMode) => modeMutation.mutate({ operatingMode })}
+          onToggleDaemon={() =>
+            modeMutation.mutate({
+              daemonState: isPaused ? "running" : "paused",
+            })
+          }
+          onScanNow={() => scanMutation.mutate()}
+          isScanning={scanMutation.isPending}
+        />
       </header>
 
       {scanMutation.isError ? (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
+          className="mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
         >
           <span>Scan failed: {scanMutation.error.message}</span>
           <Button variant="ghost" size="icon-sm" onClick={() => scanMutation.reset()}>
@@ -417,7 +365,7 @@ export function MissionControlPage() {
       ) : null}
 
       {lastScanResult ? (
-        <output className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+        <output className="mission-card-glass mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
             <span className="font-semibold">
               {lastScanResult.isFirstSync
@@ -446,135 +394,11 @@ export function MissionControlPage() {
         </output>
       ) : null}
 
-      <section aria-label="Paste job URL" className="rounded-xl border border-border bg-card p-4">
-        <form
-          onSubmit={handlePasteUrlSubmit}
-          className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
-        >
-          <Input
-            type="url"
-            value={jobUrlInput}
-            onChange={(event) => {
-              setJobUrlInput(event.target.value);
-              if (ingestUrlMutation.isError) {
-                ingestUrlMutation.reset();
-              }
-            }}
-            placeholder="Paste a Greenhouse, Ashby, or Lever job URL to run Nightswatch..."
-            aria-label="Paste job URL"
-            startIcon={<Link2 />}
-            className="min-w-0 flex-1"
-          />
-          <Button
-            type="submit"
-            disabled={ingestUrlMutation.isPending || jobUrlInput.trim().length === 0}
-            className="shrink-0"
-          >
-            {ingestUrlMutation.isPending ? "Ingesting..." : "Paste Job URL"}
-          </Button>
-        </form>
-        {ingestUrlMutation.isError ? (
-          <p role="alert" className="mt-2 text-xs text-error-foreground">
-            {ingestUrlMutation.error.message}
-          </p>
-        ) : null}
-      </section>
-
-      <section aria-label="Operating mode" className="rounded-xl border border-border bg-card p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold text-foreground">Operating Mode</h2>
-          {modeMutation.isError ? (
-            <span className="text-xs text-error-foreground">{modeMutation.error.message}</span>
-          ) : null}
-        </div>
-        <fieldset
-          aria-label="Operating mode"
-          className="grid grid-cols-1 gap-2.5 border-0 p-0 md:grid-cols-3"
-        >
-          {OPERATING_MODES.map((option) => {
-            const selected = data.operatingMode === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={selected}
-                aria-label={option.label}
-                disabled={modeMutation.isPending}
-                onClick={() => modeMutation.mutate({ operatingMode: option.value })}
-                className={cn(
-                  "flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected ? "border-primary bg-accent" : "border-border bg-card hover:bg-accent",
-                )}
-              >
-                <div className="flex w-full items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                    {option.value === "full_autopilot" ? (
-                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : option.value === "approve_before_submit" ? (
-                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {option.label}
-                  </span>
-                  {selected ? <Badge variant="default">Active</Badge> : null}
-                </div>
-                <p className="text-xs leading-snug text-muted-foreground">{option.description}</p>
-              </button>
-            );
-          })}
-        </fieldset>
-      </section>
-
-      <section aria-label="Since you last visited" className="space-y-2.5">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[13px] font-semibold text-foreground">Since You Last Visited</h2>
-          <div className="flex items-center gap-2.5">
-            <span className="tabular-nums text-xs text-secondary-label">
-              {formatTimestamp(data.lastVisitedAt)}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Mark caught up"
-              disabled={visitMutation.isPending}
-              onClick={() => visitMutation.mutate()}
-            >
-              <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              Mark caught up
-            </Button>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-border bg-card p-4">
-            <div className="text-xs text-secondary-label">Submitted</div>
-            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-foreground">
-              {data.sinceLastVisited.submitted}
-            </div>
-            <div className="tabular-nums mt-1 text-2xs text-muted-foreground">
-              {data.counts.submitted} total submitted
-            </div>
-          </div>
-          <div className="rounded-xl border border-border bg-card p-4">
-            <div className="text-xs text-secondary-label">Needs Your Input</div>
-            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-foreground">
-              {data.sinceLastVisited.needsInput}
-            </div>
-            <div className="tabular-nums mt-1 text-2xs text-muted-foreground">
-              {data.counts.needs_input} waiting now
-            </div>
-          </div>
-          <div className="rounded-xl border border-border bg-card p-4">
-            <div className="text-xs text-secondary-label">Matched Roles</div>
-            <div className="tabular-nums mt-1 text-[24px] font-semibold tracking-tight text-foreground">
-              {data.sinceLastVisited.matched}
-            </div>
-            <div className="tabular-nums mt-1 text-2xs text-muted-foreground">
-              {data.counts.active} active pipeline
-            </div>
-          </div>
-        </div>
-      </section>
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-12">
+        <ActivityHeatmapCard activity={data.activity} className="md:col-span-2 lg:col-span-6" />
+        <UsageCard usage={data.usage} className="md:col-span-1 lg:col-span-3" />
+        <ThisMonthCard thisMonth={data.thisMonth} className="md:col-span-1 lg:col-span-3" />
+      </div>
 
       {runAnywayError ? (
         <div
@@ -585,29 +409,25 @@ export function MissionControlPage() {
         </div>
       ) : null}
 
-      <div className="space-y-5">
+      <div className="space-y-4">
         <ApplicationSection
           title="Needs Your Input"
-          description="Approvals and blockers waiting on your action."
           items={data.needsInput}
           emptyLabel="No applications need your input right now."
           highlightPriority
         />
         <ApplicationSection
           title="Active"
-          description="Applications in screening, interviewing, or offer stages."
           items={data.active}
           emptyLabel="No active interview-stage applications yet."
         />
         <ApplicationSection
           title="Recent Runs"
-          description="Latest daemon runs across discovery, tailoring, and submission."
           items={data.recentRuns}
           emptyLabel="No recent pipeline runs yet."
         />
         <ApplicationSection
           title="Filtered / Skipped"
-          description="Postings skipped by deterministic filter rules."
           items={data.filtered}
           emptyLabel="No filtered postings."
           showFilterReason
@@ -616,7 +436,6 @@ export function MissionControlPage() {
         />
         <ApplicationSection
           title="Closed / Archived"
-          description="Rejected, withdrawn, or dismissed applications."
           items={data.closed}
           emptyLabel="No closed applications."
         />

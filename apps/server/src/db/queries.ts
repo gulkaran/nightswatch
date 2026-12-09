@@ -48,6 +48,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "./client.js";
 import {
+  appSettings,
   applicationAnswers,
   applications,
   candidateProfiles,
@@ -254,6 +255,30 @@ export function listApplications(
   });
 }
 
+const DEFAULT_DAILY_SUBMISSION_CAP = 25;
+
+function toUtcDateKey(iso: string | null): string | null {
+  if (!iso) {
+    return null;
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function toUtcMonthIndex(iso: string | null): number | null {
+  if (!iso) {
+    return null;
+  }
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.getUTCFullYear() * 12 + date.getUTCMonth();
+}
+
 export function getMissionControl(db: AppDatabase): MissionControlResponse {
   const runtime = getRuntimeState(db);
   const allApps = listApplications(db);
@@ -329,12 +354,92 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     ).length,
   };
 
+  const now = new Date();
+  const todayKey = now.toISOString().slice(0, 10);
+  const currentMonthIndex = now.getUTCFullYear() * 12 + now.getUTCMonth();
+  const previousMonthIndex = currentMonthIndex - 1;
+  const resetsAt = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
+  ).toISOString();
+
+  const dailyCounts = new Map<string, number>();
+  let totalSubmitted = 0;
+  let submittedToday = 0;
+  let submittedThisMonth = 0;
+  let submittedPrevMonth = 0;
+
+  for (const app of allApps) {
+    const dateKey = toUtcDateKey(app.submittedAt);
+    if (!dateKey) {
+      continue;
+    }
+    totalSubmitted += 1;
+    dailyCounts.set(dateKey, (dailyCounts.get(dateKey) ?? 0) + 1);
+    if (dateKey === todayKey) {
+      submittedToday += 1;
+    }
+    const monthIndex = toUtcMonthIndex(app.submittedAt);
+    if (monthIndex === currentMonthIndex) {
+      submittedThisMonth += 1;
+    } else if (monthIndex === previousMonthIndex) {
+      submittedPrevMonth += 1;
+    }
+  }
+
+  let totalMatched = 0;
+  let matchedThisMonth = 0;
+  let matchedPrevMonth = 0;
+
+  for (const posting of allPostings) {
+    if (posting.filterVerdict !== "passed") {
+      continue;
+    }
+    totalMatched += 1;
+    const monthIndex = toUtcMonthIndex(posting.discoveredAt);
+    if (monthIndex === currentMonthIndex) {
+      matchedThisMonth += 1;
+    } else if (monthIndex === previousMonthIndex) {
+      matchedPrevMonth += 1;
+    }
+  }
+
+  const activity = {
+    days: Array.from(dailyCounts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, count]) => ({ date, count })),
+    totalSubmitted,
+    totalMatched,
+    totalInterviews: active.length,
+  };
+
+  const settingsRow = db
+    .select({ dailySubmissionCap: appSettings.dailySubmissionCap })
+    .from(appSettings)
+    .where(eq(appSettings.id, 1))
+    .get();
+
+  const usage = {
+    submittedToday,
+    dailyLimit: settingsRow?.dailySubmissionCap ?? DEFAULT_DAILY_SUBMISSION_CAP,
+    resetsAt,
+  };
+
+  const thisMonth = {
+    submitted: submittedThisMonth,
+    submittedDelta: submittedThisMonth - submittedPrevMonth,
+    matched: matchedThisMonth,
+    matchedDelta: matchedThisMonth - matchedPrevMonth,
+  };
+
   return MissionControlResponseSchema.parse({
     onboarded: runtime.onboarded,
     operatingMode: runtime.operatingMode,
     daemonState: runtime.daemonState,
     lastVisitedAt: runtime.lastVisitedAt,
     sinceLastVisited,
+    activity,
+    usage,
+    thisMonth,
     counts,
     needsInput,
     working,

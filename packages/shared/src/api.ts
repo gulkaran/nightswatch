@@ -108,12 +108,44 @@ export const SinceLastVisitedSchema = z.object({
 });
 export type SinceLastVisited = z.infer<typeof SinceLastVisitedSchema>;
 
+export const ActivityDaySchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  count: z.number().int().nonnegative(),
+});
+export type ActivityDay = z.infer<typeof ActivityDaySchema>;
+
+export const MissionControlActivitySchema = z.object({
+  days: z.array(ActivityDaySchema),
+  totalSubmitted: z.number().int().nonnegative(),
+  totalMatched: z.number().int().nonnegative(),
+  totalInterviews: z.number().int().nonnegative(),
+});
+export type MissionControlActivity = z.infer<typeof MissionControlActivitySchema>;
+
+export const MissionControlUsageSchema = z.object({
+  submittedToday: z.number().int().nonnegative(),
+  dailyLimit: z.number().int().positive(),
+  resetsAt: z.string().datetime({ offset: true }),
+});
+export type MissionControlUsage = z.infer<typeof MissionControlUsageSchema>;
+
+export const MissionControlMonthlyStatsSchema = z.object({
+  submitted: z.number().int().nonnegative(),
+  submittedDelta: z.number().int(),
+  matched: z.number().int().nonnegative(),
+  matchedDelta: z.number().int(),
+});
+export type MissionControlMonthlyStats = z.infer<typeof MissionControlMonthlyStatsSchema>;
+
 export const MissionControlResponseSchema = z.object({
   onboarded: z.boolean(),
   operatingMode: OperatingModeSchema,
   daemonState: DaemonStateSchema,
   lastVisitedAt: z.string().datetime({ offset: true }).nullable(),
   sinceLastVisited: SinceLastVisitedSchema,
+  activity: MissionControlActivitySchema,
+  usage: MissionControlUsageSchema,
+  thisMonth: MissionControlMonthlyStatsSchema,
   counts: ApplicationBucketCountsSchema,
   needsInput: z.array(ApplicationSummarySchema),
   working: z.array(ApplicationSummarySchema),

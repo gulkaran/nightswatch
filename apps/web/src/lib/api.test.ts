@@ -214,6 +214,23 @@ describe("API boundary validation", () => {
       daemonState: "running",
       lastVisitedAt: "2026-12-04T20:00:00Z",
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+      activity: {
+        days: [{ date: "2026-12-04", count: 2 }],
+        totalSubmitted: 2,
+        totalMatched: 5,
+        totalInterviews: 1,
+      },
+      usage: {
+        submittedToday: 2,
+        dailyLimit: 25,
+        resetsAt: "2026-12-05T00:00:00Z",
+      },
+      thisMonth: {
+        submitted: 2,
+        submittedDelta: 2,
+        matched: 5,
+        matchedDelta: 5,
+      },
       counts: {
         needs_input: 1,
         working: 0,
@@ -298,6 +315,23 @@ describe("API boundary validation", () => {
       daemonState: "paused",
       lastVisitedAt: "2026-12-04T20:00:00Z",
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+      activity: {
+        days: [{ date: "2026-12-04", count: 2 }],
+        totalSubmitted: 2,
+        totalMatched: 5,
+        totalInterviews: 1,
+      },
+      usage: {
+        submittedToday: 2,
+        dailyLimit: 25,
+        resetsAt: "2026-12-05T00:00:00Z",
+      },
+      thisMonth: {
+        submitted: 2,
+        submittedDelta: 2,
+        matched: 5,
+        matchedDelta: 5,
+      },
       counts: {
         needs_input: 1,
         working: 0,
@@ -400,6 +434,23 @@ describe("API boundary validation", () => {
         daemonState: "running",
         lastVisitedAt: "2026-12-07T15:00:00.000Z",
         sinceLastVisited: { submitted: 0, needsInput: 0, matched: 0 },
+        activity: {
+          days: [],
+          totalSubmitted: 0,
+          totalMatched: 0,
+          totalInterviews: 0,
+        },
+        usage: {
+          submittedToday: 0,
+          dailyLimit: 25,
+          resetsAt: "2026-12-08T00:00:00.000Z",
+        },
+        thisMonth: {
+          submitted: 0,
+          submittedDelta: 0,
+          matched: 0,
+          matchedDelta: 0,
+        },
         counts: {
           needs_input: 0,
           working: 0,
