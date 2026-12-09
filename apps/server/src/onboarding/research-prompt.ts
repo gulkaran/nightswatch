@@ -67,7 +67,18 @@ Return ONLY valid JSON matching this exact object shape (no markdown commentary 
       "quote": "exact supporting substring from that source",
       "strength": "contribution" | "scope" | "background"
     }
-  ]
+  ],
+  "education": [
+    {
+      "school": "string",
+      "degree": "string",
+      "field": "string",
+      "startDate": "string",
+      "endDate": "string",
+      "gpa": "string"
+    }
+  ],
+  "skills": ["string"]
 }
 
 Order findings from strongest to weakest. Classify each quote as "contribution" if it supports
@@ -75,5 +86,6 @@ a specific contribution, decision, or outcome, "scope" if it establishes
 responsibility or project scope, or "background" for other useful context.
 Return up to 24 distinct supported facts and at most one suggestion per
 supported contact field: name, email, phone, location, LinkedIn, GitHub,
-and website. Keep supporting quotes in the structured result. Empty
-results are valid.`;
+and website. Extract education entries (school, degree, field, dates, GPA) and
+hard technical skills directly stated on the uploaded resume. Keep supporting
+quotes in the structured result. Empty results are valid.`;

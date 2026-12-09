@@ -37,6 +37,7 @@ export interface ProvidersStepProps {
   isRefreshing: boolean;
   busyProvider: CliProvider | null;
   actionError: string | null;
+  compact?: boolean;
   onRefresh: () => void;
   onToggleEnabled: (provider: CliProvider, enabled: boolean) => void;
   onToggleFavoriteModel: (provider: CliProvider, modelId: string) => void;
@@ -48,6 +49,7 @@ export function ProvidersStep({
   isRefreshing,
   busyProvider,
   actionError,
+  compact = false,
   onRefresh,
   onToggleEnabled,
   onToggleFavoriteModel,
@@ -160,7 +162,14 @@ export function ProvidersStep({
         </p>
       ) : null}
 
-      <div className="grid grid-cols-1 overflow-hidden rounded-xl context-glass md:grid-cols-[270px_1fr]">
+      <div
+        className={cn(
+          "grid grid-cols-1 overflow-hidden rounded-xl",
+          compact
+            ? "border border-border bg-card/60 md:grid-cols-[205px_1fr]"
+            : "context-glass md:grid-cols-[270px_1fr]",
+        )}
+      >
         {/* Left provider list */}
         <div
           role="tablist"
@@ -174,7 +183,8 @@ export function ProvidersStep({
               <div
                 key={item.provider}
                 className={cn(
-                  "flex items-center justify-between gap-3 px-4 py-3.5 transition-colors",
+                  "flex items-center justify-between gap-2.5 transition-colors",
+                  compact ? "px-3 py-2.5" : "px-4 py-3.5",
                   isSelected ? "bg-accent" : "hover:bg-accent/50",
                 )}
               >
@@ -183,21 +193,42 @@ export function ProvidersStep({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setSelectedProvider(item.provider)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left focus-visible:outline-none"
+                  className={cn(
+                    "flex min-w-0 flex-1 cursor-pointer items-start text-left focus-visible:outline-none",
+                    compact ? "gap-2" : "gap-3",
+                  )}
                 >
-                  <ProviderIcon provider={item.provider} className="mt-0.5 h-5 w-5" />
+                  <ProviderIcon
+                    provider={item.provider}
+                    className={cn("mt-0.5", compact ? "h-4 w-4" : "h-5 w-5")}
+                  />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-[15px] font-semibold text-foreground">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "truncate font-semibold text-foreground",
+                          compact ? "text-[13px]" : "text-[15px]",
+                        )}
+                      >
                         {formatProviderName(item.provider)}
                       </span>
                       {item.version ? (
-                        <span className="font-mono text-xs text-muted-foreground">
+                        <span
+                          className={cn(
+                            "font-mono text-muted-foreground",
+                            compact ? "text-2xs" : "text-xs",
+                          )}
+                        >
                           v{item.version}
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <div
+                      className={cn(
+                        "mt-0.5 flex items-center gap-1.5 text-muted-foreground",
+                        compact ? "text-2xs" : "text-xs",
+                      )}
+                    >
                       <span
                         className={cn(
                           "h-1.5 w-1.5 shrink-0 rounded-full",
@@ -242,15 +273,28 @@ export function ProvidersStep({
         {active ? (
           <div className="divide-y divide-border">
             {/* Header + Account */}
-            <div className="space-y-3 p-4">
+            <div className={cn("space-y-2.5", compact ? "p-3" : "p-4")}>
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <ProviderIcon provider={active.provider} className="h-5 w-5" />
-                  <h3 className="text-base font-semibold text-foreground">
+                <div className="flex items-center gap-2">
+                  <ProviderIcon
+                    provider={active.provider}
+                    className={compact ? "h-4 w-4" : "h-5 w-5"}
+                  />
+                  <h3
+                    className={cn(
+                      "font-semibold text-foreground",
+                      compact ? "text-[13px]" : "text-base",
+                    )}
+                  >
                     {formatProviderName(active.provider)}
                   </h3>
                   {active.version ? (
-                    <span className="font-mono text-xs text-muted-foreground">
+                    <span
+                      className={cn(
+                        "font-mono text-muted-foreground",
+                        compact ? "text-2xs" : "text-xs",
+                      )}
+                    >
                       v{active.version}
                     </span>
                   ) : null}
@@ -282,10 +326,15 @@ export function ProvidersStep({
                 </div>
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border bg-secondary/40 px-3.5 py-2.5">
+              <div
+                className={cn(
+                  "space-y-2 rounded-lg border border-border bg-secondary/40",
+                  compact ? "px-3 py-2" : "px-3.5 py-2.5",
+                )}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm text-muted-foreground">
+                    <p className={cn("text-muted-foreground", compact ? "text-xs" : "text-sm")}>
                       {!active.installed
                         ? `Binary "${active.binary}" was not found on PATH.`
                         : active.authenticated
@@ -331,21 +380,38 @@ export function ProvidersStep({
             </div>
 
             {/* Models */}
-            <div className="space-y-2.5 p-4">
+            <div className={cn("space-y-2", compact ? "p-3" : "p-4")}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-foreground">Models</span>
+                <span
+                  className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}
+                >
+                  Models
+                </span>
                 <Badge variant="secondary">
                   {active.models.filter((model) => model.favorite).length} starred
                 </Badge>
               </div>
 
-              <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+              <ul
+                className={cn(
+                  "divide-y divide-border overflow-y-auto rounded-lg border border-border",
+                  compact ? "max-h-44" : "max-h-56",
+                )}
+              >
                 {active.models.map((model) => (
                   <li
                     key={model.id}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2"
+                    className={cn(
+                      "flex items-center justify-between gap-3",
+                      compact ? "px-3 py-1.5" : "px-3.5 py-2",
+                    )}
                   >
-                    <span className="truncate text-[15px] font-medium text-foreground">
+                    <span
+                      className={cn(
+                        "truncate font-medium text-foreground",
+                        compact ? "text-xs" : "text-[15px]",
+                      )}
+                    >
                       {model.label}
                     </span>
                     <Button

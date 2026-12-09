@@ -187,6 +187,37 @@ export const onboardingAgentRuns = sqliteTable("onboarding_agent_runs", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const appSettings = sqliteTable("app_settings", {
+  id: integer("id").primaryKey(),
+  timezone: text("timezone").notNull().default("UTC"),
+  language: text("language").notNull().default("en-US"),
+  theme: text("theme").notNull().default("system"),
+  font: text("font").notNull().default("sf-pro"),
+  pollingIntervalMinutes: integer("polling_interval_minutes").notNull().default(15),
+  dailySubmissionCap: integer("daily_submission_cap"),
+  notificationsLinqNeedsInput: integer("notifications_linq_needs_input", { mode: "boolean" })
+    .notNull()
+    .default(true),
+  schedulesEnabled: integer("schedules_enabled", { mode: "boolean" }).notNull().default(false),
+  schedulesJson: text("schedules_json").notNull().default("[]"),
+  connectionsJson: text("connections_json").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const stageModelRoutes = sqliteTable("stage_model_routes", {
+  stage: text("stage").primaryKey(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  thinkingLevel: text("thinking_level").notNull().default("medium"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const stagePrompts = sqliteTable("stage_prompts", {
+  stage: text("stage").primaryKey(),
+  prompt: text("prompt").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const schema = {
   runtimeState,
   candidateProfiles,
@@ -198,6 +229,9 @@ export const schema = {
   tailorTraces,
   onboardingResumeSources,
   onboardingAgentRuns,
+  appSettings,
+  stageModelRoutes,
+  stagePrompts,
   applicationAnswers,
   traceSteps,
   chatMessages,

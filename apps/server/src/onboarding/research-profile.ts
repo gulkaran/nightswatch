@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { performance } from "node:perf_hooks";
 import {
   type CliProvider,
+  type EducationEntry,
   type OnboardingAgentRun,
   OnboardingAgentRunSchema,
   type OnboardingAgentSource,
@@ -64,6 +65,20 @@ const RawResearchOutputSchema = z.object({
     )
     .max(24)
     .optional(),
+  education: z
+    .array(
+      z.object({
+        school: z.string(),
+        degree: z.string().optional(),
+        field: z.string().optional(),
+        startDate: z.string().optional(),
+        endDate: z.string().optional(),
+        gpa: z.string().optional(),
+      }),
+    )
+    .max(10)
+    .optional(),
+  skills: z.array(z.string()).max(60).optional(),
 });
 
 export interface RunOnboardingResearchInput {
@@ -1035,6 +1050,10 @@ export async function runOnboardingProfileResearch(
     const runner = input.structuredRunner ?? createCliProviderRunner();
     const mergedSuggestions: OnboardingContactSuggestions = {};
     const allFacts: OnboardingResearchFact[] = [];
+    const extractedEducation: EducationEntry[] = [];
+    const seenEducation = new Set<string>();
+    const extractedSkills: string[] = [];
+    const seenSkills = new Set<string>();
 
     let batch: ResearchSource[] = [];
     let batchSize = 0;
@@ -1064,12 +1083,50 @@ export async function runOnboardingProfileResearch(
       });
 
       const validated = validateAndMergeResearchOutput(result.data, batch);
-      for (const key of Object.keys(validated.suggestions) as Array<
-        keyof OnboardingContactSuggestions
-      >) {
+      for (const key of [
+        "fullName",
+        "email",
+        "phone",
+        "location",
+        "linkedin",
+        "github",
+        "website",
+      ] as const) {
         if (!mergedSuggestions[key] && validated.suggestions[key]) {
           mergedSuggestions[key] = validated.suggestions[key];
         }
+      }
+      for (const edu of result.data.education ?? []) {
+        const school = edu.school.trim();
+        if (!school) {
+          continue;
+        }
+        const dedupeKey = `${school.toLowerCase()}|${(edu.degree ?? "").trim().toLowerCase()}|${(edu.field ?? "").trim().toLowerCase()}`;
+        if (seenEducation.has(dedupeKey)) {
+          continue;
+        }
+        seenEducation.add(dedupeKey);
+        extractedEducation.push({
+          id: `edu-${extractedEducation.length + 1}`,
+          school,
+          degree: (edu.degree ?? "").trim(),
+          field: (edu.field ?? "").trim(),
+          startDate: (edu.startDate ?? "").trim(),
+          endDate: (edu.endDate ?? "").trim(),
+          gpa: (edu.gpa ?? "").trim(),
+        });
+      }
+      for (const rawSkill of result.data.skills ?? []) {
+        const skill = rawSkill.trim();
+        if (!skill) {
+          continue;
+        }
+        const key = skill.toLowerCase();
+        if (seenSkills.has(key)) {
+          continue;
+        }
+        seenSkills.add(key);
+        extractedSkills.push(skill);
       }
       allFacts.push(...validated.facts);
       batch = [];
@@ -1097,6 +1154,13 @@ export async function runOnboardingProfileResearch(
     }
     if (!mergedSuggestions.website && directUrlContacts.website) {
       mergedSuggestions.website = directUrlContacts.website;
+    }
+
+    if (extractedEducation.length > 0) {
+      mergedSuggestions.education = extractedEducation;
+    }
+    if (extractedSkills.length > 0) {
+      mergedSuggestions.skills = extractedSkills;
     }
 
     // Deduplicate & prioritize facts (contribution > scope > background), capped at 24.

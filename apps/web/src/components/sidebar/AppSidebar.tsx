@@ -41,7 +41,13 @@ function matchesSidebarCriteria(
   return true;
 }
 
-export function AppSidebar() {
+export function AppSidebar({
+  onOpenSettings,
+  onOpenGmail,
+}: {
+  onOpenSettings?: () => void;
+  onOpenGmail?: () => void;
+} = {}) {
   const [collapsed, setCollapsed] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
@@ -163,7 +169,11 @@ export function AppSidebar() {
         </>
       )}
 
-      <SidebarDock collapsed={collapsed} />
+      <SidebarDock
+        collapsed={collapsed}
+        onOpenSettings={onOpenSettings}
+        onOpenGmail={onOpenGmail}
+      />
 
       {collapsed ? null : (
         <SidebarResizeHandle

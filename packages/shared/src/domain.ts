@@ -277,6 +277,17 @@ export type YesNoUnknown = z.infer<typeof YesNoUnknownSchema>;
 export const SalaryCurrencySchema = z.enum(["USD", "CAD", "EUR", "GBP"]);
 export type SalaryCurrency = z.infer<typeof SalaryCurrencySchema>;
 
+export const EducationEntrySchema = z.object({
+  id: z.string().min(1),
+  school: z.string().trim().min(1),
+  degree: z.string().trim().default(""),
+  field: z.string().trim().default(""),
+  startDate: z.string().trim().default(""),
+  endDate: z.string().trim().default(""),
+  gpa: z.string().trim().default(""),
+});
+export type EducationEntry = z.infer<typeof EducationEntrySchema>;
+
 export const CandidateProfileDetailsSchema = z.object({
   phone: z.string().default(""),
   linkedin: z.string().default(""),
@@ -291,6 +302,8 @@ export const CandidateProfileDetailsSchema = z.object({
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().default(""),
+  education: z.array(EducationEntrySchema).default([]),
+  skills: z.array(z.string().min(1)).default([]),
 });
 export type CandidateProfileDetails = z.infer<typeof CandidateProfileDetailsSchema>;
 
@@ -314,6 +327,8 @@ export const CandidateProfileSchema = z.object({
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().default(""),
+  education: z.array(EducationEntrySchema).default([]),
+  skills: z.array(z.string().min(1)).default([]),
   targetRoles: z.array(z.string().min(1)),
   discoveryRules: DiscoveryFilterRulesSchema,
   updatedAt: z.string().datetime({ offset: true }),
@@ -508,6 +523,8 @@ export const OnboardingContactSuggestionsSchema = z.object({
   linkedin: z.string().optional(),
   github: z.string().optional(),
   website: z.string().optional(),
+  education: z.array(EducationEntrySchema).optional(),
+  skills: z.array(z.string().min(1)).optional(),
 });
 export type OnboardingContactSuggestions = z.infer<typeof OnboardingContactSuggestionsSchema>;
 
@@ -551,3 +568,117 @@ export const OnboardingAgentsStateSchema = z.object({
   research: OnboardingAgentRunSchema.nullable().default(null),
 });
 export type OnboardingAgentsState = z.infer<typeof OnboardingAgentsStateSchema>;
+
+export const ThemePreferenceSchema = z.enum(["system", "light", "dark"]);
+export type ThemePreference = z.infer<typeof ThemePreferenceSchema>;
+
+export const FontPreferenceSchema = z.enum(["sf-pro", "inter", "system", "mono"]);
+export type FontPreference = z.infer<typeof FontPreferenceSchema>;
+
+export const ThinkingLevelSchema = z.enum(["low", "medium", "high", "extra"]);
+export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
+
+export const RoutableStageSchema = z.enum([
+  "extract_keywords",
+  "tailor_resume",
+  "autofill",
+  "onboarding_conversion",
+  "onboarding_research",
+]);
+export type RoutableStage = z.infer<typeof RoutableStageSchema>;
+
+export const StageModelRouteSchema = z.object({
+  stage: RoutableStageSchema,
+  provider: CliProviderSchema,
+  model: z.string().min(1),
+  thinkingLevel: ThinkingLevelSchema.default("medium"),
+  updatedAt: z.string().datetime({ offset: true }).nullable().default(null),
+});
+export type StageModelRoute = z.infer<typeof StageModelRouteSchema>;
+
+export const StagePromptEntrySchema = z.object({
+  stage: RoutableStageSchema,
+  label: z.string().min(1),
+  description: z.string(),
+  prompt: z.string(),
+  defaultPrompt: z.string(),
+  isCustom: z.boolean(),
+  updatedAt: z.string().datetime({ offset: true }).nullable().default(null),
+});
+export type StagePromptEntry = z.infer<typeof StagePromptEntrySchema>;
+
+export const ScheduleDaySchema = z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+export type ScheduleDay = z.infer<typeof ScheduleDaySchema>;
+
+export const ScheduleKindSchema = z.enum(["recurring", "one_time"]);
+export type ScheduleKind = z.infer<typeof ScheduleKindSchema>;
+
+export const ScheduleWindowSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1),
+  kind: ScheduleKindSchema.default("recurring"),
+  days: z.array(ScheduleDaySchema).default(["mon", "tue", "wed", "thu", "fri"]),
+  date: z.string().nullable().default(null),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/),
+  timezone: z.string().min(1).default("UTC"),
+  operatingMode: OperatingModeSchema.default("full_autopilot"),
+  enabled: z.boolean().default(true),
+});
+export type ScheduleWindow = z.infer<typeof ScheduleWindowSchema>;
+
+export const ConnectionStatusSchema = z.enum(["disconnected", "connected", "error"]);
+export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
+
+export const GmailConnectionConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  email: z.string().default(""),
+  imapHost: z.string().default("imap.gmail.com"),
+  imapPort: z.number().int().min(1).max(65535).default(993),
+  hasAppPassword: z.boolean().default(false),
+  status: ConnectionStatusSchema.default("disconnected"),
+  lastSyncAt: z.string().datetime({ offset: true }).nullable().default(null),
+  error: z.string().nullable().default(null),
+});
+export type GmailConnectionConfig = z.infer<typeof GmailConnectionConfigSchema>;
+
+export const LinqConnectionConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  endpointUrl: z.string().default(""),
+  recipientHandle: z.string().default(""),
+  hasToken: z.boolean().default(false),
+  status: ConnectionStatusSchema.default("disconnected"),
+  lastTestedAt: z.string().datetime({ offset: true }).nullable().default(null),
+  error: z.string().nullable().default(null),
+});
+export type LinqConnectionConfig = z.infer<typeof LinqConnectionConfigSchema>;
+
+export const ConnectionsConfigSchema = z.object({
+  gmail: GmailConnectionConfigSchema.default({}),
+  linq: LinqConnectionConfigSchema.default({}),
+});
+export type ConnectionsConfig = z.infer<typeof ConnectionsConfigSchema>;
+
+export const ProviderUsageMetricSchema = z.object({
+  provider: CliProviderSchema,
+  runs: z.number().int().nonnegative().default(0),
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
+  totalTokens: z.number().int().nonnegative().default(0),
+});
+export type ProviderUsageMetric = z.infer<typeof ProviderUsageMetricSchema>;
+
+export const AppSettingsSchema = z.object({
+  timezone: z.string().min(1).default("UTC"),
+  language: z.string().min(1).default("en-US"),
+  theme: ThemePreferenceSchema.default("system"),
+  font: FontPreferenceSchema.default("sf-pro"),
+  pollingIntervalMinutes: z.number().int().min(1).max(1440).default(15),
+  dailySubmissionCap: z.number().int().min(1).max(500).nullable().default(null),
+  notificationsLinqNeedsInput: z.boolean().default(true),
+  schedulesEnabled: z.boolean().default(false),
+  schedules: z.array(ScheduleWindowSchema).default([]),
+  connections: ConnectionsConfigSchema.default({}),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+export type AppSettings = z.infer<typeof AppSettingsSchema>;

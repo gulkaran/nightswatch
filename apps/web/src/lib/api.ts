@@ -1,4 +1,6 @@
 import {
+  type AppSettings,
+  AppSettingsSchema,
   type ApplicationAnswer,
   ApplicationAnswerSchema,
   type ApplicationBucket,
@@ -12,9 +14,13 @@ import {
   AuthLoginRequestSchema,
   type AuthLoginResponse,
   AuthLoginResponseSchema,
+  type CandidateProfile,
+  CandidateProfileSchema,
   type CliProvider,
   type CompleteOnboardingInput,
   CompleteOnboardingRequestSchema,
+  type CreateKnowledgeStoryRequest,
+  CreateKnowledgeStoryRequestSchema,
   type DeleteKnowledgeDocResponse,
   DeleteKnowledgeDocResponseSchema,
   type HealthResponse,
@@ -33,10 +39,13 @@ import {
   ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
   ProvidersHealthResponseSchema,
+  type RoutableStage,
   type RunAnywayResponse,
   RunAnywayResponseSchema,
   type ScanNowResponse,
   ScanNowResponseSchema,
+  type SettingsResponse,
+  SettingsResponseSchema,
   type SseEvent,
   SseEventSchema,
   type StartOnboardingAgentsRequest,
@@ -49,10 +58,22 @@ import {
   TailorTraceResponseSchema,
   type UpdateAnswerRequest,
   UpdateAnswerRequestSchema,
+  type UpdateAppSettingsRequest,
+  UpdateAppSettingsRequestSchema,
   type UpdateOperatingModeRequest,
   UpdateOperatingModeRequestSchema,
+  type UpdateProfileSettingsInput,
+  UpdateProfileSettingsRequestSchema,
   type UpdateProviderPreferenceRequest,
   UpdateProviderPreferenceRequestSchema,
+  type UpdateStageModelRouteRequest,
+  UpdateStageModelRouteRequestSchema,
+  type UpdateStageModelRouteResponse,
+  UpdateStageModelRouteResponseSchema,
+  type UpdateStagePromptRequest,
+  UpdateStagePromptRequestSchema,
+  type UpdateStagePromptResponse,
+  UpdateStagePromptResponseSchema,
 } from "@nightswatch/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -76,6 +97,13 @@ export const API_ENDPOINTS = {
   providerPreference: (provider: CliProvider) => `/api/providers/${encodeURIComponent(provider)}`,
   providerLogout: (provider: CliProvider) =>
     `/api/providers/${encodeURIComponent(provider)}/logout`,
+  settings: "/api/settings",
+  settingsProfile: "/api/settings/profile",
+  settingsModelRoute: (stage: RoutableStage) =>
+    `/api/settings/model-routes/${encodeURIComponent(stage)}`,
+  settingsPrompt: (stage: RoutableStage) => `/api/settings/prompts/${encodeURIComponent(stage)}`,
+  settingsStories: "/api/settings/stories",
+  settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
   scan: "/api/scan",
   ingestJobUrl: "/api/jobs/ingest-url",
   applications: "/api/applications",
@@ -95,6 +123,7 @@ export const queryKeys = {
   missionControl: ["mission-control"] as const,
   onboarding: ["onboarding"] as const,
   providers: ["providers"] as const,
+  settings: ["settings"] as const,
   applications: (filters?: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
@@ -166,7 +195,7 @@ async function readJsonSafely(
 
 async function requestJson<T>(options: {
   url: string;
-  method?: "GET" | "PATCH" | "POST" | "DELETE";
+  method?: "GET" | "PATCH" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   parse: (payload: unknown) => T;
   fetchImpl?: FetchLike;
@@ -392,9 +421,13 @@ export function markMissionControlVisited(fetchImpl?: FetchLike): Promise<Missio
   });
 }
 
-export function fetchProvidersHealth(fetchImpl?: FetchLike): Promise<ProvidersHealthResponse> {
+export function fetchProvidersHealth(
+  options?: { refresh?: boolean },
+  fetchImpl?: FetchLike,
+): Promise<ProvidersHealthResponse> {
+  const url = options?.refresh ? `${API_ENDPOINTS.providers}?refresh=1` : API_ENDPOINTS.providers;
   return requestJson({
-    url: API_ENDPOINTS.providers,
+    url,
     parse: (payload) => parseApiResponse(ProvidersHealthResponseSchema, payload, "providers"),
     fetchImpl,
   });
@@ -433,6 +466,172 @@ export function logoutProvider(
     url: API_ENDPOINTS.providerLogout(provider),
     method: "POST",
     parse: (payload) => parseApiResponse(ProviderStatusResponseSchema, payload, "provider logout"),
+    fetchImpl,
+  });
+}
+
+export function fetchSettings(fetchImpl?: FetchLike): Promise<SettingsResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.settings,
+    parse: (payload) => parseApiResponse(SettingsResponseSchema, payload, "settings"),
+    fetchImpl,
+  });
+}
+
+export function updateAppSettings(
+  input: UpdateAppSettingsRequest,
+  fetchImpl?: FetchLike,
+): Promise<AppSettings> {
+  const validated = UpdateAppSettingsRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid settings update: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.settings,
+    method: "PATCH",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(AppSettingsSchema, payload, "updated settings"),
+    fetchImpl,
+  });
+}
+
+export function updateProfileSettings(
+  input: UpdateProfileSettingsInput,
+  fetchImpl?: FetchLike,
+): Promise<{ profile: CandidateProfile | null }> {
+  const validated = UpdateProfileSettingsRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid profile update: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.settingsProfile,
+    method: "PATCH",
+    body: validated.data,
+    parse: (payload) => {
+      if (typeof payload === "object" && payload !== null && "profile" in payload) {
+        const raw = (payload as { profile: unknown }).profile;
+        return {
+          profile:
+            raw === null ? null : parseApiResponse(CandidateProfileSchema, raw, "updated profile"),
+        };
+      }
+      throw new ApiError({
+        message: "Invalid profile response",
+        status: 502,
+        code: "INVALID_RESPONSE",
+      });
+    },
+    fetchImpl,
+  });
+}
+
+export function updateStageModelRoute(
+  stage: RoutableStage,
+  input: UpdateStageModelRouteRequest,
+  fetchImpl?: FetchLike,
+): Promise<UpdateStageModelRouteResponse> {
+  const validated = UpdateStageModelRouteRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid model route update: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.settingsModelRoute(stage),
+    method: "PUT",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(UpdateStageModelRouteResponseSchema, payload, "updated model route"),
+    fetchImpl,
+  });
+}
+
+export function updateStagePrompt(
+  stage: RoutableStage,
+  input: UpdateStagePromptRequest,
+  fetchImpl?: FetchLike,
+): Promise<UpdateStagePromptResponse> {
+  const validated = UpdateStagePromptRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid stage prompt update: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.settingsPrompt(stage),
+    method: "PUT",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(UpdateStagePromptResponseSchema, payload, "updated stage prompt"),
+    fetchImpl,
+  });
+}
+
+export function resetStagePrompt(
+  stage: RoutableStage,
+  fetchImpl?: FetchLike,
+): Promise<UpdateStagePromptResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.settingsPrompt(stage),
+    method: "DELETE",
+    parse: (payload) =>
+      parseApiResponse(UpdateStagePromptResponseSchema, payload, "reset stage prompt"),
+    fetchImpl,
+  });
+}
+
+export function createKnowledgeStory(
+  input: CreateKnowledgeStoryRequest,
+  fetchImpl?: FetchLike,
+): Promise<KnowledgeDocResponse> {
+  const validated = CreateKnowledgeStoryRequestSchema.safeParse(input);
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid story payload: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.settingsStories,
+    method: "POST",
+    body: validated.data,
+    parse: (payload) => parseApiResponse(KnowledgeDocResponseSchema, payload, "created story"),
+    fetchImpl,
+  });
+}
+
+export function deleteKnowledgeStory(
+  id: string,
+  fetchImpl?: FetchLike,
+): Promise<DeleteKnowledgeDocResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.settingsStory(id),
+    method: "DELETE",
+    parse: (payload) =>
+      parseApiResponse(DeleteKnowledgeDocResponseSchema, payload, "deleted story"),
     fetchImpl,
   });
 }

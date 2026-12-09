@@ -1,0 +1,387 @@
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/cn";
+import type {
+  AppSettings,
+  CandidateProfile,
+  OperatingMode,
+  ScheduleDay,
+  ScheduleWindow,
+  UpdateAppSettingsRequest,
+} from "@nightswatch/shared";
+import { Globe, Mail, MessageSquare, Plus, Radar, Save, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
+
+const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
+  { value: "mon", label: "M" },
+  { value: "tue", label: "T" },
+  { value: "wed", label: "W" },
+  { value: "thu", label: "T" },
+  { value: "fri", label: "F" },
+  { value: "sat", label: "S" },
+  { value: "sun", label: "S" },
+];
+
+const MODE_OPTIONS: readonly { value: OperatingMode; label: string }[] = [
+  { value: "full_autopilot", label: "Full Autopilot" },
+  { value: "approve_before_submit", label: "Approve Before Submit" },
+  { value: "discover", label: "Discover" },
+];
+
+export function SchedulesSettingsPage({
+  settings,
+  isSaving,
+  onUpdateSettings,
+}: {
+  settings: AppSettings;
+  isSaving: boolean;
+  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
+}) {
+  const [windows, setWindows] = useState<ScheduleWindow[]>(settings.schedules);
+
+  useEffect(() => {
+    setWindows(settings.schedules);
+  }, [settings.schedules]);
+
+  const addWindow = () => {
+    const next: ScheduleWindow = {
+      id: `sched-${Date.now()}`,
+      name: "Night Autopilot",
+      kind: "recurring",
+      days: ["mon", "tue", "wed", "thu", "fri"],
+      date: null,
+      startTime: "22:00",
+      endTime: "07:00",
+      timezone: settings.timezone,
+      operatingMode: "full_autopilot",
+      enabled: true,
+    };
+    const updated = [...windows, next];
+    setWindows(updated);
+    onUpdateSettings({ schedules: updated });
+  };
+
+  const updateWindow = (id: string, patch: Partial<ScheduleWindow>) => {
+    setWindows((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  const toggleDay = (id: string, day: ScheduleDay) => {
+    setWindows((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) {
+          return item;
+        }
+        const exists = item.days.includes(day);
+        const days = exists ? item.days.filter((d) => d !== day) : [...item.days, day];
+        return { ...item, days };
+      }),
+    );
+  };
+
+  const removeWindow = (id: string) => {
+    const updated = windows.filter((item) => item.id !== id);
+    setWindows(updated);
+    onUpdateSettings({ schedules: updated });
+  };
+
+  return (
+    <div className="space-y-6">
+      <SettingsSection title="Schedules & Night Mode">
+        <SettingsRow
+          label="Enable schedules"
+          description="When enabled, active time windows override your manual operating mode. Global Pause still acts as a kill-switch."
+        >
+          <SettingsToggle
+            checked={settings.schedulesEnabled}
+            disabled={isSaving}
+            ariaLabel="Enable schedules"
+            onChange={(schedulesEnabled) => onUpdateSettings({ schedulesEnabled })}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Work windows"
+        description="Configure recurring windows or one-time sessions with explicit operating modes."
+        action={
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={addWindow}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Add window
+            </Button>
+            <Button
+              size="sm"
+              disabled={isSaving}
+              onClick={() => onUpdateSettings({ schedules: windows })}
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              Save
+            </Button>
+          </div>
+        }
+      >
+        {windows.length === 0 ? (
+          <div className="px-4 py-6 text-center text-xs text-muted-foreground">
+            No schedule windows configured yet. Add one to automate Night Mode.
+          </div>
+        ) : (
+          windows.map((win) => (
+            <div key={win.id} className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Input
+                  size="sm"
+                  value={win.name}
+                  aria-label="Window name"
+                  onChange={(event) => updateWindow(win.id, { name: event.target.value })}
+                  className="w-48"
+                />
+                <div className="flex items-center gap-2">
+                  <SettingsSelect
+                    ariaLabel="Schedule mode"
+                    value={win.operatingMode}
+                    options={MODE_OPTIONS}
+                    onChange={(value) =>
+                      updateWindow(win.id, { operatingMode: value as OperatingMode })
+                    }
+                  />
+                  <SettingsToggle
+                    checked={win.enabled}
+                    ariaLabel={`Enable ${win.name}`}
+                    onChange={(enabled) => updateWindow(win.id, { enabled })}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Delete ${win.name}`}
+                    onClick={() => removeWindow(win.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1">
+                  {SCHEDULE_DAYS.map((day) => {
+                    const active = win.days.includes(day.value);
+                    return (
+                      <button
+                        key={day.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleDay(win.id, day.value)}
+                        className={cn(
+                          "flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border text-2xs font-medium transition-colors",
+                          active
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="time"
+                    aria-label="Start time"
+                    value={win.startTime}
+                    onChange={(event) => updateWindow(win.id, { startTime: event.target.value })}
+                    className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground dark:bg-muted"
+                  />
+                  <span>to</span>
+                  <input
+                    type="time"
+                    aria-label="End time"
+                    value={win.endTime}
+                    onChange={(event) => updateWindow(win.id, { endTime: event.target.value })}
+                    className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground dark:bg-muted"
+                  />
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </SettingsSection>
+    </div>
+  );
+}
+
+export function ConnectionsSettingsPage({
+  settings,
+  profile,
+  boardCatalogCount,
+  isSaving,
+  onUpdateSettings,
+}: {
+  settings: AppSettings;
+  profile: CandidateProfile | null;
+  boardCatalogCount: number;
+  isSaving: boolean;
+  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
+}) {
+  const [gmail, setGmail] = useState(settings.connections.gmail);
+  const [linq, setLinq] = useState(settings.connections.linq);
+
+  useEffect(() => {
+    setGmail(settings.connections.gmail);
+    setLinq(settings.connections.linq);
+  }, [settings.connections]);
+
+  const handleSaveConnections = () => {
+    onUpdateSettings({
+      connections: {
+        gmail,
+        linq,
+      },
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Connect recruiting email, iMessage alerts, job boards, and candidate portfolio sources.
+        </p>
+        <Button size="sm" disabled={isSaving} onClick={handleSaveConnections}>
+          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+          {isSaving ? "Saving..." : "Save connections"}
+        </Button>
+      </div>
+
+      <SettingsSection title="Gmail (IMAP)">
+        <SettingsRow
+          label="Recruiting email feed & verification codes"
+          description="Links recruiting replies to applications, advances stages automatically, and fetches ATS verification codes."
+        >
+          <div className="flex items-center gap-2.5">
+            <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Badge variant={gmail.enabled ? "matched" : "secondary"}>
+              {gmail.enabled ? "Configured" : "Disconnected"}
+            </Badge>
+            <SettingsToggle
+              checked={gmail.enabled}
+              ariaLabel="Enable Gmail IMAP"
+              onChange={(enabled) => setGmail((prev) => ({ ...prev, enabled }))}
+            />
+          </div>
+        </SettingsRow>
+
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
+          <div className="space-y-1 sm:col-span-2">
+            <label htmlFor="conn-gmail-email" className="text-xs font-medium text-foreground">
+              Gmail address
+            </label>
+            <Input
+              id="conn-gmail-email"
+              size="sm"
+              type="email"
+              value={gmail.email}
+              onChange={(event) => setGmail((prev) => ({ ...prev, email: event.target.value }))}
+              placeholder="you@gmail.com"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="conn-gmail-port" className="text-xs font-medium text-foreground">
+              IMAP port
+            </label>
+            <Input
+              id="conn-gmail-port"
+              size="sm"
+              type="number"
+              value={String(gmail.imapPort)}
+              onChange={(event) =>
+                setGmail((prev) => ({ ...prev, imapPort: Number(event.target.value) || 993 }))
+              }
+            />
+          </div>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection title="iMessage (Linq)">
+        <SettingsRow
+          label="Blocker alerts & status queries"
+          description="Receive Needs Your Input notifications and ask status questions over iMessage."
+        >
+          <div className="flex items-center gap-2.5">
+            <MessageSquare className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <Badge variant={linq.enabled ? "matched" : "secondary"}>
+              {linq.enabled ? "Configured" : "Disconnected"}
+            </Badge>
+            <SettingsToggle
+              checked={linq.enabled}
+              ariaLabel="Enable Linq iMessage"
+              onChange={(enabled) => setLinq((prev) => ({ ...prev, enabled }))}
+            />
+          </div>
+        </SettingsRow>
+
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="conn-linq-endpoint" className="text-xs font-medium text-foreground">
+              Linq webhook / API URL
+            </label>
+            <Input
+              id="conn-linq-endpoint"
+              size="sm"
+              value={linq.endpointUrl}
+              onChange={(event) =>
+                setLinq((prev) => ({ ...prev, endpointUrl: event.target.value }))
+              }
+              placeholder="https://api.linqapp.com/..."
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="conn-linq-recipient" className="text-xs font-medium text-foreground">
+              Recipient phone or handle
+            </label>
+            <Input
+              id="conn-linq-recipient"
+              size="sm"
+              value={linq.recipientHandle}
+              onChange={(event) =>
+                setLinq((prev) => ({ ...prev, recipientHandle: event.target.value }))
+              }
+              placeholder="+1 (555) 123-4567"
+            />
+          </div>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection title="Job boards & portfolio sources">
+        <SettingsRow
+          label="Built-in ATS catalog"
+          description="Greenhouse, Ashby, and Lever boards monitored automatically."
+        >
+          <div className="flex items-center gap-2">
+            <Radar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <Badge variant="matched">{boardCatalogCount} boards</Badge>
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          label="Portfolio & public profiles"
+          description={
+            [profile?.github, profile?.linkedin, profile?.website].filter(Boolean).join(" · ") ||
+            "Add GitHub, LinkedIn, or website links in Profile."
+          }
+        >
+          <div className="flex items-center gap-2">
+            <Globe className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <Badge
+              variant={
+                profile?.github || profile?.linkedin || profile?.website ? "matched" : "secondary"
+              }
+            >
+              {[profile?.github, profile?.linkedin, profile?.website].filter(Boolean).length} linked
+            </Badge>
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+    </div>
+  );
+}

@@ -7,6 +7,7 @@ import {
   type BoardCatalogEntry,
   CliProviderSchema,
   CompleteOnboardingRequestSchema,
+  CreateKnowledgeStoryRequestSchema,
   DeleteKnowledgeDocResponseSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
@@ -16,21 +17,34 @@ import {
   OnboardingStateResponseSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
+  RoutableStageParamSchema,
   RunAnywayResponseSchema,
   ScanNowResponseSchema,
+  SettingsResponseSchema,
   type SseEvent,
   StartOnboardingAgentsRequestSchema,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
   TailorTraceResponseSchema,
   UpdateAnswerRequestSchema,
+  UpdateAppSettingsRequestSchema,
   UpdateOperatingModeRequestSchema,
+  UpdateProfileSettingsRequestSchema,
   UpdateProviderPreferenceRequestSchema,
+  UpdateStageModelRouteRequestSchema,
+  UpdateStageModelRouteResponseSchema,
+  UpdateStagePromptRequestSchema,
+  UpdateStagePromptResponseSchema,
 } from "@nightswatch/shared";
 import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { AtsJobNotFoundError, AtsRequestError, UnsupportedJobUrlError } from "../ats/index.js";
+import {
+  AtsJobNotFoundError,
+  AtsRequestError,
+  BUILT_IN_BOARD_CATALOG,
+  UnsupportedJobUrlError,
+} from "../ats/index.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
 import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
@@ -82,6 +96,21 @@ import {
   TailorValidationFailedError,
   TectonicUnavailableError,
 } from "../resume/index.js";
+import {
+  createKnowledgeStory,
+  deleteKnowledgeStory,
+  getAppSettings,
+  getCustomStagePrompt,
+  getProviderUsageMetrics,
+  getStageModelRoute,
+  listStageModelRoutes,
+  listStagePrompts,
+  resetStagePrompt,
+  updateAppSettings,
+  updateCandidateProfileSettings,
+  upsertStageModelRoute,
+  upsertStagePrompt,
+} from "../settings/index.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
@@ -196,6 +225,42 @@ export function createApp(deps: CreateAppDependencies): Hono {
 
   const app = new Hono();
   let scanInFlight = false;
+  const PROVIDER_CACHE_TTL_MS = 60_000;
+  let cachedProviders: {
+    data: z.infer<typeof ProvidersHealthResponseSchema>["providers"];
+    fetchedAt: number;
+  } | null = null;
+
+  const getCachedProviders = async (forceRefresh = false) => {
+    const now = Date.now();
+    if (
+      !forceRefresh &&
+      cachedProviders &&
+      now - cachedProviders.fetchedAt < PROVIDER_CACHE_TTL_MS
+    ) {
+      const preferences = getProviderPreferences(db);
+      return cachedProviders.data.map((item) => {
+        const pref = preferences.get(item.provider);
+        const favoriteSet = new Set(pref?.favoriteModels ?? []);
+        return {
+          ...item,
+          enabled: pref?.enabled ?? item.enabled,
+          models: item.models.map((m) => ({
+            ...m,
+            favorite: favoriteSet.has(m.id),
+          })),
+        };
+      });
+    }
+    const preferences = getProviderPreferences(db);
+    const fresh = await inspectProviders({
+      whichImpl: deps.providerWhichImpl,
+      executor: deps.providerExecutor,
+      preferences,
+    });
+    cachedProviders = { data: fresh, fetchedAt: Date.now() };
+    return fresh;
+  };
   const onboardingAgents = createOnboardingAgentsManager({
     db,
     dataDir: config.dataDir,
@@ -634,13 +699,16 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
 
     try {
+      const configuredRoute = getStageModelRoute(db, "tailor_resume");
+      const customPrompt = getCustomStagePrompt(db, "tailor_resume");
       const result = await runResumeTailoringForApplication({
         db,
         dataDir: config.dataDir,
         eventBus,
         applicationId,
-        provider: parsed.data.provider,
-        model: parsed.data.model,
+        provider: parsed.data.provider ?? configuredRoute.provider,
+        model: parsed.data.model ?? configuredRoute.model,
+        promptOverride: customPrompt,
         agenticRunner: deps.agenticRunner,
         tectonicBin: deps.tectonicBin,
         validateFinalTex: deps.validateFinalTex,
@@ -765,14 +833,9 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.get("/api/providers", async (c) => {
-    const preferences = getProviderPreferences(db);
-    const payload = ProvidersHealthResponseSchema.parse({
-      providers: await inspectProviders({
-        whichImpl: deps.providerWhichImpl,
-        executor: deps.providerExecutor,
-        preferences,
-      }),
-    });
+    const refresh = c.req.query("refresh") === "true" || c.req.query("refresh") === "1";
+    const providers = await getCachedProviders(refresh);
+    const payload = ProvidersHealthResponseSchema.parse({ providers });
     return c.json(payload, 200);
   });
 
@@ -796,6 +859,13 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
 
     upsertProviderPreference(db, parsedProvider.data, parsedBody.data);
+    if (cachedProviders) {
+      const updatedList = await getCachedProviders(false);
+      const found = updatedList.find((p) => p.provider === parsedProvider.data);
+      if (found) {
+        return c.json(ProviderStatusResponseSchema.parse({ provider: found }), 200);
+      }
+    }
     const preferences = getProviderPreferences(db);
     const provider = await inspectProvider(parsedProvider.data, {
       whichImpl: deps.providerWhichImpl,
@@ -816,6 +886,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: logoutResult.message }, 400);
     }
 
+    cachedProviders = null;
     const preferences = getProviderPreferences(db);
     const provider = await inspectProvider(parsedProvider.data, {
       whichImpl: deps.providerWhichImpl,
@@ -823,6 +894,127 @@ export function createApp(deps: CreateAppDependencies): Hono {
       preferences,
     });
     return c.json(ProviderStatusResponseSchema.parse({ provider }), 200);
+  });
+
+  app.get("/api/settings", (c) => {
+    const runtime = getRuntimeState(db);
+    const settings = getAppSettings(db);
+    const profile = getCandidateProfile(db);
+    const baseResume = getBaseResumeDoc(db);
+    const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
+    const stories = listKnowledgeDocs(db, "story");
+    const providerUsage = getProviderUsageMetrics(db);
+    const modelRoutes = listStageModelRoutes(db);
+    const prompts = listStagePrompts(db);
+    const boardCatalogCount = (deps.boardCatalog ?? BUILT_IN_BOARD_CATALOG).length;
+
+    return c.json(
+      SettingsResponseSchema.parse({
+        settings,
+        operatingMode: runtime.operatingMode,
+        daemonState: runtime.daemonState,
+        profile,
+        baseResume,
+        supportingDocs,
+        stories,
+        providerUsage,
+        modelRoutes,
+        prompts,
+        boardCatalogCount,
+      }),
+      200,
+    );
+  });
+
+  app.patch("/api/settings", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = UpdateAppSettingsRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid settings payload", issues: parsed.error.issues }, 400);
+    }
+    const updated = updateAppSettings(db, parsed.data);
+    return c.json(updated, 200);
+  });
+
+  app.patch("/api/settings/profile", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = UpdateProfileSettingsRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid profile payload", issues: parsed.error.issues }, 400);
+    }
+    const profile = updateCandidateProfileSettings(db, parsed.data);
+    return c.json({ profile }, 200);
+  });
+
+  app.put("/api/settings/model-routes/:stage", async (c) => {
+    const stageParsed = RoutableStageParamSchema.safeParse(c.req.param("stage"));
+    if (!stageParsed.success) {
+      return c.json({ error: "Unknown pipeline stage" }, 404);
+    }
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = UpdateStageModelRouteRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid model route payload", issues: parsed.error.issues }, 400);
+    }
+    const route = upsertStageModelRoute(db, stageParsed.data, parsed.data);
+    return c.json(UpdateStageModelRouteResponseSchema.parse({ route }), 200);
+  });
+
+  app.put("/api/settings/prompts/:stage", async (c) => {
+    const stageParsed = RoutableStageParamSchema.safeParse(c.req.param("stage"));
+    if (!stageParsed.success) {
+      return c.json({ error: "Unknown pipeline stage" }, 404);
+    }
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = UpdateStagePromptRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid stage prompt payload", issues: parsed.error.issues }, 400);
+    }
+    const entry = upsertStagePrompt(db, stageParsed.data, parsed.data.prompt);
+    return c.json(UpdateStagePromptResponseSchema.parse({ entry }), 200);
+  });
+
+  app.delete("/api/settings/prompts/:stage", (c) => {
+    const stageParsed = RoutableStageParamSchema.safeParse(c.req.param("stage"));
+    if (!stageParsed.success) {
+      return c.json({ error: "Unknown pipeline stage" }, 404);
+    }
+    const entry = resetStagePrompt(db, stageParsed.data);
+    return c.json(UpdateStagePromptResponseSchema.parse({ entry }), 200);
+  });
+
+  app.post("/api/settings/stories", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = CreateKnowledgeStoryRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid story payload", issues: parsed.error.issues }, 400);
+    }
+    const doc = createKnowledgeStory(db, parsed.data);
+    return c.json(KnowledgeDocResponseSchema.parse({ doc }), 201);
+  });
+
+  app.delete("/api/settings/stories/:id", (c) => {
+    const id = c.req.param("id");
+    const deleted = deleteKnowledgeStory(db, id);
+    if (!deleted) {
+      return c.json({ error: "Story not found" }, 404);
+    }
+    return c.json(DeleteKnowledgeDocResponseSchema.parse({ deleted: true, id }), 200);
   });
 
   app.post("/api/jobs/ingest-url", async (c) => {

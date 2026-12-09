@@ -43,6 +43,13 @@
       "when": 1740000005000,
       "tag": "0005_onboarding_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1740000006000,
+      "tag": "0006_settings_control_plane",
+      "breakpoints": true
     }
   ]
 }

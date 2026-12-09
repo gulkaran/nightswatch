@@ -1,11 +1,14 @@
 import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { SettingsModal, type SettingsTabId } from "@/components/settings/SettingsModal";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   ApiError,
   fetchMissionControl,
+  fetchProvidersHealth,
+  fetchSettings,
   loginWithToken,
   queryKeys,
   useNightswatchEvents,
@@ -13,7 +16,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 function TokenLoginGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [token, setToken] = useState("");
@@ -91,13 +94,56 @@ function AuthenticatedOnboarding({
 function AuthenticatedShell() {
   // Keeps the SSE stream open so live events invalidate cached queries app-wide.
   useNightswatchEvents();
+  const queryClient = useQueryClient();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
+
+  // Prefetch Settings (fast SQLite read) and Providers (cached) so opening Settings is instant.
+  useEffect(() => {
+    void queryClient.prefetchQuery({
+      queryKey: queryKeys.settings,
+      queryFn: () => fetchSettings(),
+      staleTime: 30_000,
+    });
+    void queryClient.prefetchQuery({
+      queryKey: queryKeys.providers,
+      queryFn: () => fetchProvidersHealth(),
+      staleTime: 60_000,
+    });
+  }, [queryClient]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        setSettingsTab("general");
+        setSettingsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
-      <AppSidebar />
+      <AppSidebar
+        onOpenSettings={() => {
+          setSettingsTab("general");
+          setSettingsOpen(true);
+        }}
+        onOpenGmail={() => {
+          setSettingsTab("connections");
+          setSettingsOpen(true);
+        }}
+      />
       <main className="min-w-0 flex-1 overflow-x-hidden">
         <Outlet />
       </main>
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

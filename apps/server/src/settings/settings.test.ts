@@ -1,0 +1,170 @@
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type { ServerConfig } from "../config.js";
+import { openDatabase } from "../db/client.js";
+import { seedScenario } from "../db/fixtures/scenarios.js";
+import { EventBus } from "../events/bus.js";
+import { createApp } from "../http/app.js";
+
+function createTestServer() {
+  const handle = openDatabase(":memory:");
+  seedScenario(handle.db, handle.sqlite, "manual-review");
+  const config: ServerConfig = {
+    host: "127.0.0.1",
+    port: 0,
+    dataDir: path.join(os.tmpdir(), "nightswatch-settings-test"),
+    checkpointsDir: path.join(os.tmpdir(), "nightswatch-settings-test", "checkpoints"),
+    dbPath: ":memory:",
+    webDistDir: path.join(os.tmpdir(), "nightswatch-web-dist-missing"),
+    auth: { mode: "local" },
+  };
+  const app = createApp({
+    db: handle.db,
+    sqlite: handle.sqlite,
+    config,
+    eventBus: new EventBus(),
+    providerWhichImpl: () => null,
+  });
+  return { app, handle };
+}
+
+describe("Settings HTTP API", () => {
+  it("loads defaults and persists app settings, model routes, prompts, profile, and stories", async () => {
+    const { app, handle } = createTestServer();
+    try {
+      const initialRes = await app.request("/api/settings");
+      expect(initialRes.status).toBe(200);
+      const initial = (await initialRes.json()) as {
+        settings: { theme: string; font: string; pollingIntervalMinutes: number };
+        modelRoutes: Array<{
+          stage: string;
+          provider: string;
+          model: string;
+          thinkingLevel: string;
+        }>;
+        prompts: Array<{ stage: string; isCustom: boolean; prompt: string }>;
+        providerUsage: Array<{ provider: string; runs: number }>;
+      };
+      expect(initial.settings.theme).toBe("system");
+      expect(initial.settings.font).toBe("sf-pro");
+      expect(initial.settings.pollingIntervalMinutes).toBe(15);
+      expect(initial.modelRoutes.length).toBe(5);
+      expect(initial.prompts.length).toBe(5);
+      expect(initial.prompts.every((p) => !p.isCustom)).toBe(true);
+      expect(initial.providerUsage.length).toBe(3);
+
+      // Update app settings
+      const patchRes = await app.request("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          theme: "dark",
+          font: "inter",
+          pollingIntervalMinutes: 30,
+          dailySubmissionCap: 12,
+          schedulesEnabled: true,
+        }),
+      });
+      expect(patchRes.status).toBe(200);
+      const patched = (await patchRes.json()) as {
+        theme: string;
+        font: string;
+        pollingIntervalMinutes: number;
+        dailySubmissionCap: number | null;
+        schedulesEnabled: boolean;
+      };
+      expect(patched.theme).toBe("dark");
+      expect(patched.font).toBe("inter");
+      expect(patched.pollingIntervalMinutes).toBe(30);
+      expect(patched.dailySubmissionCap).toBe(12);
+      expect(patched.schedulesEnabled).toBe(true);
+
+      // Update model route
+      const routeRes = await app.request("/api/settings/model-routes/tailor_resume", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: "agy",
+          model: "gemini-4-neon-high",
+          thinkingLevel: "high",
+        }),
+      });
+      expect(routeRes.status).toBe(200);
+      const routeData = (await routeRes.json()) as {
+        route: { stage: string; provider: string; model: string; thinkingLevel: string };
+      };
+      expect(routeData.route.provider).toBe("agy");
+      expect(routeData.route.model).toBe("gemini-4-neon-high");
+      expect(routeData.route.thinkingLevel).toBe("high");
+
+      // Customize prompt and reset to default
+      const promptRes = await app.request("/api/settings/prompts/extract_keywords", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Custom keyword prompt for testing" }),
+      });
+      expect(promptRes.status).toBe(200);
+      const promptData = (await promptRes.json()) as {
+        entry: { isCustom: boolean; prompt: string };
+      };
+      expect(promptData.entry.isCustom).toBe(true);
+      expect(promptData.entry.prompt).toBe("Custom keyword prompt for testing");
+
+      const resetRes = await app.request("/api/settings/prompts/extract_keywords", {
+        method: "DELETE",
+      });
+      expect(resetRes.status).toBe(200);
+      const resetData = (await resetRes.json()) as { entry: { isCustom: boolean } };
+      expect(resetData.entry.isCustom).toBe(false);
+
+      // Update profile with education + skills
+      const profileRes = await app.request("/api/settings/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Alex Mercer",
+          email: "alex@example.com",
+          location: "San Francisco, CA",
+          workAuthorization: "US Citizen",
+          skills: ["TypeScript", "SQLite"],
+          education: [
+            {
+              id: "edu-1",
+              school: "University of Waterloo",
+              degree: "B.S.",
+              field: "Computer Science",
+              endDate: "2024",
+            },
+          ],
+          targetRoles: ["Software Engineer"],
+        }),
+      });
+      expect(profileRes.status).toBe(200);
+      const profileData = (await profileRes.json()) as {
+        profile: { fullName: string; skills: string[]; education: Array<{ school: string }> };
+      };
+      expect(profileData.profile.fullName).toBe("Alex Mercer");
+      expect(profileData.profile.skills).toEqual(["TypeScript", "SQLite"]);
+      expect(profileData.profile.education[0]?.school).toBe("University of Waterloo");
+
+      // Create & delete a story
+      const createStoryRes = await app.request("/api/settings/stories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Cut p99 latency by 60%",
+          content: "Rewrote the hot path with batching and connection pooling.",
+        }),
+      });
+      expect(createStoryRes.status).toBe(201);
+      const createdStory = (await createStoryRes.json()) as { doc: { id: string } };
+      const deleteStoryRes = await app.request(`/api/settings/stories/${createdStory.doc.id}`, {
+        method: "DELETE",
+      });
+      expect(deleteStoryRes.status).toBe(200);
+    } finally {
+      handle.close();
+    }
+  });
+});

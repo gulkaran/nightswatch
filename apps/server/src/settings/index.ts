@@ -1,0 +1,544 @@
+import crypto from "node:crypto";
+import {
+  type AppSettings,
+  AppSettingsSchema,
+  CandidateProfileDetailsSchema,
+  type CliProvider,
+  CliProviderSchema,
+  ConnectionsConfigSchema,
+  DiscoveryFilterRulesSchema,
+  type KnowledgeDoc,
+  KnowledgeDocSchema,
+  type ProviderUsageMetric,
+  ProviderUsageMetricSchema,
+  type RoutableStage,
+  RoutableStageSchema,
+  ScheduleWindowSchema,
+  type StageModelRoute,
+  StageModelRouteSchema,
+  type StagePromptEntry,
+  StagePromptEntrySchema,
+  type ThinkingLevel,
+  type UpdateAppSettingsRequest,
+  type UpdateProfileSettingsRequest,
+  type UpdateStageModelRouteRequest,
+} from "@nightswatch/shared";
+import { desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import type { AppDatabase } from "../db/client.js";
+import { getCandidateProfile } from "../db/knowledge-repo.js";
+import {
+  appSettings,
+  candidateProfiles,
+  knowledgeDocs,
+  stageModelRoutes,
+  stagePrompts,
+  tailorTraces,
+  traceSteps,
+} from "../db/schema.js";
+import { buildConvertResumeSystemPrompt } from "../onboarding/convert-prompt.js";
+import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "../onboarding/research-prompt.js";
+import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "../pipeline/prompts.js";
+import { buildTailorSystemPrompt } from "../resume/tailor-prompt.js";
+
+const DEFAULT_AUTOFILL_PROMPT = `You are an application autofill agent. Given a candidate profile, tailored resume, reusable stories, and ATS form fields, produce accurate, concise, truthful answers in the candidate's voice.
+
+Rules:
+- Never fabricate employers, dates, degrees, work authorization, or metrics.
+- Keep open-ended answers direct, grounded in verified projects and achievements, and tailored to the role.
+- For demographic or voluntary self-identification fields, follow the candidate's preferences or select "Decline to self-identify" when unspecified.
+- If a required field cannot be answered truthfully from the candidate's profile or documents, flag it for manual review instead of guessing.`;
+
+export interface StagePromptMetadata {
+  readonly stage: RoutableStage;
+  readonly label: string;
+  readonly description: string;
+  getDefaultPrompt(): string;
+}
+
+export const STAGE_PROMPT_METADATA: readonly StagePromptMetadata[] = [
+  {
+    stage: "extract_keywords",
+    label: "Keyword Extraction",
+    description: "Extracts exact ATS keywords and skill spans from each job posting.",
+    getDefaultPrompt: () => DEFAULT_EXTRACT_KEYWORDS_PROMPT,
+  },
+  {
+    stage: "tailor_resume",
+    label: "Resume Tailoring",
+    description: "Agentic LaTeX tailoring loop with Tectonic layout and fill validation.",
+    getDefaultPrompt: () => buildTailorSystemPrompt({ knowledgeDir: "./knowledge" }),
+  },
+  {
+    stage: "autofill",
+    label: "Form Autofill & Answers",
+    description: "Drafts answers to ATS form questions and open-ended prompts.",
+    getDefaultPrompt: () => DEFAULT_AUTOFILL_PROMPT,
+  },
+  {
+    stage: "onboarding_conversion",
+    label: "Resume LaTeX Conversion",
+    description: "Converts an uploaded resume into the canonical LaTeX template.",
+    getDefaultPrompt: () => buildConvertResumeSystemPrompt(),
+  },
+  {
+    stage: "onboarding_research",
+    label: "Profile Research",
+    description: "Extracts verified candidate facts and contact links from public sources.",
+    getDefaultPrompt: () => ONBOARDING_RESEARCH_SYSTEM_PROMPT,
+  },
+];
+
+export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
+  Record<RoutableStage, { provider: CliProvider; model: string; thinkingLevel: ThinkingLevel }>
+> = {
+  extract_keywords: {
+    provider: "agy",
+    model: "gemini-4-hydrogen-medium",
+    thinkingLevel: "low",
+  },
+  tailor_resume: {
+    provider: "agy",
+    model: "gemini-4-neon-medium",
+    thinkingLevel: "medium",
+  },
+  autofill: {
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    thinkingLevel: "medium",
+  },
+  onboarding_conversion: {
+    provider: "agy",
+    model: "gemini-4-neon-medium",
+    thinkingLevel: "medium",
+  },
+  onboarding_research: {
+    provider: "agy",
+    model: "gemini-4-hydrogen-medium",
+    thinkingLevel: "low",
+  },
+};
+
+export function getAppSettings(db: AppDatabase): AppSettings {
+  const row = db.select().from(appSettings).where(eq(appSettings.id, 1)).get();
+  if (row) {
+    return AppSettingsSchema.parse({
+      timezone: row.timezone,
+      language: row.language,
+      theme: row.theme,
+      font: row.font,
+      pollingIntervalMinutes: row.pollingIntervalMinutes,
+      dailySubmissionCap: row.dailySubmissionCap,
+      notificationsLinqNeedsInput: row.notificationsLinqNeedsInput,
+      schedulesEnabled: row.schedulesEnabled,
+      schedules: z.array(ScheduleWindowSchema).parse(JSON.parse(row.schedulesJson || "[]")),
+      connections: ConnectionsConfigSchema.parse(JSON.parse(row.connectionsJson || "{}")),
+      updatedAt: row.updatedAt,
+    });
+  }
+
+  const now = new Date().toISOString();
+  const defaults = AppSettingsSchema.parse({
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    language: "en-US",
+    theme: "system",
+    font: "sf-pro",
+    pollingIntervalMinutes: 15,
+    dailySubmissionCap: null,
+    notificationsLinqNeedsInput: true,
+    schedulesEnabled: false,
+    schedules: [],
+    connections: {},
+    updatedAt: now,
+  });
+
+  db.insert(appSettings)
+    .values({
+      id: 1,
+      timezone: defaults.timezone,
+      language: defaults.language,
+      theme: defaults.theme,
+      font: defaults.font,
+      pollingIntervalMinutes: defaults.pollingIntervalMinutes,
+      dailySubmissionCap: defaults.dailySubmissionCap,
+      notificationsLinqNeedsInput: defaults.notificationsLinqNeedsInput,
+      schedulesEnabled: defaults.schedulesEnabled,
+      schedulesJson: JSON.stringify(defaults.schedules),
+      connectionsJson: JSON.stringify(defaults.connections),
+      updatedAt: defaults.updatedAt,
+    })
+    .run();
+
+  return defaults;
+}
+
+export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsRequest): AppSettings {
+  const current = getAppSettings(db);
+  const now = new Date().toISOString();
+  const next = AppSettingsSchema.parse({
+    timezone: input.timezone ?? current.timezone,
+    language: input.language ?? current.language,
+    theme: input.theme ?? current.theme,
+    font: input.font ?? current.font,
+    pollingIntervalMinutes: input.pollingIntervalMinutes ?? current.pollingIntervalMinutes,
+    dailySubmissionCap:
+      input.dailySubmissionCap !== undefined
+        ? input.dailySubmissionCap
+        : current.dailySubmissionCap,
+    notificationsLinqNeedsInput:
+      input.notificationsLinqNeedsInput ?? current.notificationsLinqNeedsInput,
+    schedulesEnabled: input.schedulesEnabled ?? current.schedulesEnabled,
+    schedules: input.schedules ?? current.schedules,
+    connections: input.connections ?? current.connections,
+    updatedAt: now,
+  });
+
+  db.update(appSettings)
+    .set({
+      timezone: next.timezone,
+      language: next.language,
+      theme: next.theme,
+      font: next.font,
+      pollingIntervalMinutes: next.pollingIntervalMinutes,
+      dailySubmissionCap: next.dailySubmissionCap,
+      notificationsLinqNeedsInput: next.notificationsLinqNeedsInput,
+      schedulesEnabled: next.schedulesEnabled,
+      schedulesJson: JSON.stringify(next.schedules),
+      connectionsJson: JSON.stringify(next.connections),
+      updatedAt: next.updatedAt,
+    })
+    .where(eq(appSettings.id, 1))
+    .run();
+
+  return next;
+}
+
+export function listStageModelRoutes(db: AppDatabase): StageModelRoute[] {
+  const rows = db.select().from(stageModelRoutes).all();
+  const byStage = new Map(rows.map((row) => [row.stage, row]));
+
+  return RoutableStageSchema.options.map((stage) => {
+    const saved = byStage.get(stage);
+    const fallback = DEFAULT_STAGE_MODEL_ROUTES[stage];
+    return StageModelRouteSchema.parse({
+      stage,
+      provider: saved?.provider ?? fallback.provider,
+      model: saved?.model ?? fallback.model,
+      thinkingLevel: saved?.thinkingLevel ?? fallback.thinkingLevel,
+      updatedAt: saved?.updatedAt ?? null,
+    });
+  });
+}
+
+export function getStageModelRoute(db: AppDatabase, stage: RoutableStage): StageModelRoute {
+  const saved = db.select().from(stageModelRoutes).where(eq(stageModelRoutes.stage, stage)).get();
+  const fallback = DEFAULT_STAGE_MODEL_ROUTES[stage];
+  return StageModelRouteSchema.parse({
+    stage,
+    provider: saved?.provider ?? fallback.provider,
+    model: saved?.model ?? fallback.model,
+    thinkingLevel: saved?.thinkingLevel ?? fallback.thinkingLevel,
+    updatedAt: saved?.updatedAt ?? null,
+  });
+}
+
+export function upsertStageModelRoute(
+  db: AppDatabase,
+  stage: RoutableStage,
+  input: UpdateStageModelRouteRequest,
+): StageModelRoute {
+  const now = new Date().toISOString();
+  const parsed = StageModelRouteSchema.parse({
+    stage,
+    provider: input.provider,
+    model: input.model,
+    thinkingLevel: input.thinkingLevel,
+    updatedAt: now,
+  });
+
+  db.insert(stageModelRoutes)
+    .values({
+      stage: parsed.stage,
+      provider: parsed.provider,
+      model: parsed.model,
+      thinkingLevel: parsed.thinkingLevel,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: stageModelRoutes.stage,
+      set: {
+        provider: parsed.provider,
+        model: parsed.model,
+        thinkingLevel: parsed.thinkingLevel,
+        updatedAt: now,
+      },
+    })
+    .run();
+
+  return parsed;
+}
+
+export function listStagePrompts(db: AppDatabase): StagePromptEntry[] {
+  const rows = db.select().from(stagePrompts).all();
+  const byStage = new Map(rows.map((row) => [row.stage, row]));
+
+  return STAGE_PROMPT_METADATA.map((meta) => {
+    const saved = byStage.get(meta.stage);
+    const defaultPrompt = meta.getDefaultPrompt();
+    return StagePromptEntrySchema.parse({
+      stage: meta.stage,
+      label: meta.label,
+      description: meta.description,
+      prompt: saved ? saved.prompt : defaultPrompt,
+      defaultPrompt,
+      isCustom: Boolean(saved),
+      updatedAt: saved?.updatedAt ?? null,
+    });
+  });
+}
+
+export function getCustomStagePrompt(db: AppDatabase, stage: RoutableStage): string | undefined {
+  const saved = db.select().from(stagePrompts).where(eq(stagePrompts.stage, stage)).get();
+  const trimmed = saved?.prompt.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function upsertStagePrompt(
+  db: AppDatabase,
+  stage: RoutableStage,
+  prompt: string,
+): StagePromptEntry {
+  const meta = STAGE_PROMPT_METADATA.find((item) => item.stage === stage);
+  if (!meta) {
+    throw new Error(`Unknown stage: ${stage}`);
+  }
+  const defaultPrompt = meta.getDefaultPrompt();
+  const trimmed = prompt.trim();
+  const now = new Date().toISOString();
+
+  if (trimmed === defaultPrompt.trim()) {
+    db.delete(stagePrompts).where(eq(stagePrompts.stage, stage)).run();
+    return StagePromptEntrySchema.parse({
+      stage,
+      label: meta.label,
+      description: meta.description,
+      prompt: defaultPrompt,
+      defaultPrompt,
+      isCustom: false,
+      updatedAt: null,
+    });
+  }
+
+  db.insert(stagePrompts)
+    .values({
+      stage,
+      prompt: trimmed,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: stagePrompts.stage,
+      set: {
+        prompt: trimmed,
+        updatedAt: now,
+      },
+    })
+    .run();
+
+  return StagePromptEntrySchema.parse({
+    stage,
+    label: meta.label,
+    description: meta.description,
+    prompt: trimmed,
+    defaultPrompt,
+    isCustom: true,
+    updatedAt: now,
+  });
+}
+
+export function resetStagePrompt(db: AppDatabase, stage: RoutableStage): StagePromptEntry {
+  const meta = STAGE_PROMPT_METADATA.find((item) => item.stage === stage);
+  if (!meta) {
+    throw new Error(`Unknown stage: ${stage}`);
+  }
+  db.delete(stagePrompts).where(eq(stagePrompts.stage, stage)).run();
+  const defaultPrompt = meta.getDefaultPrompt();
+  return StagePromptEntrySchema.parse({
+    stage,
+    label: meta.label,
+    description: meta.description,
+    prompt: defaultPrompt,
+    defaultPrompt,
+    isCustom: false,
+    updatedAt: null,
+  });
+}
+
+export function getProviderUsageMetrics(db: AppDatabase): ProviderUsageMetric[] {
+  const totals = new Map<
+    CliProvider,
+    { runs: number; inputTokens: number; outputTokens: number; totalTokens: number }
+  >();
+  for (const provider of CliProviderSchema.options) {
+    totals.set(provider, { runs: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 });
+  }
+
+  const steps = db.select({ provider: traceSteps.provider }).from(traceSteps).all();
+  for (const step of steps) {
+    const parsed = CliProviderSchema.safeParse(step.provider);
+    if (parsed.success) {
+      const bucket = totals.get(parsed.data);
+      if (bucket) {
+        bucket.runs += 1;
+      }
+    }
+  }
+
+  const traces = db.select({ snapshotJson: tailorTraces.snapshotJson }).from(tailorTraces).all();
+  for (const row of traces) {
+    try {
+      const snap = JSON.parse(row.snapshotJson) as {
+        provider?: string;
+        inputTokens?: number;
+        outputTokens?: number;
+        totalTokens?: number;
+      };
+      const parsed = CliProviderSchema.safeParse(snap.provider);
+      if (parsed.success) {
+        const bucket = totals.get(parsed.data);
+        if (bucket) {
+          bucket.inputTokens += Math.max(0, Number(snap.inputTokens ?? 0));
+          bucket.outputTokens += Math.max(0, Number(snap.outputTokens ?? 0));
+          bucket.totalTokens += Math.max(0, Number(snap.totalTokens ?? 0));
+        }
+      }
+    } catch {
+      // Skip malformed trace JSON.
+    }
+  }
+
+  return CliProviderSchema.options.map((provider) => {
+    const bucket = totals.get(provider) ?? {
+      runs: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+    };
+    return ProviderUsageMetricSchema.parse({
+      provider,
+      ...bucket,
+    });
+  });
+}
+
+export function updateCandidateProfileSettings(
+  db: AppDatabase,
+  input: UpdateProfileSettingsRequest,
+) {
+  const now = new Date().toISOString();
+  const existing = db
+    .select({ id: candidateProfiles.id })
+    .from(candidateProfiles)
+    .orderBy(desc(candidateProfiles.updatedAt))
+    .limit(1)
+    .get();
+  const profileId = existing?.id ?? "profile-primary";
+
+  const targetRoles =
+    input.targetRoles.length > 0 ? input.targetRoles : input.discoveryRules.targetRoles;
+  const discoveryRules = DiscoveryFilterRulesSchema.parse({
+    ...input.discoveryRules,
+    targetRoles:
+      input.discoveryRules.targetRoles.length > 0 ? input.discoveryRules.targetRoles : targetRoles,
+  });
+  const details = CandidateProfileDetailsSchema.parse({
+    phone: input.phone,
+    linkedin: input.linkedin,
+    github: input.github,
+    website: input.website,
+    yearsExperience: input.yearsExperience,
+    experienceMinYears: input.experienceMinYears,
+    experienceMaxYears: input.experienceMaxYears,
+    salaryCurrency: input.salaryCurrency,
+    authorizedCountries: input.authorizedCountries,
+    sponsorshipNow: input.sponsorshipNow,
+    sponsorshipLater: input.sponsorshipLater,
+    willingToRelocate: input.willingToRelocate,
+    noticePeriod: input.noticePeriod,
+    education: input.education,
+    skills: input.skills,
+  });
+
+  if (existing) {
+    db.update(candidateProfiles)
+      .set({
+        fullName: input.fullName,
+        email: input.email,
+        location: input.location,
+        summary: input.summary,
+        workAuthorization: input.workAuthorization,
+        targetRolesJson: JSON.stringify(targetRoles),
+        discoveryRulesJson: JSON.stringify(discoveryRules),
+        detailsJson: JSON.stringify(details),
+        updatedAt: now,
+      })
+      .where(eq(candidateProfiles.id, profileId))
+      .run();
+  } else {
+    db.insert(candidateProfiles)
+      .values({
+        id: profileId,
+        fullName: input.fullName,
+        email: input.email,
+        location: input.location,
+        summary: input.summary,
+        workAuthorization: input.workAuthorization,
+        targetRolesJson: JSON.stringify(targetRoles),
+        discoveryRulesJson: JSON.stringify(discoveryRules),
+        detailsJson: JSON.stringify(details),
+        updatedAt: now,
+      })
+      .run();
+  }
+
+  return getCandidateProfile(db);
+}
+
+export function createKnowledgeStory(
+  db: AppDatabase,
+  input: { title: string; content: string },
+): KnowledgeDoc {
+  const now = new Date().toISOString();
+  const id = `story-${crypto.randomUUID().slice(0, 12)}`;
+  db.insert(knowledgeDocs)
+    .values({
+      id,
+      kind: "story",
+      title: input.title,
+      content: input.content,
+      sourceUrl: null,
+      updatedAt: now,
+    })
+    .run();
+
+  return KnowledgeDocSchema.parse({
+    id,
+    kind: "story",
+    title: input.title,
+    content: input.content,
+    sourceUrl: null,
+    updatedAt: now,
+  });
+}
+
+export function deleteKnowledgeStory(db: AppDatabase, id: string): boolean {
+  const existing = db
+    .select({ id: knowledgeDocs.id, kind: knowledgeDocs.kind })
+    .from(knowledgeDocs)
+    .where(eq(knowledgeDocs.id, id))
+    .get();
+  if (!existing || existing.kind !== "story") {
+    return false;
+  }
+  db.delete(knowledgeDocs).where(eq(knowledgeDocs.id, id)).run();
+  return true;
+}

@@ -849,6 +849,10 @@ export function completeOnboarding(
       ? input.profile.targetRoles
       : input.profile.discoveryRules.targetRoles;
 
+  const researchRun = getOnboardingAgentRun(db, "resume_research");
+  const extractedEducation = researchRun?.contactSuggestions?.education ?? [];
+  const extractedSkills = researchRun?.contactSuggestions?.skills ?? [];
+
   const details = CandidateProfileDetailsSchema.parse({
     phone: input.profile.phone,
     linkedin: input.profile.linkedin,
@@ -863,6 +867,8 @@ export function completeOnboarding(
     sponsorshipLater: input.profile.sponsorshipLater,
     willingToRelocate: input.profile.willingToRelocate,
     noticePeriod: input.profile.noticePeriod,
+    education: extractedEducation,
+    skills: extractedSkills,
   });
 
   const existingProfile = db

@@ -1,0 +1,260 @@
+import { applyThemePreference } from "@/lib/appearance";
+import { cn } from "@/lib/cn";
+import type {
+  AppSettings,
+  DaemonState,
+  OperatingMode,
+  ThemePreference,
+  UpdateAppSettingsRequest,
+} from "@nightswatch/shared";
+import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
+
+const TIMEZONE_OPTIONS = [
+  { value: "UTC", label: "UTC" },
+  { value: "America/New_York", label: "America / New York (ET)" },
+  { value: "America/Chicago", label: "America / Chicago (CT)" },
+  { value: "America/Denver", label: "America / Denver (MT)" },
+  { value: "America/Los_Angeles", label: "America / Los Angeles (PT)" },
+  { value: "America/Toronto", label: "America / Toronto" },
+  { value: "Europe/London", label: "Europe / London" },
+  { value: "Europe/Berlin", label: "Europe / Berlin" },
+  { value: "Asia/Tokyo", label: "Asia / Tokyo" },
+  { value: "Asia/Kolkata", label: "Asia / Kolkata" },
+] as const;
+
+const LANGUAGE_OPTIONS = [
+  { value: "en-US", label: "English (US)" },
+  { value: "en-GB", label: "English (UK)" },
+  { value: "en-CA", label: "English (Canada)" },
+] as const;
+
+const OPERATING_MODE_OPTIONS: readonly { value: OperatingMode; label: string }[] = [
+  { value: "full_autopilot", label: "Full Autopilot" },
+  { value: "approve_before_submit", label: "Approve Before Submit" },
+  { value: "discover", label: "Discover" },
+];
+
+export function GeneralSettingsPage({
+  settings,
+  daemonState,
+  operatingMode,
+  isSaving,
+  onUpdateSettings,
+  onUpdateRuntime,
+}: {
+  settings: AppSettings;
+  daemonState: DaemonState;
+  operatingMode: OperatingMode;
+  isSaving: boolean;
+  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
+  onUpdateRuntime: (patch: { daemonState?: DaemonState; operatingMode?: OperatingMode }) => void;
+}) {
+  const timezoneOptions = TIMEZONE_OPTIONS.some((opt) => opt.value === settings.timezone)
+    ? TIMEZONE_OPTIONS
+    : [{ value: settings.timezone, label: settings.timezone }, ...TIMEZONE_OPTIONS];
+
+  return (
+    <div className="space-y-6">
+      <SettingsSection title="Daemon">
+        <SettingsRow
+          label="Background work"
+          description="Pause or resume all polling, tailoring, and autofill runs. Synced with Mission Control."
+        >
+          <SettingsToggle
+            checked={daemonState === "running"}
+            disabled={isSaving}
+            ariaLabel="Run background work"
+            onChange={(running) => onUpdateRuntime({ daemonState: running ? "running" : "paused" })}
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          label="Operating mode"
+          description="Controls how far Nightswatch advances each matched posting when schedules are off."
+        >
+          <SettingsSelect
+            ariaLabel="Operating mode"
+            value={operatingMode}
+            disabled={isSaving}
+            options={OPERATING_MODE_OPTIONS}
+            onChange={(value) => onUpdateRuntime({ operatingMode: value as OperatingMode })}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="Locale">
+        <SettingsRow
+          label="Time zone"
+          description="Used for timestamps, daily submission caps, and scheduled windows."
+        >
+          <SettingsSelect
+            ariaLabel="Time zone"
+            value={settings.timezone}
+            disabled={isSaving}
+            options={timezoneOptions}
+            onChange={(timezone) => onUpdateSettings({ timezone })}
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          label="Language"
+          description="Default language for generated answers and date formatting."
+        >
+          <SettingsSelect
+            ariaLabel="Language"
+            value={settings.language}
+            disabled={isSaving}
+            options={LANGUAGE_OPTIONS}
+            onChange={(language) => onUpdateSettings({ language })}
+          />
+        </SettingsRow>
+      </SettingsSection>
+    </div>
+  );
+}
+
+function ThemePreviewCard({
+  theme,
+  label,
+  selected,
+  onSelect,
+}: {
+  theme: ThemePreference;
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        "group flex cursor-pointer flex-col overflow-hidden rounded-xl border p-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        selected
+          ? "border-primary bg-primary/5"
+          : "border-border bg-card/60 hover:border-foreground/25",
+      )}
+    >
+      <div className="relative h-24 w-full overflow-hidden rounded-lg border border-border/70">
+        {theme === "system" ? (
+          <div className="grid h-full grid-cols-2">
+            <div className="flex flex-col gap-1.5 bg-zinc-50 p-2.5">
+              <div className="h-2 w-10 rounded-full bg-zinc-300" />
+              <div className="h-2 w-14 rounded-full bg-zinc-200" />
+              <div className="mt-auto h-4 w-full rounded bg-white shadow-2xs" />
+            </div>
+            <div className="flex flex-col gap-1.5 bg-neutral-950 p-2.5">
+              <div className="h-2 w-10 rounded-full bg-neutral-700" />
+              <div className="h-2 w-14 rounded-full bg-neutral-800" />
+              <div className="mt-auto h-4 w-full rounded bg-neutral-900" />
+            </div>
+          </div>
+        ) : theme === "light" ? (
+          <div className="flex h-full bg-zinc-50">
+            <div className="w-1/4 border-r border-zinc-200 bg-zinc-100 p-2">
+              <div className="h-1.5 w-full rounded-full bg-zinc-300" />
+              <div className="mt-1.5 h-1.5 w-3/4 rounded-full bg-zinc-200" />
+            </div>
+            <div className="flex flex-1 flex-col gap-1.5 p-2.5">
+              <div className="h-2 w-16 rounded-full bg-zinc-300" />
+              <div className="h-2 w-24 rounded-full bg-zinc-200" />
+              <div className="mt-auto flex items-center justify-end rounded bg-white px-2 py-1 shadow-2xs">
+                <div className="h-2 w-2 rounded-full bg-blue-500" />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex h-full bg-black">
+            <div className="w-1/4 border-r border-white/10 bg-neutral-950 p-2">
+              <div className="h-1.5 w-full rounded-full bg-neutral-700" />
+              <div className="mt-1.5 h-1.5 w-3/4 rounded-full bg-neutral-800" />
+            </div>
+            <div className="flex flex-1 flex-col gap-1.5 p-2.5">
+              <div className="h-2 w-16 rounded-full bg-neutral-700" />
+              <div className="h-2 w-24 rounded-full bg-neutral-800" />
+              <div className="mt-auto flex items-center justify-end rounded bg-neutral-900 px-2 py-1">
+                <div className="h-2 w-2 rounded-full bg-blue-500" />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      <span className="mt-2 pb-1 text-center text-xs font-medium text-foreground">{label}</span>
+    </button>
+  );
+}
+
+export function AppearanceSettingsPage({
+  settings,
+  onUpdateSettings,
+}: {
+  settings: AppSettings;
+  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
+}) {
+  const handleSelectTheme = (theme: ThemePreference) => {
+    applyThemePreference(theme);
+    onUpdateSettings({ theme });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="space-y-2.5">
+        <h3 className="text-[13px] font-medium text-foreground">Color scheme</h3>
+        <div className="grid grid-cols-3 gap-3">
+          <ThemePreviewCard
+            theme="system"
+            label="System"
+            selected={settings.theme === "system"}
+            onSelect={() => handleSelectTheme("system")}
+          />
+          <ThemePreviewCard
+            theme="light"
+            label="Light"
+            selected={settings.theme === "light"}
+            onSelect={() => handleSelectTheme("light")}
+          />
+          <ThemePreviewCard
+            theme="dark"
+            label="Dark"
+            selected={settings.theme === "dark"}
+            onSelect={() => handleSelectTheme("dark")}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function NotificationsSettingsPage({
+  settings,
+  isSaving,
+  onUpdateSettings,
+}: {
+  settings: AppSettings;
+  isSaving: boolean;
+  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
+}) {
+  return (
+    <div className="space-y-6">
+      <SettingsSection
+        title="Alert rules"
+        description="Minimal alerts only. Email alerts and daily/weekly recaps are intentionally disabled."
+      >
+        <SettingsRow
+          label="Needs Your Input blockers (Linq)"
+          description="Send an iMessage alert via Linq when an application pauses for approval or hits a blocker."
+        >
+          <SettingsToggle
+            checked={settings.notificationsLinqNeedsInput}
+            disabled={isSaving}
+            ariaLabel="Send Linq alerts for Needs Your Input blockers"
+            onChange={(notificationsLinqNeedsInput) =>
+              onUpdateSettings({ notificationsLinqNeedsInput })
+            }
+          />
+        </SettingsRow>
+      </SettingsSection>
+    </div>
+  );
+}

@@ -1,0 +1,769 @@
+import { TagPillInput } from "@/components/onboarding/TagPillInput";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/cn";
+import type {
+  AppSettings,
+  CandidateProfile,
+  EducationEntry,
+  KnowledgeDoc,
+  RemotePolicyKind,
+  SalaryCurrency,
+  UpdateAppSettingsRequest,
+  UpdateProfileSettingsInput,
+  YesNoUnknown,
+} from "@nightswatch/shared";
+import { FileText, Plus, Save, Trash2, Upload } from "lucide-react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
+
+const YES_NO_OPTIONS: readonly { value: YesNoUnknown; label: string }[] = [
+  { value: "yes", label: "Yes" },
+  { value: "no", label: "No" },
+  { value: "unknown", label: "Not specified" },
+];
+
+const CURRENCY_OPTIONS: readonly { value: SalaryCurrency; label: string }[] = [
+  { value: "USD", label: "USD ($)" },
+  { value: "CAD", label: "CAD ($)" },
+  { value: "EUR", label: "EUR (€)" },
+  { value: "GBP", label: "GBP (£)" },
+];
+
+const REMOTE_OPTIONS: readonly { value: RemotePolicyKind; label: string }[] = [
+  { value: "remote", label: "Remote" },
+  { value: "hybrid", label: "Hybrid" },
+  { value: "onsite", label: "On-site" },
+];
+
+function createProfileDraft(profile: CandidateProfile | null): UpdateProfileSettingsInput {
+  return {
+    fullName: profile?.fullName ?? "",
+    email: profile?.email ?? "",
+    phone: profile?.phone ?? "",
+    location: profile?.location ?? "",
+    linkedin: profile?.linkedin ?? "",
+    github: profile?.github ?? "",
+    website: profile?.website ?? "",
+    summary: profile?.summary ?? "",
+    yearsExperience: profile?.yearsExperience ?? 0,
+    experienceMinYears: profile?.experienceMinYears ?? 0,
+    experienceMaxYears: profile?.experienceMaxYears ?? null,
+    salaryCurrency: profile?.salaryCurrency ?? "USD",
+    workAuthorization: profile?.workAuthorization ?? "Authorized to work",
+    authorizedCountries: profile?.authorizedCountries ?? [],
+    sponsorshipNow: profile?.sponsorshipNow ?? "unknown",
+    sponsorshipLater: profile?.sponsorshipLater ?? "unknown",
+    willingToRelocate: profile?.willingToRelocate ?? "unknown",
+    noticePeriod: profile?.noticePeriod ?? "",
+    education: profile?.education ?? [],
+    skills: profile?.skills ?? [],
+    targetRoles: profile?.targetRoles ?? [],
+    discoveryRules: profile?.discoveryRules ?? {
+      targetRoles: [],
+      excludedTitleKeywords: [],
+      requiredSeniority: [],
+      allowedRemotePolicies: [],
+      targetLocations: [],
+      minSalaryUsd: null,
+    },
+  };
+}
+
+export function ProfileSettingsPage({
+  profile,
+  baseResume,
+  supportingDocs,
+  stories,
+  isSaving,
+  onSaveProfile,
+  onUploadSupportingDoc,
+  onDeleteSupportingDoc,
+  onCreateStory,
+  onDeleteStory,
+}: {
+  profile: CandidateProfile | null;
+  baseResume: KnowledgeDoc | null;
+  supportingDocs: readonly KnowledgeDoc[];
+  stories: readonly KnowledgeDoc[];
+  isSaving: boolean;
+  onSaveProfile: (input: UpdateProfileSettingsInput) => void;
+  onUploadSupportingDoc: (file: File) => void;
+  onDeleteSupportingDoc: (id: string) => void;
+  onCreateStory: (input: { title: string; content: string }) => void;
+  onDeleteStory: (id: string) => void;
+}) {
+  const [draft, setDraft] = useState<UpdateProfileSettingsInput>(() => createProfileDraft(profile));
+  const [storyTitle, setStoryTitle] = useState("");
+  const [storyContent, setStoryContent] = useState("");
+  const [showStoryForm, setShowStoryForm] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraft(createProfileDraft(profile));
+  }, [profile]);
+
+  const updateField = <K extends keyof UpdateProfileSettingsInput>(
+    key: K,
+    value: UpdateProfileSettingsInput[K],
+  ) => {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const addEducation = () => {
+    const next: EducationEntry = {
+      id: `edu-${Date.now()}`,
+      school: "",
+      degree: "",
+      field: "",
+      startDate: "",
+      endDate: "",
+      gpa: "",
+    };
+    updateField("education", [...(draft.education ?? []), next]);
+  };
+
+  const updateEducation = (index: number, patch: Partial<EducationEntry>) => {
+    const list = [...(draft.education ?? [])];
+    const current = list[index];
+    if (!current) {
+      return;
+    }
+    list[index] = { ...current, ...patch };
+    updateField("education", list);
+  };
+
+  const removeEducation = (index: number) => {
+    const list = [...(draft.education ?? [])];
+    list.splice(index, 1);
+    updateField("education", list);
+  };
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      onUploadSupportingDoc(file);
+    }
+    event.target.value = "";
+  };
+
+  const handleSave = () => {
+    const cleanedEducation = (draft.education ?? []).filter(
+      (entry) => entry.school.trim().length > 0,
+    );
+    onSaveProfile({
+      ...draft,
+      education: cleanedEducation,
+    });
+  };
+
+  const canSave =
+    draft.fullName.trim().length > 0 &&
+    draft.email.trim().length > 0 &&
+    draft.location.trim().length > 0 &&
+    draft.workAuthorization.trim().length > 0;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Single candidate profile used for deterministic filtering, resume tailoring, and autofill.
+        </p>
+        <Button size="sm" disabled={isSaving || !canSave} onClick={handleSave}>
+          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+          {isSaving ? "Saving..." : "Save profile"}
+        </Button>
+      </div>
+
+      <SettingsSection title="Contact & links">
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="settings-full-name" className="text-xs font-medium text-foreground">
+              Full name
+            </label>
+            <Input
+              id="settings-full-name"
+              size="sm"
+              value={draft.fullName}
+              onChange={(event) => updateField("fullName", event.target.value)}
+              placeholder="Jane Doe"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="settings-email" className="text-xs font-medium text-foreground">
+              Email
+            </label>
+            <Input
+              id="settings-email"
+              type="email"
+              size="sm"
+              value={draft.email}
+              onChange={(event) => updateField("email", event.target.value)}
+              placeholder="jane@example.com"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="settings-phone" className="text-xs font-medium text-foreground">
+              Phone
+            </label>
+            <Input
+              id="settings-phone"
+              size="sm"
+              value={draft.phone ?? ""}
+              onChange={(event) => updateField("phone", event.target.value)}
+              placeholder="+1 (555) 123-4567"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="settings-location" className="text-xs font-medium text-foreground">
+              Location
+            </label>
+            <Input
+              id="settings-location"
+              size="sm"
+              value={draft.location}
+              onChange={(event) => updateField("location", event.target.value)}
+              placeholder="San Francisco, CA"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="settings-linkedin" className="text-xs font-medium text-foreground">
+              LinkedIn
+            </label>
+            <Input
+              id="settings-linkedin"
+              size="sm"
+              value={draft.linkedin ?? ""}
+              onChange={(event) => updateField("linkedin", event.target.value)}
+              placeholder="https://linkedin.com/in/..."
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="settings-github" className="text-xs font-medium text-foreground">
+              GitHub
+            </label>
+            <Input
+              id="settings-github"
+              size="sm"
+              value={draft.github ?? ""}
+              onChange={(event) => updateField("github", event.target.value)}
+              placeholder="https://github.com/..."
+            />
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <label htmlFor="settings-website" className="text-xs font-medium text-foreground">
+              Portfolio / Website
+            </label>
+            <Input
+              id="settings-website"
+              size="sm"
+              value={draft.website ?? ""}
+              onChange={(event) => updateField("website", event.target.value)}
+              placeholder="https://yoursite.dev"
+            />
+          </div>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Experience, education & skills"
+        action={
+          <Button variant="ghost" size="sm" onClick={addEducation}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add education
+          </Button>
+        }
+      >
+        <SettingsRow
+          label="Years of experience"
+          description="Used for ATS experience questions and seniority matching."
+        >
+          <Input
+            type="number"
+            min={0}
+            max={65}
+            size="sm"
+            aria-label="Years of experience"
+            value={String(draft.yearsExperience ?? 0)}
+            onChange={(event) =>
+              updateField("yearsExperience", Math.max(0, Number(event.target.value) || 0))
+            }
+            className="w-20"
+          />
+        </SettingsRow>
+
+        <div className="p-4">
+          <TagPillInput
+            id="settings-skills"
+            label="Skills"
+            variant="default"
+            compact
+            values={draft.skills ?? []}
+            placeholder="TypeScript, React, Distributed Systems..."
+            onChange={(skills) => updateField("skills", skills)}
+          />
+        </div>
+
+        {(draft.education ?? []).length > 0 ? (
+          <div className="divide-y divide-border">
+            {(draft.education ?? []).map((edu, index) => (
+              <div key={edu.id} className="space-y-2.5 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Education #{index + 1}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove education ${index + 1}`}
+                    onClick={() => removeEducation(index)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Input
+                    size="sm"
+                    value={edu.school}
+                    placeholder="University / School"
+                    aria-label="School"
+                    onChange={(event) => updateEducation(index, { school: event.target.value })}
+                  />
+                  <Input
+                    size="sm"
+                    value={edu.degree ?? ""}
+                    placeholder="Degree (e.g. B.S.)"
+                    aria-label="Degree"
+                    onChange={(event) => updateEducation(index, { degree: event.target.value })}
+                  />
+                  <Input
+                    size="sm"
+                    value={edu.field ?? ""}
+                    placeholder="Field of study"
+                    aria-label="Field of study"
+                    onChange={(event) => updateEducation(index, { field: event.target.value })}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      size="sm"
+                      value={edu.endDate ?? ""}
+                      placeholder="Grad year"
+                      aria-label="Graduation year"
+                      onChange={(event) => updateEducation(index, { endDate: event.target.value })}
+                    />
+                    <Input
+                      size="sm"
+                      value={edu.gpa ?? ""}
+                      placeholder="GPA"
+                      aria-label="GPA"
+                      onChange={(event) => updateEducation(index, { gpa: event.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="px-4 py-3 text-xs text-muted-foreground">
+            No education entries yet. Add your degree details for ATS autofill.
+          </div>
+        )}
+      </SettingsSection>
+
+      <SettingsSection title="Work authorization & logistics">
+        <SettingsRow label="Work authorization summary">
+          <Input
+            size="sm"
+            aria-label="Work authorization summary"
+            value={draft.workAuthorization}
+            onChange={(event) => updateField("workAuthorization", event.target.value)}
+            className="w-60"
+          />
+        </SettingsRow>
+        <div className="p-4">
+          <TagPillInput
+            id="settings-auth-countries"
+            label="Authorized countries"
+            variant="default"
+            compact
+            values={draft.authorizedCountries ?? []}
+            placeholder="United States, Canada..."
+            onChange={(countries) => updateField("authorizedCountries", countries)}
+          />
+        </div>
+        <SettingsRow label="Requires sponsorship now">
+          <SettingsSelect
+            ariaLabel="Requires sponsorship now"
+            value={draft.sponsorshipNow ?? "unknown"}
+            options={YES_NO_OPTIONS}
+            onChange={(value) => updateField("sponsorshipNow", value as YesNoUnknown)}
+          />
+        </SettingsRow>
+        <SettingsRow label="Requires sponsorship in future">
+          <SettingsSelect
+            ariaLabel="Requires sponsorship in future"
+            value={draft.sponsorshipLater ?? "unknown"}
+            options={YES_NO_OPTIONS}
+            onChange={(value) => updateField("sponsorshipLater", value as YesNoUnknown)}
+          />
+        </SettingsRow>
+        <SettingsRow label="Willing to relocate">
+          <SettingsSelect
+            ariaLabel="Willing to relocate"
+            value={draft.willingToRelocate ?? "unknown"}
+            options={YES_NO_OPTIONS}
+            onChange={(value) => updateField("willingToRelocate", value as YesNoUnknown)}
+          />
+        </SettingsRow>
+        <SettingsRow label="Availability / Notice period">
+          <Input
+            size="sm"
+            aria-label="Notice period"
+            value={draft.noticePeriod ?? ""}
+            placeholder="e.g. 2 weeks, Immediately"
+            onChange={(event) => updateField("noticePeriod", event.target.value)}
+            className="w-52"
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Documents & reusable stories"
+        description="Indexed in SQLite FTS5 for resume tailoring evidence and open-ended answers."
+        action={
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.docx,.txt,.md,.tex"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Upload doc
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setShowStoryForm((prev) => !prev)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Add story
+            </Button>
+          </div>
+        }
+      >
+        <SettingsRow
+          label="Base resume"
+          description={baseResume ? baseResume.title : "No base resume uploaded yet."}
+        >
+          <Badge variant={baseResume ? "matched" : "secondary"}>
+            {baseResume ? "Loaded" : "Missing"}
+          </Badge>
+        </SettingsRow>
+
+        {showStoryForm ? (
+          <div className="space-y-2.5 bg-muted/30 p-4">
+            <Input
+              size="sm"
+              value={storyTitle}
+              onChange={(event) => setStoryTitle(event.target.value)}
+              placeholder="Story title (e.g. Scaled payments queue to 10k req/s)"
+              aria-label="Story title"
+            />
+            <textarea
+              rows={3}
+              value={storyContent}
+              onChange={(event) => setStoryContent(event.target.value)}
+              placeholder="Describe the context, technical decisions, and measurable outcome..."
+              aria-label="Story content"
+              className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground placeholder:text-placeholder focus:border-ring focus:outline-none dark:bg-muted"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setShowStoryForm(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={storyTitle.trim().length === 0 || storyContent.trim().length === 0}
+                onClick={() => {
+                  onCreateStory({ title: storyTitle.trim(), content: storyContent.trim() });
+                  setStoryTitle("");
+                  setStoryContent("");
+                  setShowStoryForm(false);
+                }}
+              >
+                Save story
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {supportingDocs.map((doc) => (
+          <SettingsRow key={doc.id} label={doc.title} description="Supporting document">
+            <div className="flex items-center gap-2">
+              <FileText className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Delete ${doc.title}`}
+                onClick={() => onDeleteSupportingDoc(doc.id)}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </SettingsRow>
+        ))}
+
+        {stories.map((story) => (
+          <SettingsRow key={story.id} label={story.title} description={story.content.slice(0, 110)}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Delete story ${story.title}`}
+              onClick={() => onDeleteStory(story.id)}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </SettingsRow>
+        ))}
+      </SettingsSection>
+    </div>
+  );
+}
+
+export function JobDiscoverySettingsPage({
+  profile,
+  settings,
+  isSaving,
+  onSaveProfile,
+  onUpdateSettings,
+}: {
+  profile: CandidateProfile | null;
+  settings: AppSettings;
+  isSaving: boolean;
+  onSaveProfile: (input: UpdateProfileSettingsInput) => void;
+  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
+}) {
+  const [draft, setDraft] = useState<UpdateProfileSettingsInput>(() => createProfileDraft(profile));
+  const [pollInterval, setPollInterval] = useState(String(settings.pollingIntervalMinutes));
+  const [capEnabled, setCapEnabled] = useState(settings.dailySubmissionCap !== null);
+  const [dailyCap, setDailyCap] = useState(String(settings.dailySubmissionCap ?? 15));
+
+  useEffect(() => {
+    setDraft(createProfileDraft(profile));
+  }, [profile]);
+
+  useEffect(() => {
+    setPollInterval(String(settings.pollingIntervalMinutes));
+    setCapEnabled(settings.dailySubmissionCap !== null);
+    if (settings.dailySubmissionCap !== null) {
+      setDailyCap(String(settings.dailySubmissionCap));
+    }
+  }, [settings.pollingIntervalMinutes, settings.dailySubmissionCap]);
+
+  const rules = draft.discoveryRules ?? {
+    targetRoles: [],
+    excludedTitleKeywords: [],
+    requiredSeniority: [],
+    allowedRemotePolicies: [],
+    targetLocations: [],
+    minSalaryUsd: null,
+  };
+
+  const updateRules = (patch: Partial<typeof rules>) => {
+    setDraft((prev) => ({
+      ...prev,
+      targetRoles: patch.targetRoles ?? prev.targetRoles,
+      discoveryRules: {
+        ...rules,
+        ...patch,
+      },
+    }));
+  };
+
+  const toggleRemotePolicy = (policy: RemotePolicyKind) => {
+    const current = rules.allowedRemotePolicies ?? [];
+    const next = current.includes(policy)
+      ? current.filter((item) => item !== policy)
+      : [...current, policy];
+    updateRules({ allowedRemotePolicies: next });
+  };
+
+  const handleSaveAll = () => {
+    const parsedPoll = Math.min(1440, Math.max(1, Math.round(Number(pollInterval) || 15)));
+    const parsedCap = capEnabled
+      ? Math.min(500, Math.max(1, Math.round(Number(dailyCap) || 15)))
+      : null;
+
+    onUpdateSettings({
+      pollingIntervalMinutes: parsedPoll,
+      dailySubmissionCap: parsedCap,
+    });
+
+    if (profile) {
+      onSaveProfile(draft);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Deterministic pass/skip filters evaluated before keyword extraction or resume tailoring.
+        </p>
+        <Button size="sm" disabled={isSaving} onClick={handleSaveAll}>
+          <Save className="h-3.5 w-3.5" aria-hidden="true" />
+          {isSaving ? "Saving..." : "Save rules"}
+        </Button>
+      </div>
+
+      <SettingsSection title="Role & title filters">
+        <div className="space-y-4 p-4">
+          <TagPillInput
+            id="discovery-target-roles"
+            label="Target roles"
+            variant="default"
+            compact
+            values={rules.targetRoles ?? []}
+            placeholder="Software Engineer, Full Stack Engineer, Backend Engineer..."
+            onChange={(targetRoles) => updateRules({ targetRoles })}
+          />
+          <TagPillInput
+            id="discovery-excluded-keywords"
+            label="Excluded title keywords"
+            variant="default"
+            tone="gray"
+            compact
+            values={rules.excludedTitleKeywords ?? []}
+            placeholder="Manager, Director, Intern, Staff..."
+            onChange={(excludedTitleKeywords) => updateRules({ excludedTitleKeywords })}
+          />
+          <TagPillInput
+            id="discovery-seniority"
+            label="Preferred seniority"
+            variant="default"
+            compact
+            values={rules.requiredSeniority ?? []}
+            placeholder="Mid-level, Senior..."
+            onChange={(requiredSeniority) => updateRules({ requiredSeniority })}
+          />
+        </div>
+      </SettingsSection>
+
+      <SettingsSection title="Location, remote & compensation">
+        <SettingsRow label="Work arrangement" description="Leave all unselected to accept any.">
+          <div className="flex items-center gap-1.5">
+            {REMOTE_OPTIONS.map((option) => {
+              const active = (rules.allowedRemotePolicies ?? []).includes(option.value);
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleRemotePolicy(option.value)}
+                  className={cn(
+                    "cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                    active
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </SettingsRow>
+
+        <div className="p-4">
+          <TagPillInput
+            id="discovery-locations"
+            label="Target locations"
+            variant="default"
+            compact
+            values={rules.targetLocations ?? []}
+            placeholder="San Francisco, New York, Remote US..."
+            onChange={(targetLocations) => updateRules({ targetLocations })}
+          />
+        </div>
+
+        <SettingsRow
+          label="Minimum salary"
+          description="Postings with lower published ranges are skipped."
+        >
+          <div className="flex items-center gap-2">
+            <SettingsSelect
+              ariaLabel="Salary currency"
+              value={draft.salaryCurrency ?? "USD"}
+              options={CURRENCY_OPTIONS}
+              onChange={(value) =>
+                setDraft((prev) => ({ ...prev, salaryCurrency: value as SalaryCurrency }))
+              }
+            />
+            <Input
+              type="number"
+              min={0}
+              step={5000}
+              size="sm"
+              aria-label="Minimum salary"
+              placeholder="No minimum"
+              value={
+                rules.minSalaryUsd === null || rules.minSalaryUsd === undefined
+                  ? ""
+                  : String(rules.minSalaryUsd)
+              }
+              onChange={(event) => {
+                const raw = event.target.value.trim();
+                const parsed = raw.length === 0 ? null : Math.max(1, Math.round(Number(raw) || 0));
+                updateRules({ minSalaryUsd: parsed });
+              }}
+              className="w-32"
+            />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="Polling & submission limits">
+        <SettingsRow
+          label="Polling interval (minutes)"
+          description="How often Nightswatch checks Greenhouse, Ashby, and Lever boards."
+        >
+          <Input
+            type="number"
+            min={1}
+            max={1440}
+            size="sm"
+            aria-label="Polling interval in minutes"
+            value={pollInterval}
+            onChange={(event) => setPollInterval(event.target.value)}
+            className="w-24"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          label="Daily submission cap"
+          description="Stop automatic submissions once this daily limit is reached."
+        >
+          <div className="flex items-center gap-3">
+            {capEnabled ? (
+              <Input
+                type="number"
+                min={1}
+                max={500}
+                size="sm"
+                aria-label="Daily submission cap"
+                value={dailyCap}
+                onChange={(event) => setDailyCap(event.target.value)}
+                className="w-20"
+              />
+            ) : null}
+            <SettingsToggle
+              checked={capEnabled}
+              ariaLabel="Enable daily submission cap"
+              onChange={(enabled) => setCapEnabled(enabled)}
+            />
+          </div>
+        </SettingsRow>
+      </SettingsSection>
+    </div>
+  );
+}

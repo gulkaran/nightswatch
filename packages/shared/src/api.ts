@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AppSettingsSchema,
   ApplicationAnswerSchema,
   type ApplicationBucket,
   ApplicationStatusSchema,
@@ -7,8 +8,11 @@ import {
   CandidateProfileSchema,
   type ChatSection,
   CliProviderSchema,
+  ConnectionsConfigSchema,
   DaemonStateSchema,
   DiscoveryFilterRulesSchema,
+  EducationEntrySchema,
+  FontPreferenceSchema,
   JobPostingSchema,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
@@ -16,11 +20,18 @@ import {
   OnboardingAgentsStateSchema,
   OperatingModeSchema,
   PipelineStageSchema,
+  ProviderUsageMetricSchema,
+  RoutableStageSchema,
   SalaryCurrencySchema,
+  ScheduleWindowSchema,
+  StageModelRouteSchema,
+  StagePromptEntrySchema,
   StageStatusSchema,
   TailorResumeResultSchema,
   TailorTraceSnapshotSchema,
   TailoredResumeSchema,
+  ThemePreferenceSchema,
+  ThinkingLevelSchema,
   TraceStepSchema,
   YesNoUnknownSchema,
 } from "./domain.js";
@@ -290,3 +301,89 @@ export const AuthLoginResponseSchema = z.object({
   authMode: z.enum(["local", "token"]),
 });
 export type AuthLoginResponse = z.infer<typeof AuthLoginResponseSchema>;
+
+export const SettingsResponseSchema = z.object({
+  settings: AppSettingsSchema,
+  operatingMode: OperatingModeSchema,
+  daemonState: DaemonStateSchema,
+  profile: CandidateProfileSchema.nullable(),
+  baseResume: KnowledgeDocSchema.nullable(),
+  supportingDocs: z.array(KnowledgeDocSchema).default([]),
+  stories: z.array(KnowledgeDocSchema).default([]),
+  providerUsage: z.array(ProviderUsageMetricSchema).default([]),
+  modelRoutes: z.array(StageModelRouteSchema).default([]),
+  prompts: z.array(StagePromptEntrySchema).default([]),
+  boardCatalogCount: z.number().int().nonnegative().default(0),
+});
+export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
+
+export const UpdateAppSettingsRequestSchema = z.object({
+  timezone: z.string().trim().min(1).optional(),
+  language: z.string().trim().min(1).optional(),
+  theme: ThemePreferenceSchema.optional(),
+  font: FontPreferenceSchema.optional(),
+  pollingIntervalMinutes: z.number().int().min(1).max(1440).optional(),
+  dailySubmissionCap: z.number().int().min(1).max(500).nullable().optional(),
+  notificationsLinqNeedsInput: z.boolean().optional(),
+  schedulesEnabled: z.boolean().optional(),
+  schedules: z.array(ScheduleWindowSchema).optional(),
+  connections: ConnectionsConfigSchema.optional(),
+});
+export type UpdateAppSettingsRequest = z.infer<typeof UpdateAppSettingsRequestSchema>;
+
+export const UpdateProfileSettingsRequestSchema = z.object({
+  fullName: z.string().trim().min(1),
+  email: z.string().trim().email(),
+  phone: z.string().trim().default(""),
+  location: z.string().trim().min(1),
+  linkedin: z.string().trim().default(""),
+  github: z.string().trim().default(""),
+  website: z.string().trim().default(""),
+  summary: z.string().trim().default(""),
+  yearsExperience: z.number().min(0).max(65).default(0),
+  experienceMinYears: z.number().min(0).max(65).default(0),
+  experienceMaxYears: z.number().min(0).max(65).nullable().default(null),
+  salaryCurrency: SalaryCurrencySchema.default("USD"),
+  workAuthorization: z.string().trim().min(1),
+  authorizedCountries: z.array(z.string().trim().min(1)).default([]),
+  sponsorshipNow: YesNoUnknownSchema.default("unknown"),
+  sponsorshipLater: YesNoUnknownSchema.default("unknown"),
+  willingToRelocate: YesNoUnknownSchema.default("unknown"),
+  noticePeriod: z.string().trim().default(""),
+  education: z.array(EducationEntrySchema).default([]),
+  skills: z.array(z.string().trim().min(1)).default([]),
+  targetRoles: z.array(z.string().trim().min(1)).default([]),
+  discoveryRules: DiscoveryFilterRulesSchema.default({}),
+});
+export type UpdateProfileSettingsInput = z.input<typeof UpdateProfileSettingsRequestSchema>;
+export type UpdateProfileSettingsRequest = z.infer<typeof UpdateProfileSettingsRequestSchema>;
+
+export const UpdateStageModelRouteRequestSchema = z.object({
+  provider: CliProviderSchema,
+  model: z.string().trim().min(1),
+  thinkingLevel: ThinkingLevelSchema.default("medium"),
+});
+export type UpdateStageModelRouteRequest = z.infer<typeof UpdateStageModelRouteRequestSchema>;
+
+export const UpdateStageModelRouteResponseSchema = z.object({
+  route: StageModelRouteSchema,
+});
+export type UpdateStageModelRouteResponse = z.infer<typeof UpdateStageModelRouteResponseSchema>;
+
+export const UpdateStagePromptRequestSchema = z.object({
+  prompt: z.string().trim().min(1),
+});
+export type UpdateStagePromptRequest = z.infer<typeof UpdateStagePromptRequestSchema>;
+
+export const UpdateStagePromptResponseSchema = z.object({
+  entry: StagePromptEntrySchema,
+});
+export type UpdateStagePromptResponse = z.infer<typeof UpdateStagePromptResponseSchema>;
+
+export const CreateKnowledgeStoryRequestSchema = z.object({
+  title: z.string().trim().min(1),
+  content: z.string().trim().min(1),
+});
+export type CreateKnowledgeStoryRequest = z.infer<typeof CreateKnowledgeStoryRequestSchema>;
+
+export const RoutableStageParamSchema = RoutableStageSchema;

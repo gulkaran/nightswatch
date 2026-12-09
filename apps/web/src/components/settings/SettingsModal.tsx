@@ -1,0 +1,735 @@
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  createKnowledgeStory,
+  deleteKnowledgeStory,
+  deleteSupportingDoc,
+  fetchProvidersHealth,
+  fetchSettings,
+  logoutProvider,
+  queryKeys,
+  resetStagePrompt,
+  updateAppSettings,
+  updateOperatingMode,
+  updateProfileSettings,
+  updateProviderPreference,
+  updateStageModelRoute,
+  updateStagePrompt,
+  uploadSupportingDoc,
+} from "@/lib/api";
+import { applyThemePreference } from "@/lib/appearance";
+import { cn } from "@/lib/cn";
+import type {
+  CliProvider,
+  ProvidersHealthResponse,
+  RoutableStage,
+  SettingsResponse,
+  ThinkingLevel,
+  UpdateAppSettingsRequest,
+  UpdateProfileSettingsInput,
+} from "@nightswatch/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Bell,
+  Compass,
+  Cpu,
+  FileCode2,
+  GitFork,
+  type LucideIcon,
+  Moon,
+  Palette,
+  Plug,
+  Search,
+  SlidersHorizontal,
+  User,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AppearanceSettingsPage,
+  GeneralSettingsPage,
+  NotificationsSettingsPage,
+} from "./GeneralAppearancePages";
+import { JobDiscoverySettingsPage, ProfileSettingsPage } from "./ProfileDiscoveryPages";
+import {
+  ModelRoutingSettingsPage,
+  PromptsSettingsPage,
+  ProvidersSettingsPage,
+} from "./ProvidersRoutingPromptsPages";
+import { ConnectionsSettingsPage, SchedulesSettingsPage } from "./SchedulesConnectionsPages";
+
+export type SettingsTabId =
+  | "general"
+  | "appearance"
+  | "notifications"
+  | "profile"
+  | "discovery"
+  | "providers"
+  | "model_routing"
+  | "prompts"
+  | "schedules"
+  | "connections";
+
+interface NavItem {
+  id: SettingsTabId;
+  label: string;
+  group?: string;
+  icon: LucideIcon;
+  keywords: string;
+}
+
+const NAV_ITEMS: readonly NavItem[] = [
+  {
+    id: "general",
+    label: "General",
+    icon: SlidersHorizontal,
+    keywords: "pause resume daemon mode timezone language",
+  },
+  {
+    id: "appearance",
+    label: "Appearance",
+    icon: Palette,
+    keywords: "theme dark light system font typography",
+  },
+  {
+    id: "notifications",
+    label: "Notifications",
+    icon: Bell,
+    keywords: "alerts linq imessage needs input blockers",
+  },
+  {
+    id: "profile",
+    label: "Profile",
+    group: "Candidate",
+    icon: User,
+    keywords:
+      "contact experience education skills work authorization sponsorship stories resume docs",
+  },
+  {
+    id: "discovery",
+    label: "Job Discovery",
+    group: "Candidate",
+    icon: Compass,
+    keywords: "roles seniority remote hybrid locations salary polling cap filter",
+  },
+  {
+    id: "providers",
+    label: "Providers",
+    group: "Agents",
+    icon: Cpu,
+    keywords: "codex claude agy antigravity cli login auth usage tokens",
+  },
+  {
+    id: "model_routing",
+    label: "Model Routing",
+    group: "Agents",
+    icon: GitFork,
+    keywords: "models thinking effort stage extract keywords tailor autofill",
+  },
+  {
+    id: "prompts",
+    label: "Prompts",
+    group: "Agents",
+    icon: FileCode2,
+    keywords: "system prompt editor customize reset default",
+  },
+  {
+    id: "schedules",
+    label: "Schedules & Night Mode",
+    group: "Automation",
+    icon: Moon,
+    keywords: "night mode windows recurring schedule autopilot",
+  },
+  {
+    id: "connections",
+    label: "Connections",
+    group: "Automation",
+    icon: Plug,
+    keywords: "gmail imap linq imessage job boards portfolio github linkedin",
+  },
+];
+
+export function SettingsModal({
+  open,
+  initialTab = "general",
+  onClose,
+}: {
+  open: boolean;
+  initialTab?: SettingsTabId;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [search, setSearch] = useState("");
+  const [busyProvider, setBusyProvider] = useState<CliProvider | null>(null);
+  const [providerError, setProviderError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => fetchSettings(),
+    staleTime: 30_000,
+    enabled: open,
+  });
+
+  const providersQuery = useQuery({
+    queryKey: queryKeys.providers,
+    queryFn: () => fetchProvidersHealth(),
+    staleTime: 60_000,
+    enabled: open,
+  });
+
+  useEffect(() => {
+    if (open) {
+      setActiveTab(initialTab);
+      setSearch("");
+      setStatusMessage(null);
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!settingsQuery.data) {
+      return;
+    }
+    applyThemePreference(settingsQuery.data.settings.theme);
+  }, [settingsQuery.data]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      } else if (
+        event.key === "/" &&
+        document.activeElement?.tagName !== "INPUT" &&
+        document.activeElement?.tagName !== "TEXTAREA"
+      ) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
+  const flashSaved = (label = "Saved") => {
+    setStatusMessage(label);
+    window.setTimeout(() => {
+      setStatusMessage((prev) => (prev === label ? null : prev));
+    }, 1800);
+  };
+
+  const appSettingsMutation = useMutation({
+    mutationFn: (patch: UpdateAppSettingsRequest) => updateAppSettings(patch),
+    onMutate: (patch) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ...patch,
+          },
+        };
+      });
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev ? { ...prev, settings: updated } : prev,
+      );
+      flashSaved();
+    },
+  });
+
+  const runtimeMutation = useMutation({
+    mutationFn: (patch: Parameters<typeof updateOperatingMode>[0]) => updateOperatingMode(patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.missionControl, updated);
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev
+          ? {
+              ...prev,
+              operatingMode: updated.operatingMode,
+              daemonState: updated.daemonState,
+            }
+          : prev,
+      );
+      flashSaved();
+    },
+  });
+
+  const profileMutation = useMutation({
+    mutationFn: (input: UpdateProfileSettingsInput) => updateProfileSettings(input),
+    onSuccess: (result) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev ? { ...prev, profile: result.profile } : prev,
+      );
+      flashSaved("Profile saved");
+    },
+  });
+
+  const modelRouteMutation = useMutation({
+    mutationFn: (input: {
+      stage: RoutableStage;
+      provider: CliProvider;
+      model: string;
+      thinkingLevel: ThinkingLevel;
+    }) =>
+      updateStageModelRoute(input.stage, {
+        provider: input.provider,
+        model: input.model,
+        thinkingLevel: input.thinkingLevel,
+      }),
+    onMutate: (input) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        return {
+          ...prev,
+          modelRoutes: prev.modelRoutes.map((route) =>
+            route.stage === input.stage
+              ? {
+                  ...route,
+                  provider: input.provider,
+                  model: input.model,
+                  thinkingLevel: input.thinkingLevel,
+                }
+              : route,
+          ),
+        };
+      });
+    },
+    onSuccess: ({ route }) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        return {
+          ...prev,
+          modelRoutes: prev.modelRoutes.map((item) => (item.stage === route.stage ? route : item)),
+        };
+      });
+      flashSaved();
+    },
+  });
+
+  const savePromptMutation = useMutation({
+    mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
+      updateStagePrompt(input.stage, { prompt: input.prompt }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      flashSaved("Prompt saved");
+    },
+  });
+
+  const resetPromptMutation = useMutation({
+    mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      flashSaved("Reset to default");
+    },
+  });
+
+  const uploadDocMutation = useMutation({
+    mutationFn: (file: File) => uploadSupportingDoc(file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      flashSaved("Document added");
+    },
+  });
+
+  const deleteDocMutation = useMutation({
+    mutationFn: (id: string) => deleteSupportingDoc(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      flashSaved("Document removed");
+    },
+  });
+
+  const createStoryMutation = useMutation({
+    mutationFn: (input: { title: string; content: string }) => createKnowledgeStory(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      flashSaved("Story added");
+    },
+  });
+
+  const deleteStoryMutation = useMutation({
+    mutationFn: (id: string) => deleteKnowledgeStory(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+      flashSaved("Story removed");
+    },
+  });
+
+  const handleToggleProviderEnabled = async (provider: CliProvider, enabled: boolean) => {
+    setBusyProvider(provider);
+    setProviderError(null);
+    queryClient.setQueryData<ProvidersHealthResponse>(queryKeys.providers, (prev) =>
+      prev
+        ? {
+            providers: prev.providers.map((item) =>
+              item.provider === provider ? { ...item, enabled } : item,
+            ),
+          }
+        : prev,
+    );
+    try {
+      const updated = await updateProviderPreference(provider, { enabled });
+      queryClient.setQueryData<ProvidersHealthResponse>(queryKeys.providers, (prev) =>
+        prev
+          ? {
+              providers: prev.providers.map((item) =>
+                item.provider === provider ? updated.provider : item,
+              ),
+            }
+          : prev,
+      );
+    } catch (error) {
+      setProviderError(error instanceof Error ? error.message : String(error));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleToggleFavoriteModel = async (provider: CliProvider, modelId: string) => {
+    const current = providersQuery.data?.providers.find((p) => p.provider === provider);
+    if (!current) {
+      return;
+    }
+    const existing = current.models.filter((m) => m.favorite).map((m) => m.id);
+    const next = existing.includes(modelId)
+      ? existing.filter((id) => id !== modelId)
+      : [...existing, modelId];
+    const nextSet = new Set(next);
+
+    queryClient.setQueryData<ProvidersHealthResponse>(queryKeys.providers, (prev) =>
+      prev
+        ? {
+            providers: prev.providers.map((item) =>
+              item.provider === provider
+                ? {
+                    ...item,
+                    models: item.models.map((m) => ({
+                      ...m,
+                      favorite: nextSet.has(m.id),
+                    })),
+                  }
+                : item,
+            ),
+          }
+        : prev,
+    );
+
+    setProviderError(null);
+    try {
+      const updated = await updateProviderPreference(provider, { favoriteModels: next });
+      queryClient.setQueryData<ProvidersHealthResponse>(queryKeys.providers, (prev) =>
+        prev
+          ? {
+              providers: prev.providers.map((item) =>
+                item.provider === provider ? updated.provider : item,
+              ),
+            }
+          : prev,
+      );
+    } catch (error) {
+      setProviderError(error instanceof Error ? error.message : String(error));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
+    }
+  };
+
+  const handleLogoutProvider = async (provider: CliProvider) => {
+    setBusyProvider(provider);
+    setProviderError(null);
+    try {
+      const updated = await logoutProvider(provider);
+      queryClient.setQueryData<ProvidersHealthResponse>(queryKeys.providers, (prev) =>
+        prev
+          ? {
+              providers: prev.providers.map((item) =>
+                item.provider === provider ? updated.provider : item,
+              ),
+            }
+          : prev,
+      );
+    } catch (error) {
+      setProviderError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleRefreshProviders = async () => {
+    const refreshed = await fetchProvidersHealth({ refresh: true });
+    queryClient.setQueryData(queryKeys.providers, refreshed);
+  };
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q.length === 0) {
+      return NAV_ITEMS;
+    }
+    return NAV_ITEMS.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.keywords.toLowerCase().includes(q) ||
+        (item.group?.toLowerCase().includes(q) ?? false),
+    );
+  }, [search]);
+
+  if (!open) {
+    return null;
+  }
+
+  const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
+  const data = settingsQuery.data;
+
+  // Group nav items preserving order
+  const groupedSections: Array<{ group: string | null; items: NavItem[] }> = [];
+  for (const item of filteredItems) {
+    const groupKey = item.group ?? null;
+    const last = groupedSections[groupedSections.length - 1];
+    if (last && last.group === groupKey) {
+      last.items.push(item);
+    } else {
+      groupedSections.push({ group: groupKey, items: [item] });
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <dialog
+        open
+        aria-modal="true"
+        aria-label="Settings"
+        className="static m-0 flex h-[min(760px,86vh)] w-[min(980px,94vw)] max-w-none overflow-hidden rounded-2xl border border-border bg-background p-0 text-foreground shadow-2xl"
+      >
+        {/* Left Settings Sidebar */}
+        <aside className="flex w-[228px] shrink-0 flex-col border-r border-border bg-card/65">
+          <div className="p-3">
+            <div className="relative flex items-center">
+              <Search
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search"
+                aria-label="Search settings"
+                className="h-8 w-full rounded-lg border border-transparent bg-muted/60 pr-7 pl-8 text-xs text-foreground placeholder:text-placeholder focus:border-border focus:bg-background focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+              />
+              <kbd className="pointer-events-none absolute right-2 rounded border border-border bg-background/80 px-1 py-0.5 font-mono text-3xs text-muted-foreground">
+                /
+              </kbd>
+            </div>
+          </div>
+
+          <nav
+            aria-label="Settings sections"
+            className="flex-1 space-y-4 overflow-y-auto px-2 pb-4"
+          >
+            {groupedSections.map((section) => (
+              <div key={section.group ?? "top"} className="space-y-0.5">
+                {section.group ? (
+                  <div className="px-2.5 pt-1 pb-1 text-2xs font-medium text-muted-foreground">
+                    {section.group}
+                  </div>
+                ) : null}
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const selected = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-current={selected ? "page" : undefined}
+                      onClick={() => setActiveTab(item.id)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors",
+                        selected
+                          ? "bg-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          selected ? "text-foreground" : "text-icon-muted",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+        </aside>
+
+        {/* Right Content Pane */}
+        <div className="flex min-w-0 flex-1 flex-col bg-background">
+          <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-6">
+            <div className="flex items-center gap-2 text-[13px]">
+              <span className="text-muted-foreground">Settings</span>
+              <span className="text-muted-foreground/50" aria-hidden="true">
+                /
+              </span>
+              <span className="font-medium text-foreground">{activeNav?.label ?? "General"}</span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {statusMessage ? (
+                <span className="text-xs text-success-foreground">{statusMessage}</span>
+              ) : null}
+              <Button variant="ghost" size="icon-sm" aria-label="Close settings" onClick={onClose}>
+                <X className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </header>
+
+          <div className="flex-1 overflow-y-auto px-6 py-6">
+            {settingsQuery.isPending || !data ? (
+              <div className="space-y-4">
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-28 w-full rounded-xl" />
+                <Skeleton className="h-28 w-full rounded-xl" />
+              </div>
+            ) : settingsQuery.isError ? (
+              <div className="rounded-xl border border-error/30 bg-error-surface p-4 text-xs text-error-foreground">
+                Failed to load settings: {settingsQuery.error.message}
+              </div>
+            ) : (
+              <div className="mx-auto max-w-2xl">
+                {activeTab === "general" ? (
+                  <GeneralSettingsPage
+                    settings={data.settings}
+                    daemonState={data.daemonState}
+                    operatingMode={data.operatingMode}
+                    isSaving={appSettingsMutation.isPending || runtimeMutation.isPending}
+                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                    onUpdateRuntime={(patch) => runtimeMutation.mutate(patch)}
+                  />
+                ) : null}
+
+                {activeTab === "appearance" ? (
+                  <AppearanceSettingsPage
+                    settings={data.settings}
+                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                  />
+                ) : null}
+
+                {activeTab === "notifications" ? (
+                  <NotificationsSettingsPage
+                    settings={data.settings}
+                    isSaving={appSettingsMutation.isPending}
+                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                  />
+                ) : null}
+
+                {activeTab === "profile" ? (
+                  <ProfileSettingsPage
+                    profile={data.profile}
+                    baseResume={data.baseResume}
+                    supportingDocs={data.supportingDocs}
+                    stories={data.stories}
+                    isSaving={profileMutation.isPending}
+                    onSaveProfile={(input) => profileMutation.mutate(input)}
+                    onUploadSupportingDoc={(file) => uploadDocMutation.mutate(file)}
+                    onDeleteSupportingDoc={(id) => deleteDocMutation.mutate(id)}
+                    onCreateStory={(input) => createStoryMutation.mutate(input)}
+                    onDeleteStory={(id) => deleteStoryMutation.mutate(id)}
+                  />
+                ) : null}
+
+                {activeTab === "discovery" ? (
+                  <JobDiscoverySettingsPage
+                    profile={data.profile}
+                    settings={data.settings}
+                    isSaving={appSettingsMutation.isPending || profileMutation.isPending}
+                    onSaveProfile={(input) => profileMutation.mutate(input)}
+                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                  />
+                ) : null}
+
+                {activeTab === "providers" ? (
+                  <ProvidersSettingsPage
+                    providers={providersQuery.data?.providers ?? []}
+                    usage={data.providerUsage}
+                    isRefreshing={providersQuery.isFetching}
+                    busyProvider={busyProvider}
+                    actionError={providerError}
+                    onRefresh={() => void handleRefreshProviders()}
+                    onToggleEnabled={(provider, enabled) =>
+                      void handleToggleProviderEnabled(provider, enabled)
+                    }
+                    onToggleFavoriteModel={(provider, modelId) =>
+                      void handleToggleFavoriteModel(provider, modelId)
+                    }
+                    onLogout={(provider) => void handleLogoutProvider(provider)}
+                  />
+                ) : null}
+
+                {activeTab === "model_routing" ? (
+                  <ModelRoutingSettingsPage
+                    routes={data.modelRoutes}
+                    providers={providersQuery.data?.providers ?? []}
+                    onUpdateRoute={(stage, next) => modelRouteMutation.mutate({ stage, ...next })}
+                    onToggleFavoriteModel={(provider, modelId) =>
+                      void handleToggleFavoriteModel(provider, modelId)
+                    }
+                  />
+                ) : null}
+
+                {activeTab === "prompts" ? (
+                  <PromptsSettingsPage
+                    prompts={data.prompts}
+                    isSaving={savePromptMutation.isPending || resetPromptMutation.isPending}
+                    onSavePrompt={(stage, prompt) => savePromptMutation.mutate({ stage, prompt })}
+                    onResetPrompt={(stage) => resetPromptMutation.mutate(stage)}
+                  />
+                ) : null}
+
+                {activeTab === "schedules" ? (
+                  <SchedulesSettingsPage
+                    settings={data.settings}
+                    isSaving={appSettingsMutation.isPending}
+                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                  />
+                ) : null}
+
+                {activeTab === "connections" ? (
+                  <ConnectionsSettingsPage
+                    settings={data.settings}
+                    profile={data.profile}
+                    boardCatalogCount={data.boardCatalogCount}
+                    isSaving={appSettingsMutation.isPending}
+                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                  />
+                ) : null}
+              </div>
+            )}
+          </div>
+        </div>
+      </dialog>
+    </div>
+  );
+}

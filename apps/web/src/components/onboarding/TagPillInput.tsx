@@ -11,6 +11,7 @@ export interface TagPillInputProps {
   hint?: string;
   variant?: "default" | "ghost" | "glass";
   tone?: "blue" | "gray";
+  compact?: boolean;
   onChange: (next: string[]) => void;
 }
 
@@ -33,6 +34,7 @@ export function TagPillInput({
   hint,
   variant = "glass",
   tone = "blue",
+  compact = false,
   onChange,
 }: TagPillInputProps) {
   const [draft, setDraft] = useState("");
@@ -66,9 +68,12 @@ export function TagPillInput({
   };
 
   return (
-    <div className="space-y-2">
+    <div className={compact ? "space-y-1.5" : "space-y-2"}>
       <div className="flex items-baseline justify-between gap-2">
-        <label htmlFor={id} className="block text-sm font-medium text-foreground">
+        <label
+          htmlFor={id}
+          className={cn("block font-medium text-foreground", compact ? "text-xs" : "text-sm")}
+        >
           {label}
         </label>
         {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
@@ -77,7 +82,7 @@ export function TagPillInput({
       <Input
         id={id}
         variant={variant}
-        size="lg"
+        size={compact ? "sm" : "lg"}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={handleKeyDown}
@@ -95,7 +100,8 @@ export function TagPillInput({
             <span
               key={item}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border py-1 pr-1.5 pl-3 text-sm font-medium transition-colors",
+                "inline-flex items-center rounded-full border font-medium transition-colors",
+                compact ? "gap-1 py-0.5 pr-1 pl-2 text-xs" : "gap-1.5 py-1 pr-1.5 pl-3 text-sm",
                 tone === "blue"
                   ? "border-info/35 bg-info-surface text-info-foreground"
                   : "border-input bg-accent text-foreground dark:border-white/15 dark:bg-white/10",

@@ -29,6 +29,7 @@ import {
 import { z } from "zod";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import {
+  appSettings,
   applicationAnswers,
   applications,
   candidateProfiles,
@@ -38,6 +39,8 @@ import {
   onboardingAgentRuns,
   onboardingResumeSources,
   runtimeState,
+  stageModelRoutes,
+  stagePrompts,
   tailorTraces,
   tailoredResumes,
   traceSteps,
@@ -1304,6 +1307,9 @@ export function seedScenario(
     db.delete(knowledgeDocs).run();
     db.delete(candidateProfiles).run();
     db.delete(runtimeState).run();
+    db.delete(appSettings).run();
+    db.delete(stageModelRoutes).run();
+    db.delete(stagePrompts).run();
 
     db.insert(runtimeState)
       .values({
@@ -1328,6 +1334,32 @@ export function seedScenario(
           workAuthorization: profile.workAuthorization,
           targetRolesJson: JSON.stringify(profile.targetRoles),
           discoveryRulesJson: JSON.stringify(profile.discoveryRules),
+          detailsJson: JSON.stringify({
+            yearsExperience: 6,
+            authorizedCountries: ["United States"],
+            sponsorshipNow: "no",
+            sponsorshipLater: "no",
+            willingToRelocate: "yes",
+            skills: [
+              "TypeScript",
+              "Node.js",
+              "React",
+              "SQLite",
+              "PostgreSQL",
+              "Distributed Systems",
+            ],
+            education: [
+              {
+                id: "edu-1",
+                school: "University of California, Berkeley",
+                degree: "B.S.",
+                field: "Computer Science",
+                startDate: "2016",
+                endDate: "2020",
+                gpa: "3.85",
+              },
+            ],
+          }),
           updatedAt: profile.updatedAt,
         })
         .run();

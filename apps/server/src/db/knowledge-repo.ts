@@ -69,6 +69,8 @@ export function getCandidateProfile(db: AppDatabase): CandidateProfile | null {
     sponsorshipLater: details.sponsorshipLater,
     willingToRelocate: details.willingToRelocate,
     noticePeriod: details.noticePeriod,
+    education: details.education,
+    skills: details.skills,
     targetRoles,
     discoveryRules,
     updatedAt: row.updatedAt,
