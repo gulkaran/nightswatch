@@ -11,7 +11,7 @@ Return ONLY valid JSON matching this exact shape (no markdown fences, commentary
 
 Rules:
 - Extract 5 to 25 high-signal keywords and short phrases a resume should match in an ATS scan or recruiter skim.
-- Each keyword must be 1 to 3 words copied verbatim as an exact substring from the job description. Never paraphrase, normalize, invent text, or return full sentences.
+- Each keyword must be 1 to 4 words copied verbatim as an exact substring from the job description. Never paraphrase, normalize, invent text, or return full sentences.
 - One concept per keyword: split bundled lists (for example "Java, Ruby, JavaScript, Scala, and Go" -> five separate keywords).
 - Only extract what the posting says or directly implies. Never add keywords from outside knowledge of the company or role.
 - Deduplicate repeated mentions: keep one entry with the highest importance.
@@ -24,7 +24,7 @@ Rules:
   - Generic filler ("passionate", "team player", "self-starter", "fast-paced") unless the posting stresses it as a requirement
 
 Fields:
-- keyword: exact 1-3 word substring from the posting
+- keyword: exact 1-4 word substring from the posting
 - category: one of:
   - "technology": specific languages, frameworks, libraries, tools, cloud services, or databases
   - "practice": engineering practices and workflows (e.g. code review, staged rollouts, on-call)
