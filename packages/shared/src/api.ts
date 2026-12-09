@@ -354,6 +354,7 @@ export const UpdateAppSettingsRequestSchema = z.object({
   language: z.string().trim().min(1).optional(),
   theme: ThemePreferenceSchema.optional(),
   font: FontPreferenceSchema.optional(),
+  glassOpacity: z.number().int().min(20).max(100).optional(),
   pollingIntervalMinutes: z.number().int().min(1).max(1440).optional(),
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().optional(),
   notificationsLinqNeedsInput: z.boolean().optional(),

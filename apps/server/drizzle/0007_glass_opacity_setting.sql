@@ -1,0 +1,1 @@
+ALTER TABLE app_settings ADD COLUMN glass_opacity INTEGER NOT NULL DEFAULT 75;

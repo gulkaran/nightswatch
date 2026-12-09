@@ -90,7 +90,7 @@ export function JobUrlComposer({
 
   return (
     <section aria-label="Paste job URL" className="mx-auto w-full max-w-2xl">
-      <div className="mission-card-glass overflow-hidden rounded-2xl transition-colors has-[input:focus]:border-primary/45">
+      <div className="context-glass overflow-hidden rounded-2xl transition-colors has-[input:focus]:border-primary/45">
         <form onSubmit={onSubmit} className="px-4 pt-3.5 pb-3">
           <div className="flex items-center gap-2">
             <Link2 className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />

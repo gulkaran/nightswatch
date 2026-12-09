@@ -673,6 +673,7 @@ export const AppSettingsSchema = z.object({
   language: z.string().min(1).default("en-US"),
   theme: ThemePreferenceSchema.default("system"),
   font: FontPreferenceSchema.default("sf-pro"),
+  glassOpacity: z.number().int().min(20).max(100).default(75),
   pollingIntervalMinutes: z.number().int().min(1).max(1440).default(15),
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().default(null),
   notificationsLinqNeedsInput: z.boolean().default(true),

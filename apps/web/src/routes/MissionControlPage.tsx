@@ -101,7 +101,7 @@ function ApplicationSection({
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
   return (
-    <section className="mission-card-glass overflow-hidden rounded-2xl">
+    <section className="context-glass overflow-hidden rounded-2xl">
       <button
         type="button"
         aria-expanded={isOpen}
@@ -365,7 +365,7 @@ export function MissionControlPage() {
       ) : null}
 
       {lastScanResult ? (
-        <output className="mission-card-glass mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
+        <output className="context-glass mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
             <span className="font-semibold">
               {lastScanResult.isFirstSync

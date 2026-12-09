@@ -1,4 +1,10 @@
-import { applyThemePreference } from "@/lib/appearance";
+import {
+  DEFAULT_GLASS_OPACITY,
+  MAX_GLASS_OPACITY,
+  MIN_GLASS_OPACITY,
+  applyGlassOpacity,
+  applyThemePreference,
+} from "@/lib/appearance";
 import { cn } from "@/lib/cn";
 import type {
   AppSettings,
@@ -7,6 +13,7 @@ import type {
   ThemePreference,
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
+import { useEffect, useState } from "react";
 import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
 
 const TIMEZONE_OPTIONS = [
@@ -185,6 +192,12 @@ function ThemePreviewCard({
   );
 }
 
+const GLASS_OPACITY_PRESETS = [
+  { label: "Glass", value: 45 },
+  { label: "Balanced", value: DEFAULT_GLASS_OPACITY },
+  { label: "Solid", value: 100 },
+] as const;
+
 export function AppearanceSettingsPage({
   settings,
   onUpdateSettings,
@@ -192,9 +205,28 @@ export function AppearanceSettingsPage({
   settings: AppSettings;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
+  const [draftOpacity, setDraftOpacity] = useState(settings.glassOpacity);
+
+  useEffect(() => {
+    setDraftOpacity(settings.glassOpacity);
+  }, [settings.glassOpacity]);
+
   const handleSelectTheme = (theme: ThemePreference) => {
     applyThemePreference(theme);
     onUpdateSettings({ theme });
+  };
+
+  const handlePreviewOpacity = (value: number) => {
+    setDraftOpacity(value);
+    applyGlassOpacity(value);
+  };
+
+  const handleCommitOpacity = (value: number) => {
+    setDraftOpacity(value);
+    applyGlassOpacity(value);
+    if (value !== settings.glassOpacity) {
+      onUpdateSettings({ glassOpacity: value });
+    }
   };
 
   return (
@@ -222,6 +254,61 @@ export function AppearanceSettingsPage({
           />
         </div>
       </section>
+
+      <SettingsSection
+        title="Surfaces"
+        description="Controls translucency across cards, floating panels, dialogs, and dropdowns."
+      >
+        <SettingsRow
+          label="Glass opacity"
+          description="Lower values let more background bleed through frosted surfaces; 100% makes them solid."
+        >
+          <div className="flex items-center gap-3">
+            <input
+              type="range"
+              aria-label="Glass opacity"
+              min={MIN_GLASS_OPACITY}
+              max={MAX_GLASS_OPACITY}
+              step={5}
+              value={draftOpacity}
+              onChange={(event) => handlePreviewOpacity(Number(event.target.value))}
+              onPointerUp={(event) => handleCommitOpacity(Number(event.currentTarget.value))}
+              onKeyUp={(event) => handleCommitOpacity(Number(event.currentTarget.value))}
+              onBlur={(event) => handleCommitOpacity(Number(event.currentTarget.value))}
+              className="h-1.5 w-32 cursor-pointer accent-primary"
+            />
+            <span className="w-10 text-right font-mono text-xs tabular-nums text-foreground">
+              {draftOpacity}%
+            </span>
+          </div>
+        </SettingsRow>
+        <SettingsRow
+          label="Presets"
+          description="Quickly switch between translucent and solid surfaces."
+        >
+          <div className="flex items-center gap-1.5">
+            {GLASS_OPACITY_PRESETS.map((preset) => {
+              const active = draftOpacity === preset.value;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleCommitOpacity(preset.value)}
+                  className={cn(
+                    "cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                    active
+                      ? "border-primary/40 bg-primary/10 text-foreground"
+                      : "border-border bg-secondary/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </SettingsRow>
+      </SettingsSection>
     </div>
   );
 }

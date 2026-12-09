@@ -164,7 +164,7 @@ export function ModelPickerPopover({
       {open ? (
         <div
           aria-label="Choose model and thinking level"
-          className="absolute top-full right-0 z-50 mt-1.5 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+          className="dropdown-glass absolute top-full right-0 z-50 mt-1.5 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl shadow-2xl"
         >
           {/* Leftmost provider icon rail */}
           <div className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-border bg-card/70 py-2">

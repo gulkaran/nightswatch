@@ -44,10 +44,7 @@ export function UsageCard({
   return (
     <section
       aria-label="Daily usage"
-      className={cn(
-        "mission-card-glass flex flex-col justify-between gap-4 rounded-2xl p-4",
-        className,
-      )}
+      className={cn("context-glass flex flex-col justify-between gap-4 rounded-2xl p-4", className)}
     >
       <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
         <Gauge className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
@@ -90,10 +87,7 @@ export function ThisMonthCard({
   return (
     <section
       aria-label="This month statistics"
-      className={cn(
-        "mission-card-glass flex flex-col justify-between gap-4 rounded-2xl p-4",
-        className,
-      )}
+      className={cn("context-glass flex flex-col justify-between gap-4 rounded-2xl p-4", className)}
     >
       <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
         <Calendar className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />

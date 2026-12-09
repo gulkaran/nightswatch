@@ -36,7 +36,12 @@ describe("Settings HTTP API", () => {
       const initialRes = await app.request("/api/settings");
       expect(initialRes.status).toBe(200);
       const initial = (await initialRes.json()) as {
-        settings: { theme: string; font: string; pollingIntervalMinutes: number };
+        settings: {
+          theme: string;
+          font: string;
+          glassOpacity: number;
+          pollingIntervalMinutes: number;
+        };
         modelRoutes: Array<{
           stage: string;
           provider: string;
@@ -48,6 +53,7 @@ describe("Settings HTTP API", () => {
       };
       expect(initial.settings.theme).toBe("system");
       expect(initial.settings.font).toBe("sf-pro");
+      expect(initial.settings.glassOpacity).toBe(75);
       expect(initial.settings.pollingIntervalMinutes).toBe(15);
       expect(initial.modelRoutes.length).toBe(5);
       expect(initial.prompts.length).toBe(5);
@@ -61,6 +67,7 @@ describe("Settings HTTP API", () => {
         body: JSON.stringify({
           theme: "dark",
           font: "inter",
+          glassOpacity: 50,
           pollingIntervalMinutes: 30,
           dailySubmissionCap: 12,
           schedulesEnabled: true,
@@ -70,15 +77,22 @@ describe("Settings HTTP API", () => {
       const patched = (await patchRes.json()) as {
         theme: string;
         font: string;
+        glassOpacity: number;
         pollingIntervalMinutes: number;
         dailySubmissionCap: number | null;
         schedulesEnabled: boolean;
       };
       expect(patched.theme).toBe("dark");
       expect(patched.font).toBe("inter");
+      expect(patched.glassOpacity).toBe(50);
       expect(patched.pollingIntervalMinutes).toBe(30);
       expect(patched.dailySubmissionCap).toBe(12);
       expect(patched.schedulesEnabled).toBe(true);
+
+      const mcRes = await app.request("/api/mission-control");
+      expect(mcRes.status).toBe(200);
+      const mc = (await mcRes.json()) as { usage: { dailyLimit: number } };
+      expect(mc.usage.dailyLimit).toBe(12);
 
       // Update model route
       const routeRes = await app.request("/api/settings/model-routes/tailor_resume", {

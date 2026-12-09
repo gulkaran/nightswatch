@@ -17,7 +17,7 @@ import {
   updateStagePrompt,
   uploadSupportingDoc,
 } from "@/lib/api";
-import { applyThemePreference } from "@/lib/appearance";
+import { applyGlassOpacity, applyThemePreference } from "@/lib/appearance";
 import { cn } from "@/lib/cn";
 import type {
   CliProvider,
@@ -193,6 +193,7 @@ export function SettingsModal({
       return;
     }
     applyThemePreference(settingsQuery.data.settings.theme);
+    applyGlassOpacity(settingsQuery.data.settings.glassOpacity);
   }, [settingsQuery.data]);
 
   useEffect(() => {
@@ -517,7 +518,7 @@ export function SettingsModal({
         open
         aria-modal="true"
         aria-label="Settings"
-        className="static m-0 flex h-[min(760px,86vh)] w-[min(980px,94vw)] max-w-none overflow-hidden rounded-2xl border border-border bg-background p-0 text-foreground shadow-2xl"
+        className="dialog-glass static m-0 flex h-[min(760px,86vh)] w-[min(980px,94vw)] max-w-none overflow-hidden rounded-2xl border border-border p-0 text-foreground"
       >
         {/* Left Settings Sidebar */}
         <aside className="flex w-[228px] shrink-0 flex-col border-r border-border bg-card/65">
@@ -586,7 +587,7 @@ export function SettingsModal({
         </aside>
 
         {/* Right Content Pane */}
-        <div className="flex min-w-0 flex-1 flex-col bg-background">
+        <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-6">
             <div className="flex items-center gap-2 text-[13px]">
               <span className="text-muted-foreground">Settings</span>

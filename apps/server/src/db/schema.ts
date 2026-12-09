@@ -193,6 +193,7 @@ export const appSettings = sqliteTable("app_settings", {
   language: text("language").notNull().default("en-US"),
   theme: text("theme").notNull().default("system"),
   font: text("font").notNull().default("sf-pro"),
+  glassOpacity: integer("glass_opacity").notNull().default(75),
   pollingIntervalMinutes: integer("polling_interval_minutes").notNull().default(15),
   dailySubmissionCap: integer("daily_submission_cap"),
   notificationsLinqNeedsInput: integer("notifications_linq_needs_input", { mode: "boolean" })

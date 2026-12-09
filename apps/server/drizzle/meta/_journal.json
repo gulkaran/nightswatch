@@ -50,6 +50,13 @@
       "when": 1740000006000,
       "tag": "0006_settings_control_plane",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1740000007000,
+      "tag": "0007_glass_opacity_setting",
+      "breakpoints": true
     }
   ]
 }

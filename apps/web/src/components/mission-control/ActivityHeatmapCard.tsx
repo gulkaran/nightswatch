@@ -116,7 +116,7 @@ export function ActivityHeatmapCard({
     <section
       aria-label="Application activity"
       className={cn(
-        "mission-card-glass flex flex-col justify-between gap-3.5 rounded-2xl p-4",
+        "context-glass flex flex-col justify-between gap-3.5 rounded-2xl p-4",
         className,
       )}
     >
