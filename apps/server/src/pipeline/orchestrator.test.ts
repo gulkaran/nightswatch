@@ -5,11 +5,13 @@ import { seedScenario } from "../db/fixtures/scenarios.js";
 import { getApplicationDetail, getRuntimeState, listApplications } from "../db/queries.js";
 import { EventBus } from "../events/bus.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
+import { resetStagePrompt, upsertStagePrompt } from "../settings/index.js";
 import {
   ingestJobByUrl,
   runBoardPoll,
   runKeywordExtractionForApplication,
 } from "./orchestrator.js";
+import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "./prompts.js";
 
 function createMockFetch(payloads: Record<string, unknown>): typeof fetch {
   return (async (input: string | URL | Request) => {
@@ -229,6 +231,71 @@ describe("Phase 1A pipeline orchestrator", () => {
         "Tailwind CSS",
       ]);
       expect(refreshed?.traceSteps.some((step) => step.stage === "extract_keywords")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("uses the saved custom extract_keywords prompt from settings and falls back on reset", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      const fetchImpl = createMockFetch({
+        "https://boards-api.greenhouse.io/v1/boards/vercel/jobs/5501?content=true": {
+          id: 5501,
+          title: "Platform Engineer",
+          absolute_url: "https://boards.greenhouse.io/vercel/jobs/5501",
+          location: { name: "Remote (US)" },
+          content: "<p>Build TypeScript and SQLite services.</p>",
+          updated_at: "2026-04-15T19:00:00Z",
+        },
+      });
+
+      const ingested = await ingestJobByUrl({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        url: "https://boards.greenhouse.io/vercel/jobs/5501",
+        fetchImpl,
+      });
+
+      const seenPrompts: string[] = [];
+      const capturingRunner: StructuredProviderRunner = {
+        async runStructured(req) {
+          seenPrompts.push(req.systemPrompt);
+          return {
+            provider: req.provider,
+            model: req.model ?? "gpt-5",
+            data: req.schema.parse({
+              keywords: [{ keyword: "TypeScript", category: "technology", importance: "required" }],
+            }),
+            rawOutput: "{}",
+            durationMs: 10,
+            retries: 0,
+          };
+        },
+      };
+
+      const customPrompt = "# Custom Keyword Prompt\nOnly extract TypeScript.";
+      upsertStagePrompt(handle.db, "extract_keywords", customPrompt);
+
+      await runKeywordExtractionForApplication({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        applicationId: ingested.detail.application.id,
+        provider: "codex",
+        runner: capturingRunner,
+      });
+      expect(seenPrompts[0]).toBe(customPrompt);
+
+      resetStagePrompt(handle.db, "extract_keywords");
+      await runKeywordExtractionForApplication({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        applicationId: ingested.detail.application.id,
+        provider: "codex",
+        runner: capturingRunner,
+      });
+      expect(seenPrompts[1]).toBe(DEFAULT_EXTRACT_KEYWORDS_PROMPT);
     } finally {
       handle.close();
     }

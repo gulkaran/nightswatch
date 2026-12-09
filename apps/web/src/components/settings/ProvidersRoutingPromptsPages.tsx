@@ -12,9 +12,10 @@ import type {
   StagePromptEntry,
   ThinkingLevel,
 } from "@nightswatch/shared";
-import { RotateCcw, Save } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Loader2, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ModelPickerPopover } from "./ModelPickerPopover";
+import { PromptMarkdownEditor } from "./PromptMarkdownEditor";
 import { SettingsRow, SettingsSection } from "./SettingsPrimitives";
 
 const STAGE_META: Readonly<Record<RoutableStage, { label: string; description: string }>> = {
@@ -169,33 +170,161 @@ export function ModelRoutingSettingsPage({
   );
 }
 
+const AUTOSAVE_DELAY_MS = 600;
+
+type PromptSaveStatus = "idle" | "pending" | "saving" | "saved" | "empty" | "error";
+
 export function PromptsSettingsPage({
   prompts,
-  isSaving,
+  isResetting,
   onSavePrompt,
   onResetPrompt,
 }: {
   prompts: readonly StagePromptEntry[];
-  isSaving: boolean;
-  onSavePrompt: (stage: RoutableStage, prompt: string) => void;
-  onResetPrompt: (stage: RoutableStage) => void;
+  isResetting: boolean;
+  onSavePrompt: (stage: RoutableStage, prompt: string) => Promise<StagePromptEntry>;
+  onResetPrompt: (stage: RoutableStage) => Promise<StagePromptEntry>;
 }) {
   const [selectedStage, setSelectedStage] = useState<RoutableStage>(
     prompts[0]?.stage ?? "extract_keywords",
   );
   const active = prompts.find((item) => item.stage === selectedStage) ?? prompts[0] ?? null;
-  const [draft, setDraft] = useState(active?.prompt ?? "");
-
+  const activeStage = active?.stage ?? "extract_keywords";
   const activePrompt = active?.prompt ?? "";
+
+  const [draft, setDraft] = useState(activePrompt);
+  const [saveStatus, setSaveStatus] = useState<PromptSaveStatus>("idle");
+
+  const debounceTimerRef = useRef<number | null>(null);
+  const savedBadgeTimerRef = useRef<number | null>(null);
+  const lastPersistedRef = useRef<{ stage: RoutableStage; prompt: string }>({
+    stage: activeStage,
+    prompt: activePrompt,
+  });
+  const latestDraftRef = useRef<{ stage: RoutableStage; prompt: string }>({
+    stage: activeStage,
+    prompt: activePrompt,
+  });
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  const persistPrompt = useCallback(
+    async (stage: RoutableStage, promptText: string) => {
+      const trimmed = promptText.trim();
+      if (trimmed.length === 0) {
+        setSaveStatus("empty");
+        return;
+      }
+      if (
+        lastPersistedRef.current.stage === stage &&
+        lastPersistedRef.current.prompt.trim() === trimmed
+      ) {
+        return;
+      }
+
+      setSaveStatus("saving");
+      try {
+        const entry = await onSavePrompt(stage, promptText);
+        if (lastPersistedRef.current.stage === stage) {
+          lastPersistedRef.current = { stage, prompt: entry.prompt };
+        }
+        if (
+          latestDraftRef.current.stage === stage &&
+          latestDraftRef.current.prompt.trim() === trimmed
+        ) {
+          setSaveStatus("saved");
+          if (savedBadgeTimerRef.current !== null) {
+            window.clearTimeout(savedBadgeTimerRef.current);
+          }
+          savedBadgeTimerRef.current = window.setTimeout(() => {
+            setSaveStatus((prev) => (prev === "saved" ? "idle" : prev));
+          }, 1800);
+        }
+      } catch {
+        setSaveStatus("error");
+      }
+    },
+    [onSavePrompt],
+  );
+
+  const flushPendingSave = useCallback(() => {
+    clearDebounce();
+    const { stage, prompt } = latestDraftRef.current;
+    if (
+      prompt.trim().length > 0 &&
+      (lastPersistedRef.current.stage !== stage ||
+        lastPersistedRef.current.prompt.trim() !== prompt.trim())
+    ) {
+      void persistPrompt(stage, prompt);
+    }
+  }, [clearDebounce, persistPrompt]);
+
   useEffect(() => {
-    setDraft(activePrompt);
-  }, [activePrompt]);
+    return () => {
+      flushPendingSave();
+      if (savedBadgeTimerRef.current !== null) {
+        window.clearTimeout(savedBadgeTimerRef.current);
+      }
+    };
+  }, [flushPendingSave]);
+
+  const handleSelectStage = (nextStage: RoutableStage) => {
+    if (nextStage === activeStage) {
+      return;
+    }
+    flushPendingSave();
+    const nextEntry = prompts.find((item) => item.stage === nextStage);
+    const nextPrompt = nextEntry?.prompt ?? "";
+    setSelectedStage(nextStage);
+    setDraft(nextPrompt);
+    setSaveStatus("idle");
+    lastPersistedRef.current = { stage: nextStage, prompt: nextPrompt };
+    latestDraftRef.current = { stage: nextStage, prompt: nextPrompt };
+  };
+
+  const handleDraftChange = (nextValue: string) => {
+    setDraft(nextValue);
+    latestDraftRef.current = { stage: activeStage, prompt: nextValue };
+    clearDebounce();
+
+    if (nextValue.trim().length === 0) {
+      setSaveStatus("empty");
+      return;
+    }
+
+    if (
+      lastPersistedRef.current.stage === activeStage &&
+      lastPersistedRef.current.prompt.trim() === nextValue.trim()
+    ) {
+      setSaveStatus("idle");
+      return;
+    }
+
+    setSaveStatus("pending");
+    const targetStage = activeStage;
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
+      void persistPrompt(targetStage, nextValue);
+    }, AUTOSAVE_DELAY_MS);
+  };
+
+  const handleReset = async () => {
+    clearDebounce();
+    const entry = await onResetPrompt(activeStage);
+    setDraft(entry.prompt);
+    lastPersistedRef.current = { stage: activeStage, prompt: entry.prompt };
+    latestDraftRef.current = { stage: activeStage, prompt: entry.prompt };
+    setSaveStatus("idle");
+  };
 
   if (!active) {
     return null;
   }
-
-  const isDirty = draft.trim() !== active.prompt.trim();
 
   return (
     <div className="space-y-4">
@@ -206,7 +335,7 @@ export function PromptsSettingsPage({
             <button
               key={item.stage}
               type="button"
-              onClick={() => setSelectedStage(item.stage)}
+              onClick={() => handleSelectStage(item.stage)}
               className={cn(
                 "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                 selected
@@ -224,46 +353,57 @@ export function PromptsSettingsPage({
       </div>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card/60">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-[13px] font-medium text-foreground">{active.label}</h3>
-              <Badge variant={active.isCustom ? "info" : "secondary"}>
-                {active.isCustom ? "Customized" : "Default"}
-              </Badge>
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">{active.description}</p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={isSaving || !active.isCustom}
-              onClick={() => onResetPrompt(active.stage)}
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Reset to default
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              disabled={isSaving || !isDirty || draft.trim().length === 0}
-              onClick={() => onSavePrompt(active.stage, draft)}
-            >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              Save prompt
-            </Button>
-          </div>
-        </div>
-
-        <textarea
-          aria-label={`${active.label} system prompt`}
+        <PromptMarkdownEditor
+          resetKey={active.stage}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          rows={18}
-          spellCheck={false}
-          className="w-full resize-y bg-transparent p-4 font-mono text-xs leading-relaxed text-foreground focus:outline-none"
+          ariaLabel={`${active.label} system prompt`}
+          onChange={handleDraftChange}
+          onBlur={flushPendingSave}
+          toolbarRight={
+            <>
+              <span
+                aria-live="polite"
+                className={cn(
+                  "inline-flex items-center gap-1 text-[11px] transition-opacity",
+                  saveStatus === "idle" && "opacity-0",
+                  saveStatus === "pending" && "text-muted-foreground",
+                  saveStatus === "saving" && "text-muted-foreground",
+                  saveStatus === "saved" && "text-success-foreground",
+                  saveStatus === "empty" && "text-warning-foreground",
+                  saveStatus === "error" && "text-error-foreground",
+                )}
+              >
+                {saveStatus === "saving" ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    Saving…
+                  </>
+                ) : saveStatus === "saved" ? (
+                  <>
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    Saved
+                  </>
+                ) : saveStatus === "pending" ? (
+                  "Unsaved…"
+                ) : saveStatus === "empty" ? (
+                  "Cannot be empty"
+                ) : saveStatus === "error" ? (
+                  "Save failed"
+                ) : null}
+              </span>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                disabled={isResetting || !active.isCustom}
+                onClick={() => void handleReset()}
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                Reset to default
+              </Button>
+            </>
+          }
         />
       </div>
     </div>

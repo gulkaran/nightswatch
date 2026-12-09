@@ -328,16 +328,29 @@ export function SettingsModal({
   const savePromptMutation = useMutation({
     mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
       updateStagePrompt(input.stage, { prompt: input.prompt }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
-      flashSaved("Prompt saved");
+    onSuccess: ({ entry }) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev
+          ? {
+              ...prev,
+              prompts: prev.prompts.map((item) => (item.stage === entry.stage ? entry : item)),
+            }
+          : prev,
+      );
     },
   });
 
   const resetPromptMutation = useMutation({
     mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+    onSuccess: ({ entry }) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev
+          ? {
+              ...prev,
+              prompts: prev.prompts.map((item) => (item.stage === entry.stage ? entry : item)),
+            }
+          : prev,
+      );
       flashSaved("Reset to default");
     },
   });
@@ -708,9 +721,15 @@ export function SettingsModal({
                 {activeTab === "prompts" ? (
                   <PromptsSettingsPage
                     prompts={data.prompts}
-                    isSaving={savePromptMutation.isPending || resetPromptMutation.isPending}
-                    onSavePrompt={(stage, prompt) => savePromptMutation.mutate({ stage, prompt })}
-                    onResetPrompt={(stage) => resetPromptMutation.mutate(stage)}
+                    isResetting={resetPromptMutation.isPending}
+                    onSavePrompt={async (stage, prompt) => {
+                      const result = await savePromptMutation.mutateAsync({ stage, prompt });
+                      return result.entry;
+                    }}
+                    onResetPrompt={async (stage) => {
+                      const result = await resetPromptMutation.mutateAsync(stage);
+                      return result.entry;
+                    }}
                   />
                 ) : null}
 

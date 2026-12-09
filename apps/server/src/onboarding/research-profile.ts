@@ -28,6 +28,7 @@ import {
   type WhichResolver,
   createCliProviderRunner,
 } from "../providers/index.js";
+import { getCustomStagePrompt } from "../settings/index.js";
 import { selectOnboardingProvider } from "./provider-select.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "./research-prompt.js";
 import { type ResearchPage, publicResearchUrl, readResearchPage } from "./research-web.js";
@@ -1066,6 +1067,7 @@ export async function runOnboardingProfileResearch(
         return;
       }
       batchesRun += 1;
+      const customResearchPrompt = getCustomStagePrompt(input.db, "onboarding_research");
       const payload = batch.map((src) => ({
         id: src.id,
         kind: src.kind,
@@ -1075,7 +1077,7 @@ export async function runOnboardingProfileResearch(
       const result = await runner.runStructured({
         provider: selected.provider,
         model: selected.model ?? undefined,
-        systemPrompt: ONBOARDING_RESEARCH_SYSTEM_PROMPT,
+        systemPrompt: customResearchPrompt ?? ONBOARDING_RESEARCH_SYSTEM_PROMPT,
         userPrompt: JSON.stringify({ sources: payload }),
         schema: RawResearchOutputSchema,
         timeoutMs: 120_000,

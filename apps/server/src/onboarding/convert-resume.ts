@@ -41,6 +41,7 @@ import {
   executeResumeValidate,
   resolveValidateMcpLaunchSpec,
 } from "../resume/validate-mcp.js";
+import { getCustomStagePrompt } from "../settings/index.js";
 import { buildConvertResumeSystemPrompt, buildConvertResumeUserPrompt } from "./convert-prompt.js";
 import { selectOnboardingProvider } from "./provider-select.js";
 
@@ -360,7 +361,11 @@ export async function runOnboardingResumeConversion(
       steps: [preparingStep, draftingStep],
     });
 
-    const systemPrompt = buildConvertResumeSystemPrompt();
+    const customPrompt = getCustomStagePrompt(input.db, "onboarding_conversion");
+    const systemPrompt =
+      customPrompt && customPrompt.trim().length > 0
+        ? customPrompt
+        : buildConvertResumeSystemPrompt();
     const userPrompt = buildConvertResumeUserPrompt({
       title: resumeSource.title,
       rawText: resumeSource.rawText,

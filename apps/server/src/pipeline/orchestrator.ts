@@ -22,6 +22,7 @@ import {
   createCliProviderRunner,
 } from "../providers/index.js";
 import { type FinalResumeValidator, tailorResumeForApplication } from "../resume/index.js";
+import { getCustomStagePrompt } from "../settings/index.js";
 import { extractKeywordsForPosting } from "./extract-keywords.js";
 import { evaluatePostingFilter } from "./filter.js";
 
@@ -144,7 +145,7 @@ export async function runKeywordExtractionForApplication(input: {
       description: row.posting.description,
       provider: input.provider,
       model: input.model,
-      promptOverride: input.promptOverride,
+      promptOverride: input.promptOverride ?? getCustomStagePrompt(input.db, "extract_keywords"),
       runner,
       timeoutMs: input.timeoutMs,
       maxRetries: input.maxRetries,
@@ -227,7 +228,10 @@ export async function runResumeTailoringForApplication(input: {
   tectonicBin?: string;
   validateFinalTex?: FinalResumeValidator;
 }): Promise<TailorResumeResult> {
-  return tailorResumeForApplication(input);
+  return tailorResumeForApplication({
+    ...input,
+    promptOverride: input.promptOverride ?? getCustomStagePrompt(input.db, "tailor_resume"),
+  });
 }
 
 export async function ingestNormalizedPosting(input: {

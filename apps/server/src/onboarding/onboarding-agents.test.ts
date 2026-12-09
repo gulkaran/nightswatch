@@ -19,6 +19,7 @@ import { createApp } from "../http/app.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import { RESUME_LATEX_TEMPLATE } from "../resume/template.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
+import { upsertStagePrompt } from "../settings/index.js";
 import { runOnboardingResumeConversion } from "./convert-resume.js";
 import { createOnboardingAgentsManager } from "./manager.js";
 import { runOnboardingProfileResearch } from "./research-profile.js";
@@ -808,6 +809,112 @@ describe("Onboarding resume conversion & profile research agents", () => {
       manager.start({ kinds: ["resume_research"], provider: "claude" });
       await manager.waitForIdle();
       expect(calls).toBe(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("uses saved custom system prompts for onboarding conversion and profile research", async () => {
+    const handle = openDatabase(":memory:");
+    const dataDir = createTempDir();
+    const eventBus = new EventBus();
+
+    try {
+      seedScenario(handle.db, handle.sqlite, "fresh");
+      saveOnboardingResumeSource(handle.db, {
+        title: "jordan.pdf",
+        rawText: "Jordan Lee\njordan@example.com\nBuilt TypeScript pipelines at Acme.",
+        links: [],
+      });
+
+      const customConversionPrompt = "# Custom Conversion Prompt\nConvert strictly.";
+      const customResearchPrompt = "# Custom Research Prompt\nExtract only verified facts.";
+      upsertStagePrompt(handle.db, "onboarding_conversion", customConversionPrompt);
+      upsertStagePrompt(handle.db, "onboarding_research", customResearchPrompt);
+
+      const convertedLatex = RESUME_LATEX_TEMPLATE.replace("Jake Ryan", "Jordan Lee");
+      const mockPdf = buildTestPdf([[{ text: "Jordan Lee", x: 72, y: 720 }]]);
+
+      let seenConversionPrompt = "";
+      const agenticRunner: AgenticProviderRunner = {
+        async runAgentic(req) {
+          seenConversionPrompt = req.systemPrompt;
+          await writeFile(path.join(req.runDir, "resume.tex"), convertedLatex, "utf8");
+          await writeFile(path.join(req.runDir, "resume.pdf"), mockPdf);
+          return {
+            provider: req.provider,
+            model: req.model ?? "claude-sonnet-4-6",
+            finalText: "Converted.",
+            toolTrace: [],
+            rawStdout: "",
+            rawStderr: "",
+            durationMs: 100,
+            exitCode: 0,
+          };
+        },
+      };
+
+      await runOnboardingResumeConversion({
+        db: handle.db,
+        dataDir,
+        eventBus,
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        agenticRunner,
+        tectonicBin: "/usr/bin/true",
+        validateFinalTex: async () => ({
+          metrics: {
+            ok: true,
+            pageCount: 1,
+            fillPct: 97,
+            remainingHeightPt: 18,
+            remainingLines: 1,
+            overflowLines: 0,
+            overfullBoxes: [],
+            marginIssues: [],
+            overlappingText: false,
+            errors: [],
+            hint: "PASS",
+          },
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 50,
+            pageCount: 1,
+            fillPct: 97,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        }),
+      });
+      expect(seenConversionPrompt).toBe(customConversionPrompt);
+
+      let seenResearchPrompt = "";
+      const structuredRunner: StructuredProviderRunner = {
+        async runStructured(req) {
+          seenResearchPrompt = req.systemPrompt;
+          return {
+            provider: req.provider,
+            model: req.model ?? "gpt-5",
+            data: req.schema.parse({
+              contactSuggestions: {},
+              findings: [],
+            }),
+            rawOutput: "{}",
+            durationMs: 10,
+            retries: 0,
+          };
+        },
+      };
+
+      await runOnboardingProfileResearch({
+        db: handle.db,
+        eventBus,
+        provider: "codex",
+        model: "gpt-5",
+        structuredRunner,
+      });
+      expect(seenResearchPrompt).toBe(customResearchPrompt);
     } finally {
       handle.close();
     }
