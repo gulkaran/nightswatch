@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@nightswatch/shared": "workspace:*",
+    "@radix-ui/react-select": "^2.4.4",
     "@tanstack/react-query": "^5.71.5",
     "@tanstack/react-router": "^1.114.31",
     "class-variance-authority": "^0.7.1",
