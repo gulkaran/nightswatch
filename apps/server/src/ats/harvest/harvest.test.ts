@@ -57,6 +57,41 @@ describe("Common Crawl sweep", () => {
     expect(sweep.tokens).toEqual(["eventually"]);
     expect(calls).toBe(3);
   });
+
+  it("tries a request that failed every retry once more after the other requests", async () => {
+    const order: string[] = [];
+    let flakyCalls = 0;
+    const web = createFakeWeb({
+      cdx: {
+        "CC-MAIN-2026-47": {
+          "jobs.ashbyhq.com/*": [
+            () => {
+              flakyCalls += 1;
+              order.push(`flaky#${flakyCalls}`);
+              return flakyCalls === 1
+                ? new Response("Gateway Time-out", { status: 504 })
+                : new Response(cdxLines(["https://jobs.ashbyhq.com/recovered"]), { status: 200 });
+            },
+            () => {
+              order.push("steady");
+              return new Response(cdxLines(["https://jobs.ashbyhq.com/steady"]), { status: 200 });
+            },
+          ],
+        },
+      },
+    });
+    const sweep = await sweepCommonCrawl(
+      { kind: "path", host: "jobs.ashbyhq.com" },
+      (url) => url.pathname.split("/")[1] ?? null,
+      { fetchImpl: web.fetch, retryDelaysMs: [] },
+    );
+    expect([...sweep.tokens].sort()).toEqual(["recovered", "steady"]);
+    expect(order).toEqual(["flaky#1", "steady", "flaky#2"]);
+    expect(sweep.failures).toEqual([
+      "CC-MAIN-2026-43-index: page count: HTTP 504",
+      "CC-MAIN-2026-39-index: page count: HTTP 504",
+    ]);
+  });
 });
 
 describe("board probers", () => {

@@ -188,14 +188,26 @@ export function parseCdxPage(body: string): string[] {
   return urls;
 }
 
+/** Rounds over the failed requests of a sweep, the first round included. */
+const SWEEP_ROUNDS = 2;
+
+type CrawlJob =
+  | { readonly kind: "count"; readonly cdxApi: string }
+  | { readonly kind: "page"; readonly cdxApi: string; readonly page: number };
+
+function jobLabel(job: CrawlJob): string {
+  const snapshot = job.cdxApi.split("/").pop() ?? job.cdxApi;
+  return job.kind === "count" ? `${snapshot}: page count` : `${snapshot} page ${job.page}`;
+}
+
 export async function listRecentSnapshots(options: CrawlClientOptions): Promise<string[]> {
   const collections = await fetchCrawlJson(COMMON_CRAWL_COLLINFO_URL, CollInfoSchema, options);
   return collections.slice(0, SNAPSHOT_COUNT).map((collection) => collection["cdx-api"]);
 }
 
 /**
- * Collects board tokens for one pattern from the most recent snapshots. A failed page or
- * snapshot is logged and skipped. Throws only when no snapshot yielded a single page.
+ * Collects board tokens for one pattern from the most recent snapshots. A page or page count
+ * that fails in both rounds is reported and skipped. Throws only when no snapshot was read.
  */
 export async function sweepCommonCrawl(
   pattern: CrawlPattern,
@@ -215,63 +227,73 @@ export async function sweepCommonCrawl(
   const urlPattern = encodeURIComponent(cdxUrlPattern(pattern));
   const tokens = new Set<string>();
   const failures: string[] = [];
-  let snapshotsFailed = 0;
+  const pagesRead = new Map<string, number>();
 
-  for (const cdxApi of snapshots) {
-    const snapshot = cdxApi.split("/").pop() ?? cdxApi;
-    let pages: number;
-    try {
+  const runJob = async (job: CrawlJob, enqueue: (next: CrawlJob) => void): Promise<void> => {
+    if (job.kind === "count") {
       const count = await fetchCrawlJson(
-        `${cdxApi}?url=${urlPattern}&output=json&showNumPages=true&pageSize=1`,
+        `${job.cdxApi}?url=${urlPattern}&output=json&showNumPages=true&pageSize=1`,
         PageCountSchema,
         options,
       );
-      pages = Math.min(count.pages, MAX_PAGES_PER_SNAPSHOT);
-    } catch (error) {
-      const detail = `${snapshot}: page count: ${error instanceof Error ? error.message : String(error)}`;
+      const pages = Math.min(count.pages, MAX_PAGES_PER_SNAPSHOT);
+      for (let page = 0; page < pages; page += 1) {
+        enqueue({ kind: "page", cdxApi: job.cdxApi, page });
+      }
+      if (pages === 0) {
+        pagesRead.set(job.cdxApi, 0);
+      }
+      return;
+    }
+    const body = await fetchCrawlText(
+      `${job.cdxApi}?url=${urlPattern}&output=json&fl=url&page=${job.page}&pageSize=1`,
+      options,
+    );
+    if (body.cut) {
+      const detail = `${jobLabel(job)}: body cut, kept the complete records before it`;
       log(`commoncrawl ${detail}`);
       failures.push(detail);
-      snapshotsFailed += 1;
-      continue;
     }
-
-    let pagesRead = 0;
-    for (let page = 0; page < pages; page += 1) {
-      const pageUrl = `${cdxApi}?url=${urlPattern}&output=json&fl=url&page=${page}&pageSize=1`;
-      let body: FetchedText;
+    pagesRead.set(job.cdxApi, (pagesRead.get(job.cdxApi) ?? 0) + 1);
+    for (const rawUrl of parseCdxPage(body.text)) {
+      let url: URL;
       try {
-        body = await fetchCrawlText(pageUrl, options);
-      } catch (error) {
-        const detail = `${snapshot} page ${page}: ${error instanceof Error ? error.message : String(error)}`;
-        log(`commoncrawl ${detail}`);
-        failures.push(detail);
+        url = new URL(rawUrl);
+      } catch {
         continue;
       }
-      if (body.cut) {
-        const detail = `${snapshot} page ${page}: body cut, kept the complete records before it`;
-        log(`commoncrawl ${detail}`);
-        failures.push(detail);
-      }
-      pagesRead += 1;
-      for (const rawUrl of parseCdxPage(body.text)) {
-        let url: URL;
-        try {
-          url = new URL(rawUrl);
-        } catch {
-          continue;
-        }
-        const token = tokenFromUrl(url);
-        if (token !== null) {
-          tokens.add(token);
-        }
+      const token = tokenFromUrl(url);
+      if (token !== null) {
+        tokens.add(token);
       }
     }
-    log(`commoncrawl ${snapshot}: read ${pagesRead}/${pages} pages, ${tokens.size} tokens so far`);
-    if (pages > 0 && pagesRead === 0) {
-      snapshotsFailed += 1;
-    }
-  }
+  };
 
+  // A request that still fails after its retries is tried again in a later round, once
+  // every other request has run, since the index often recovers within minutes.
+  let jobs: CrawlJob[] = snapshots.map((cdxApi) => ({ kind: "count", cdxApi }));
+  let failed: Array<{ job: CrawlJob; error: string }> = [];
+  for (let round = 0; round < SWEEP_ROUNDS && jobs.length > 0; round += 1) {
+    failed = [];
+    for (let index = 0; index < jobs.length; index += 1) {
+      const job = jobs[index] as CrawlJob;
+      try {
+        await runJob(job, (next) => jobs.push(next));
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        const message = error instanceof Error ? error.message : String(error);
+        log(`commoncrawl ${jobLabel(job)}: ${message}`);
+        failed.push({ job, error: message });
+      }
+    }
+    jobs = failed.map((entry) => entry.job);
+  }
+  failures.push(...failed.map((entry) => `${jobLabel(entry.job)}: ${entry.error}`));
+
+  const snapshotsFailed = snapshots.filter((cdxApi) => !pagesRead.has(cdxApi)).length;
+  log(
+    `commoncrawl ${cdxUrlPattern(pattern)}: ${tokens.size} tokens, ${failed.length} requests failed`,
+  );
   if (snapshots.length > 0 && snapshotsFailed === snapshots.length) {
     throw new CommonCrawlUnavailableError(`all ${snapshotsFailed} snapshots failed`);
   }
