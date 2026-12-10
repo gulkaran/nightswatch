@@ -51,12 +51,22 @@ export type BoardPollAttempt<TBoard extends BoardTarget> =
   | { readonly board: TBoard; readonly ok: true; readonly outcome: BoardPollOutcome }
   | { readonly board: TBoard; readonly ok: false; readonly error: Error };
 
-export interface PollBoardsOptions extends AtsFetchOptions {
+export interface PollBoardsOptions<TBoard extends BoardTarget> extends AtsFetchOptions {
   seenExternalIdsFor: (source: SourceId) => ReadonlySet<string>;
   boardTimeoutMs?: number;
+  /**
+   * Receives each board's result as soon as it lands. The board's worker waits for it, so
+   * a catalog of thousands of boards never holds more than one outcome per worker.
+   */
+  onAttempt: (attempt: BoardPollAttempt<TBoard>) => Promise<void> | void;
 }
 
-async function runPool<T>(items: readonly T[], width: number, task: (item: T) => Promise<void>) {
+/** Runs `task` over `items` with at most `width` in flight. */
+export async function runPool<T>(
+  items: readonly T[],
+  width: number,
+  task: (item: T) => Promise<void>,
+) {
   let next = 0;
   const worker = async () => {
     while (next < items.length) {
@@ -71,13 +81,11 @@ async function runPool<T>(items: readonly T[], width: number, task: (item: T) =>
 /**
  * Polls every board, isolating failures per board. Each source gets its own bounded
  * worker pool so a slow or rate-limited provider never delays the others.
- * Results keep the input order.
  */
 export async function pollBoards<TBoard extends BoardTarget>(
   boards: readonly TBoard[],
-  options: PollBoardsOptions,
-): Promise<Array<BoardPollAttempt<TBoard>>> {
-  const attempts = new Map<TBoard, BoardPollAttempt<TBoard>>();
+  options: PollBoardsOptions<TBoard>,
+): Promise<void> {
   const bySource = new Map<SourceId, TBoard[]>();
   for (const board of boards) {
     bySource.set(board.source, [...(bySource.get(board.source) ?? []), board]);
@@ -91,20 +99,20 @@ export async function pollBoards<TBoard extends BoardTarget>(
       return runPool(sourceBoards, adapter.maxConcurrentBoards, async (board) => {
         const timeout = AbortSignal.timeout(timeoutMs);
         const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+        let attempt: BoardPollAttempt<TBoard>;
         try {
           const outcome = await adapter.pollBoard(board, {
             fetchImpl: options.fetchImpl,
             signal,
             seenExternalIds,
           });
-          attempts.set(board, { board, ok: true, outcome });
+          attempt = { board, ok: true, outcome };
         } catch (caught) {
           const error = caught instanceof Error ? caught : new Error(String(caught));
-          attempts.set(board, { board, ok: false, error });
+          attempt = { board, ok: false, error };
         }
+        await options.onAttempt(attempt);
       });
     }),
   );
-
-  return boards.map((board) => attempts.get(board) as BoardPollAttempt<TBoard>);
 }

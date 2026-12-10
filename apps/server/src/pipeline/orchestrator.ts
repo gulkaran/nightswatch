@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   type ApplicationDetail,
   type ApplicationStatus,
+  type Board,
   type BoardScanError,
   type CliProvider,
   DiscoveryFilterRulesSchema,
@@ -11,7 +12,7 @@ import {
   type TailorResumeResult,
 } from "@nightswatch/shared";
 import { and, eq } from "drizzle-orm";
-import { fetchPostingByUrl, pollBoards } from "../ats/index.js";
+import { type BoardPollAttempt, fetchPostingByUrl, pollBoards } from "../ats/index.js";
 import { type BoardFailure, classifyPollError } from "../boards/health.js";
 import {
   claimPostingsForBoard,
@@ -421,11 +422,6 @@ export async function runBoardPoll(input: {
   const dueBoards = listDueBoards(input.db, startedAt);
   const boardsCoolingDown = countCoolingDownBoards(input.db, startedAt);
 
-  const attempts = await pollBoards(dueBoards, {
-    fetchImpl: input.fetchImpl,
-    seenExternalIdsFor: (source: SourceId) => loadSeenExternalIds(input.db, source, startedAt),
-  });
-
   let discoveredCount = 0;
   let existingCount = 0;
   let unreadableCount = 0;
@@ -434,7 +430,7 @@ export async function runBoardPoll(input: {
   const createdApplicationIds: string[] = [];
   const boardErrors: BoardScanError[] = [];
 
-  for (const attempt of attempts) {
+  const handleAttempt = async (attempt: BoardPollAttempt<Board>) => {
     const { board } = attempt;
     const reportFailure = (failure: BoardFailure) => {
       recordBoardPoll(input.db, board, { kind: "failed", failure });
@@ -450,13 +446,18 @@ export async function runBoardPoll(input: {
 
     if (!attempt.ok) {
       reportFailure(classifyPollError(attempt.error));
-      continue;
+      return;
     }
 
     const { outcome } = attempt;
     existingCount += outcome.seenExternalIds.length;
     unreadableCount += outcome.unreadableExternalIds.length;
     claimPostingsForBoard(input.db, board, outcome.seenExternalIds);
+
+    // A harvested board's backlog is indexed, not queued, the same way the first sync is,
+    // so adding thousands of boards never floods the pipeline with old postings.
+    const boardIndexOnly =
+      indexOnly || (board.discoverySource === "common_crawl" && board.lastSuccessAt === null);
 
     for (const posting of outcome.postings) {
       const ingested = await ingestNormalizedPosting({
@@ -465,8 +466,8 @@ export async function runBoardPoll(input: {
         eventBus: input.eventBus,
         posting,
         boardId: board.id,
-        indexOnly,
-        extractKeywords: indexOnly ? undefined : input.extractKeywords,
+        indexOnly: boardIndexOnly,
+        extractKeywords: boardIndexOnly ? undefined : input.extractKeywords,
       });
 
       if (!ingested.created) {
@@ -496,7 +497,13 @@ export async function runBoardPoll(input: {
     } else {
       reportFailure({ kind: "transient", error: "Board listing did not complete" });
     }
-  }
+  };
+
+  await pollBoards(dueBoards, {
+    fetchImpl: input.fetchImpl,
+    seenExternalIdsFor: (source: SourceId) => loadSeenExternalIds(input.db, source, startedAt),
+    onAttempt: handleAttempt,
+  });
 
   if (isFirstSync) {
     updateRuntimeState(input.db, { firstSyncCompleted: true });

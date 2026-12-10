@@ -4,6 +4,7 @@ import {
   type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
+  type BoardPollAttempt,
   SOURCE_ADAPTERS,
   UnsupportedJobUrlError,
   decodeHtmlEntities,
@@ -517,7 +518,7 @@ describe("ATS adapters and client registry", () => {
     expect(outcome.completedCleanly).toBe(true);
   });
 
-  it("isolates per-board failures in pollBoards and keeps input order", async () => {
+  it("isolates per-board failures in pollBoards", async () => {
     const fetchImpl = createMockFetch({
       "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": () =>
         jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD),
@@ -542,19 +543,24 @@ describe("ATS adapters and client registry", () => {
       },
     ];
 
-    const attempts = await pollBoards(boards, {
+    const attempts = new Map<string, BoardPollAttempt<BoardTarget>>();
+    await pollBoards(boards, {
       fetchImpl,
       seenExternalIdsFor: () => new Set(),
+      onAttempt: (attempt) => {
+        attempts.set(attempt.board.boardToken, attempt);
+      },
     });
 
-    expect(attempts.map((attempt) => [attempt.board.boardToken, attempt.ok])).toEqual([
+    expect(boards.map((board) => [board.boardToken, attempts.get(board.boardToken)?.ok])).toEqual([
       ["stripe", true],
       ["linear", false],
       ["palantir", true],
       ["broken-network", false],
     ]);
 
-    const [, linear, , broken] = attempts;
+    const linear = attempts.get("linear");
+    const broken = attempts.get("broken-network");
     expect(linear?.ok === false && linear.error).toBeInstanceOf(AtsRequestError);
     expect(linear?.ok === false && (linear.error as AtsRequestError).statusCode).toBe(503);
     expect(broken?.ok === false && (broken.error as AtsRequestError).statusCode).toBeNull();
@@ -573,16 +579,27 @@ describe("ATS adapters and client registry", () => {
       return jsonResponse(LEVER_PLAID_BOARD_PAYLOAD);
     }) as typeof fetch;
 
-    const attempts = await pollBoards(
+    const settled: Array<[string, boolean]> = [];
+    await pollBoards(
       [
         { source: "greenhouse", boardToken: "slow", company: "Slow", companyLogoUrl: null },
         { source: "lever", boardToken: "plaid", company: "Plaid", companyLogoUrl: null },
       ],
-      { fetchImpl, seenExternalIdsFor: () => new Set(), boardTimeoutMs: 200 },
+      {
+        fetchImpl,
+        seenExternalIdsFor: () => new Set(),
+        boardTimeoutMs: 200,
+        onAttempt: (attempt) => {
+          settled.push([attempt.board.boardToken, attempt.ok]);
+        },
+      },
     );
 
     expect(completed).toEqual(["https://api.lever.co/v0/postings/plaid?mode=json"]);
-    expect(attempts[0]?.ok).toBe(false);
-    expect(attempts[1]?.ok).toBe(true);
+    // The lever board settles while the greenhouse board is still waiting on its timeout.
+    expect(settled).toEqual([
+      ["plaid", true],
+      ["slow", false],
+    ]);
   });
 });

@@ -531,6 +531,32 @@ describe("board catalog polling", () => {
     }
   });
 
+  it("indexes a harvested board's backlog on its first poll, then queues its new postings", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      handle.db.delete(boards).run();
+      addBoard(handle.db, STRIPE_BOARD, "common_crawl");
+      updateRuntimeState(handle.db, { firstSyncCompleted: true, operatingMode: "full_autopilot" });
+      const payloads: Record<string, unknown> = {
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },
+      };
+      const { fetchImpl } = createCountingFetch(payloads);
+      const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+
+      const first = await poll();
+      expect(first.discoveredCount).toBe(2);
+      expect(first.createdApplicationIds).toEqual([]);
+
+      payloads[STRIPE_LISTING_URL] = { jobs: [stripeJob(1), stripeJob(2), stripeJob(3)] };
+      const second = await poll();
+      expect(second.discoveredCount).toBe(1);
+      expect(second.createdApplicationIds).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
   it("links polled postings to their board and claims unlinked stored postings", async () => {
     const handle = openDatabase(":memory:");
     try {
