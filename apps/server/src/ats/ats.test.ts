@@ -152,7 +152,7 @@ const LEVER_PLAID_BOARD_PAYLOAD = [
 describe("parseJobUrl", () => {
   it("parses Greenhouse board and query-parameter URLs", () => {
     expect(parseJobUrl("https://boards.greenhouse.io/stripe/jobs/6123456")).toEqual({
-      ats: "greenhouse",
+      source: "greenhouse",
       boardToken: "stripe",
       externalId: "6123456",
     });
@@ -160,13 +160,13 @@ describe("parseJobUrl", () => {
     expect(
       parseJobUrl("https://job-boards.greenhouse.io/anthropic/jobs/4020304008/?utm_source=hn"),
     ).toEqual({
-      ats: "greenhouse",
+      source: "greenhouse",
       boardToken: "anthropic",
       externalId: "4020304008",
     });
 
     expect(parseJobUrl("https://boards.greenhouse.io/stripe?gh_jid=6123456")).toEqual({
-      ats: "greenhouse",
+      source: "greenhouse",
       boardToken: "stripe",
       externalId: "6123456",
     });
@@ -174,7 +174,7 @@ describe("parseJobUrl", () => {
     expect(
       parseJobUrl("https://job-boards.greenhouse.io/vercel/jobs?gh_jid=987654&src=careers"),
     ).toEqual({
-      ats: "greenhouse",
+      source: "greenhouse",
       boardToken: "vercel",
       externalId: "987654",
     });
@@ -184,7 +184,7 @@ describe("parseJobUrl", () => {
     expect(
       parseJobUrl("https://jobs.ashbyhq.com/linear/a1b2c3d4-e5f6-7890-abcd-ef1234567890"),
     ).toEqual({
-      ats: "ashby",
+      source: "ashby",
       boardToken: "linear",
       externalId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     });
@@ -194,7 +194,7 @@ describe("parseJobUrl", () => {
         "https://jobs.ashbyhq.com/ramp/a1b2c3d4-e5f6-7890-abcd-ef1234567890/application?utm_medium=referral",
       ),
     ).toEqual({
-      ats: "ashby",
+      source: "ashby",
       boardToken: "ramp",
       externalId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     });
@@ -203,7 +203,7 @@ describe("parseJobUrl", () => {
   it("parses Lever URLs with optional /apply suffix and query params", () => {
     expect(parseJobUrl("https://jobs.lever.co/plaid/12345678-1234-1234-1234-1234567890ab")).toEqual(
       {
-        ats: "lever",
+        source: "lever",
         boardToken: "plaid",
         externalId: "12345678-1234-1234-1234-1234567890ab",
       },
@@ -214,7 +214,7 @@ describe("parseJobUrl", () => {
         "https://jobs.lever.co/netflix/12345678-1234-1234-1234-1234567890ab/apply?lever-source=web",
       ),
     ).toEqual({
-      ats: "lever",
+      source: "lever",
       boardToken: "netflix",
       externalId: "12345678-1234-1234-1234-1234567890ab",
     });
@@ -224,7 +224,7 @@ describe("parseJobUrl", () => {
     const lookup = (source: string, token: string) =>
       source === "greenhouse" && token === "stripe" ? "stripe" : null;
     expect(parseJobUrl("https://stripe.com/jobs/search?gh_jid=8257354", lookup)).toEqual({
-      ats: "greenhouse",
+      source: "greenhouse",
       boardToken: "stripe",
       externalId: "8257354",
     });
@@ -322,7 +322,7 @@ describe("ATS adapters and client registry", () => {
     }
 
     expect(postings[0]).toEqual({
-      ats: "greenhouse",
+      source: "greenhouse",
       externalId: "6123456",
       company: "Stripe",
       companyLogoUrl: null,
@@ -364,7 +364,7 @@ describe("ATS adapters and client registry", () => {
     ]);
     expect(postings).toHaveLength(1);
     expect(postings[0]).toEqual({
-      ats: "ashby",
+      source: "ashby",
       externalId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
       company: "Linear",
       companyLogoUrl: null,
@@ -403,7 +403,7 @@ describe("ATS adapters and client registry", () => {
     expect(requestedUrls).toEqual(["https://api.lever.co/v0/postings/plaid?mode=json"]);
     expect(postings).toHaveLength(1);
     expect(postings[0]).toEqual({
-      ats: "lever",
+      source: "lever",
       externalId: "12345678-1234-1234-1234-1234567890ab",
       company: "Plaid",
       companyLogoUrl: null,
@@ -439,28 +439,28 @@ describe("ATS adapters and client registry", () => {
       requestedUrls,
     );
 
-    const ghPosting = await fetchPostingByUrl(
+    const { posting: ghPosting } = await fetchPostingByUrl(
       "https://boards.greenhouse.io/stripe?gh_jid=6123456",
       { fetchImpl },
     );
-    expect(ghPosting.ats).toBe("greenhouse");
+    expect(ghPosting.source).toBe("greenhouse");
     expect(ghPosting.company).toBe("Stripe");
     expect(ghPosting.externalId).toBe("6123456");
 
-    const ashbyPosting = await fetchPostingByUrl(
+    const { posting: ashbyPosting } = await fetchPostingByUrl(
       "https://jobs.ashbyhq.com/linear/unlisted-role-42/application",
       { fetchImpl },
     );
-    expect(ashbyPosting.ats).toBe("ashby");
+    expect(ashbyPosting.source).toBe("ashby");
     expect(ashbyPosting.company).toBe("Linear");
     expect(ashbyPosting.remotePolicy).toBe("Onsite");
     expect(ashbyPosting.salaryRange).toBe("$260,000 - $310,000");
 
-    const leverPosting = await fetchPostingByUrl(
+    const { posting: leverPosting } = await fetchPostingByUrl(
       "https://jobs.lever.co/plaid/12345678-1234-1234-1234-1234567890ab/apply",
       { fetchImpl },
     );
-    expect(leverPosting.ats).toBe("lever");
+    expect(leverPosting.source).toBe("lever");
     expect(leverPosting.company).toBe("Plaid");
     expect(leverPosting.externalId).toBe("12345678-1234-1234-1234-1234567890ab");
 

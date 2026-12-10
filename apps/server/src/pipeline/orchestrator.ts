@@ -13,6 +13,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { fetchPostingByUrl, pollBoards } from "../ats/index.js";
 import {
+  claimPostingsForBoard,
   countCoolingDownBoards,
   findBoard,
   listDueBoards,
@@ -249,6 +250,8 @@ export async function ingestNormalizedPosting(input: {
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
   posting: NormalizedAtsPosting;
+  /** Catalog board that listed or owns the posting, or null when the catalog has none. */
+  boardId: string | null;
   indexOnly: boolean;
   extractKeywords?: KeywordExtractionOptions;
 }): Promise<IngestPostingResult> {
@@ -257,20 +260,23 @@ export async function ingestNormalizedPosting(input: {
     .from(jobPostings)
     .where(
       and(
-        eq(jobPostings.ats, input.posting.ats),
+        eq(jobPostings.source, input.posting.source),
         eq(jobPostings.externalId, input.posting.externalId),
       ),
     )
     .get();
 
   if (existingPosting) {
-    // A stored posting reaches ingest again only when its body was empty; keep the re-hydrated body.
+    // Fill gaps only: a re-hydrated body for an empty one, and a board for an unlinked row.
+    const patch: Partial<typeof jobPostings.$inferInsert> = {};
     if (existingPosting.description === "" && input.posting.description !== "") {
-      input.db
-        .update(jobPostings)
-        .set({ description: input.posting.description })
-        .where(eq(jobPostings.id, existingPosting.id))
-        .run();
+      patch.description = input.posting.description;
+    }
+    if (existingPosting.boardId === null && input.boardId !== null) {
+      patch.boardId = input.boardId;
+    }
+    if (Object.keys(patch).length > 0) {
+      input.db.update(jobPostings).set(patch).where(eq(jobPostings.id, existingPosting.id)).run();
     }
 
     const existingApp = input.db
@@ -303,7 +309,8 @@ export async function ingestNormalizedPosting(input: {
     .insert(jobPostings)
     .values({
       id: postingId,
-      ats: input.posting.ats,
+      source: input.posting.source,
+      boardId: input.boardId,
       externalId: input.posting.externalId,
       company: input.posting.company,
       companyLogoUrl: input.posting.companyLogoUrl,
@@ -447,6 +454,7 @@ export async function runBoardPoll(input: {
     const { outcome } = attempt;
     existingCount += outcome.seenExternalIds.length;
     unreadableCount += outcome.unreadableExternalIds.length;
+    claimPostingsForBoard(input.db, board, outcome.seenExternalIds);
 
     for (const posting of outcome.postings) {
       const ingested = await ingestNormalizedPosting({
@@ -454,6 +462,7 @@ export async function runBoardPoll(input: {
         sqlite: input.sqlite,
         eventBus: input.eventBus,
         posting,
+        boardId: board.id,
         indexOnly,
         extractKeywords: indexOnly ? undefined : input.extractKeywords,
       });
@@ -513,7 +522,7 @@ export async function ingestJobByUrl(input: {
   fetchImpl?: typeof fetch;
   extractKeywords?: KeywordExtractionOptions;
 }): Promise<IngestJobUrlResult> {
-  const posting = await fetchPostingByUrl(input.url, {
+  const { posting, board } = await fetchPostingByUrl(input.url, {
     fetchImpl: input.fetchImpl,
     findBoard: (source, boardToken) => findBoard(input.db, source, boardToken),
   });
@@ -522,6 +531,7 @@ export async function ingestJobByUrl(input: {
     sqlite: input.sqlite,
     eventBus: input.eventBus,
     posting,
+    boardId: board?.id ?? null,
     indexOnly: false,
     extractKeywords: input.extractKeywords,
   });

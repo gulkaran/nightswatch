@@ -503,6 +503,69 @@ describe("board catalog polling", () => {
     }
   });
 
+  it("links polled postings to their board and claims unlinked stored postings", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      const first = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } });
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: first.fetchImpl });
+      expect(handle.db.select().from(jobPostings).get()?.boardId).toBe("board-greenhouse-stripe");
+
+      // A row stored before board tracking has no board until a poll lists it again.
+      handle.db.update(jobPostings).set({ boardId: null }).run();
+      const second = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },
+      });
+      const result = await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: second.fetchImpl,
+      });
+      expect(result.existingCount).toBe(1);
+      expect(result.discoveredCount).toBe(1);
+      const rows = handle.db.select().from(jobPostings).all();
+      expect(rows.map((row) => row.boardId)).toEqual([
+        "board-greenhouse-stripe",
+        "board-greenhouse-stripe",
+      ]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("links a pasted URL to its catalog board and leaves unknown boards unlinked", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      const fetchImpl = createMockFetch({
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/7001?content=true": stripeJob(7001),
+        "https://boards-api.greenhouse.io/v1/boards/acme/jobs/7002?content=true": {
+          ...stripeJob(7002),
+          absolute_url: "https://boards.greenhouse.io/acme/jobs/7002",
+        },
+      });
+
+      const known = await ingestJobByUrl({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        url: "https://boards.greenhouse.io/stripe/jobs/7001",
+        fetchImpl,
+      });
+      expect(known.detail.jobPosting.boardId).toBe("board-greenhouse-stripe");
+
+      const unknown = await ingestJobByUrl({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        url: "https://boards.greenhouse.io/acme/jobs/7002",
+        fetchImpl,
+      });
+      expect(unknown.detail.jobPosting.boardId).toBeNull();
+    } finally {
+      handle.close();
+    }
+  });
+
   it("re-hydrates a stored posting whose body was empty", async () => {
     const handle = openDatabase(":memory:");
     try {

@@ -186,7 +186,9 @@ export type FilterVerdict = z.infer<typeof FilterVerdictSchema>;
 
 export const JobPostingSchema = z.object({
   id: z.string().min(1),
-  ats: SourceIdSchema,
+  source: SourceIdSchema,
+  /** Catalog board that listed the posting. Null for pasted URLs outside the catalog. */
+  boardId: z.string().min(1).nullable(),
   externalId: z.string().min(1),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
@@ -415,7 +417,7 @@ export const BoardSchema = BoardTargetSchema.extend({
 export type Board = z.infer<typeof BoardSchema>;
 
 export const NormalizedAtsPostingSchema = z.object({
-  ats: SourceIdSchema,
+  source: SourceIdSchema,
   externalId: z.string().min(1),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),

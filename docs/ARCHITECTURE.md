@@ -21,7 +21,7 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `candidate_profiles` stores the candidate profile and serialized target roles.
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
 - `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, and `last_error`.
-- `job_postings` stores ATS postings keyed uniquely by `(ats, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`.
+- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
 - `application_answers` stores filled form fields uniquely keyed by `(application_id, field_key)`.
@@ -46,6 +46,8 @@ Board health follows one rule set, implemented in `apps/server/src/boards/health
 - A failed poll increments `consecutive_failures` and records `last_error`. From 3 consecutive failures, `cooldown_until` is set to `now + min(24h, 6h * 2^(failures - 3))`. A listing that did not complete cleanly counts as a failure.
 - A successful poll resets `consecutive_failures`, clears `cooldown_until` and `last_error`, and stamps `last_success_at`. It stamps `last_yield_at` when the board listed at least one posting, even if every posting was already stored or filtered out.
 
+`job_postings.board_id` gives Phase 3 a per-board scope for close sweeps.
+
 Planned extensions build on this catalog. Phase 2 fills `boards` from a Common Crawl harvester with `discovery_source = 'common_crawl'`. Phase 3 adds `last_seen_at`, `closed_at`, `closed_reason`, and `archived_at` to postings. Phase 3 also adds an unseen-close sweep that skips any board whose poll failed, timed out, was in cooldown, or had more than 5% unreadable detail fetches. Postings are soft-closed and never deleted.
 
 ## Autopilot pipeline
@@ -67,6 +69,7 @@ Every stage writes a `trace_steps` row with provider, model, duration, retry cou
 
 - Health and status checks run through `GET /api/health` (`HealthResponseSchema`), which reports `status`, `service`, `version`, `authMode`, `schemaVersion`, and `uptimeSeconds`.
 - `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). `POST /api/boards` adds a `manual` board (`CreateBoardRequestSchema`) and returns HTTP `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
+- `GET /api/applications` filters by `bucket`, `status`, `source`, `company`, and `q`.
 - Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
 - The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, and `daemon.state_changed`).
 

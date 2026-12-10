@@ -52,7 +52,7 @@ export const ApplicationSummarySchema = z.object({
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
   title: z.string().min(1),
-  ats: SourceIdSchema,
+  source: SourceIdSchema,
   status: ApplicationStatusSchema,
   needsInputReason: NeedsInputReasonSchema.nullable(),
   filterReason: z.string().nullable(),

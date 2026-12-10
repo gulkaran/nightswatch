@@ -119,7 +119,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(9);
+      expect(health.schemaVersion).toBe(10);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -731,14 +731,14 @@ describe("HTTP API & SSE", () => {
     }
   });
 
-  it("supports company, status, and ats query filters on GET /api/applications", async () => {
+  it("supports company, status, and source query filters on GET /api/applications", async () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {
-      const atsRes = await app.request("/api/applications?ats=ashby");
+      const atsRes = await app.request("/api/applications?source=ashby");
       expect(atsRes.status).toBe(200);
       const ashbyApps = z.array(ApplicationSummarySchema).parse(await atsRes.json());
       expect(ashbyApps.length).toBeGreaterThanOrEqual(1);
-      expect(ashbyApps.every((item) => item.ats === "ashby")).toBe(true);
+      expect(ashbyApps.every((item) => item.source === "ashby")).toBe(true);
 
       const companyRes = await app.request("/api/applications?company=Stripe&status=needs_input");
       expect(companyRes.status).toBe(200);
@@ -746,7 +746,7 @@ describe("HTTP API & SSE", () => {
       expect(stripeApps).toHaveLength(1);
       expect(stripeApps[0]?.id).toBe("app-stripe-staff-fe");
 
-      const badAtsRes = await app.request("/api/applications?ats=workday");
+      const badAtsRes = await app.request("/api/applications?source=workday");
       expect(badAtsRes.status).toBe(400);
 
       const badStatusRes = await app.request("/api/applications?status=unknown");

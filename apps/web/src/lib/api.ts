@@ -127,7 +127,7 @@ export const queryKeys = {
   applications: (filters?: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
-    ats?: SourceId;
+    source?: SourceId;
     company?: string;
     q?: string;
   }) => ["applications", filters ?? {}] as const,
@@ -359,7 +359,7 @@ export function fetchApplications(
   filters: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
-    ats?: SourceId;
+    source?: SourceId;
     company?: string;
     q?: string;
   } = {},
@@ -368,7 +368,7 @@ export function fetchApplications(
   const params = new URLSearchParams();
   if (filters.bucket) params.set("bucket", filters.bucket);
   if (filters.status) params.set("status", filters.status);
-  if (filters.ats) params.set("ats", filters.ats);
+  if (filters.source) params.set("source", filters.source);
   if (filters.company) params.set("company", filters.company);
   if (filters.q) params.set("q", filters.q);
   const query = params.toString();

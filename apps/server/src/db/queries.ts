@@ -203,7 +203,7 @@ export function listApplications(
   filters: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
-    ats?: SourceId;
+    source?: SourceId;
     company?: string;
     q?: string;
   } = {},
@@ -215,7 +215,7 @@ export function listApplications(
       company: jobPostings.company,
       companyLogoUrl: jobPostings.companyLogoUrl,
       title: jobPostings.title,
-      ats: jobPostings.ats,
+      source: jobPostings.source,
       status: applications.status,
       needsInputReason: applications.needsInputReason,
       filterReason: jobPostings.filterReason,
@@ -241,14 +241,14 @@ export function listApplications(
     if (filters.status && item.status !== filters.status) {
       return false;
     }
-    if (filters.ats && item.ats !== filters.ats) {
+    if (filters.source && item.source !== filters.source) {
       return false;
     }
     if (companyFilter.length > 0 && item.company.toLowerCase() !== companyFilter) {
       return false;
     }
     if (query.length > 0) {
-      const haystack = `${item.company} ${item.title} ${item.ats} ${item.status}`.toLowerCase();
+      const haystack = `${item.company} ${item.title} ${item.source} ${item.status}`.toLowerCase();
       return haystack.includes(query);
     }
     return true;
@@ -475,7 +475,7 @@ export function getApplicationDetail(
     company: appRow.posting.company,
     companyLogoUrl: appRow.posting.companyLogoUrl,
     title: appRow.posting.title,
-    ats: appRow.posting.ats,
+    source: appRow.posting.source,
     status: appRow.application.status,
     needsInputReason: appRow.application.needsInputReason,
     filterReason: appRow.posting.filterReason,
@@ -486,7 +486,8 @@ export function getApplicationDetail(
 
   const jobPosting = JobPostingSchema.parse({
     id: appRow.posting.id,
-    ats: appRow.posting.ats,
+    source: appRow.posting.source,
+    boardId: appRow.posting.boardId,
     externalId: appRow.posting.externalId,
     company: appRow.posting.company,
     companyLogoUrl: appRow.posting.companyLogoUrl,

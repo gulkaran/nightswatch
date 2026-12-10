@@ -132,7 +132,7 @@ function normalizeAshbyJob(
     `https://jobs.ashbyhq.com/${encodeURIComponent(context.boardToken)}/${encodeURIComponent(job.id)}`;
 
   return NormalizedAtsPostingSchema.parse({
-    ats: "ashby",
+    source: "ashby",
     externalId: job.id,
     company,
     companyLogoUrl: context.companyLogoUrl ?? null,
@@ -153,7 +153,7 @@ async function fetchAshbyBoardJobs(
 ): Promise<AshbyJob[]> {
   const url = `${ASHBY_API_BASE}/${encodeURIComponent(boardToken)}?includeCompensation=true`;
   const payload = await fetchAtsJson({
-    ats: "ashby",
+    source: "ashby",
     url,
     schema: AshbyBoardResponseSchema,
     options,

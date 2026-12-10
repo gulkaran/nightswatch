@@ -262,7 +262,7 @@ describe("API boundary validation", () => {
         company: "Linear",
         companyLogoUrl: null,
         title: "Staff Frontend Engineer",
-        ats: "ashby",
+        source: "ashby",
         status: "needs_input",
         needsInputReason: "approval_required",
         filterReason: null,
@@ -273,7 +273,8 @@ describe("API boundary validation", () => {
       readOnly: false,
       jobPosting: {
         id: "job-1",
-        ats: "ashby",
+        source: "ashby",
+        boardId: "board-ashby-linear",
         externalId: "ext-1",
         company: "Linear",
         companyLogoUrl: null,
@@ -401,14 +402,14 @@ describe("API boundary validation", () => {
   it("serializes query filters for GET /api/applications", async () => {
     let seenUrl = "";
     const result = await fetchApplications(
-      { bucket: "needs_input", ats: "greenhouse", company: "Stripe", q: "staff" },
+      { bucket: "needs_input", source: "greenhouse", company: "Stripe", q: "staff" },
       createJsonFetch(200, [], (url) => {
         seenUrl = url;
       }),
     );
     expect(result).toEqual([]);
     expect(seenUrl).toBe(
-      "/api/applications?bucket=needs_input&ats=greenhouse&company=Stripe&q=staff",
+      "/api/applications?bucket=needs_input&source=greenhouse&company=Stripe&q=staff",
     );
   });
 

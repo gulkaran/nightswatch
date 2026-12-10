@@ -214,7 +214,8 @@ function buildStripeBundle(): {
 
   const posting = JobPostingSchema.parse({
     id: "job-stripe-staff-fe",
-    ats: "greenhouse",
+    source: "greenhouse",
+    boardId: "board-greenhouse-stripe",
     externalId: "gh-stripe-77412",
     company: "Stripe",
     companyLogoUrl: null,
@@ -470,7 +471,8 @@ function buildLinearBundle(): {
 
   const posting = JobPostingSchema.parse({
     id: "job-linear-senior-pe",
-    ats: "ashby",
+    source: "ashby",
+    boardId: "board-ashby-linear",
     externalId: "ashby-linear-901",
     company: "Linear",
     companyLogoUrl: null,
@@ -626,7 +628,8 @@ function buildVercelBundle(): {
 
   const posting = JobPostingSchema.parse({
     id: "job-vercel-design-eng",
-    ats: "greenhouse",
+    source: "greenhouse",
+    boardId: "board-greenhouse-vercel",
     externalId: "gh-vercel-4410",
     company: "Vercel",
     companyLogoUrl: null,
@@ -777,7 +780,8 @@ function buildAnthropicBundle(): {
 
   const posting = JobPostingSchema.parse({
     id: "job-anthropic-fs",
-    ats: "ashby",
+    source: "ashby",
+    boardId: null,
     externalId: "ashby-anthropic-3102",
     company: "Anthropic",
     companyLogoUrl: null,
@@ -876,7 +880,8 @@ function buildFilteredDatadogBundle(): {
 
   const posting = JobPostingSchema.parse({
     id: "job-datadog-rust-kernel",
-    ats: "greenhouse",
+    source: "greenhouse",
+    boardId: "board-greenhouse-datadog",
     externalId: "gh-datadog-99102",
     company: "Datadog",
     companyLogoUrl: null,
@@ -948,7 +953,8 @@ function buildClosedAirbnbBundle(): {
 
   const posting = JobPostingSchema.parse({
     id: "job-airbnb-staff-infra",
-    ats: "lever",
+    source: "lever",
+    boardId: null,
     externalId: "lever-airbnb-551",
     company: "Airbnb",
     companyLogoUrl: null,
@@ -999,9 +1005,10 @@ function buildClosedAirbnbBundle(): {
 function buildManualApprovalBundle(options: {
   idSuffix: string;
   company: string;
-  ats: "ashby" | "greenhouse";
+  source: "ashby" | "greenhouse";
   title: string;
   url: string;
+  boardId: string | null;
   description: string;
   matchedTerm: string;
   stretchTerm: string;
@@ -1016,8 +1023,9 @@ function buildManualApprovalBundle(options: {
 } {
   const posting = JobPostingSchema.parse({
     id: `job-${options.idSuffix}`,
-    ats: options.ats,
-    externalId: `${options.ats}-${options.idSuffix}`,
+    source: options.source,
+    boardId: options.boardId,
+    externalId: `${options.source}-${options.idSuffix}`,
     company: options.company,
     companyLogoUrl: null,
     title: options.title,
@@ -1303,9 +1311,10 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       const notion = buildManualApprovalBundle({
         idSuffix: "notion-staff-pe",
         company: "Notion",
-        ats: "ashby",
+        source: "ashby",
         title: "Staff Product Engineer",
         url: "https://jobs.ashbyhq.com/notion/8821",
+        boardId: "board-ashby-notion",
         description:
           "Notion is hiring a Staff Product Engineer to push the boundaries of collaborative document editors, TypeScript state engines, and offline-capable workspace views.",
         matchedTerm: "TypeScript",
@@ -1315,9 +1324,10 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       const ramp = buildManualApprovalBundle({
         idSuffix: "ramp-senior-fe",
         company: "Ramp",
-        ats: "greenhouse",
+        source: "greenhouse",
         title: "Senior Frontend Engineer",
         url: "https://boards.greenhouse.io/ramp/jobs/6210",
+        boardId: null,
         description:
           "Ramp is hiring a Senior Frontend Engineer to build fast React financial workflows, real-time expense tables, and accessible design systems.",
         matchedTerm: "React",
@@ -1455,7 +1465,8 @@ export function seedScenario(
       db.insert(jobPostings)
         .values({
           id: posting.id,
-          ats: posting.ats,
+          source: posting.source,
+          boardId: posting.boardId,
           externalId: posting.externalId,
           company: posting.company,
           companyLogoUrl: posting.companyLogoUrl,

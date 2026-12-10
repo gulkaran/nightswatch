@@ -64,6 +64,13 @@
       "when": 1740000008000,
       "tag": "0008_boards_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1740000009000,
+      "tag": "0009_job_postings_source_board",
+      "breakpoints": true
     }
   ]
 }

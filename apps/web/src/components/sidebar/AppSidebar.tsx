@@ -28,14 +28,14 @@ function matchesSidebarCriteria(
   if (filters.statuses.length > 0 && !filters.statuses.includes(bucketStatus)) {
     return false;
   }
-  if (filters.ats.length > 0 && !filters.ats.includes(app.ats)) {
+  if (filters.source.length > 0 && !filters.source.includes(app.source)) {
     return false;
   }
   if (filters.companies.length > 0 && !filters.companies.includes(app.company)) {
     return false;
   }
   if (query.length > 0) {
-    const haystack = `${app.company} ${app.title} ${app.ats}`.toLowerCase();
+    const haystack = `${app.company} ${app.title} ${app.source}`.toLowerCase();
     return haystack.includes(query);
   }
   return true;

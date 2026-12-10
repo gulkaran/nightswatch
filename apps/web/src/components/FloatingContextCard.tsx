@@ -190,7 +190,7 @@ export function FloatingContextCard({
               <span className="truncate font-medium text-foreground">{statusMeta.label}</span>
             </span>
             <span className="shrink-0 text-2xs font-medium tracking-wide text-secondary-label uppercase">
-              {detail.application.ats}
+              {detail.application.source}
             </span>
           </div>
 

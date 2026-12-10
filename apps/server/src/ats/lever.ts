@@ -147,7 +147,7 @@ function normalizeLeverPosting(
     `https://jobs.lever.co/${encodeURIComponent(context.boardToken)}/${encodeURIComponent(posting.id)}`;
 
   return NormalizedAtsPostingSchema.parse({
-    ats: "lever",
+    source: "lever",
     externalId: posting.id,
     company,
     companyLogoUrl: context.companyLogoUrl ?? null,
@@ -171,7 +171,7 @@ export async function pollLeverBoard(
 ): Promise<BoardPollOutcome> {
   const url = `${LEVER_API_BASE}/${encodeURIComponent(board.boardToken)}?mode=json`;
   const postings = await fetchAtsJson({
-    ats: "lever",
+    source: "lever",
     url,
     schema: LeverBoardResponseSchema,
     options: context,
@@ -193,7 +193,7 @@ export async function fetchLeverPosting(
 ): Promise<NormalizedAtsPosting> {
   const url = `${LEVER_API_BASE}/${encodeURIComponent(params.boardToken)}/${encodeURIComponent(params.externalId)}`;
   const posting = await fetchAtsJson({
-    ats: "lever",
+    source: "lever",
     url,
     schema: LeverPostingSchema,
     options,

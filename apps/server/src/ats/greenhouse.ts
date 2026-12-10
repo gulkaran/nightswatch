@@ -137,7 +137,7 @@ function normalizeGreenhouseJob(
   const remotePolicy = normalizeRemotePolicy(...extractGreenhouseWorkplaceSignals(job));
 
   return NormalizedAtsPostingSchema.parse({
-    ats: "greenhouse",
+    source: "greenhouse",
     externalId: String(job.id),
     company,
     companyLogoUrl: context.companyLogoUrl ?? null,
@@ -157,7 +157,7 @@ export async function pollGreenhouseBoard(
 ): Promise<BoardPollOutcome> {
   const url = `${GREENHOUSE_API_BASE}/${encodeURIComponent(board.boardToken)}/jobs?content=true`;
   const payload = await fetchAtsJson({
-    ats: "greenhouse",
+    source: "greenhouse",
     url,
     schema: GreenhouseBoardResponseSchema,
     options: context,
@@ -179,7 +179,7 @@ export async function fetchGreenhousePosting(
 ): Promise<NormalizedAtsPosting> {
   const url = `${GREENHOUSE_API_BASE}/${encodeURIComponent(params.boardToken)}/jobs/${encodeURIComponent(params.externalId)}?content=true`;
   const job = await fetchAtsJson({
-    ats: "greenhouse",
+    source: "greenhouse",
     url,
     schema: GreenhouseJobSchema,
     options,

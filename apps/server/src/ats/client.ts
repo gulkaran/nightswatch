@@ -204,7 +204,7 @@ export function formatCurrencyRange(params: {
 }
 
 export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
-  ats: SourceId;
+  source: SourceId;
   url: string;
   schema: TSchema;
   options?: AtsFetchOptions;
@@ -223,12 +223,12 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new AtsRequestError(params.ats, params.url, null, detail);
+    throw new AtsRequestError(params.source, params.url, null, detail);
   }
 
   if (response.status === 404 && params.notFoundContext) {
     throw new AtsJobNotFoundError(
-      params.ats,
+      params.source,
       params.notFoundContext.boardToken,
       params.notFoundContext.externalId,
     );
@@ -236,7 +236,7 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
 
   if (!response.ok) {
     const detail = response.statusText || "Unexpected non-OK response";
-    throw new AtsRequestError(params.ats, params.url, response.status, detail);
+    throw new AtsRequestError(params.source, params.url, response.status, detail);
   }
 
   let rawJson: unknown;
@@ -244,7 +244,7 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
     rawJson = await response.json();
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Invalid JSON response";
-    throw new AtsRequestError(params.ats, params.url, response.status, detail);
+    throw new AtsRequestError(params.source, params.url, response.status, detail);
   }
 
   const parsed = params.schema.safeParse(rawJson);
@@ -253,7 +253,7 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
     const pathLabel = firstIssue && firstIssue.path.length > 0 ? firstIssue.path.join(".") : "root";
     const issueMessage = firstIssue ? `${pathLabel}: ${firstIssue.message}` : "invalid payload";
     throw new AtsRequestError(
-      params.ats,
+      params.source,
       params.url,
       response.status,
       `Schema validation failed (${issueMessage})`,

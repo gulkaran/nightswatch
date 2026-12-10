@@ -18,6 +18,7 @@ export {
   type BoardLookup,
   type BoardPollAttempt,
   DEFAULT_BOARD_TIMEOUT_MS,
+  type FetchedPosting,
   fetchPostingByUrl,
   type PollBoardsOptions,
   pollBoards,

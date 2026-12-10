@@ -7,7 +7,7 @@ import {
   type BoardTarget,
   type SourceId,
 } from "@nightswatch/shared";
-import { and, eq, gt, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { boards, jobPostings } from "../db/schema.js";
 import { type BoardPollResult, applyPollResult } from "./health.js";
@@ -163,10 +163,35 @@ export function loadSeenExternalIds(db: AppDatabase, source: SourceId, now: Date
     .from(jobPostings)
     .where(
       and(
-        eq(jobPostings.ats, source),
+        eq(jobPostings.source, source),
         or(ne(jobPostings.description, ""), lte(jobPostings.discoveredAt, retryCutoff)),
       ),
     )
     .all();
   return new Set(rows.map((row) => row.externalId));
+}
+
+const CLAIM_CHUNK_SIZE = 500;
+
+/**
+ * Links stored postings that a board listed to that board. Only unlinked rows change,
+ * so rows stored before board tracking get their board on the next poll that lists them.
+ */
+export function claimPostingsForBoard(
+  db: AppDatabase,
+  board: Pick<Board, "id" | "source">,
+  externalIds: readonly string[],
+): void {
+  for (let start = 0; start < externalIds.length; start += CLAIM_CHUNK_SIZE) {
+    db.update(jobPostings)
+      .set({ boardId: board.id })
+      .where(
+        and(
+          eq(jobPostings.source, board.source),
+          inArray(jobPostings.externalId, externalIds.slice(start, start + CLAIM_CHUNK_SIZE)),
+          isNull(jobPostings.boardId),
+        ),
+      )
+      .run();
+  }
 }

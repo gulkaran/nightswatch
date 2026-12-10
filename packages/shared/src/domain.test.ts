@@ -132,7 +132,7 @@ describe("API schemas", () => {
     company: "Acme Corp",
     companyLogoUrl: null,
     title: "Staff Software Engineer",
-    ats: "greenhouse" as const,
+    source: "greenhouse" as const,
     status: "needs_input" as const,
     needsInputReason: "approval_required" as const,
     filterReason: null,
@@ -151,7 +151,8 @@ describe("API schemas", () => {
       readOnly: false,
       jobPosting: {
         id: "job-1",
-        ats: "greenhouse",
+        source: "greenhouse",
+        boardId: null,
         externalId: "gh-991",
         company: "Acme Corp",
         companyLogoUrl: null,

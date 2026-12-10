@@ -73,7 +73,8 @@ export const jobPostings = sqliteTable(
   "job_postings",
   {
     id: text("id").primaryKey(),
-    ats: text("ats").notNull(),
+    source: text("source").notNull(),
+    boardId: text("board_id").references(() => boards.id, { onDelete: "set null" }),
     externalId: text("external_id").notNull(),
     company: text("company").notNull(),
     companyLogoUrl: text("company_logo_url"),
@@ -89,7 +90,8 @@ export const jobPostings = sqliteTable(
     discoveredAt: text("discovered_at").notNull(),
   },
   (table) => [
-    uniqueIndex("idx_job_postings_ats_external").on(table.ats, table.externalId),
+    uniqueIndex("idx_job_postings_source_external").on(table.source, table.externalId),
+    index("idx_job_postings_board_id").on(table.boardId),
     index("idx_job_postings_verdict").on(table.filterVerdict),
   ],
 );

@@ -12,19 +12,28 @@ export const SOURCE_ADAPTERS: Readonly<Record<SourceId, SourceAdapter>> = Object
 });
 
 /** Catalog lookup for company metadata and custom-domain URL resolution. */
-export type BoardLookup = (source: SourceId, boardToken: string) => BoardTarget | null;
+export type BoardLookup<TBoard extends BoardTarget> = (
+  source: SourceId,
+  boardToken: string,
+) => TBoard | null;
 
-export async function fetchPostingByUrl(
+export interface FetchedPosting<TBoard extends BoardTarget> {
+  readonly posting: NormalizedAtsPosting;
+  /** The catalog board the URL belongs to, when the catalog has it. */
+  readonly board: TBoard | null;
+}
+
+export async function fetchPostingByUrl<TBoard extends BoardTarget>(
   url: string,
-  options: AtsFetchOptions & { findBoard?: BoardLookup } = {},
-): Promise<NormalizedAtsPosting> {
+  options: AtsFetchOptions & { findBoard?: BoardLookup<TBoard> } = {},
+): Promise<FetchedPosting<TBoard>> {
   const findBoard = options.findBoard;
   const lookupKnownBoard: KnownBoardLookup | undefined = findBoard
     ? (source, token) => findBoard(source, token)?.boardToken ?? null
     : undefined;
   const parsed = parseJobUrl(url, lookupKnownBoard);
-  const board = findBoard?.(parsed.ats, parsed.boardToken) ?? null;
-  return SOURCE_ADAPTERS[parsed.ats].fetchPosting(
+  const board = findBoard?.(parsed.source, parsed.boardToken) ?? null;
+  const posting = await SOURCE_ADAPTERS[parsed.source].fetchPosting(
     {
       boardToken: parsed.boardToken,
       externalId: parsed.externalId,
@@ -33,6 +42,7 @@ export async function fetchPostingByUrl(
     },
     options,
   );
+  return { posting, board };
 }
 
 export const DEFAULT_BOARD_TIMEOUT_MS = 30_000;

@@ -8,6 +8,7 @@ Nightswatch polls only the boards stored in the SQLite `boards` table. You can l
 - `boards-manage` lists boards with `GET /api/boards`, adds a `manual` board with `POST /api/boards` (HTTP `201`, or `409` for a case-insensitive duplicate, or `400` for an unknown source), and sets `status` with `PATCH /api/boards/<id>` (HTTP `404` for an unknown ID).
 - `boards-scope` makes `POST /api/scan` and `pnpm run pipe:poll` poll only `active` boards that are not cooling down. `boardsPolled` reports the count.
 - `boards-health` stamps `lastSuccessAt`, `lastYieldAt`, and `lastPostingCount` on success. On failure it increments `consecutiveFailures` and records `lastError`. At 3 failures it sets `cooldownUntil` to 6 hours ahead.
+- `boards-linkage` stores the polling board's ID in `job_postings.board_id`, exposed as `jobPosting.boardId` in `GET /api/applications/<id>`. `POST /api/jobs/ingest-url` sets it when the URL's board is in the catalog and leaves it null otherwise.
 - `boards-seen` re-scans an unchanged board without new postings, applications, or keyword extraction. `existingCount` equals the number of stored postings the boards listed.
 
 ## How to get to it (user POV)
@@ -22,7 +23,7 @@ Preconditions:
 
 - Build the workspace with `pnpm run build`.
 - Launch an isolated `onboarded` instance with `control-nightswatch.mjs launch --scenario onboarded --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
-- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 9`.
+- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 10`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 - The host can reach the public Greenhouse, Ashby, and Lever APIs.
 
@@ -32,6 +33,7 @@ Preconditions:
 - **Re-scan unchanged boards.** Run `curl -fsS -X POST "$BASE_URL/api/scan" | tee "$EVIDENCE_DIR/scan-2.json"`. The response has `discoveredCount: 0`, `createdApplicationIds: []`, and `existingCount` equal to `discoveredCount` from the first scan, unless the live boards changed in between.
 - **Add a failing board and drive it into cooldown.** Run `curl -fsS -X POST -H "Content-Type: application/json" -d '{"source":"greenhouse","boardToken":"nightswatch-verify-missing-board","company":"Missing Board"}' "$BASE_URL/api/boards"` (HTTP `201`, `discoverySource: "manual"`). Repeat the same request with `"boardToken":"NIGHTSWATCH-VERIFY-MISSING-BOARD"` and expect HTTP `409`. Run `POST /api/scan` three times. Each response lists one `boardErrors` entry with `HTTP 404`. `GET /api/boards` then shows the board with `consecutiveFailures: 3` and `cooldownUntil` 6 hours after `lastPolledAt`.
 - **Confirm the cooldown skip.** Run `POST /api/scan` a fourth time. The response has `boardsPolled: 3`, `boardsCoolingDown: 1`, and `boardErrors: []`. In a browser, click **Scan now** on `/` and confirm the scan summary shows the `1 cooling down` badge.
+- **Confirm board linkage.** Run `sqlite3 "$RUN_DIR/data/nightswatch.sqlite" "select board_id, count(*) from job_postings group by board_id"`. Every posting from the scans has the ID of one of the 3 active boards. Ingest `https://boards.greenhouse.io/stripe/jobs/<id>` with an ID from a live Stripe posting and confirm the response has `detail.jobPosting.boardId: "board-greenhouse-stripe"`.
 - **Retire the board.** Run `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"status":"retired"}' "$BASE_URL/api/boards/board-greenhouse-nightswatch-verify-missing-board"`. The next scan reports `boardsCoolingDown: 0`.
 - **Confirm statuses survive a fresh database open.** Run `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data" pnpm -s run pipe:poll`. The CLI opens the database, which re-runs the starter bootstrap, and reports `boardsPolled: 3`. `GET /api/settings` reports `boardCatalogCount: 3`.
 

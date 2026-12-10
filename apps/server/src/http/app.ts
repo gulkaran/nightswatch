@@ -636,7 +636,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
   app.get("/api/applications", (c) => {
     const rawBucket = c.req.query("bucket");
     const rawStatus = c.req.query("status");
-    const rawAts = c.req.query("ats");
+    const rawSource = c.req.query("source");
     const company = c.req.query("company");
     const queryText = c.req.query("q");
 
@@ -658,19 +658,19 @@ export function createApp(deps: CreateAppDependencies): Hono {
       status = parsedStatus.data;
     }
 
-    let ats: z.infer<typeof SourceIdSchema> | undefined;
-    if (rawAts !== undefined && rawAts.length > 0) {
-      const parsedAts = SourceIdSchema.safeParse(rawAts);
-      if (!parsedAts.success) {
-        return c.json({ error: `Invalid ats filter: ${rawAts}` }, 400);
+    let source: z.infer<typeof SourceIdSchema> | undefined;
+    if (rawSource !== undefined && rawSource.length > 0) {
+      const parsedSource = SourceIdSchema.safeParse(rawSource);
+      if (!parsedSource.success) {
+        return c.json({ error: `Invalid source filter: ${rawSource}` }, 400);
       }
-      ats = parsedAts.data;
+      source = parsedSource.data;
     }
 
     const results = listApplications(db, {
       bucket,
       status,
-      ats,
+      source,
       company,
       q: queryText,
     });

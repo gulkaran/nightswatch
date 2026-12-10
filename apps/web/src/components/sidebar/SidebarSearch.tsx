@@ -9,18 +9,18 @@ export type SidebarStatusFacet = "needs_input" | "working" | "submitted";
 
 export interface SidebarFilterState {
   statuses: SidebarStatusFacet[];
-  ats: SourceId[];
+  source: SourceId[];
   companies: string[];
 }
 
 export const EMPTY_SIDEBAR_FILTERS: SidebarFilterState = {
   statuses: [],
-  ats: [],
+  source: [],
   companies: [],
 };
 
 export function countActiveSidebarFilters(filters: SidebarFilterState): number {
-  return filters.statuses.length + filters.ats.length + filters.companies.length;
+  return filters.statuses.length + filters.source.length + filters.companies.length;
 }
 
 const STATUS_OPTIONS: ReadonlyArray<{ value: SidebarStatusFacet; label: string }> = [
@@ -196,11 +196,11 @@ export function SidebarSearch({
                   <FilterChip
                     key={option.value}
                     label={option.label}
-                    selected={filters.ats.includes(option.value)}
+                    selected={filters.source.includes(option.value)}
                     onClick={() =>
                       onFiltersChange({
                         ...filters,
-                        ats: toggleValue(filters.ats, option.value),
+                        source: toggleValue(filters.source, option.value),
                       })
                     }
                   />

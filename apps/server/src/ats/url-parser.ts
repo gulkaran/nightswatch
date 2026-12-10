@@ -4,7 +4,7 @@ import type { SourceId } from "@nightswatch/shared";
 export type KnownBoardLookup = (source: SourceId, boardToken: string) => string | null;
 
 export interface ParsedJobUrl {
-  readonly ats: SourceId;
+  readonly source: SourceId;
   readonly boardToken: string;
   readonly externalId: string;
 }
@@ -57,7 +57,7 @@ function parseGreenhouseUrl(parsed: URL, segments: string[], rawUrl: string): Pa
     const boardToken = segments[0];
     const externalId = segments[2];
     if (boardToken && externalId) {
-      return { ats: "greenhouse", boardToken, externalId };
+      return { source: "greenhouse", boardToken, externalId };
     }
   }
 
@@ -66,7 +66,7 @@ function parseGreenhouseUrl(parsed: URL, segments: string[], rawUrl: string): Pa
     if (segments.length === 1 || (segments.length === 2 && segments[1] === "jobs")) {
       const boardToken = segments[0];
       if (boardToken) {
-        return { ats: "greenhouse", boardToken, externalId: ghJid };
+        return { source: "greenhouse", boardToken, externalId: ghJid };
       }
     }
   }
@@ -79,7 +79,7 @@ function parseAshbyUrl(segments: string[], rawUrl: string): ParsedJobUrl {
     const boardToken = segments[0];
     const externalId = segments[1];
     if (boardToken && externalId) {
-      return { ats: "ashby", boardToken, externalId };
+      return { source: "ashby", boardToken, externalId };
     }
   }
 
@@ -91,7 +91,7 @@ function parseLeverUrl(segments: string[], rawUrl: string): ParsedJobUrl {
     const boardToken = segments[0];
     const externalId = segments[1];
     if (boardToken && externalId) {
-      return { ats: "lever", boardToken, externalId };
+      return { source: "lever", boardToken, externalId };
     }
   }
 
@@ -137,7 +137,7 @@ export function parseJobUrl(rawUrl: string, lookupKnownBoard?: KnownBoardLookup)
     if (candidateToken) {
       const knownToken = lookupKnownBoard?.("greenhouse", candidateToken) ?? null;
       if (knownToken) {
-        return { ats: "greenhouse", boardToken: knownToken, externalId: ghJid };
+        return { source: "greenhouse", boardToken: knownToken, externalId: ghJid };
       }
     }
   }
