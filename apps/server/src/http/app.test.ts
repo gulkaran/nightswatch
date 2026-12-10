@@ -23,7 +23,7 @@ import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import { EventBus } from "../events/bus.js";
-import type { AgenticProviderRunner } from "../providers/agentic-runner.js";
+import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
 import { createApp } from "./app.js";
@@ -54,6 +54,7 @@ function createTestHarness(
     fetchImpl?: typeof fetch;
     boardCatalog?: readonly BoardCatalogEntry[];
     agenticRunner?: AgenticProviderRunner;
+    structuredRunner?: StructuredProviderRunner;
     tectonicBin?: string;
     validateFinalTex?: FinalResumeValidator;
   } = {},
@@ -83,6 +84,7 @@ function createTestHarness(
     fetchImpl: options.fetchImpl,
     boardCatalog: options.boardCatalog,
     agenticRunner: options.agenticRunner,
+    structuredRunner: options.structuredRunner,
     tectonicBin: options.tectonicBin,
     validateFinalTex: options.validateFinalTex,
     providerWhichImpl: () => null,
@@ -569,6 +571,152 @@ describe("HTTP API & SSE", () => {
       expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
       const received = Buffer.from(await pdfRes.arrayBuffer());
       expect(received.equals(pdfBytes)).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("extracts keywords before tailoring via POST /api/applications/:id/tailor when keywordSpans is empty", async () => {
+    const dataDir = createTempDir();
+    const pdfBytes = buildTestPdf([
+      [
+        { x: 40, y: 740, text: "Alex Rivera - Tailored With Keywords", fontSize: 12 },
+        { x: 40, y: 48, text: "Education", fontSize: 11 },
+      ],
+    ]);
+
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/9002?content=true") {
+        return new Response(
+          JSON.stringify({
+            id: 9002,
+            title: "Software Engineer, Payments",
+            absolute_url: "https://boards.greenhouse.io/stripe/jobs/9002",
+            location: { name: "Toronto" },
+            content: "<p>Build distributed Ruby and Go services on Kafka.</p>",
+            updated_at: "2026-04-15T19:00:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    }) as typeof fetch;
+
+    let structuredCalls = 0;
+    const mockStructuredRunner = {
+      async runStructured<T>(req: {
+        provider: "claude" | "codex" | "agy";
+        model?: string;
+        schema: { parse: (val: unknown) => T };
+      }) {
+        structuredCalls += 1;
+        return {
+          data: req.schema.parse({
+            keywords: [
+              { keyword: "Ruby", category: "technology", importance: "required" },
+              { keyword: "Kafka", category: "technology", importance: "required" },
+            ],
+          }),
+          provider: req.provider,
+          model: req.model ?? "claude-haiku-4-5",
+          durationMs: 35,
+          retries: 0,
+          rawOutput: "",
+          rawStdout: "",
+          rawStderr: "",
+        };
+      },
+    };
+
+    let capturedTailorUserPrompt = "";
+    const mockAgenticRunner: AgenticProviderRunner = {
+      async runAgentic(req) {
+        capturedTailorUserPrompt = req.userPrompt;
+        const texPath = path.join(req.runDir, "resume.tex");
+        const base = fs.readFileSync(texPath, "utf8");
+        fs.writeFileSync(
+          texPath,
+          base.replace("\\end{document}", "\\item Built Kafka services in Ruby.\n\\end{document}"),
+          "utf8",
+        );
+        return {
+          provider: req.provider,
+          model: req.model ?? "claude-sonnet-4-6",
+          finalText: "- Changes:\n  - Built Kafka services in Ruby. | TAILOR | Added Ruby & Kafka",
+          toolTrace: [],
+          rawStdout: "",
+          rawStderr: "",
+          durationMs: 90,
+          exitCode: 0,
+        };
+      },
+    };
+
+    const { app, handle } = createTestHarness({
+      scenario: "onboarded",
+      dataDir,
+      fetchImpl,
+      structuredRunner: mockStructuredRunner,
+      agenticRunner: mockAgenticRunner,
+      tectonicBin: "/fake/tectonic",
+      validateFinalTex: async ({ runDir }) => {
+        fs.writeFileSync(path.join(runDir, "resume.pdf"), pdfBytes);
+        return {
+          metrics: {
+            ok: true,
+            pageCount: 1,
+            fillPct: 96.0,
+            remainingHeightPt: 28,
+            remainingLines: 1,
+            overflowLines: 0,
+            overfullBoxes: [],
+            marginIssues: [],
+            overlappingText: false,
+            errors: [],
+            hint: "PASS: 1 page, 96% filled.",
+          },
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 30,
+            pageCount: 1,
+            fillPct: 96.0,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        };
+      },
+    });
+
+    try {
+      const ingestRes = await app.request("/api/jobs/ingest-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://boards.greenhouse.io/stripe/jobs/9002" }),
+      });
+      expect(ingestRes.status).toBe(201);
+      const ingested = IngestJobUrlResponseSchema.parse(await ingestRes.json());
+      const appId = ingested.detail.application.id;
+      expect(ingested.detail.jobPosting.keywordSpans).toHaveLength(0);
+
+      const tailorRes = await app.request(`/api/applications/${appId}/tailor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "claude", model: "claude-sonnet-4-6" }),
+      });
+      expect(tailorRes.status).toBe(200);
+      expect(structuredCalls).toBe(1);
+      expect(capturedTailorUserPrompt).toContain("- Ruby [technology | required]");
+      expect(capturedTailorUserPrompt).toContain("- Kafka [technology | required]");
+
+      const detailRes = await app.request(`/api/applications/${appId}`);
+      expect(detailRes.status).toBe(200);
+      const detail = ApplicationDetailSchema.parse(await detailRes.json());
+      expect(detail.jobPosting.keywordSpans.map((s) => s.text)).toEqual(["Ruby", "Kafka"]);
+      expect(
+        detail.traceSteps.some((s) => s.stage === "extract_keywords" && s.status === "succeeded"),
+      ).toBe(true);
     } finally {
       handle.close();
     }

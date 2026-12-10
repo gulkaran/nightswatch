@@ -143,7 +143,7 @@ function SpanIcon({
       </span>
     );
   }
-  if (lower.includes("bash") || lower.includes("shell")) {
+  if (lower.includes("bash") || lower.includes("shell") || lower.includes("run_command")) {
     return (
       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-muted text-muted-foreground">
         <Terminal className="h-3 w-3" aria-hidden="true" />
@@ -338,13 +338,20 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
           className="px-4 py-3"
           title={
             trace.totalTokens > 0
-              ? `Input: ${trace.inputTokens.toLocaleString()} · Output: ${trace.outputTokens.toLocaleString()}`
+              ? `Input: ${trace.inputTokens.toLocaleString()}${trace.cachedInputTokens > 0 ? ` (${trace.cachedInputTokens.toLocaleString()} cached)` : ""} · Output: ${trace.outputTokens.toLocaleString()}`
               : "Token usage updates as model turns complete"
           }
         >
           <div className="text-2xs font-medium text-muted-foreground">Tokens</div>
-          <div className="mt-1 text-lg font-semibold tracking-tight text-foreground tabular-nums">
-            {trace.totalTokens > 0 ? formatTokens(trace.totalTokens) : "—"}
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-semibold tracking-tight text-foreground tabular-nums">
+              {trace.totalTokens > 0 ? formatTokens(trace.totalTokens) : "—"}
+            </span>
+            {trace.cachedInputTokens > 0 ? (
+              <span className="text-3xs font-medium text-muted-foreground tabular-nums">
+                {formatTokens(trace.cachedInputTokens)} cached
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="px-4 py-3">
@@ -596,8 +603,11 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
                             <strong className="font-medium text-foreground tabular-nums">
                               {formatTokens((span.inputTokens ?? 0) + (span.outputTokens ?? 0))}
                             </strong>{" "}
-                            ({formatTokens(span.inputTokens ?? 0)} in /{" "}
-                            {formatTokens(span.outputTokens ?? 0)} out)
+                            ({formatTokens(span.inputTokens ?? 0)} in
+                            {span.cachedInputTokens && span.cachedInputTokens > 0
+                              ? `, ${formatTokens(span.cachedInputTokens)} cached`
+                              : ""}{" "}
+                            / {formatTokens(span.outputTokens ?? 0)} out)
                           </span>
                         ) : null}
                       </div>

@@ -76,6 +76,7 @@ import { createOnboardingAgentsManager, type readResearchPage } from "../onboard
 import {
   ingestJobByUrl,
   runBoardPoll,
+  runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
 import {
@@ -709,6 +710,23 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
 
     try {
+      if (detail.jobPosting.keywordSpans.length === 0) {
+        const keywordRoute = getStageModelRoute(db, "extract_keywords");
+        const keywordModel =
+          keywordRoute.provider === "agy"
+            ? resolveAgyModelId(keywordRoute.model, keywordRoute.thinkingLevel)
+            : keywordRoute.model;
+        await runKeywordExtractionForApplication({
+          db,
+          sqlite,
+          eventBus,
+          applicationId,
+          provider: keywordRoute.provider,
+          model: keywordModel,
+          runner: deps.structuredRunner,
+        });
+      }
+
       const configuredRoute = getStageModelRoute(db, "tailor_resume");
       const resolvedProvider = parsed.data.provider ?? configuredRoute.provider;
       const rawModel = parsed.data.model ?? configuredRoute.model;

@@ -142,6 +142,7 @@ export function ResumeSection() {
         finishedAt: null,
         durationMs: 0,
         inputTokens: 0,
+        cachedInputTokens: 0,
         outputTokens: 0,
         totalTokens: 0,
         llmCalls: 0,

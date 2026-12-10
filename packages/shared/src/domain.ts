@@ -431,6 +431,7 @@ export const TailorTraceSpanSchema = z.object({
   startedAtMs: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative(),
   inputTokens: z.number().int().nonnegative().nullable().default(null),
+  cachedInputTokens: z.number().int().nonnegative().nullable().default(null),
   outputTokens: z.number().int().nonnegative().nullable().default(null),
   error: z.string().nullable().default(null),
 });
@@ -450,6 +451,7 @@ export const TailorTraceSnapshotSchema = z.object({
   finishedAt: z.string().datetime({ offset: true }).nullable(),
   durationMs: z.number().int().nonnegative(),
   inputTokens: z.number().int().nonnegative(),
+  cachedInputTokens: z.number().int().nonnegative().default(0),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
   llmCalls: z.number().int().nonnegative(),

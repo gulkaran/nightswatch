@@ -242,10 +242,11 @@ export interface ParsedAgenticStream {
 
 interface UsageNumbers {
   inputTokens: number;
+  cachedInputTokens: number;
   outputTokens: number;
 }
 
-function readUsageNumbers(raw: unknown): UsageNumbers | null {
+function readUsageNumbers(raw: unknown, provider: CliProvider): UsageNumbers | null {
   if (!isRecord(raw)) {
     return null;
   }
@@ -265,17 +266,44 @@ function readUsageNumbers(raw: unknown): UsageNumbers | null {
     typeof raw.cache_creation_input_tokens === "number" &&
     Number.isFinite(raw.cache_creation_input_tokens)
       ? Math.max(0, Math.round(raw.cache_creation_input_tokens))
-      : 0;
+      : typeof raw.cache_write_input_tokens === "number" &&
+          Number.isFinite(raw.cache_write_input_tokens)
+        ? Math.max(0, Math.round(raw.cache_write_input_tokens))
+        : 0;
   const outputTokens =
     typeof raw.output_tokens === "number" && Number.isFinite(raw.output_tokens)
       ? Math.max(0, Math.round(raw.output_tokens))
       : 0;
 
-  const inputTokens = baseInput + cacheRead + cacheCreation;
+  // Codex (OpenAI Responses API) reports `input_tokens` inclusive of `cached_input_tokens`,
+  // while Claude and Agy report `input_tokens` exclusive of cache read/creation tokens.
+  const inputTokens =
+    provider === "codex" ? Math.max(baseInput, cacheRead) : baseInput + cacheRead + cacheCreation;
   if (inputTokens === 0 && outputTokens === 0) {
     return null;
   }
-  return { inputTokens, outputTokens };
+  return {
+    inputTokens,
+    cachedInputTokens: Math.min(cacheRead, inputTokens),
+    outputTokens,
+  };
+}
+
+function resolveToolName(rawTool: string, input: unknown): string {
+  if (rawTool === "call_mcp_tool" && isRecord(input)) {
+    const wrapped =
+      typeof input.ToolName === "string"
+        ? input.ToolName
+        : typeof input.tool_name === "string"
+          ? input.tool_name
+          : typeof input.name === "string"
+            ? input.name
+            : null;
+    if (wrapped && wrapped.trim().length > 0) {
+      return wrapped.trim();
+    }
+  }
+  return rawTool;
 }
 
 function formatToolDisplayName(rawName: string): string {
@@ -304,27 +332,40 @@ function extractShortPath(rawPath: string): string {
 
 function extractToolDetail(toolName: string, input: unknown): string | null {
   if (!isRecord(input)) {
-    return null;
+    return toolName.includes("resume_validate") ? "resume.tex" : null;
   }
   const filePath =
     typeof input.file_path === "string"
       ? input.file_path
       : typeof input.path === "string"
         ? input.path
-        : typeof input.texFile === "string"
-          ? input.texFile
-          : null;
+        : typeof input.Path === "string"
+          ? input.Path
+          : typeof input.TargetFile === "string"
+            ? input.TargetFile
+            : typeof input.texFile === "string"
+              ? input.texFile
+              : null;
   if (filePath) {
     return extractShortPath(filePath);
   }
+  if (typeof input.toolSummary === "string" && input.toolSummary.trim().length > 0) {
+    return truncateSummary(input.toolSummary, 64);
+  }
   if (typeof input.command === "string" && input.command.trim().length > 0) {
     return truncateSummary(input.command, 64);
+  }
+  if (typeof input.CommandLine === "string" && input.CommandLine.trim().length > 0) {
+    return truncateSummary(input.CommandLine, 64);
   }
   if (typeof input.pattern === "string" && input.pattern.trim().length > 0) {
     return truncateSummary(input.pattern, 64);
   }
   if (typeof input.query === "string" && input.query.trim().length > 0) {
     return truncateSummary(input.query, 64);
+  }
+  if (typeof input.Query === "string" && input.Query.trim().length > 0) {
+    return truncateSummary(input.Query, 64);
   }
   if (toolName.includes("resume_validate")) {
     return "resume.tex";
@@ -391,6 +432,7 @@ export function createAgenticStreamTracker(
   const spanByExternalId = new Map<string, TailorTraceSpan>();
   let spanCounter = 0;
   let activeLlmSpan: TailorTraceSpan | null = null;
+  let activeLlmSpeculative = false;
   let llmTurnCount = 0;
   const usageByMessageId = new Map<string, UsageNumbers>();
   let resultUsage: UsageNumbers | null = null;
@@ -403,8 +445,11 @@ export function createAgenticStreamTracker(
     return `${prefix}-${spanCounter}`;
   };
 
-  const openLlmSpan = (detail: string): TailorTraceSpan => {
+  const openLlmSpan = (detail: string, opts?: { speculative?: boolean }): TailorTraceSpan => {
     if (activeLlmSpan && activeLlmSpan.status === "running") {
+      if (opts?.speculative === false) {
+        activeLlmSpeculative = false;
+      }
       return activeLlmSpan;
     }
     llmTurnCount += 1;
@@ -418,11 +463,13 @@ export function createAgenticStreamTracker(
       startedAtMs: elapsedMs(),
       durationMs: 0,
       inputTokens: null,
+      cachedInputTokens: null,
       outputTokens: null,
       error: null,
     };
     spans.push(span);
     activeLlmSpan = span;
+    activeLlmSpeculative = opts?.speculative ?? false;
     return span;
   };
 
@@ -430,6 +477,7 @@ export function createAgenticStreamTracker(
     detail?: string | null;
     summary?: string;
     usage?: UsageNumbers | null;
+    durationMs?: number;
     status?: "succeeded" | "failed";
     error?: string | null;
   }): void => {
@@ -437,7 +485,10 @@ export function createAgenticStreamTracker(
       return;
     }
     const nowOffset = elapsedMs();
-    activeLlmSpan.durationMs = Math.max(1, nowOffset - activeLlmSpan.startedAtMs);
+    activeLlmSpan.durationMs =
+      updates?.durationMs !== undefined && Number.isFinite(updates.durationMs)
+        ? Math.max(1, Math.round(updates.durationMs))
+        : Math.max(1, nowOffset - activeLlmSpan.startedAtMs);
     activeLlmSpan.status = updates?.status ?? "succeeded";
     if (updates?.detail !== undefined) {
       activeLlmSpan.detail = updates.detail;
@@ -447,12 +498,40 @@ export function createAgenticStreamTracker(
     }
     if (updates?.usage) {
       activeLlmSpan.inputTokens = updates.usage.inputTokens;
+      activeLlmSpan.cachedInputTokens = updates.usage.cachedInputTokens;
       activeLlmSpan.outputTokens = updates.usage.outputTokens;
     }
     if (updates?.error !== undefined) {
       activeLlmSpan.error = updates.error;
     }
     activeLlmSpan = null;
+    activeLlmSpeculative = false;
+  };
+
+  // When a model emits parallel tool calls in one turn, providers often stream
+  // tool_1_done immediately before tool_2_start. Discard the speculative LLM span
+  // if no real model work happened before the sibling tool started.
+  const closeOrDiscardLlmSpanOnToolStart = (): void => {
+    if (!activeLlmSpan || activeLlmSpan.status !== "running") {
+      return;
+    }
+    const nowOffset = elapsedMs();
+    if (
+      activeLlmSpeculative &&
+      activeLlmSpan.inputTokens === null &&
+      activeLlmSpan.outputTokens === null &&
+      nowOffset - activeLlmSpan.startedAtMs < 250
+    ) {
+      const idx = spans.indexOf(activeLlmSpan);
+      if (idx >= 0) {
+        spans.splice(idx, 1);
+      }
+      llmTurnCount = Math.max(0, llmTurnCount - 1);
+      activeLlmSpan = null;
+      activeLlmSpeculative = false;
+      return;
+    }
+    closeLlmSpan();
   };
 
   const hasRunningToolSpan = (): boolean =>
@@ -471,11 +550,18 @@ export function createAgenticStreamTracker(
     }
   };
 
-  const computeTotals = (): { inputTokens: number; outputTokens: number; totalTokens: number } => {
+  const computeTotals = (): {
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+  } => {
     let inputTokens = 0;
+    let cachedInputTokens = 0;
     let outputTokens = 0;
     for (const usage of usageByMessageId.values()) {
       inputTokens += usage.inputTokens;
+      cachedInputTokens += usage.cachedInputTokens;
       outputTokens += usage.outputTokens;
     }
     if (
@@ -483,10 +569,12 @@ export function createAgenticStreamTracker(
       resultUsage.inputTokens + resultUsage.outputTokens > inputTokens + outputTokens
     ) {
       inputTokens = resultUsage.inputTokens;
+      cachedInputTokens = resultUsage.cachedInputTokens;
       outputTokens = resultUsage.outputTokens;
     }
     return {
       inputTokens,
+      cachedInputTokens,
       outputTokens,
       totalTokens: inputTokens + outputTokens,
     };
@@ -550,11 +638,20 @@ export function createAgenticStreamTracker(
         return true;
       }
       if (eventType === "turn.completed") {
-        const usage = readUsageNumbers(event.usage);
+        const usage = readUsageNumbers(event.usage, options.provider);
         if (usage) {
           recordUsage(`codex-turn-${llmTurnCount}`, usage);
         }
-        closeLlmSpan({ usage });
+        if (activeLlmSpan) {
+          closeLlmSpan({ usage });
+        } else if (usage) {
+          const lastLlm = [...spans].reverse().find((s) => s.kind === "llm");
+          if (lastLlm && lastLlm.inputTokens === null && lastLlm.outputTokens === null) {
+            lastLlm.inputTokens = usage.inputTokens;
+            lastLlm.cachedInputTokens = usage.cachedInputTokens;
+            lastLlm.outputTokens = usage.outputTokens;
+          }
+        }
         return true;
       }
       if (eventType === "item.started" || eventType === "item.completed") {
@@ -581,7 +678,7 @@ export function createAgenticStreamTracker(
           const isValidate = toolName.includes("resume_validate");
           const key = itemId ?? `codex-mcp-${toolName}`;
           if (eventType === "item.started") {
-            closeLlmSpan();
+            closeOrDiscardLlmSpanOnToolStart();
             pushTrace(
               {
                 kind: isValidate ? "validate" : "tool_call",
@@ -603,6 +700,7 @@ export function createAgenticStreamTracker(
               startedAtMs: nowOffset,
               durationMs: 0,
               inputTokens: null,
+              cachedInputTokens: null,
               outputTokens: null,
               error: null,
             };
@@ -641,7 +739,7 @@ export function createAgenticStreamTracker(
               spanByExternalId.delete(key);
             }
             if (!hasRunningToolSpan()) {
-              openLlmSpan("Reviewing tool output");
+              openLlmSpan("Reviewing tool output", { speculative: true });
             }
           }
           return true;
@@ -651,7 +749,7 @@ export function createAgenticStreamTracker(
           const cmd = typeof item.command === "string" ? item.command : "shell";
           const key = itemId ?? `codex-cmd-${cmd}`;
           if (eventType === "item.started") {
-            closeLlmSpan();
+            closeOrDiscardLlmSpanOnToolStart();
             pushTrace({ kind: "tool_call", name: "shell", summary: cmd, timestamp }, nowIso);
             const span: TailorTraceSpan = {
               id: nextSpanId("tool"),
@@ -663,6 +761,7 @@ export function createAgenticStreamTracker(
               startedAtMs: nowOffset,
               durationMs: 0,
               inputTokens: null,
+              cachedInputTokens: null,
               outputTokens: null,
               error: null,
             };
@@ -688,14 +787,14 @@ export function createAgenticStreamTracker(
               spanByExternalId.delete(key);
             }
             if (!hasRunningToolSpan()) {
-              openLlmSpan("Reviewing command output");
+              openLlmSpan("Reviewing command output", { speculative: true });
             }
           }
           return true;
         }
 
         if (itemType === "file_change" && eventType === "item.completed") {
-          closeLlmSpan();
+          closeOrDiscardLlmSpanOnToolStart();
           const changes = Array.isArray(item.changes) ? item.changes : [];
           const paths = changes
             .map((c) => (isRecord(c) && typeof c.path === "string" ? extractShortPath(c.path) : ""))
@@ -720,6 +819,7 @@ export function createAgenticStreamTracker(
             startedAtMs: nowOffset,
             durationMs: 1,
             inputTokens: null,
+            cachedInputTokens: null,
             outputTokens: null,
             error: null,
           });
@@ -744,6 +844,7 @@ export function createAgenticStreamTracker(
           startedAtMs: nowOffset,
           durationMs: 1,
           inputTokens: null,
+          cachedInputTokens: null,
           outputTokens: null,
           error: msg,
         });
@@ -769,12 +870,23 @@ export function createAgenticStreamTracker(
         const stepKey = `agy-step-${stepIndex}`;
 
         if (stepType === "agent_response") {
+          if (state === "ACTIVE") {
+            openLlmSpan("Generating response");
+            return false;
+          }
           if (state === "DONE") {
-            const usage = readUsageNumbers(step.usage);
+            const usage = readUsageNumbers(step.usage, options.provider);
             if (usage) {
               recordUsage(stepKey, usage);
             }
-            closeLlmSpan({ usage });
+            const durationMs =
+              typeof step.duration_seconds === "number" && Number.isFinite(step.duration_seconds)
+                ? Math.max(1, Math.round(step.duration_seconds * 1000))
+                : undefined;
+            if (!activeLlmSpan) {
+              openLlmSpan("Model turn");
+            }
+            closeLlmSpan({ usage, durationMs });
             return true;
           }
           return false;
@@ -782,12 +894,13 @@ export function createAgenticStreamTracker(
 
         if (stepType === "tool") {
           const toolInfo = isRecord(step.tool_info) ? step.tool_info : null;
-          const rawTool =
+          const rawToolName =
             typeof step.tool_name === "string"
               ? step.tool_name
               : typeof toolInfo?.name === "string"
                 ? toolInfo.name
                 : "tool";
+          const rawTool = resolveToolName(rawToolName, toolInfo?.parameters);
           const displayName = formatToolDisplayName(rawTool);
           const isValidate = rawTool.includes("resume_validate");
 
@@ -795,7 +908,7 @@ export function createAgenticStreamTracker(
             if (spanByExternalId.has(stepKey)) {
               return false;
             }
-            closeLlmSpan();
+            closeOrDiscardLlmSpanOnToolStart();
             pushTrace(
               {
                 kind: isValidate ? "validate" : "tool_call",
@@ -818,6 +931,7 @@ export function createAgenticStreamTracker(
               startedAtMs: nowOffset,
               durationMs: 0,
               inputTokens: null,
+              cachedInputTokens: null,
               outputTokens: null,
               error: null,
             };
@@ -834,10 +948,14 @@ export function createAgenticStreamTracker(
               typeof step.duration_seconds === "number" && Number.isFinite(step.duration_seconds)
                 ? Math.max(1, Math.round(step.duration_seconds * 1000))
                 : undefined;
-            const validateSummary =
-              isValidate || spanByExternalId.get(stepKey)?.kind === "validate"
-                ? parseValidateResultSummary(outputText)
-                : null;
+            const existingSpan = spanByExternalId.get(stepKey);
+            const outputIsValidate =
+              outputText.includes('"fillPct"') && outputText.includes('"pageCount"');
+            const effectiveValidate =
+              isValidate || existingSpan?.kind === "validate" || outputIsValidate;
+            const validateSummary = effectiveValidate
+              ? parseValidateResultSummary(outputText)
+              : null;
             const failed =
               state === "ERROR" ||
               state === "FAILED" ||
@@ -846,8 +964,8 @@ export function createAgenticStreamTracker(
 
             pushTrace(
               {
-                kind: failed ? "error" : isValidate ? "validate" : "tool_result",
-                name: rawTool,
+                kind: failed ? "error" : effectiveValidate ? "validate" : "tool_result",
+                name: effectiveValidate ? "resume_validate" : rawTool,
                 summary: outputText || `Completed ${rawTool}`,
                 timestamp,
                 durationMs,
@@ -856,21 +974,27 @@ export function createAgenticStreamTracker(
             );
 
             const targetSpan =
-              spanByExternalId.get(stepKey) ??
+              existingSpan ??
               [...spans].reverse().find((s) => s.kind !== "llm" && s.status === "running");
             if (targetSpan) {
+              if (effectiveValidate) {
+                targetSpan.kind = "validate";
+                targetSpan.name = "resume_validate";
+              }
               targetSpan.status = failed ? "failed" : "succeeded";
               targetSpan.durationMs = durationMs ?? Math.max(1, nowOffset - targetSpan.startedAtMs);
               if (validateSummary) {
                 targetSpan.detail = validateSummary.detail;
               }
-              targetSpan.summary = truncateSummary(outputText || targetSpan.summary, 280);
+              if (outputText.trim().length > 0) {
+                targetSpan.summary = truncateSummary(outputText, 280);
+              }
               targetSpan.error = failed ? truncateSummary(outputText || "Tool failed", 200) : null;
               spanByExternalId.delete(stepKey);
             }
 
             if (!hasRunningToolSpan()) {
-              openLlmSpan("Reviewing tool output");
+              openLlmSpan("Reviewing tool output", { speculative: true });
             }
             return true;
           }
@@ -884,7 +1008,7 @@ export function createAgenticStreamTracker(
         if (typeof res.response === "string" && res.response.trim().length > 0) {
           explicitResultText = res.response;
         }
-        const usage = readUsageNumbers(res.usage);
+        const usage = readUsageNumbers(res.usage, options.provider);
         if (usage) {
           resultUsage = usage;
         }
@@ -943,7 +1067,7 @@ export function createAgenticStreamTracker(
       if (typeof event.result === "string" && event.result.trim().length > 0) {
         explicitResultText = event.result;
       }
-      const usage = readUsageNumbers(event.usage);
+      const usage = readUsageNumbers(event.usage, options.provider);
       if (usage) {
         resultUsage = usage;
       }
@@ -990,7 +1114,7 @@ export function createAgenticStreamTracker(
         detectedModel = event.message.model;
       }
       const msgId = typeof event.message.id === "string" ? event.message.id : `msg-${llmTurnCount}`;
-      const usage = readUsageNumbers(event.message.usage);
+      const usage = readUsageNumbers(event.message.usage, options.provider);
       if (usage) {
         recordUsage(msgId, usage);
       }
@@ -1011,22 +1135,23 @@ export function createAgenticStreamTracker(
               textSnippet = block.text.trim();
             }
           } else if (block.type === "tool_use" && typeof block.name === "string") {
-            const isValidate = block.name.includes("resume_validate");
+            const resolvedName = resolveToolName(block.name, block.input);
+            const isValidate = resolvedName.includes("resume_validate");
             const inputSummary = isRecord(block.input) ? JSON.stringify(block.input) : "";
             pushTrace(
               {
                 kind: isValidate ? "validate" : "tool_call",
-                name: block.name,
+                name: resolvedName,
                 summary:
                   inputSummary && inputSummary !== "{}"
-                    ? `${block.name} ${inputSummary}`
-                    : `Calling ${block.name}`,
+                    ? `${resolvedName} ${inputSummary}`
+                    : `Calling ${resolvedName}`,
                 timestamp,
               },
               nowIso,
             );
-            const displayName = formatToolDisplayName(block.name);
-            const detail = extractToolDetail(block.name, block.input);
+            const displayName = formatToolDisplayName(resolvedName);
+            const detail = extractToolDetail(resolvedName, block.input);
             const span: TailorTraceSpan = {
               id: nextSpanId(isValidate ? "val" : "tool"),
               kind: isValidate ? "validate" : "tool",
@@ -1040,6 +1165,7 @@ export function createAgenticStreamTracker(
               startedAtMs: nowOffset,
               durationMs: 0,
               inputTokens: null,
+              cachedInputTokens: null,
               outputTokens: null,
               error: null,
             };
@@ -1119,20 +1245,22 @@ export function createAgenticStreamTracker(
       }
 
       if (matchedAny && !hasRunningToolSpan()) {
-        openLlmSpan("Thinking...");
+        openLlmSpan("Thinking...", { speculative: true });
       }
       return matchedAny;
     }
 
     // Flat event shapes emitted by agy or future stream-json versions
     if (eventType === "tool_call" || eventType === "tool_use") {
-      closeLlmSpan();
-      const rawTool =
+      closeOrDiscardLlmSpanOnToolStart();
+      const rawToolName =
         typeof event.name === "string"
           ? event.name
           : typeof event.tool === "string"
             ? event.tool
             : "tool";
+      const toolInput = event.input ?? event.args;
+      const rawTool = resolveToolName(rawToolName, toolInput);
       const isValidate = rawTool.includes("resume_validate");
       pushTrace(
         {
@@ -1144,7 +1272,7 @@ export function createAgenticStreamTracker(
         nowIso,
       );
       const displayName = formatToolDisplayName(rawTool);
-      const detail = extractToolDetail(rawTool, event.input ?? event.args);
+      const detail = extractToolDetail(rawTool, toolInput);
       const span: TailorTraceSpan = {
         id: nextSpanId(isValidate ? "val" : "tool"),
         kind: isValidate ? "validate" : "tool",
@@ -1155,6 +1283,7 @@ export function createAgenticStreamTracker(
         startedAtMs: nowOffset,
         durationMs: 0,
         inputTokens: null,
+        cachedInputTokens: null,
         outputTokens: null,
         error: null,
       };
@@ -1209,14 +1338,14 @@ export function createAgenticStreamTracker(
         }
       }
       if (!hasRunningToolSpan()) {
-        openLlmSpan("Thinking...");
+        openLlmSpan("Thinking...", { speculative: true });
       }
       return true;
     }
 
     if (eventType === "message" || eventType === "text") {
       const text = extractTextFromContent(event.text ?? event.content);
-      const usage = readUsageNumbers(event.usage);
+      const usage = readUsageNumbers(event.usage, options.provider);
       if (usage) {
         recordUsage(`flat-msg-${llmTurnCount}`, usage);
       }
@@ -1248,6 +1377,7 @@ export function createAgenticStreamTracker(
         startedAtMs: nowOffset,
         durationMs: 1,
         inputTokens: null,
+        cachedInputTokens: null,
         outputTokens: null,
         error: msg,
       });
@@ -1290,6 +1420,7 @@ export function createAgenticStreamTracker(
       finishedAt: statusOverride === "running" ? null : nowIso,
       durationMs: nowOffset,
       inputTokens: totals.inputTokens,
+      cachedInputTokens: totals.cachedInputTokens,
       outputTokens: totals.outputTokens,
       totalTokens: totals.totalTokens,
       llmCalls,

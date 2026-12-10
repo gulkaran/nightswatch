@@ -378,6 +378,238 @@ describe("createCliAgenticRunner", () => {
     expect(parsed.toolTrace.some((e) => e.kind === "validate")).toBe(true);
   });
 
+  it("drops speculative 1ms LLM spans across parallel tools, unwraps call_mcp_tool, and tracks cached tokens for agy", () => {
+    const tracker = createAgenticStreamTracker({
+      provider: "agy",
+      model: "gemini-4-neon-medium",
+      runId: "run-agy-1",
+      applicationId: "app-1",
+      startedAt: "2026-12-09T08:00:00.000Z",
+      startedAtPerfMs: performance.now(),
+    });
+
+    const lines = [
+      JSON.stringify({ event: "init", conversation_id: "conv-1", init: { cwd: "/tmp/run-1" } }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 1,
+          state: "DONE",
+          step_type: "agent_response",
+          duration_seconds: 2.5,
+          usage: { input_tokens: 2000, output_tokens: 300, cache_read_tokens: 0 },
+        },
+      }),
+      // Two parallel read_file calls streamed back-to-back
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 2,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "read_file",
+          tool_info: { name: "read_file", parameters: { Path: "/tmp/run-1/resume.tex" } },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 2,
+          state: "DONE",
+          step_type: "tool",
+          tool_name: "read_file",
+          duration_seconds: 0.4,
+          tool_info: {
+            name: "read_file",
+            parameters: { Path: "/tmp/run-1/resume.tex" },
+            output: "189 lines, 8198 bytes",
+          },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 3,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "call_mcp_tool",
+          tool_info: {
+            name: "call_mcp_tool",
+            parameters: {
+              ServerName: "nightswatch_nightswatch",
+              ToolName: "resume_validate",
+              Arguments: {},
+            },
+          },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 3,
+          state: "DONE",
+          step_type: "tool",
+          tool_name: "call_mcp_tool",
+          duration_seconds: 0.6,
+          tool_info: {
+            name: "call_mcp_tool",
+            parameters: { ToolName: "resume_validate" },
+            output: '{"ok":true,"pageCount":1,"fillPct":98.3}',
+          },
+        },
+      }),
+      // Second real LLM turn + edit_file with empty output
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 4,
+          state: "DONE",
+          step_type: "agent_response",
+          duration_seconds: 3.1,
+          usage: { input_tokens: 1200, output_tokens: 200, cache_read_tokens: 7800 },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 5,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "edit_file",
+          tool_info: { name: "edit_file", parameters: { Path: "/tmp/run-1/resume.tex" } },
+        },
+      }),
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 5,
+          state: "DONE",
+          step_type: "tool",
+          tool_name: "edit_file",
+          duration_seconds: 0.3,
+          tool_info: { name: "edit_file", parameters: { Path: "/tmp/run-1/resume.tex" } },
+        },
+      }),
+      JSON.stringify({
+        event: "result",
+        result: {
+          status: "SUCCESS",
+          response: "Tailored cleanly",
+          duration_seconds: 6.9,
+          usage: { input_tokens: 3200, output_tokens: 500, cache_read_tokens: 7800 },
+        },
+      }),
+    ];
+
+    for (const line of lines) {
+      tracker.pushLine(line);
+    }
+
+    const snap = tracker.getSnapshot("succeeded");
+    expect(snap.llmCalls).toBe(2);
+    expect(snap.toolCalls).toBe(3);
+    expect(snap.inputTokens).toBe(11000);
+    expect(snap.cachedInputTokens).toBe(7800);
+    expect(snap.outputTokens).toBe(500);
+    expect(snap.totalTokens).toBe(11500);
+
+    const readSpan = snap.spans.find((s) => s.name === "read_file");
+    expect(readSpan?.detail).toBe("resume.tex");
+
+    const validateSpan = snap.spans.find((s) => s.kind === "validate");
+    expect(validateSpan?.name).toBe("resume_validate");
+    expect(validateSpan?.detail).toBe("1 page · 98% fill");
+
+    const editSpan = snap.spans.find((s) => s.name === "edit_file");
+    expect(editSpan?.detail).toBe("resume.tex");
+    expect(editSpan?.summary).toBe("edit_file (resume.tex)");
+  });
+
+  it("drops speculative 1ms LLM spans across parallel codex commands and does not double-count cached_input_tokens", () => {
+    const tracker = createAgenticStreamTracker({
+      provider: "codex",
+      model: "gpt-5.4",
+      runId: "run-codex-1",
+      applicationId: "app-1",
+      startedAt: "2026-12-09T08:00:00.000Z",
+      startedAtPerfMs: performance.now(),
+    });
+
+    const lines = [
+      JSON.stringify({ type: "thread.started", thread_id: "t-1" }),
+      JSON.stringify({ type: "turn.started" }),
+      JSON.stringify({
+        type: "item.started",
+        item: {
+          id: "item_1",
+          type: "command_execution",
+          command: "cat a.txt",
+          status: "in_progress",
+        },
+      }),
+      JSON.stringify({
+        type: "item.completed",
+        item: {
+          id: "item_1",
+          type: "command_execution",
+          command: "cat a.txt",
+          exit_code: 0,
+          status: "completed",
+        },
+      }),
+      JSON.stringify({
+        type: "item.started",
+        item: {
+          id: "item_2",
+          type: "command_execution",
+          command: "cat b.txt",
+          status: "in_progress",
+        },
+      }),
+      JSON.stringify({
+        type: "item.completed",
+        item: {
+          id: "item_2",
+          type: "command_execution",
+          command: "cat b.txt",
+          exit_code: 0,
+          status: "completed",
+        },
+      }),
+      JSON.stringify({
+        type: "item.completed",
+        item: { id: "item_3", type: "agent_message", text: "Done tailoring" },
+      }),
+      JSON.stringify({
+        type: "turn.completed",
+        usage: {
+          input_tokens: 53645,
+          cached_input_tokens: 43520,
+          cache_write_input_tokens: 0,
+          output_tokens: 167,
+        },
+      }),
+    ];
+
+    for (const line of lines) {
+      tracker.pushLine(line);
+    }
+
+    const snap = tracker.getSnapshot("succeeded");
+    // Only the initial turn + post-tool synthesis turn (no fake 1ms span between item_1 and item_2)
+    expect(snap.llmCalls).toBe(2);
+    expect(snap.toolCalls).toBe(2);
+    // OpenAI input_tokens already includes cached_input_tokens — never double-count!
+    expect(snap.inputTokens).toBe(53645);
+    expect(snap.cachedInputTokens).toBe(43520);
+    expect(snap.outputTokens).toBe(167);
+    expect(snap.totalTokens).toBe(53812);
+    // Usage attached to the final LLM span even though agent_message closed it before turn.completed
+    const llmSpans = snap.spans.filter((s) => s.kind === "llm");
+    expect(llmSpans.at(-1)?.inputTokens).toBe(53645);
+    expect(llmSpans.at(-1)?.cachedInputTokens).toBe(43520);
+  });
+
   it("stages workspace .agents/plugins/<name> MCP config for agy and cleans up after run", async () => {
     const tempRunDir = fs.mkdtempSync(path.join(os.tmpdir(), "nw-agy-test-"));
     try {
