@@ -74,7 +74,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 - The **Settings** button in the sidebar dock opens Settings. **Connections** holds the **Job boards** section with searchbox `Search boards`, field `Add a board`, button `Harvest boards`, and row buttons named `<Action> <Company>`.
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, buttons `Full Autopilot`, `Approve Before Submit`, `Discover`, and button `Pause daemon` or `Resume daemon`.
-- `/apps/<id>` opens the Application Canvas on the Job Posting section. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), and button `Trace`.
+- `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), and button `Trace`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
 - `/apps/<id>/answers` opens the Application Answers form. Target each field by its `aria-label` matching the question text, then click `Save` or `Reset`.
 
@@ -93,7 +93,8 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `GET $BASE_URL/api/providers` reports installed subscription CLI providers (`codex`, `claude`, `agy`).
 - `GET $BASE_URL/api/boards?q=<text>&status=<status>&limit=<n>` lists the SQLite board catalog with health and a `total` match count. `POST $BASE_URL/api/boards` adds a board from a source and token or from a `url`, and `PATCH $BASE_URL/api/boards/<id>` sets `status` to `active`, `paused`, or `retired`.
 - `GET $BASE_URL/api/boards/summary` reports per-source board counts and the latest harvest run. `POST $BASE_URL/api/boards/harvest` starts a background Common Crawl harvest (HTTP `202`, or `409` while one runs).
-- `POST $BASE_URL/api/scan` polls active boards that are not cooling down and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and `boardErrors`.
+- `POST $BASE_URL/api/scan` polls active boards that are not cooling down and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and `boardErrors`. It then closes, reopens, and deletes postings and reports `closedCount`, `reopenedCount`, and `deletedCount`.
+- `PATCH $BASE_URL/api/settings` updates app settings, including `deleteClosedPostingsAfterDays` (1 to 365).
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single Greenhouse, Ashby, or Lever URL, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.

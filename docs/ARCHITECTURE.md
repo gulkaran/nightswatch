@@ -20,10 +20,10 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `runtime_state` stores onboarding status, active `operating_mode`, `daemon_state`, and `last_visited_at`.
 - `candidate_profiles` stores the candidate profile and serialized target roles.
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
-- `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, `last_error`, and `last_failure_kind`.
+- `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, `last_error`, `last_failure_kind`, `gone_failures`, and `gone_since`.
 - `board_harvest_runs` records each Common Crawl harvest: `trigger` (`cli` or `settings`), `sources_json`, `dry_run`, `status` (`running`, `succeeded`, or `failed`), per-source `reports_json`, `error`, `started_at`, and `finished_at`.
-- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them.
-- `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp.
+- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them. `last_seen_at` records the last poll or direct fetch that showed the posting. `closed_at` and `closed_reason` are null together while the posting is open, which a `CHECK` constraint enforces.
+- `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp. `job_posting_id` uses `ON DELETE RESTRICT`, so a posting that still has an application cannot be deleted.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
 - `application_answers` stores filled form fields uniquely keyed by `(application_id, field_key)`.
 - `trace_steps` records per-stage execution history (`stage`, `status`, `provider`, `model`, `duration_ms`, `retries`, `error`, and timestamps).
@@ -51,7 +51,6 @@ Board health follows one rule set, implemented in `apps/server/src/boards/health
   - `gone` is a `404` or `410` on the listing. The board cools down at once for 24h. `last_failure_kind = 'gone'` marks it as a candidate for retirement.
 - A successful poll resets `consecutive_failures`, clears `cooldown_until`, `last_error`, and `last_failure_kind`, and stamps `last_success_at`. It stamps `last_yield_at` when the board listed at least one posting, even if every posting was already stored or filtered out.
 
-`job_postings.board_id` gives Phase 3 a per-board scope for close sweeps.
 
 ## Common Crawl board harvester
 
@@ -72,9 +71,29 @@ The harvester records each run in `board_harvest_runs` and rewrites the run's `r
 
 Manual boards skip the North America gate. `POST /api/boards` accepts a board URL or a source and token. When the request omits `company`, the server probes the board for its name and returns HTTP `404` when the board does not exist.
 
-## Planned board catalog extensions
+## Posting lifecycle
 
-Phase 3 adds `last_seen_at`, `closed_at`, `closed_reason`, and `archived_at` to postings. Phase 3 also adds an unseen-close sweep that skips any board whose poll failed, timed out, was in cooldown, or had more than 5% unreadable detail fetches. Postings are soft-closed and never deleted.
+A posting is open while `closed_at` is null. It closes only on evidence, and a closed posting with no worked application is hard deleted after a retention window. The code lives in `apps/server/src/postings/lifecycle.ts`.
+
+Each board poll in `runBoardPoll` does the following after it ingests new postings.
+
+1. It stamps `last_seen_at` on every posting the listing returned. A closed posting that the listing returned reopens, so its `closed_at` and `closed_reason` are cleared. A reopened posting keeps its row, so filter and keyword stages do not run again.
+2. It stamps `last_seen_at` on open postings whose detail could not be read. An unreadable posting never reopens a closed row.
+3. When `pollProvesCoverage` holds, it closes the board's open postings with `last_seen_at` older than 48 hours, with `closed_reason = 'unseen'`. The poll must complete, list at least one posting, and read at least 95% of what it listed. A failed, cooled-down, or paused board is never polled, so it never sweeps.
+
+After every board is polled, the scan runs two more passes.
+
+- `applyBoardSafetyNets` checks each active board with `boardSafetyNetReason`:
+  - `board_gone` needs 3 or more consecutive `404` or `410` answers that span at least 7 days, and another board on the same source that succeeded in the last 48 hours. The board is also retired. Any other poll result resets `gone_failures` and `gone_since`.
+  - `board_unreachable` needs a failing board whose last success (or creation) is at least 30 days old.
+  - `feed_empty` needs a board that answers cleanly, succeeded in the last 30 days, and has a `last_yield_at` at least 30 days old. A null `last_yield_at` never qualifies.
+- `deleteExpiredPostings` deletes postings whose `closed_at` is older than `app_settings.delete_closed_postings_after_days` (default 7). An application in any status except `filtered` protects its posting. A `filtered` application records only the filter verdict, so it is deleted with its posting, along with its trace steps.
+
+Retiring a board with `PATCH /api/boards/<id>` closes its open postings with `closed_reason = 'board_retired'`. A successful `POST /api/jobs/ingest-url` stamps and reopens the fetched posting.
+
+`listApplications` hides a `filtered` application whose posting is closed. An application past the filter stage stays listed after its posting closes, and the application canvas shows a **Posting closed** badge. `GET /api/applications/<id>` for a deleted posting's application returns HTTP `404`, and the canvas shows **This posting is no longer available**.
+
+`POST /api/scan` reports the passes in `reopenedCount`, `closedCount`, and `deletedCount`.
 
 ## Autopilot pipeline
 
