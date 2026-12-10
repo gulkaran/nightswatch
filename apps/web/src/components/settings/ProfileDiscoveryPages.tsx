@@ -547,6 +547,9 @@ export function JobDiscoverySettingsPage({
   const [pollInterval, setPollInterval] = useState(String(settings.pollingIntervalMinutes));
   const [capEnabled, setCapEnabled] = useState(settings.dailySubmissionCap !== null);
   const [dailyCap, setDailyCap] = useState(String(settings.dailySubmissionCap ?? 15));
+  const [retentionDays, setRetentionDays] = useState(
+    String(settings.deleteClosedPostingsAfterDays),
+  );
 
   useEffect(() => {
     setDraft(createProfileDraft(profile));
@@ -558,7 +561,12 @@ export function JobDiscoverySettingsPage({
     if (settings.dailySubmissionCap !== null) {
       setDailyCap(String(settings.dailySubmissionCap));
     }
-  }, [settings.pollingIntervalMinutes, settings.dailySubmissionCap]);
+    setRetentionDays(String(settings.deleteClosedPostingsAfterDays));
+  }, [
+    settings.pollingIntervalMinutes,
+    settings.dailySubmissionCap,
+    settings.deleteClosedPostingsAfterDays,
+  ]);
 
   const rules = draft.discoveryRules ?? {
     targetRoles: [],
@@ -593,10 +601,12 @@ export function JobDiscoverySettingsPage({
     const parsedCap = capEnabled
       ? Math.min(500, Math.max(1, Math.round(Number(dailyCap) || 15)))
       : null;
+    const parsedRetention = Math.min(365, Math.max(1, Math.round(Number(retentionDays) || 7)));
 
     onUpdateSettings({
       pollingIntervalMinutes: parsedPoll,
       dailySubmissionCap: parsedCap,
+      deleteClosedPostingsAfterDays: parsedRetention,
     });
 
     if (profile) {
@@ -722,7 +732,7 @@ export function JobDiscoverySettingsPage({
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Polling & submission limits">
+      <SettingsSection title="Polling, retention & submission limits">
         <SettingsRow
           label="Polling interval (minutes)"
           description="How often Nightswatch checks Greenhouse, Ashby, and Lever boards."
@@ -735,6 +745,22 @@ export function JobDiscoverySettingsPage({
             aria-label="Polling interval in minutes"
             value={pollInterval}
             onChange={(event) => setPollInterval(event.target.value)}
+            className="w-24"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          label="Remove closed postings after N days"
+          description="Closed postings you never worked on are deleted after this many days. Anything you applied to or worked on is kept."
+        >
+          <Input
+            type="number"
+            min={1}
+            max={365}
+            size="sm"
+            aria-label="Remove closed postings after N days"
+            value={retentionDays}
+            onChange={(event) => setRetentionDays(event.target.value)}
             className="w-24"
           />
         </SettingsRow>

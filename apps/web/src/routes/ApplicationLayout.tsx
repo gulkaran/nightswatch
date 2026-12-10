@@ -3,7 +3,7 @@ import { LeftSectionToc } from "@/components/LeftSectionToc";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { fetchApplicationDetail, queryKeys } from "@/lib/api";
+import { ApiError, fetchApplicationDetail, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { AnswersSection } from "@/routes/AnswersSection";
 import { JobPostingSection } from "@/routes/JobPostingSection";
@@ -11,7 +11,7 @@ import { ResumeSection } from "@/routes/ResumeSection";
 import type { ApplicationDetail, ApplicationStatus } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { AlertTriangle, ChevronRight, Lock, PanelRight } from "lucide-react";
+import { AlertTriangle, Archive, ChevronRight, Lock, PanelRight } from "lucide-react";
 import {
   type WheelEvent,
   createContext,
@@ -21,6 +21,10 @@ import {
   useRef,
   useState,
 } from "react";
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
 
 const ApplicationDetailContext = createContext<ApplicationDetail | null>(null);
 
@@ -116,6 +120,8 @@ export function ApplicationLayout() {
   const detailQuery = useQuery({
     queryKey: queryKeys.application(id),
     queryFn: () => fetchApplicationDetail(id),
+    // A missing application stays missing, so show its state at once instead of retrying.
+    retry: (failureCount, error) => !isNotFound(error) && failureCount < 1,
   });
 
   // Reset overscroll state and scroll positions when switching applications.
@@ -247,6 +253,28 @@ export function ApplicationLayout() {
     );
   }
 
+  if (detailQuery.isError && isNotFound(detailQuery.error)) {
+    return (
+      <div className="mx-auto max-w-3xl px-6 py-12">
+        <div className="rounded-xl border border-border bg-card p-5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <Archive className="h-4 w-4 text-icon-muted" aria-hidden="true" />
+            This posting is no longer available
+          </div>
+          <p className="mt-1 text-[13px] text-muted-foreground">
+            The job board closed it, and Nightswatch cleared it out after the retention period.
+          </p>
+          <Link
+            to="/"
+            className="mt-4 inline-block text-[13px] font-medium underline underline-offset-4 hover:opacity-80"
+          >
+            Back to Mission Control
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (detailQuery.isError) {
     return (
       <div className="mx-auto max-w-3xl px-6 py-12">
@@ -324,6 +352,14 @@ export function ApplicationLayout() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            {detail.jobPosting.closure ? (
+              <Badge
+                variant="secondary"
+                title={`Closed ${new Date(detail.jobPosting.closure.closedAt).toLocaleDateString()}`}
+              >
+                Posting closed
+              </Badge>
+            ) : null}
             {detail.readOnly ? (
               <Badge variant="secondary" className="gap-1">
                 <Lock className="h-3 w-3" aria-hidden="true" />
