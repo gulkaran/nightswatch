@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import { cdxUrlPattern, sweepCommonCrawl } from "./commoncrawl.js";
+import { BOARD_PROBERS, parseBoardUrl } from "./probers.js";
+import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs, json } from "./test-web.js";
+
+describe("Common Crawl sweep", () => {
+  it("globs a subdomain platform by host only, never with a trailing path glob", () => {
+    expect(cdxUrlPattern({ kind: "path", host: "jobs.lever.co" })).toBe("jobs.lever.co/*");
+    expect(cdxUrlPattern({ kind: "subdomain", domain: "myworkdayjobs.com" })).toBe(
+      "*.myworkdayjobs.com",
+    );
+  });
+
+  it("extracts subdomain tokens", async () => {
+    const web = createFakeWeb({
+      cdx: {
+        "CC-MAIN-2026-47": {
+          "*.myworkdayjobs.com": [
+            cdxLines([
+              "https://acme.wd5.myworkdayjobs.com/en-US/careers",
+              "https://beta.wd1.myworkdayjobs.com/",
+            ]),
+          ],
+        },
+      },
+    });
+    const sweep = await sweepCommonCrawl(
+      { kind: "subdomain", domain: "myworkdayjobs.com" },
+      (url) => url.hostname.split(".")[0] ?? null,
+      { fetchImpl: web.fetch, retryDelaysMs: [] },
+    );
+    expect([...sweep.tokens].sort()).toEqual(["acme", "beta"]);
+    expect(sweep.snapshotsFailed).toBe(2);
+  });
+
+  it("retries a 504 from the index before giving up on a page", async () => {
+    let calls = 0;
+    const web = createFakeWeb({
+      cdx: {
+        "CC-MAIN-2026-47": {
+          "jobs.ashbyhq.com/*": [
+            () => {
+              calls += 1;
+              return calls < 3
+                ? new Response("Gateway Time-out", { status: 504 })
+                : new Response(cdxLines(["https://jobs.ashbyhq.com/eventually"]), { status: 200 });
+            },
+          ],
+        },
+      },
+    });
+    const sweep = await sweepCommonCrawl(
+      { kind: "path", host: "jobs.ashbyhq.com" },
+      (url) => url.pathname.split("/")[1] ?? null,
+      { fetchImpl: web.fetch, retryDelaysMs: [0, 0] },
+    );
+    expect(sweep.tokens).toEqual(["eventually"]);
+    expect(calls).toBe(3);
+  });
+});
+
+describe("board probers", () => {
+  it.each([
+    ["https://boards.greenhouse.io/stripe/jobs/123", "greenhouse", "stripe"],
+    ["https://job-boards.greenhouse.io/Anthropic", "greenhouse", "Anthropic"],
+    ["https://boards.greenhouse.io/embed/job_board?for=figma", "greenhouse", "figma"],
+    ["https://jobs.ashbyhq.com/linear/3f1a/application", "ashby", "linear"],
+    ["https://jobs.lever.co/palantir", "lever", "palantir"],
+  ])("reads the board from %s", (url, source, boardToken) => {
+    expect(parseBoardUrl(url)).toEqual({ source, boardToken });
+  });
+
+  it.each([
+    "https://jobs.ashbyhq.com/abode%20money",
+    "https://jobs.ashbyhq.com/",
+    "https://jobs.workday.com/acme",
+    "not a url",
+  ])("rejects %s", (url) => {
+    expect(parseBoardUrl(url)).toBeNull();
+  });
+
+  it("classifies a probe as live, empty, missing, or failed", async () => {
+    const web = createFakeWeb({
+      routes: {
+        ...greenhouseJobs("live", "Live Co", ["Denver, CO"]),
+        ...greenhouseJobs("empty", "Empty Co", []),
+        "https://boards-api.greenhouse.io/v1/boards/limited/jobs": () =>
+          new Response("slow down", { status: 429 }),
+        "https://boards-api.greenhouse.io/v1/boards/odd/jobs": () => json({ unexpected: true }),
+      },
+    });
+    const probe = (token: string) =>
+      BOARD_PROBERS.greenhouse.probe(token, { fetchImpl: web.fetch });
+
+    expect(await probe("live")).toEqual({
+      kind: "live",
+      listedCompany: "Live Co",
+      postings: [{ locations: ["Denver, CO"], countryCode: null, remote: false }],
+    });
+    expect(await probe("empty")).toEqual({ kind: "empty" });
+    expect(await probe("nope")).toEqual({ kind: "missing" });
+    expect((await probe("limited")).kind).toBe("failed");
+    expect((await probe("odd")).kind).toBe("failed");
+  });
+
+  it("names an Ashby board from its storefront title", async () => {
+    const web = createFakeWeb({ routes: ashbyJobs("linear", "Linear", ["Remote"]) });
+    expect(await BOARD_PROBERS.ashby.resolveCompany("linear", { fetchImpl: web.fetch })).toBe(
+      "Linear",
+    );
+    expect(
+      await BOARD_PROBERS.ashby.resolveCompany("missing", { fetchImpl: web.fetch }),
+    ).toBeNull();
+  });
+});
