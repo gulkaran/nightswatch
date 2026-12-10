@@ -176,6 +176,8 @@ describe("API schemas", () => {
           },
         ],
         discoveredAt: NOW,
+        lastSeenAt: NOW,
+        closure: null,
       },
       tailoredResume: {
         id: "res-1",

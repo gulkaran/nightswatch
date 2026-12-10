@@ -44,7 +44,7 @@ import {
   getApplicationBucket,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "./client.js";
 import {
@@ -224,6 +224,9 @@ export function listApplications(
     })
     .from(applications)
     .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
+    // A filtered application on a closed posting is discovery noise awaiting retention.
+    // Applications past the filter stage stay listed after their posting closes.
+    .where(or(isNull(jobPostings.closedAt), ne(applications.status, "filtered")))
     .orderBy(desc(applications.updatedAt))
     .all();
 
@@ -501,6 +504,11 @@ export function getApplicationDetail(
     filterReason: appRow.posting.filterReason,
     keywordSpans: parseJsonArray(appRow.posting.keywordSpansJson, KeywordSpanSchema),
     discoveredAt: appRow.posting.discoveredAt,
+    lastSeenAt: appRow.posting.lastSeenAt,
+    closure:
+      appRow.posting.closedAt === null
+        ? null
+        : { closedAt: appRow.posting.closedAt, reason: appRow.posting.closedReason },
   });
 
   const resumeRow = db

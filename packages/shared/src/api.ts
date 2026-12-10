@@ -257,6 +257,12 @@ export const ScanNowResponseSchema = z.object({
   skippedCount: z.number().int().nonnegative(),
   createdApplicationIds: z.array(z.string().min(1)),
   boardErrors: z.array(BoardScanErrorSchema),
+  /** Closed postings a board listed again. */
+  reopenedCount: z.number().int().nonnegative(),
+  /** Postings closed by the unseen sweep or a board safety net. */
+  closedCount: z.number().int().nonnegative(),
+  /** Closed postings removed by the retention pass. */
+  deletedCount: z.number().int().nonnegative(),
 });
 export type ScanNowResponse = z.infer<typeof ScanNowResponseSchema>;
 
@@ -435,6 +441,7 @@ export const UpdateAppSettingsRequestSchema = z.object({
   glassOpacity: z.number().int().min(20).max(100).optional(),
   pollingIntervalMinutes: z.number().int().min(1).max(1440).optional(),
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().optional(),
+  deleteClosedPostingsAfterDays: z.number().int().min(1).max(365).optional(),
   notificationsLinqNeedsInput: z.boolean().optional(),
   schedulesEnabled: z.boolean().optional(),
   schedules: z.array(ScheduleWindowSchema).optional(),

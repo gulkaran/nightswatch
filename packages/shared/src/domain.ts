@@ -184,6 +184,27 @@ export type KeywordSpan = z.infer<typeof KeywordSpanSchema>;
 export const FilterVerdictSchema = z.enum(["passed", "skipped"]);
 export type FilterVerdict = z.infer<typeof FilterVerdictSchema>;
 
+/** Evidence that closed a posting. Every reason closes only open postings. */
+export const PostingClosedReasonSchema = z.enum([
+  /** Missing from a board listing that proved coverage, for longer than the grace window. */
+  "unseen",
+  /** The board answered 404 or 410 for a week while a sibling board on its source worked. */
+  "board_gone",
+  /** No poll of the board succeeded for 30 days. */
+  "board_unreachable",
+  /** The board answered cleanly for 30 days but listed nothing. */
+  "feed_empty",
+  /** The board was retired from the catalog. */
+  "board_retired",
+]);
+export type PostingClosedReason = z.infer<typeof PostingClosedReasonSchema>;
+
+export const PostingClosureSchema = z.object({
+  closedAt: z.string().datetime({ offset: true }),
+  reason: PostingClosedReasonSchema,
+});
+export type PostingClosure = z.infer<typeof PostingClosureSchema>;
+
 export const JobPostingSchema = z.object({
   id: z.string().min(1),
   source: SourceIdSchema,
@@ -202,6 +223,10 @@ export const JobPostingSchema = z.object({
   filterReason: z.string().nullable(),
   keywordSpans: z.array(KeywordSpanSchema),
   discoveredAt: z.string().datetime({ offset: true }),
+  /** Last time a board listing or direct fetch showed the posting. */
+  lastSeenAt: z.string().datetime({ offset: true }),
+  /** Null while the posting is open. */
+  closure: PostingClosureSchema.nullable(),
 });
 export type JobPosting = z.infer<typeof JobPostingSchema>;
 
@@ -409,6 +434,10 @@ export const BoardHealthSchema = z.object({
   lastPostingCount: z.number().int().nonnegative().nullable(),
   lastError: z.string().nullable(),
   lastFailureKind: BoardFailureKindSchema.nullable(),
+  /** Consecutive polls that answered 404 or 410. Any other result resets the streak. */
+  goneFailures: z.number().int().nonnegative(),
+  /** When the current gone streak began. Null while `goneFailures` is 0. */
+  goneSince: z.string().datetime({ offset: true }).nullable(),
 });
 export type BoardHealth = z.infer<typeof BoardHealthSchema>;
 
@@ -799,6 +828,7 @@ export const AppSettingsSchema = z.object({
   glassOpacity: z.number().int().min(20).max(100).default(75),
   pollingIntervalMinutes: z.number().int().min(1).max(1440).default(15),
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().default(null),
+  deleteClosedPostingsAfterDays: z.number().int().min(1).max(365).default(7),
   notificationsLinqNeedsInput: z.boolean().default(true),
   schedulesEnabled: z.boolean().default(false),
   schedules: z.array(ScheduleWindowSchema).default([]),

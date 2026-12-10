@@ -130,6 +130,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
       glassOpacity: row.glassOpacity,
       pollingIntervalMinutes: row.pollingIntervalMinutes,
       dailySubmissionCap: row.dailySubmissionCap,
+      deleteClosedPostingsAfterDays: row.deleteClosedPostingsAfterDays,
       notificationsLinqNeedsInput: row.notificationsLinqNeedsInput,
       schedulesEnabled: row.schedulesEnabled,
       schedules: z.array(ScheduleWindowSchema).parse(JSON.parse(row.schedulesJson || "[]")),
@@ -147,6 +148,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
     glassOpacity: 75,
     pollingIntervalMinutes: 15,
     dailySubmissionCap: null,
+    deleteClosedPostingsAfterDays: 7,
     notificationsLinqNeedsInput: true,
     schedulesEnabled: false,
     schedules: [],
@@ -164,6 +166,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
       glassOpacity: defaults.glassOpacity,
       pollingIntervalMinutes: defaults.pollingIntervalMinutes,
       dailySubmissionCap: defaults.dailySubmissionCap,
+      deleteClosedPostingsAfterDays: defaults.deleteClosedPostingsAfterDays,
       notificationsLinqNeedsInput: defaults.notificationsLinqNeedsInput,
       schedulesEnabled: defaults.schedulesEnabled,
       schedulesJson: JSON.stringify(defaults.schedules),
@@ -189,6 +192,8 @@ export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsReque
       input.dailySubmissionCap !== undefined
         ? input.dailySubmissionCap
         : current.dailySubmissionCap,
+    deleteClosedPostingsAfterDays:
+      input.deleteClosedPostingsAfterDays ?? current.deleteClosedPostingsAfterDays,
     notificationsLinqNeedsInput:
       input.notificationsLinqNeedsInput ?? current.notificationsLinqNeedsInput,
     schedulesEnabled: input.schedulesEnabled ?? current.schedulesEnabled,
@@ -206,6 +211,7 @@ export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsReque
       glassOpacity: next.glassOpacity,
       pollingIntervalMinutes: next.pollingIntervalMinutes,
       dailySubmissionCap: next.dailySubmissionCap,
+      deleteClosedPostingsAfterDays: next.deleteClosedPostingsAfterDays,
       notificationsLinqNeedsInput: next.notificationsLinqNeedsInput,
       schedulesEnabled: next.schedulesEnabled,
       schedulesJson: JSON.stringify(next.schedules),

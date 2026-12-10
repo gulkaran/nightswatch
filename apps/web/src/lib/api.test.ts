@@ -290,6 +290,8 @@ describe("API boundary validation", () => {
         filterReason: null,
         keywordSpans: [],
         discoveredAt: "2026-12-04T19:00:00Z",
+        lastSeenAt: "2026-12-04T19:00:00Z",
+        closure: null,
       },
       tailoredResume: null,
       answers: [],
@@ -428,6 +430,9 @@ describe("API boundary validation", () => {
         skippedCount: 1,
         createdApplicationIds: ["app-1"],
         boardErrors: [],
+        reopenedCount: 0,
+        closedCount: 0,
+        deletedCount: 0,
       }),
     );
     expect(scanResult.boardsPolled).toBe(3);

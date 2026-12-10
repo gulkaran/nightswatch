@@ -15,6 +15,8 @@ const PRISTINE: BoardHealth = {
   lastPostingCount: null,
   lastError: null,
   lastFailureKind: null,
+  goneFailures: 0,
+  goneSince: null,
 };
 
 const transient: BoardFailure = { kind: "transient", error: "HTTP 503" };
@@ -84,6 +86,19 @@ describe("board cooldown backoff", () => {
     });
   });
 
+  it("counts a gone streak from its first 404 and resets it on any other result", () => {
+    const later = new Date(NOW.getTime() + 24 * HOUR);
+    let health = applyPollResult(PRISTINE, { kind: "failed", failure: gone }, NOW);
+    health = applyPollResult(health, { kind: "failed", failure: gone }, later);
+    expect(health).toMatchObject({ goneFailures: 2, goneSince: NOW.toISOString() });
+
+    const blip = applyPollResult(health, { kind: "failed", failure: transient }, later);
+    expect(blip).toMatchObject({ consecutiveFailures: 3, goneFailures: 0, goneSince: null });
+
+    const back = applyPollResult(health, { kind: "succeeded", listedCount: 3 }, later);
+    expect(back).toMatchObject({ goneFailures: 0, goneSince: null });
+  });
+
   it("enters cooldown on the third consecutive transient failure", () => {
     let health = PRISTINE;
     for (let i = 0; i < 2; i += 1) {
@@ -121,6 +136,8 @@ describe("board cooldown backoff", () => {
       lastPostingCount: 0,
       lastError: null,
       lastFailureKind: null,
+      goneFailures: 0,
+      goneSince: null,
     });
 
     const yielding = applyPollResult(failing, { kind: "succeeded", listedCount: 7 }, NOW);

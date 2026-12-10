@@ -263,6 +263,8 @@ function buildStripeBundle(): {
       ),
     ],
     discoveredAt: "2026-04-15T18:10:00.000Z",
+    lastSeenAt: "2026-04-15T18:10:00.000Z",
+    closure: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -504,6 +506,8 @@ function buildLinearBundle(): {
       ),
     ],
     discoveredAt: "2026-04-15T18:40:00.000Z",
+    lastSeenAt: "2026-04-15T18:40:00.000Z",
+    closure: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -661,6 +665,8 @@ function buildVercelBundle(): {
       ),
     ],
     discoveredAt: "2026-04-15T18:05:00.000Z",
+    lastSeenAt: "2026-04-15T18:05:00.000Z",
+    closure: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -799,6 +805,8 @@ function buildAnthropicBundle(): {
       buildKeywordSpan(description, "kw-anthropic-3", "observability tooling", "matched"),
     ],
     discoveredAt: "2026-04-12T10:00:00.000Z",
+    lastSeenAt: "2026-04-12T10:00:00.000Z",
+    closure: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -899,6 +907,8 @@ function buildFilteredDatadogBundle(): {
       buildKeywordSpan(description, "kw-datadog-2", "eBPF Linux kernel", "missing"),
     ],
     discoveredAt: "2026-04-15T18:20:00.000Z",
+    lastSeenAt: "2026-04-15T18:20:00.000Z",
+    closure: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -971,6 +981,8 @@ function buildClosedAirbnbBundle(): {
       buildKeywordSpan(description, "kw-airbnb-2", "server-driven UI", "stretch"),
     ],
     discoveredAt: "2026-04-08T14:00:00.000Z",
+    lastSeenAt: "2026-04-12T09:00:00.000Z",
+    closure: { closedAt: "2026-04-14T09:30:00.000Z", reason: "unseen" },
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -996,6 +1008,62 @@ function buildClosedAirbnbBundle(): {
       error: null,
       startedAt: "2026-04-08T15:09:00.000Z",
       finishedAt: "2026-04-08T15:10:00.000Z",
+    }),
+  ];
+
+  return { posting, application, steps };
+}
+
+/** A filtered posting closed long ago, so the next retention pass deletes it. */
+function buildExpiredFilteredFigmaBundle(): {
+  posting: JobPosting;
+  application: ApplicationSeed;
+  steps: TraceStep[];
+} {
+  const posting = JobPostingSchema.parse({
+    id: "job-figma-ios-lead",
+    source: "greenhouse",
+    boardId: "board-greenhouse-figma",
+    externalId: "gh-figma-40311",
+    company: "Figma",
+    companyLogoUrl: null,
+    title: "iOS Engineering Lead",
+    location: "London, UK",
+    remotePolicy: "Onsite",
+    salaryRange: null,
+    url: "https://boards.greenhouse.io/figma/jobs/40311",
+    description: "Figma is hiring an iOS Engineering Lead to grow the mobile team in London.",
+    filterVerdict: "skipped",
+    filterReason: "Title matches excluded keyword: Lead",
+    keywordSpans: [],
+    discoveredAt: "2026-04-01T12:00:00.000Z",
+    lastSeenAt: "2026-04-03T12:00:00.000Z",
+    closure: { closedAt: "2026-04-05T12:00:00.000Z", reason: "unseen" },
+  });
+
+  const application = ApplicationSeedSchema.parse({
+    id: "app-figma-ios-lead",
+    jobPostingId: posting.id,
+    status: "filtered",
+    needsInputReason: null,
+    submittedAt: null,
+    createdAt: "2026-04-01T12:00:00.000Z",
+    updatedAt: "2026-04-01T12:00:01.000Z",
+  });
+
+  const steps = [
+    TraceStepSchema.parse({
+      id: "step-figma-1",
+      applicationId: application.id,
+      stage: "filter",
+      status: "skipped",
+      provider: null,
+      model: null,
+      durationMs: 1,
+      retries: 0,
+      error: posting.filterReason,
+      startedAt: "2026-04-01T12:00:00.000Z",
+      finishedAt: "2026-04-01T12:00:01.000Z",
     }),
   ];
 
@@ -1051,6 +1119,8 @@ function buildManualApprovalBundle(options: {
       ),
     ],
     discoveredAt: "2026-04-15T18:15:00.000Z",
+    lastSeenAt: "2026-04-15T18:15:00.000Z",
+    closure: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -1179,6 +1249,8 @@ function buildStarterBoards(
       lastPostingCount: null,
       lastError: null,
       lastFailureKind: null,
+      goneFailures: 0,
+      goneSince: null,
       createdAt,
       updatedAt: createdAt,
       ...overrides[id],
@@ -1266,6 +1338,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       const anthropic = buildAnthropicBundle();
       const datadog = buildFilteredDatadogBundle();
       const airbnb = buildClosedAirbnbBundle();
+      const figma = buildExpiredFilteredFigmaBundle();
 
       return {
         runtime: {
@@ -1286,6 +1359,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
           anthropic.posting,
           datadog.posting,
           airbnb.posting,
+          figma.posting,
         ],
         applications: [
           stripe.application,
@@ -1294,6 +1368,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
           anthropic.application,
           datadog.application,
           airbnb.application,
+          figma.application,
         ],
         tailoredResumes: [stripe.resume, linear.resume, vercel.resume, anthropic.resume],
         answers: [...stripe.answers, ...linear.answers, ...vercel.answers, ...anthropic.answers],
@@ -1304,6 +1379,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
           ...anthropic.steps,
           ...datadog.steps,
           ...airbnb.steps,
+          ...figma.steps,
         ],
         chatMessages: [...stripe.chats, ...vercel.chats],
       };
@@ -1482,6 +1558,9 @@ export function seedScenario(
           filterReason: posting.filterReason,
           keywordSpansJson: JSON.stringify(posting.keywordSpans),
           discoveredAt: posting.discoveredAt,
+          lastSeenAt: posting.lastSeenAt,
+          closedAt: posting.closure?.closedAt ?? null,
+          closedReason: posting.closure?.reason ?? null,
         })
         .run();
     }

@@ -15,6 +15,7 @@ import { and, eq } from "drizzle-orm";
 import { type BoardPollAttempt, fetchPostingByUrl, pollBoards } from "../ats/index.js";
 import { type BoardFailure, classifyPollError } from "../boards/health.js";
 import {
+  applyBoardSafetyNets,
   claimPostingsForBoard,
   countCoolingDownBoards,
   findBoard,
@@ -28,12 +29,19 @@ import { getApplicationDetail, getRuntimeState, updateRuntimeState } from "../db
 import { applications, jobPostings, traceSteps } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import {
+  closeUnseenPostings,
+  deleteExpiredPostings,
+  markPostingsListed,
+  pollProvesCoverage,
+  touchUnreadablePostings,
+} from "../postings/lifecycle.js";
+import {
   type AgenticProviderRunner,
   type StructuredProviderRunner,
   createCliProviderRunner,
 } from "../providers/index.js";
 import { type FinalResumeValidator, tailorResumeForApplication } from "../resume/index.js";
-import { getCustomStagePrompt } from "../settings/index.js";
+import { getAppSettings, getCustomStagePrompt } from "../settings/index.js";
 import { extractKeywordsForPosting } from "./extract-keywords.js";
 import { evaluatePostingFilter } from "./filter.js";
 
@@ -67,6 +75,9 @@ export interface PollRunResult {
   skippedCount: number;
   createdApplicationIds: string[];
   boardErrors: BoardScanError[];
+  reopenedCount: number;
+  closedCount: number;
+  deletedCount: number;
 }
 
 export interface IngestJobUrlResult {
@@ -326,6 +337,7 @@ export async function ingestNormalizedPosting(input: {
       filterReason: filterResult.reason,
       keywordSpansJson: "[]",
       discoveredAt,
+      lastSeenAt: discoveredAt,
     })
     .run();
 
@@ -427,6 +439,8 @@ export async function runBoardPoll(input: {
   let unreadableCount = 0;
   let passedCount = 0;
   let skippedCount = 0;
+  let reopenedCount = 0;
+  let closedCount = 0;
   const createdApplicationIds: string[] = [];
   const boardErrors: BoardScanError[] = [];
 
@@ -486,6 +500,18 @@ export async function runBoardPoll(input: {
       }
     }
 
+    const listedAt = new Date();
+    reopenedCount += markPostingsListed(
+      input.db,
+      board.source,
+      [...outcome.postings.map((posting) => posting.externalId), ...outcome.seenExternalIds],
+      listedAt,
+    );
+    touchUnreadablePostings(input.db, board.source, outcome.unreadableExternalIds, listedAt);
+    if (pollProvesCoverage(outcome)) {
+      closedCount += closeUnseenPostings(input.db, board.id, listedAt);
+    }
+
     if (outcome.completedCleanly) {
       recordBoardPoll(input.db, board, {
         kind: "succeeded",
@@ -509,6 +535,14 @@ export async function runBoardPoll(input: {
     updateRuntimeState(input.db, { firstSyncCompleted: true });
   }
 
+  const finishedAt = new Date();
+  closedCount += applyBoardSafetyNets(input.db, finishedAt);
+  const deletedCount = deleteExpiredPostings(
+    input.db,
+    getAppSettings(input.db).deleteClosedPostingsAfterDays,
+    finishedAt,
+  );
+
   return {
     isFirstSync,
     boardsPolled: dueBoards.length,
@@ -520,6 +554,9 @@ export async function runBoardPoll(input: {
     skippedCount,
     createdApplicationIds,
     boardErrors,
+    reopenedCount,
+    closedCount,
+    deletedCount,
   };
 }
 
@@ -544,6 +581,8 @@ export async function ingestJobByUrl(input: {
     indexOnly: false,
     extractKeywords: input.extractKeywords,
   });
+  // A successful direct fetch is evidence the posting is live.
+  markPostingsListed(input.db, posting.source, [posting.externalId], new Date());
 
   if (!ingested.applicationId) {
     const now = new Date().toISOString();

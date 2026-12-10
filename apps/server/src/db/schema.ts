@@ -1,4 +1,5 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const runtimeState = sqliteTable("runtime_state", {
   id: integer("id").primaryKey(),
@@ -61,6 +62,8 @@ export const boards = sqliteTable(
     lastPostingCount: integer("last_posting_count"),
     lastError: text("last_error"),
     lastFailureKind: text("last_failure_kind"),
+    goneFailures: integer("gone_failures").notNull().default(0),
+    goneSince: text("gone_since"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -105,11 +108,19 @@ export const jobPostings = sqliteTable(
     filterReason: text("filter_reason"),
     keywordSpansJson: text("keyword_spans_json").notNull(),
     discoveredAt: text("discovered_at").notNull(),
+    lastSeenAt: text("last_seen_at").notNull(),
+    closedAt: text("closed_at"),
+    closedReason: text("closed_reason"),
   },
   (table) => [
     uniqueIndex("idx_job_postings_source_external").on(table.source, table.externalId),
-    index("idx_job_postings_board_id").on(table.boardId),
+    index("idx_job_postings_board_closed").on(table.boardId, table.closedAt),
+    index("idx_job_postings_closed_at").on(table.closedAt),
     index("idx_job_postings_verdict").on(table.filterVerdict),
+    check(
+      "job_postings_closure",
+      sql`(${table.closedAt} IS NULL) = (${table.closedReason} IS NULL)`,
+    ),
   ],
 );
 
@@ -119,7 +130,7 @@ export const applications = sqliteTable(
     id: text("id").primaryKey(),
     jobPostingId: text("job_posting_id")
       .notNull()
-      .references(() => jobPostings.id, { onDelete: "cascade" }),
+      .references(() => jobPostings.id, { onDelete: "restrict" }),
     status: text("status").notNull(),
     needsInputReason: text("needs_input_reason"),
     submittedAt: text("submitted_at"),
@@ -241,6 +252,7 @@ export const appSettings = sqliteTable("app_settings", {
   glassOpacity: integer("glass_opacity").notNull().default(75),
   pollingIntervalMinutes: integer("polling_interval_minutes").notNull().default(15),
   dailySubmissionCap: integer("daily_submission_cap"),
+  deleteClosedPostingsAfterDays: integer("delete_closed_postings_after_days").notNull().default(7),
   notificationsLinqNeedsInput: integer("notifications_linq_needs_input", { mode: "boolean" })
     .notNull()
     .default(true),

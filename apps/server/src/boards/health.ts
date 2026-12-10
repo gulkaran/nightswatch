@@ -71,12 +71,16 @@ export function applyPollResult(
       lastPostingCount: result.listedCount,
       lastError: null,
       lastFailureKind: null,
+      goneFailures: 0,
+      goneSince: null,
     };
   }
 
   const { failure } = result;
   const consecutiveFailures = health.consecutiveFailures + 1;
   const cooldownMs = cooldownMsFor(failure, consecutiveFailures);
+  // Only an unbroken run of 404 or 410 answers counts as evidence the board is gone.
+  const gone = failure.kind === "gone";
   return {
     ...health,
     consecutiveFailures,
@@ -84,5 +88,7 @@ export function applyPollResult(
     lastPolledAt: nowIso,
     lastError: failure.error,
     lastFailureKind: failure.kind,
+    goneFailures: gone ? health.goneFailures + 1 : 0,
+    goneSince: gone ? (health.goneSince ?? nowIso) : null,
   };
 }

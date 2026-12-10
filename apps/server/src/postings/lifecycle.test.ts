@@ -1,0 +1,261 @@
+import type { BoardTarget } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { addBoard, applyBoardSafetyNets, findBoard, setBoardStatus } from "../boards/repo.js";
+import { type AppDatabase, openDatabase } from "../db/client.js";
+import { seedScenario } from "../db/fixtures/scenarios.js";
+import { getApplicationDetail, listApplications } from "../db/queries.js";
+import { applications, boards, jobPostings, traceSteps } from "../db/schema.js";
+import { runBoardPoll } from "../pipeline/orchestrator.js";
+import { updateAppSettings } from "../settings/index.js";
+import { deleteExpiredPostings, pollProvesCoverage } from "./lifecycle.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const STRIPE_BOARD: BoardTarget = {
+  source: "greenhouse",
+  boardToken: "stripe",
+  company: "Stripe",
+  companyLogoUrl: null,
+};
+const STRIPE_LISTING_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true";
+
+function stripeJob(id: number) {
+  return {
+    id,
+    title: "Senior Product Engineer",
+    absolute_url: `https://boards.greenhouse.io/stripe/jobs/${id}`,
+    location: { name: "Remote - US" },
+    content: "<p>Craft TypeScript and React workflows.</p>",
+    updated_at: "2026-04-15T18:00:00Z",
+  };
+}
+
+/** Answers the Stripe listing with these job IDs, or HTTP 503 for `null`. */
+function stripeListing(ids: number[] | null): typeof fetch {
+  return (async () =>
+    ids === null
+      ? new Response("unavailable", { status: 503 })
+      : new Response(JSON.stringify({ jobs: ids.map(stripeJob) }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+}
+
+function openStripeOnly() {
+  const handle = openDatabase(":memory:");
+  seedScenario(handle.db, handle.sqlite, "onboarded");
+  handle.db.delete(boards).run();
+  addBoard(handle.db, STRIPE_BOARD, "seed");
+  const poll = (ids: number[] | null) =>
+    runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: stripeListing(ids) });
+  return { handle, poll };
+}
+
+function posting(db: AppDatabase, externalId: string) {
+  return db.select().from(jobPostings).where(eq(jobPostings.externalId, externalId)).get();
+}
+
+function ageEveryPosting(db: AppDatabase, days: number): void {
+  db.update(jobPostings)
+    .set({ lastSeenAt: new Date(Date.now() - days * DAY_MS).toISOString() })
+    .run();
+}
+
+describe("unseen sweep", () => {
+  it("closes a posting a healthy board stopped listing past the grace window, and reopens it without re-ingesting", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1, 2]);
+
+      // Within the 48h grace window, a missing posting stays open.
+      expect((await poll([1])).closedCount).toBe(0);
+      expect(posting(handle.db, "2")?.closedAt).toBeNull();
+
+      ageEveryPosting(handle.db, 3);
+      const sweep = await poll([1]);
+      expect(sweep.closedCount).toBe(1);
+      expect(posting(handle.db, "2")).toMatchObject({ closedReason: "unseen" });
+      expect(posting(handle.db, "1")).toMatchObject({ closedAt: null, closedReason: null });
+
+      const back = await poll([1, 2]);
+      expect(back).toMatchObject({ reopenedCount: 1, discoveredCount: 0 });
+      expect(posting(handle.db, "2")).toMatchObject({ closedAt: null, closedReason: null });
+      expect(handle.db.select().from(jobPostings).all()).toHaveLength(2);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("withholds the sweep when the poll fails or the listing comes back empty", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1, 2]);
+      ageEveryPosting(handle.db, 3);
+
+      const failed = await poll(null);
+      expect(failed.boardErrors).toHaveLength(1);
+      expect(failed.closedCount).toBe(0);
+
+      expect((await poll([])).closedCount).toBe(0);
+      expect(
+        handle.db
+          .select()
+          .from(jobPostings)
+          .all()
+          .every((row) => row.closedAt === null),
+      ).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("treats a listing as proof only when it completed and read at least 95% of what it listed", () => {
+    const listing = (listed: number, unreadable: number, completedCleanly = true) => ({
+      postings: [],
+      seenExternalIds: Array.from({ length: listed - unreadable }, (_, i) => `s${i}`),
+      unreadableExternalIds: Array.from({ length: unreadable }, (_, i) => `u${i}`),
+      completedCleanly,
+    });
+    expect(pollProvesCoverage(listing(100, 5))).toBe(true);
+    expect(pollProvesCoverage(listing(100, 6))).toBe(false);
+    expect(pollProvesCoverage(listing(100, 0, false))).toBe(false);
+    expect(pollProvesCoverage(listing(0, 0))).toBe(false);
+  });
+});
+
+describe("board safety nets", () => {
+  function setHealth(
+    db: AppDatabase,
+    boardToken: string,
+    health: Partial<typeof boards.$inferInsert>,
+  ) {
+    db.update(boards).set(health).where(eq(boards.boardToken, boardToken)).run();
+  }
+
+  it("closes a retired board's open postings", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1]);
+      const stripe = findBoard(handle.db, "greenhouse", "stripe");
+      setBoardStatus(handle.db, stripe?.id as string, "retired");
+      expect(posting(handle.db, "1")).toMatchObject({ closedReason: "board_retired" });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("closes and retires a board gone for a week only while a sibling board on its source works", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1]);
+      const now = new Date();
+      setHealth(handle.db, "stripe", {
+        consecutiveFailures: 3,
+        goneFailures: 3,
+        goneSince: new Date(now.getTime() - 8 * DAY_MS).toISOString(),
+        lastPolledAt: now.toISOString(),
+      });
+
+      expect(applyBoardSafetyNets(handle.db, now)).toBe(0);
+
+      addBoard(handle.db, { ...STRIPE_BOARD, boardToken: "figma", company: "Figma" }, "seed");
+      setHealth(handle.db, "figma", { lastSuccessAt: now.toISOString() });
+      expect(applyBoardSafetyNets(handle.db, now)).toBe(1);
+      expect(posting(handle.db, "1")).toMatchObject({ closedReason: "board_gone" });
+      expect(findBoard(handle.db, "greenhouse", "stripe")?.status).toBe("retired");
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("closes postings of a board unreachable for 30 days or answering an empty feed for 30 days", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1]);
+      const now = new Date();
+      const longAgo = new Date(now.getTime() - 31 * DAY_MS).toISOString();
+
+      setHealth(handle.db, "stripe", { consecutiveFailures: 4, lastSuccessAt: longAgo });
+      expect(applyBoardSafetyNets(handle.db, now)).toBe(1);
+      expect(posting(handle.db, "1")).toMatchObject({ closedReason: "board_unreachable" });
+
+      await poll([1]);
+      expect(posting(handle.db, "1")?.closedAt).toBeNull();
+      setHealth(handle.db, "stripe", { lastYieldAt: longAgo });
+      expect(applyBoardSafetyNets(handle.db, now)).toBe(1);
+      expect(posting(handle.db, "1")).toMatchObject({ closedReason: "feed_empty" });
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+describe("retention", () => {
+  it("deletes closed postings past retention unless an application past the filter stage protects them", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      const appIds = () => handle.db.select({ id: applications.id }).from(applications).all();
+      const before = appIds().length;
+
+      expect(deleteExpiredPostings(handle.db, 7, new Date())).toBe(1);
+
+      // The long-closed posting with only a filter verdict goes, with its filtered application.
+      expect(posting(handle.db, "gh-figma-40311")).toBeUndefined();
+      expect(getApplicationDetail(handle.db, "app-figma-ios-lead")).toBeNull();
+      expect(
+        handle.db
+          .select()
+          .from(traceSteps)
+          .where(eq(traceSteps.applicationId, "app-figma-ios-lead"))
+          .all(),
+      ).toHaveLength(0);
+      expect(appIds()).toHaveLength(before - 1);
+
+      // The rejected application keeps its long-closed posting, and the posting cannot be
+      // deleted out from under it.
+      expect(getApplicationDetail(handle.db, "app-airbnb-staff-infra")?.jobPosting.closure).toEqual(
+        { closedAt: "2026-04-14T09:30:00.000Z", reason: "unseen" },
+      );
+      expect(() =>
+        handle.db.delete(jobPostings).where(eq(jobPostings.id, "job-airbnb-staff-infra")).run(),
+      ).toThrow(/FOREIGN KEY constraint failed/);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("applies the retention setting on the next scan", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1, 2]);
+      const threeDaysAgo = new Date(Date.now() - 3 * DAY_MS).toISOString();
+      handle.db
+        .update(jobPostings)
+        .set({ closedAt: threeDaysAgo, closedReason: "unseen" })
+        .where(eq(jobPostings.externalId, "2"))
+        .run();
+
+      expect((await poll([1])).deletedCount).toBe(0);
+      updateAppSettings(handle.db, { deleteClosedPostingsAfterDays: 2 });
+      expect((await poll([1])).deletedCount).toBe(1);
+      expect(posting(handle.db, "2")).toBeUndefined();
+      expect(posting(handle.db, "1")?.closedAt).toBeNull();
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("hides filtered applications on closed postings and keeps worked applications listed", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      const ids = listApplications(handle.db).map((app) => app.id);
+      expect(ids).not.toContain("app-figma-ios-lead");
+      expect(ids).toContain("app-datadog-rust-kernel");
+      expect(ids).toContain("app-airbnb-staff-infra");
+    } finally {
+      handle.close();
+    }
+  });
+});

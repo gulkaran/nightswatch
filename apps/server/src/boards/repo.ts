@@ -13,6 +13,11 @@ import {
 import { type SQL, and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { boards, jobPostings } from "../db/schema.js";
+import {
+  SIBLING_HEALTHY_WINDOW_MS,
+  boardSafetyNetReason,
+  closeBoardPostings,
+} from "../postings/lifecycle.js";
 import { type BoardPollResult, applyPollResult } from "./health.js";
 import { STARTER_BOARDS } from "./starter.js";
 
@@ -201,6 +206,10 @@ export function ensureStarterBoards(db: AppDatabase, now: Date = new Date()): vo
     .run();
 }
 
+/**
+ * Retiring a board closes its open postings, since nothing will poll it again. Retiring a
+ * retired board closes whatever an earlier retirement left open.
+ */
 export function setBoardStatus(
   db: AppDatabase,
   id: string,
@@ -208,7 +217,40 @@ export function setBoardStatus(
   now: Date = new Date(),
 ): Board | null {
   db.update(boards).set({ status, updatedAt: now.toISOString() }).where(eq(boards.id, id)).run();
+  if (status === "retired") {
+    closeBoardPostings(db, id, "board_retired", now);
+  }
   return getBoard(db, id);
+}
+
+/**
+ * Closes the open postings of active boards that a safety net condemns: gone, chronically
+ * unreachable, or answering with an empty feed. A gone board is also retired. Returns how
+ * many postings closed.
+ */
+export function applyBoardSafetyNets(db: AppDatabase, now: Date): number {
+  const active = db.select().from(boards).where(eq(boards.status, "active")).all().map(rowToBoard);
+  const healthyCutoff = now.getTime() - SIBLING_HEALTHY_WINDOW_MS;
+  const healthyBySource = new Map<SourceId, string[]>();
+  for (const board of active) {
+    if (board.lastSuccessAt !== null && Date.parse(board.lastSuccessAt) >= healthyCutoff) {
+      healthyBySource.set(board.source, [...(healthyBySource.get(board.source) ?? []), board.id]);
+    }
+  }
+
+  let closed = 0;
+  for (const board of active) {
+    const siblingHealthy = (healthyBySource.get(board.source) ?? []).some((id) => id !== board.id);
+    const reason = boardSafetyNetReason(board, now, siblingHealthy);
+    if (reason === null) {
+      continue;
+    }
+    closed += closeBoardPostings(db, board.id, reason, now);
+    if (reason === "board_gone") {
+      setBoardStatus(db, board.id, "retired", now);
+    }
+  }
+  return closed;
 }
 
 export function recordBoardPoll(
