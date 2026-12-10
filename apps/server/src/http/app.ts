@@ -3,6 +3,9 @@ import path from "node:path";
 import {
   ApplicationBucketSchema,
   ApplicationStatusSchema,
+  BoardCatalogSummarySchema,
+  BoardHarvestResponseSchema,
+  BoardListQuerySchema,
   BoardListResponseSchema,
   BoardResponseSchema,
   CliProviderSchema,
@@ -24,6 +27,7 @@ import {
   SettingsResponseSchema,
   SourceIdSchema,
   type SseEvent,
+  StartBoardHarvestRequestSchema,
   StartOnboardingAgentsRequestSchema,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
@@ -44,11 +48,20 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { AtsJobNotFoundError, AtsRequestError, UnsupportedJobUrlError } from "../ats/index.js";
 import {
+  type HarvestOptions,
+  createHarvestRun,
+  executeHarvestRun,
+  failInterruptedHarvestRuns,
+  getLatestHarvestRun,
+} from "../boards/harvest.js";
+import { BoardNotFoundError, boardFromRequest, resolveBoardCompany } from "../boards/manual.js";
+import {
   BoardConflictError,
   addBoard,
-  countActiveBoards,
-  listBoards,
+  findBoard,
+  searchBoards,
   setBoardStatus,
+  summarizeBoards,
 } from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
@@ -160,6 +173,8 @@ export interface CreateAppDependencies {
   validateFinalTex?: FinalResumeValidator;
   providerWhichImpl?: WhichResolver;
   providerExecutor?: CliExecutor;
+  /** Pacing and retry overrides for Settings-triggered harvests. */
+  harvestOptions?: Pick<HarvestOptions, "probeIntervalMs" | "probeLimit" | "crawl" | "log">;
 }
 
 type JsonParseResult = { ok: true; data: unknown } | { ok: false };
@@ -232,6 +247,8 @@ export function createApp(deps: CreateAppDependencies): Hono {
 
   const app = new Hono();
   let scanInFlight = false;
+  let harvestInFlight: Promise<unknown> | null = null;
+  failInterruptedHarvestRuns(db, "settings");
   const PROVIDER_CACHE_TTL_MS = 60_000;
   let cachedProviders: {
     data: z.infer<typeof ProvidersHealthResponseSchema>["providers"];
@@ -591,7 +608,57 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.get("/api/boards", (c) => {
-    return c.json(BoardListResponseSchema.parse({ boards: listBoards(db) }), 200);
+    const parsedQuery = BoardListQuerySchema.safeParse(c.req.query());
+    if (!parsedQuery.success) {
+      return c.json({ error: "Invalid board query", issues: parsedQuery.error.issues }, 400);
+    }
+    return c.json(BoardListResponseSchema.parse(searchBoards(db, parsedQuery.data)), 200);
+  });
+
+  app.get("/api/boards/summary", (c) => {
+    return c.json(
+      BoardCatalogSummarySchema.parse({
+        sources: summarizeBoards(db, new Date()),
+        latestHarvest: getLatestHarvestRun(db),
+      }),
+      200,
+    );
+  });
+
+  app.post("/api/boards/harvest", async (c) => {
+    // An empty body harvests every source.
+    const rawBody = await c.req.text();
+    let body: unknown = {};
+    if (rawBody.trim() !== "") {
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400);
+      }
+    }
+    const parsedBody = StartBoardHarvestRequestSchema.safeParse(body);
+    if (!parsedBody.success) {
+      return c.json({ error: "Invalid harvest request", issues: parsedBody.error.issues }, 400);
+    }
+    if (harvestInFlight) {
+      return c.json({ error: "A board harvest is already running" }, 409);
+    }
+    const run = createHarvestRun(db, {
+      trigger: "settings",
+      sources: parsedBody.data.sources ?? SourceIdSchema.options,
+      dryRun: false,
+    });
+    harvestInFlight = executeHarvestRun(db, run, {
+      log: (message) =>
+        process.stdout.write(
+          `${JSON.stringify({ event: "boards.harvest", runId: run.id, message })}\n`,
+        ),
+      ...deps.harvestOptions,
+      fetchImpl: deps.fetchImpl,
+    }).finally(() => {
+      harvestInFlight = null;
+    });
+    return c.json(BoardHarvestResponseSchema.parse({ run }), 202);
   });
 
   app.post("/api/boards", async (c) => {
@@ -603,13 +670,31 @@ export function createApp(deps: CreateAppDependencies): Hono {
     if (!parsedBody.success) {
       return c.json({ error: "Invalid board payload", issues: parsedBody.error.issues }, 400);
     }
+    const request = parsedBody.data;
+    const ref = boardFromRequest(request);
+    if (!ref) {
+      return c.json({ error: "Not a Greenhouse, Ashby, or Lever board URL" }, 400);
+    }
+    if (findBoard(db, ref.source, ref.boardToken)) {
+      return c.json({ error: new BoardConflictError(ref.source, ref.boardToken).message }, 409);
+    }
     try {
+      const company =
+        request.company ??
+        (await resolveBoardCompany(ref, {
+          fetchImpl: deps.fetchImpl,
+          signal: AbortSignal.timeout(15_000),
+        }));
       const board = addBoard(db, {
-        ...parsedBody.data,
-        companyLogoUrl: parsedBody.data.companyLogoUrl ?? null,
+        ...ref,
+        company,
+        companyLogoUrl: request.companyLogoUrl ?? null,
       });
       return c.json(BoardResponseSchema.parse({ board }), 201);
     } catch (error) {
+      if (error instanceof BoardNotFoundError) {
+        return c.json({ error: error.message }, 404);
+      }
       if (error instanceof BoardConflictError) {
         return c.json({ error: error.message }, 409);
       }
@@ -986,7 +1071,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
     const providerUsage = getProviderUsageMetrics(db);
     const modelRoutes = listStageModelRoutes(db);
     const prompts = listStagePrompts(db);
-    const boardCatalogCount = countActiveBoards(db);
 
     return c.json(
       SettingsResponseSchema.parse({
@@ -1000,7 +1084,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
         providerUsage,
         modelRoutes,
         prompts,
-        boardCatalogCount,
       }),
       200,
     );

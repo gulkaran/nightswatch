@@ -5,6 +5,8 @@ import {
   ApplicationAnswerSchema,
   ApplicationDetailSchema,
   ApplicationSummarySchema,
+  BoardCatalogSummarySchema,
+  BoardHarvestResponseSchema,
   BoardListResponseSchema,
   BoardResponseSchema,
   type BoardTarget,
@@ -21,6 +23,7 @@ import {
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs } from "../ats/harvest/test-web.js";
 import { addBoard } from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
@@ -97,6 +100,7 @@ function createTestHarness(
     tectonicBin: options.tectonicBin,
     validateFinalTex: options.validateFinalTex,
     providerWhichImpl: () => null,
+    harvestOptions: { probeIntervalMs: 0, crawl: { retryDelaysMs: [] }, log: () => {} },
   });
 
   return { app, handle, eventBus, config };
@@ -119,7 +123,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(11);
+      expect(health.schemaVersion).toBe(12);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -919,9 +923,106 @@ describe("HTTP API & SSE", () => {
       });
       expect(missingRes.status).toBe(404);
 
-      const settingsRes = await app.request("/api/settings");
-      const settings = (await settingsRes.json()) as { boardCatalogCount: number };
-      expect(settings.boardCatalogCount).toBe(22);
+      const summaryRes = await app.request("/api/boards/summary");
+      expect(summaryRes.status).toBe(200);
+      expect(BoardCatalogSummarySchema.parse(await summaryRes.json())).toEqual({
+        sources: [
+          { source: "greenhouse", active: 10, coolingDown: 0, paused: 0, retired: 0 },
+          { source: "ashby", active: 8, coolingDown: 0, paused: 0, retired: 0 },
+          { source: "lever", active: 4, coolingDown: 0, paused: 0, retired: 1 },
+        ],
+        latestHarvest: null,
+      });
+
+      // Matches ashby "replit" and lever "plaid", case-insensitively.
+      const searchRes = await app.request("/api/boards?q=PL&limit=1");
+      const searched = BoardListResponseSchema.parse(await searchRes.json());
+      expect(searched.total).toBe(2);
+      expect(searched.boards.map((board) => board.boardToken)).toEqual(["replit"]);
+      const retiredRes = await app.request("/api/boards?status=retired");
+      expect(BoardListResponseSchema.parse(await retiredRes.json()).boards).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("adds a board from a URL and names it from the live board", async () => {
+    const web = createFakeWeb({
+      routes: {
+        ...ashbyJobs("ramp-labs", "Ramp Labs", ["Berlin, Germany"]),
+      },
+    });
+    const { app, handle } = createTestHarness({ scenario: "onboarded", fetchImpl: web.fetch });
+    const post = (body: unknown) =>
+      app.request("/api/boards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    try {
+      const createRes = await post({ url: "https://jobs.ashbyhq.com/ramp-labs/abc-123" });
+      expect(createRes.status).toBe(201);
+      // Manual boards skip the North America gate, so a Berlin-only board is accepted.
+      expect(BoardResponseSchema.parse(await createRes.json()).board).toMatchObject({
+        id: "board-ashby-ramp-labs",
+        company: "Ramp Labs",
+        discoverySource: "manual",
+      });
+
+      expect((await post({ url: "https://jobs.ashbyhq.com/RAMP-LABS" })).status).toBe(409);
+      expect((await post({ source: "greenhouse", boardToken: "no-such-board" })).status).toBe(404);
+      expect((await post({ url: "https://example.com/careers" })).status).toBe(400);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("runs a Settings harvest in the background and reports it in the summary", async () => {
+    const web = createFakeWeb({
+      cdx: {
+        "CC-MAIN-2026-47": {
+          "boards.greenhouse.io/*": [
+            cdxLines([
+              "https://boards.greenhouse.io/newco/jobs/1",
+              "https://boards.greenhouse.io/stripe",
+            ]),
+          ],
+        },
+      },
+      routes: greenhouseJobs("newco", "NewCo", ["Chicago, IL"]),
+    });
+    const { app, handle } = createTestHarness({ scenario: "onboarded", fetchImpl: web.fetch });
+    const startHarvest = () =>
+      app.request("/api/boards/harvest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sources: ["greenhouse"] }),
+      });
+    try {
+      const startRes = await startHarvest();
+      expect(startRes.status).toBe(202);
+      const { run } = BoardHarvestResponseSchema.parse(await startRes.json());
+      expect(run).toMatchObject({ trigger: "settings", status: "running", dryRun: false });
+      expect((await startHarvest()).status).toBe(409);
+
+      let summary = BoardCatalogSummarySchema.parse(
+        await (await app.request("/api/boards/summary")).json(),
+      );
+      for (let tries = 0; summary.latestHarvest?.status === "running" && tries < 50; tries += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        summary = BoardCatalogSummarySchema.parse(
+          await (await app.request("/api/boards/summary")).json(),
+        );
+      }
+
+      expect(summary.latestHarvest).toMatchObject({ id: run.id, status: "succeeded" });
+      expect(summary.latestHarvest?.reports[0]).toMatchObject({
+        source: "greenhouse",
+        candidateCount: 2,
+        knownCount: 1,
+        insertedCount: 1,
+      });
+      expect(summary.sources[0]).toMatchObject({ source: "greenhouse", active: 11 });
     } finally {
       handle.close();
     }

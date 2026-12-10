@@ -2,12 +2,15 @@ import {
   type Board,
   type BoardDiscoverySource,
   type BoardHealth,
+  type BoardListQuery,
   BoardSchema,
+  type BoardSourceCounts,
   type BoardStatus,
   type BoardTarget,
   type SourceId,
+  SourceIdSchema,
 } from "@nightswatch/shared";
-import { and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { type SQL, and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { boards, jobPostings } from "../db/schema.js";
 import { type BoardPollResult, applyPollResult } from "./health.js";
@@ -33,8 +36,71 @@ function rowToBoard(row: BoardRow): Board {
   return BoardSchema.parse(row);
 }
 
-export function listBoards(db: AppDatabase): Board[] {
-  return db.select().from(boards).orderBy(boards.source, boards.boardToken).all().map(rowToBoard);
+/** Boards matching a token or company search, with the match count before `limit`. */
+export function searchBoards(
+  db: AppDatabase,
+  query: BoardListQuery,
+): { boards: Board[]; total: number } {
+  const conditions: SQL[] = [];
+  if (query.status) {
+    conditions.push(eq(boards.status, query.status));
+  }
+  if (query.q) {
+    const pattern = `%${query.q.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    conditions.push(
+      or(
+        sql`${boards.boardToken} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${boards.company} LIKE ${pattern} ESCAPE '\\'`,
+      ) as SQL,
+    );
+  }
+  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const total =
+    db.select({ count: sql<number>`count(*)` }).from(boards).where(where).get()?.count ?? 0;
+  const ordered = db
+    .select()
+    .from(boards)
+    .where(where)
+    .orderBy(boards.source, boards.boardToken)
+    .$dynamic();
+  const rows = (query.limit === undefined ? ordered : ordered.limit(query.limit)).all();
+  return { boards: rows.map(rowToBoard), total };
+}
+
+/** Per-source catalog counts. Every source appears, even with no boards. */
+export function summarizeBoards(db: AppDatabase, now: Date): BoardSourceCounts[] {
+  const nowIso = now.toISOString();
+  const rows = db
+    .select({
+      source: boards.source,
+      active: sql<number>`sum(${boards.status} = 'active' and (${boards.cooldownUntil} is null or ${boards.cooldownUntil} <= ${nowIso}))`,
+      coolingDown: sql<number>`sum(${boards.status} = 'active' and ${boards.cooldownUntil} > ${nowIso})`,
+      paused: sql<number>`sum(${boards.status} = 'paused')`,
+      retired: sql<number>`sum(${boards.status} = 'retired')`,
+    })
+    .from(boards)
+    .groupBy(boards.source)
+    .all();
+  return SourceIdSchema.options.map((source) => {
+    const row = rows.find((candidate) => candidate.source === source);
+    return {
+      source,
+      active: row?.active ?? 0,
+      coolingDown: row?.coolingDown ?? 0,
+      paused: row?.paused ?? 0,
+      retired: row?.retired ?? 0,
+    };
+  });
+}
+
+/** Lowercased tokens of every board of a source in any status, retired included. */
+export function knownBoardTokens(db: AppDatabase, source: SourceId): Set<string> {
+  const rows = db
+    .select({ boardToken: boards.boardToken })
+    .from(boards)
+    .where(eq(boards.source, source))
+    .all();
+  return new Set(rows.map((row) => row.boardToken.toLowerCase()));
 }
 
 export function getBoard(db: AppDatabase, id: string): Board | null {
@@ -77,15 +143,6 @@ export function countCoolingDownBoards(db: AppDatabase, now: Date): number {
   return row?.count ?? 0;
 }
 
-export function countActiveBoards(db: AppDatabase): number {
-  const row = db
-    .select({ count: sql<number>`count(*)` })
-    .from(boards)
-    .where(eq(boards.status, "active"))
-    .get();
-  return row?.count ?? 0;
-}
-
 function insertValues(
   target: BoardTarget,
   discoverySource: BoardDiscoverySource,
@@ -116,6 +173,23 @@ export function addBoard(
   const values = insertValues(target, discoverySource, now.toISOString());
   db.insert(boards).values(values).run();
   return getBoard(db, values.id as string) as Board;
+}
+
+/**
+ * Inserts a harvested board unless any board with the same token exists, so a harvest
+ * never reactivates a paused or retired board. Returns whether a row was written.
+ */
+export function insertHarvestedBoard(
+  db: AppDatabase,
+  target: BoardTarget,
+  now: Date = new Date(),
+): boolean {
+  const result = db
+    .insert(boards)
+    .values(insertValues(target, "common_crawl", now.toISOString()))
+    .onConflictDoNothing()
+    .run();
+  return result.changes > 0;
 }
 
 /** Idempotent: inserts missing starter boards and leaves existing rows untouched. */

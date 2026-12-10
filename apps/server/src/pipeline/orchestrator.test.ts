@@ -1,7 +1,7 @@
 import type { BoardTarget, ExtractedKeyword } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { addBoard, findBoard, listBoards, setBoardStatus } from "../boards/repo.js";
+import { addBoard, findBoard, searchBoards, setBoardStatus } from "../boards/repo.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import {
@@ -353,7 +353,7 @@ describe("board catalog polling", () => {
   it("boots fresh databases with the starter catalog from SQLite", () => {
     const handle = openDatabase(":memory:");
     try {
-      const catalog = listBoards(handle.db);
+      const catalog = searchBoards(handle.db, {}).boards;
       expect(catalog).toHaveLength(22);
       expect(new Set(catalog.map((board) => board.source))).toEqual(
         new Set(["greenhouse", "ashby", "lever"]),

@@ -5,6 +5,7 @@ import {
   type ApplicationBucket,
   ApplicationStatusSchema,
   BoardFailureKindSchema,
+  BoardHarvestRunSchema,
   BoardSchema,
   BoardStatusSchema,
   CandidateProfileSchema,
@@ -259,18 +260,65 @@ export const ScanNowResponseSchema = z.object({
 });
 export type ScanNowResponse = z.infer<typeof ScanNowResponseSchema>;
 
+export const BoardListQuerySchema = z.object({
+  /** Case-insensitive match on board token or company. */
+  q: z.string().trim().optional(),
+  status: BoardStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(5000).optional(),
+});
+export type BoardListQuery = z.infer<typeof BoardListQuerySchema>;
+
 export const BoardListResponseSchema = z.object({
   boards: z.array(BoardSchema),
+  /** Boards matching the query before `limit` applied. */
+  total: z.number().int().nonnegative(),
 });
 export type BoardListResponse = z.infer<typeof BoardListResponseSchema>;
 
-export const CreateBoardRequestSchema = z.object({
-  source: SourceIdSchema,
-  boardToken: z.string().trim().min(1),
-  company: z.string().trim().min(1),
+const CreateBoardFieldsSchema = z.object({
+  /** Resolved from the live board when omitted. */
+  company: z.string().trim().min(1).optional(),
   companyLogoUrl: z.string().url().nullable().optional(),
 });
+
+/** A manual board, named by source and token or by any board or job URL. */
+export const CreateBoardRequestSchema = z.union([
+  CreateBoardFieldsSchema.extend({
+    source: SourceIdSchema,
+    boardToken: z.string().trim().min(1),
+  }),
+  CreateBoardFieldsSchema.extend({
+    url: z.string().trim().url(),
+  }),
+]);
 export type CreateBoardRequest = z.infer<typeof CreateBoardRequestSchema>;
+
+export const BoardSourceCountsSchema = z.object({
+  source: SourceIdSchema,
+  /** Active and due for the next poll. */
+  active: z.number().int().nonnegative(),
+  /** Active but skipped until `cooldownUntil`. */
+  coolingDown: z.number().int().nonnegative(),
+  paused: z.number().int().nonnegative(),
+  retired: z.number().int().nonnegative(),
+});
+export type BoardSourceCounts = z.infer<typeof BoardSourceCountsSchema>;
+
+export const BoardCatalogSummarySchema = z.object({
+  sources: z.array(BoardSourceCountsSchema),
+  latestHarvest: BoardHarvestRunSchema.nullable(),
+});
+export type BoardCatalogSummary = z.infer<typeof BoardCatalogSummarySchema>;
+
+export const StartBoardHarvestRequestSchema = z.object({
+  sources: z.array(SourceIdSchema).min(1).optional(),
+});
+export type StartBoardHarvestRequest = z.infer<typeof StartBoardHarvestRequestSchema>;
+
+export const BoardHarvestResponseSchema = z.object({
+  run: BoardHarvestRunSchema,
+});
+export type BoardHarvestResponse = z.infer<typeof BoardHarvestResponseSchema>;
 
 export const UpdateBoardRequestSchema = z.object({
   status: BoardStatusSchema,
@@ -376,7 +424,6 @@ export const SettingsResponseSchema = z.object({
   providerUsage: z.array(ProviderUsageMetricSchema).default([]),
   modelRoutes: z.array(StageModelRouteSchema).default([]),
   prompts: z.array(StagePromptEntrySchema).default([]),
-  boardCatalogCount: z.number().int().nonnegative().default(0),
 });
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 

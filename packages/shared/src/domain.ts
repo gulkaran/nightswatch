@@ -421,6 +421,49 @@ export const BoardSchema = BoardTargetSchema.extend({
 }).merge(BoardHealthSchema);
 export type Board = z.infer<typeof BoardSchema>;
 
+export const BoardHarvestStatusSchema = z.enum(["running", "succeeded", "failed"]);
+export type BoardHarvestStatus = z.infer<typeof BoardHarvestStatusSchema>;
+
+export const BoardHarvestTriggerSchema = z.enum(["cli", "settings"]);
+export type BoardHarvestTrigger = z.infer<typeof BoardHarvestTriggerSchema>;
+
+/** One source's yield from a harvest run, from Common Crawl candidates to inserted boards. */
+export const BoardHarvestSourceReportSchema = z.object({
+  source: SourceIdSchema,
+  /** Distinct tokens Common Crawl named, case-folded. */
+  candidateCount: z.number().int().nonnegative(),
+  /** Candidates already in `boards` in any status, so never probed. */
+  knownCount: z.number().int().nonnegative(),
+  probedCount: z.number().int().nonnegative(),
+  /** Probed boards with at least one open posting. */
+  liveCount: z.number().int().nonnegative(),
+  /** Live boards with at least one North America posting. */
+  northAmericaCount: z.number().int().nonnegative(),
+  /** Boards written to `boards`. Zero on a dry run. */
+  insertedCount: z.number().int().nonnegative(),
+  /** Probes that failed transiently, so the candidate was neither kept nor ruled out. */
+  probeFailureCount: z.number().int().nonnegative(),
+  /** Failed Common Crawl snapshots or pages that the sweep skipped. */
+  crawlFailures: z.array(z.string()),
+  /** Set when the source yielded nothing because Common Crawl failed outright. */
+  error: z.string().nullable(),
+});
+export type BoardHarvestSourceReport = z.infer<typeof BoardHarvestSourceReportSchema>;
+
+export const BoardHarvestRunSchema = z.object({
+  id: z.string().min(1),
+  trigger: BoardHarvestTriggerSchema,
+  sources: z.array(SourceIdSchema).min(1),
+  dryRun: z.boolean(),
+  status: BoardHarvestStatusSchema,
+  /** Finished sources so far, in run order. */
+  reports: z.array(BoardHarvestSourceReportSchema),
+  error: z.string().nullable(),
+  startedAt: z.string().datetime({ offset: true }),
+  finishedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type BoardHarvestRun = z.infer<typeof BoardHarvestRunSchema>;
+
 export const NormalizedAtsPostingSchema = z.object({
   source: SourceIdSchema,
   externalId: z.string().min(1),

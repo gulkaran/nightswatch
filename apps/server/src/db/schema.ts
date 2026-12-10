@@ -70,6 +70,22 @@ export const boards = sqliteTable(
   ],
 );
 
+export const boardHarvestRuns = sqliteTable(
+  "board_harvest_runs",
+  {
+    id: text("id").primaryKey(),
+    trigger: text("trigger").notNull(),
+    sourcesJson: text("sources_json").notNull(),
+    dryRun: integer("dry_run", { mode: "boolean" }).notNull(),
+    status: text("status").notNull(),
+    reportsJson: text("reports_json").notNull().default("[]"),
+    error: text("error"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [index("idx_board_harvest_runs_started_at").on(table.startedAt)],
+);
+
 export const jobPostings = sqliteTable(
   "job_postings",
   {
@@ -254,6 +270,7 @@ export const schema = {
   providerPreferences,
   knowledgeDocs,
   boards,
+  boardHarvestRuns,
   jobPostings,
   applications,
   tailoredResumes,

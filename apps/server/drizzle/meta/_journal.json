@@ -78,6 +78,13 @@
       "when": 1740000010000,
       "tag": "0010_board_failure_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1740000011000,
+      "tag": "0011_board_harvest_runs",
+      "breakpoints": true
     }
   ]
 }

@@ -745,7 +745,6 @@ export function SettingsModal({
                   <ConnectionsSettingsPage
                     settings={data.settings}
                     profile={data.profile}
-                    boardCatalogCount={data.boardCatalogCount}
                     isSaving={appSettingsMutation.isPending}
                     onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
                   />

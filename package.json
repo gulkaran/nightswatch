@@ -20,7 +20,8 @@
     "pipe:poll": "pnpm --filter @nightswatch/server run pipe:poll",
     "pipe:ingest-url": "pnpm --filter @nightswatch/server run pipe:ingest-url",
     "pipe:keywords": "pnpm --filter @nightswatch/server run pipe:keywords",
-    "tailor": "pnpm --filter @nightswatch/server run pipe:tailor"
+    "tailor": "pnpm --filter @nightswatch/server run pipe:tailor",
+    "boards:harvest": "pnpm --filter @nightswatch/server run boards:harvest"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

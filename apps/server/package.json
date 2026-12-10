@@ -16,7 +16,8 @@
     "pipe:poll": "tsx src/cli/pipeline.ts poll",
     "pipe:ingest-url": "tsx src/cli/pipeline.ts ingest-url",
     "pipe:keywords": "tsx src/cli/pipeline.ts keywords",
-    "pipe:tailor": "tsx src/cli/pipeline.ts tailor"
+    "pipe:tailor": "tsx src/cli/pipeline.ts tailor",
+    "boards:harvest": "tsx src/cli/boards.ts harvest"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",

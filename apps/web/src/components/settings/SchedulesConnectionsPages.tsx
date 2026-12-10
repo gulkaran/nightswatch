@@ -10,7 +10,7 @@ import type {
   ScheduleWindow,
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
-import { Globe, Mail, MessageSquare, Plus, Radar, Save, Trash2 } from "lucide-react";
+import { Globe, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
 
@@ -214,13 +214,11 @@ export function SchedulesSettingsPage({
 export function ConnectionsSettingsPage({
   settings,
   profile,
-  boardCatalogCount,
   isSaving,
   onUpdateSettings,
 }: {
   settings: AppSettings;
   profile: CandidateProfile | null;
-  boardCatalogCount: number;
   isSaving: boolean;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
@@ -352,17 +350,7 @@ export function ConnectionsSettingsPage({
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Job boards & portfolio sources">
-        <SettingsRow
-          label="Board catalog"
-          description="Active Greenhouse, Ashby, and Lever boards polled on every scan."
-        >
-          <div className="flex items-center gap-2">
-            <Radar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <Badge variant="matched">{boardCatalogCount} active boards</Badge>
-          </div>
-        </SettingsRow>
-
+      <SettingsSection title="Portfolio sources">
         <SettingsRow
           label="Portfolio & public profiles"
           description={
