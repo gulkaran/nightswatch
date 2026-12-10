@@ -1,6 +1,17 @@
 # Nightswatch product specification
 
-Nightswatch is an autonomous job-application daemon with a power-user control plane. It polls Greenhouse, Ashby, and Lever job boards, filters postings deterministically against your profile, extracts keywords, tailors your resume, and autofills and submits applications on autopilot.
+Nightswatch is a job discovery and application daemon with a power-user control plane. It polls employer job boards directly, filters postings deterministically against your profile, extracts keywords, tailors your resume, and autofills applications.
+
+Nightswatch is moving to a discover-first flow. You discover and curate postings, then apply to the jobs you like. Autopilot stays an explicit opt-in.
+
+## Apply tiers
+
+Each job source declares how Nightswatch can apply to its postings.
+
+- **Tier 1 (`auto_apply`).** Greenhouse, Ashby, Lever, and later Workable. Nightswatch tailors the resume and autofills and submits the form in headless Playwright, or pauses for approval first.
+- **Tier 2 (`extension_assist`).** Workday, big tech career sites, and other ATS platforms (planned). Nightswatch tailors the resume PDF and prepares answers. A Nightswatch Chrome extension then autofills the live form in your own browser.
+
+Nightswatch pulls only from employer ATS boards and company career pages. It does not use job aggregators, and it focuses on North American companies.
 
 ## Operating modes and daemon control
 
@@ -26,7 +37,15 @@ First-run onboarding collects only the setup required to start discovering jobs.
 2. Upload your base resume to convert it to LaTeX and run initial onboarding research.
 3. Configure your discovery filters.
 
-Onboarding omits company selection, Gmail setup, and Linq setup. Nightswatch pulls from a built-in catalog of Greenhouse, Ashby, and Lever boards instead of asking you to pick companies up front.
+Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with a starter board catalog of 22 North American tech companies on Greenhouse, Ashby, and Lever, so you do not pick companies up front.
+
+## Board catalog
+
+Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards through `/api/boards`, and the next poll follows the change.
+
+- A poll skips paused and retired boards.
+- A board that fails 3 polls in a row cools down for 6 hours. The cooldown doubles on each further failure, up to 24 hours. The first successful poll after the cooldown resets the board to healthy.
+- A planned Common Crawl harvester will grow the catalog automatically with boards discovered on the web.
 
 ## Sidebar
 

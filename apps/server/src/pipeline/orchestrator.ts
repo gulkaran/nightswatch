@@ -2,15 +2,23 @@ import crypto from "node:crypto";
 import {
   type ApplicationDetail,
   type ApplicationStatus,
-  type BoardCatalogEntry,
+  type BoardScanError,
   type CliProvider,
   DiscoveryFilterRulesSchema,
   type KeywordSpan,
   type NormalizedAtsPosting,
+  type SourceId,
   type TailorResumeResult,
 } from "@nightswatch/shared";
 import { and, eq } from "drizzle-orm";
-import { BUILT_IN_BOARD_CATALOG, fetchPostingByUrl, pollCatalog } from "../ats/index.js";
+import { fetchPostingByUrl, pollBoards } from "../ats/index.js";
+import {
+  countCoolingDownBoards,
+  findBoard,
+  listDueBoards,
+  loadSeenExternalIds,
+  recordBoardPoll,
+} from "../boards/repo.js";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { getApplicationDetail, getRuntimeState, updateRuntimeState } from "../db/queries.js";
@@ -48,12 +56,14 @@ export interface IngestPostingResult {
 export interface PollRunResult {
   isFirstSync: boolean;
   boardsPolled: number;
+  boardsCoolingDown: number;
   discoveredCount: number;
   existingCount: number;
+  unreadableCount: number;
   passedCount: number;
   skippedCount: number;
   createdApplicationIds: string[];
-  boardErrors: Array<{ ats: string; boardToken: string; company: string; error: string }>;
+  boardErrors: BoardScanError[];
 }
 
 export interface IngestJobUrlResult {
@@ -254,6 +264,15 @@ export async function ingestNormalizedPosting(input: {
     .get();
 
   if (existingPosting) {
+    // A stored posting reaches ingest again only when its body was empty; keep the re-hydrated body.
+    if (existingPosting.description === "" && input.posting.description !== "") {
+      input.db
+        .update(jobPostings)
+        .set({ description: input.posting.description })
+        .where(eq(jobPostings.id, existingPosting.id))
+        .run();
+    }
+
     const existingApp = input.db
       .select({ id: applications.id })
       .from(applications)
@@ -384,25 +403,52 @@ export async function runBoardPoll(input: {
   db: AppDatabase;
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
-  catalog?: readonly BoardCatalogEntry[];
   fetchImpl?: typeof fetch;
   extractKeywords?: KeywordExtractionOptions;
 }): Promise<PollRunResult> {
   const runtime = getRuntimeState(input.db);
   const isFirstSync = !runtime.firstSyncCompleted;
   const indexOnly = isFirstSync || runtime.operatingMode === "discover";
-  const catalog = input.catalog ?? BUILT_IN_BOARD_CATALOG;
+  const startedAt = new Date();
+  const dueBoards = listDueBoards(input.db, startedAt);
+  const boardsCoolingDown = countCoolingDownBoards(input.db, startedAt);
 
-  const pollOutput = await pollCatalog(catalog, { fetchImpl: input.fetchImpl });
+  const attempts = await pollBoards(dueBoards, {
+    fetchImpl: input.fetchImpl,
+    seenExternalIdsFor: (source: SourceId) => loadSeenExternalIds(input.db, source, startedAt),
+  });
 
   let discoveredCount = 0;
   let existingCount = 0;
+  let unreadableCount = 0;
   let passedCount = 0;
   let skippedCount = 0;
   const createdApplicationIds: string[] = [];
+  const boardErrors: BoardScanError[] = [];
 
-  for (const boardResult of pollOutput.results) {
-    for (const posting of boardResult.postings) {
+  for (const attempt of attempts) {
+    const { board } = attempt;
+    const reportError = (error: string) => {
+      recordBoardPoll(input.db, board, { kind: "failed", error });
+      boardErrors.push({
+        boardId: board.id,
+        source: board.source,
+        boardToken: board.boardToken,
+        company: board.company,
+        error,
+      });
+    };
+
+    if (!attempt.ok) {
+      reportError(attempt.error.message);
+      continue;
+    }
+
+    const { outcome } = attempt;
+    existingCount += outcome.seenExternalIds.length;
+    unreadableCount += outcome.unreadableExternalIds.length;
+
+    for (const posting of outcome.postings) {
       const ingested = await ingestNormalizedPosting({
         db: input.db,
         sqlite: input.sqlite,
@@ -427,6 +473,18 @@ export async function runBoardPoll(input: {
         createdApplicationIds.push(ingested.applicationId);
       }
     }
+
+    if (outcome.completedCleanly) {
+      recordBoardPoll(input.db, board, {
+        kind: "succeeded",
+        listedCount:
+          outcome.postings.length +
+          outcome.seenExternalIds.length +
+          outcome.unreadableExternalIds.length,
+      });
+    } else {
+      reportError("Board listing did not complete");
+    }
   }
 
   if (isFirstSync) {
@@ -435,18 +493,15 @@ export async function runBoardPoll(input: {
 
   return {
     isFirstSync,
-    boardsPolled: catalog.length,
+    boardsPolled: dueBoards.length,
+    boardsCoolingDown,
     discoveredCount,
     existingCount,
+    unreadableCount,
     passedCount,
     skippedCount,
     createdApplicationIds,
-    boardErrors: pollOutput.errors.map((err) => ({
-      ats: err.entry.ats,
-      boardToken: err.entry.boardToken,
-      company: err.entry.company,
-      error: err.message,
-    })),
+    boardErrors,
   };
 }
 
@@ -458,7 +513,10 @@ export async function ingestJobByUrl(input: {
   fetchImpl?: typeof fetch;
   extractKeywords?: KeywordExtractionOptions;
 }): Promise<IngestJobUrlResult> {
-  const posting = await fetchPostingByUrl(input.url, { fetchImpl: input.fetchImpl });
+  const posting = await fetchPostingByUrl(input.url, {
+    fetchImpl: input.fetchImpl,
+    findBoard: (source, boardToken) => findBoard(input.db, source, boardToken),
+  });
   const ingested = await ingestNormalizedPosting({
     db: input.db,
     sqlite: input.sqlite,

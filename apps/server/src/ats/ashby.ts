@@ -1,19 +1,22 @@
 import {
-  type BoardCatalogEntry,
+  type BoardTarget,
   type NormalizedAtsPosting,
   NormalizedAtsPostingSchema,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import {
-  type AtsAdapter,
   type AtsFetchOptions,
   AtsJobNotFoundError,
+  type BoardPollOutcome,
   type FetchPostingParams,
+  type PollBoardContext,
+  type SourceAdapter,
   fetchAtsJson,
   formatCurrencyRange,
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
+  outcomeFromListing,
 } from "./client.js";
 import { htmlToPlainText } from "./html.js";
 
@@ -162,19 +165,20 @@ async function fetchAshbyBoardJobs(
 }
 
 export async function pollAshbyBoard(
-  entry: BoardCatalogEntry,
-  options?: AtsFetchOptions,
-): Promise<NormalizedAtsPosting[]> {
-  const jobs = await fetchAshbyBoardJobs(entry.boardToken, options);
-  return jobs
+  board: BoardTarget,
+  context: PollBoardContext,
+): Promise<BoardPollOutcome> {
+  const jobs = await fetchAshbyBoardJobs(board.boardToken, context);
+  const listed = jobs
     .filter((job) => job.isListed !== false)
     .map((job) =>
       normalizeAshbyJob(job, {
-        boardToken: entry.boardToken,
-        company: entry.company,
-        companyLogoUrl: entry.companyLogoUrl,
+        boardToken: board.boardToken,
+        company: board.company,
+        companyLogoUrl: board.companyLogoUrl,
       }),
     );
+  return outcomeFromListing(listed, context.seenExternalIds);
 }
 
 export async function fetchAshbyPosting(
@@ -195,8 +199,9 @@ export async function fetchAshbyPosting(
   });
 }
 
-export const ashbyAdapter: AtsAdapter = {
-  ats: "ashby",
+export const ashbyAdapter: SourceAdapter = {
+  source: "ashby",
+  maxConcurrentBoards: 4,
   pollBoard: pollAshbyBoard,
   fetchPosting: fetchAshbyPosting,
 };

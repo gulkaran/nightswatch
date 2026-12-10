@@ -1,23 +1,25 @@
-import {
-  type BoardCatalogEntry,
-  BoardCatalogEntrySchema,
-  NormalizedAtsPostingSchema,
-} from "@nightswatch/shared";
+import { type BoardTarget, NormalizedAtsPostingSchema } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import {
+  type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
-  BUILT_IN_BOARD_CATALOG,
-  DEV_SEED_BOARD_CATALOG,
+  SOURCE_ADAPTERS,
   UnsupportedJobUrlError,
   decodeHtmlEntities,
   fetchPostingByUrl,
-  findCatalogEntry,
   htmlToPlainText,
   parseJobUrl,
-  pollBoard,
-  pollCatalog,
+  pollBoards,
 } from "./index.js";
+
+async function pollBoard(board: BoardTarget, options: AtsFetchOptions) {
+  const outcome = await SOURCE_ADAPTERS[board.source].pollBoard(board, {
+    ...options,
+    seenExternalIds: new Set(),
+  });
+  return outcome.postings;
+}
 
 function jsonResponse(body: unknown, status = 200, statusText = "OK"): Response {
   return new Response(JSON.stringify(body), {
@@ -219,11 +221,16 @@ describe("parseJobUrl", () => {
   });
 
   it("parses custom-domain Greenhouse embeds with ?gh_jid= when the board is in the catalog", () => {
-    expect(parseJobUrl("https://stripe.com/jobs/search?gh_jid=8257354")).toEqual({
+    const lookup = (source: string, token: string) =>
+      source === "greenhouse" && token === "stripe" ? "stripe" : null;
+    expect(parseJobUrl("https://stripe.com/jobs/search?gh_jid=8257354", lookup)).toEqual({
       ats: "greenhouse",
       boardToken: "stripe",
       externalId: "8257354",
     });
+    expect(() => parseJobUrl("https://stripe.com/jobs/search?gh_jid=8257354")).toThrow(
+      UnsupportedJobUrlError,
+    );
   });
 
   it("throws UnsupportedJobUrlError for unsupported ATS hosts and malformed URLs", () => {
@@ -245,37 +252,6 @@ describe("parseJobUrl", () => {
     for (const url of invalidUrls) {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
-  });
-});
-
-describe("board catalogs", () => {
-  it("validates every built-in catalog entry and covers all three ATS providers", () => {
-    expect(BUILT_IN_BOARD_CATALOG.length).toBeGreaterThanOrEqual(10);
-
-    const seen = new Set<string>();
-    const providers = new Set<string>();
-
-    for (const entry of BUILT_IN_BOARD_CATALOG) {
-      expect(() => BoardCatalogEntrySchema.parse(entry)).not.toThrow();
-      const key = `${entry.ats}:${entry.boardToken.toLowerCase()}`;
-      expect(seen.has(key)).toBe(false);
-      seen.add(key);
-      providers.add(entry.ats);
-    }
-
-    expect(providers).toEqual(new Set(["greenhouse", "ashby", "lever"]));
-  });
-
-  it("exposes a 3-board dev seed subset with one board per ATS", () => {
-    expect(DEV_SEED_BOARD_CATALOG).toHaveLength(3);
-    expect(new Set(DEV_SEED_BOARD_CATALOG.map((entry) => entry.ats))).toEqual(
-      new Set(["greenhouse", "ashby", "lever"]),
-    );
-
-    for (const entry of DEV_SEED_BOARD_CATALOG) {
-      expect(findCatalogEntry(entry.ats, entry.boardToken.toUpperCase())).toEqual(entry);
-    }
-    expect(findCatalogEntry("greenhouse", "nonexistent-board")).toBeUndefined();
   });
 });
 
@@ -327,8 +303,8 @@ describe("ATS adapters and client registry", () => {
       requestedUrls,
     );
 
-    const entry: BoardCatalogEntry = {
-      ats: "greenhouse",
+    const entry: BoardTarget = {
+      source: "greenhouse",
       boardToken: "stripe",
       company: "Stripe",
       companyLogoUrl: null,
@@ -379,7 +355,7 @@ describe("ATS adapters and client registry", () => {
     );
 
     const postings = await pollBoard(
-      { ats: "ashby", boardToken: "linear", company: "Linear", companyLogoUrl: null },
+      { source: "ashby", boardToken: "linear", company: "Linear", companyLogoUrl: null },
       { fetchImpl },
     );
 
@@ -420,7 +396,7 @@ describe("ATS adapters and client registry", () => {
     );
 
     const postings = await pollBoard(
-      { ats: "lever", boardToken: "plaid", company: "Plaid", companyLogoUrl: null },
+      { source: "lever", boardToken: "plaid", company: "Plaid", companyLogoUrl: null },
       { fetchImpl },
     );
 
@@ -518,7 +494,30 @@ describe("ATS adapters and client registry", () => {
     ).rejects.toBeInstanceOf(UnsupportedJobUrlError);
   });
 
-  it("isolates per-board failures in pollCatalog without crashing successful boards", async () => {
+  it("splits a listing into new postings and seen IDs without refetching seen postings", async () => {
+    const requestedUrls: string[] = [];
+    const fetchImpl = createMockFetch(
+      {
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": () =>
+          jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD),
+      },
+      requestedUrls,
+    );
+
+    const outcome = await SOURCE_ADAPTERS.greenhouse.pollBoard(
+      { source: "greenhouse", boardToken: "stripe", company: "Stripe", companyLogoUrl: null },
+      { fetchImpl, seenExternalIds: new Set(["6123456"]) },
+    );
+
+    expect(requestedUrls).toHaveLength(1);
+    expect(outcome.seenExternalIds).toEqual(["6123456"]);
+    expect(outcome.postings.map((posting) => posting.externalId)).not.toContain("6123456");
+    expect(outcome.postings).toHaveLength(1);
+    expect(outcome.unreadableExternalIds).toEqual([]);
+    expect(outcome.completedCleanly).toBe(true);
+  });
+
+  it("isolates per-board failures in pollBoards and keeps input order", async () => {
     const fetchImpl = createMockFetch({
       "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": () =>
         jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD),
@@ -531,28 +530,59 @@ describe("ATS adapters and client registry", () => {
       },
     });
 
-    const entries: BoardCatalogEntry[] = [
-      ...DEV_SEED_BOARD_CATALOG,
+    const boards: BoardTarget[] = [
+      { source: "greenhouse", boardToken: "stripe", company: "Stripe", companyLogoUrl: null },
+      { source: "ashby", boardToken: "linear", company: "Linear", companyLogoUrl: null },
+      { source: "lever", boardToken: "palantir", company: "Palantir", companyLogoUrl: null },
       {
-        ats: "greenhouse",
+        source: "greenhouse",
         boardToken: "broken-network",
         company: "Broken Network",
         companyLogoUrl: null,
       },
     ];
 
-    const summary = await pollCatalog(entries, { fetchImpl, concurrency: 2 });
+    const attempts = await pollBoards(boards, {
+      fetchImpl,
+      seenExternalIdsFor: () => new Set(),
+    });
 
-    expect(summary.results.map((item) => item.entry.boardToken)).toEqual(["stripe", "palantir"]);
-    expect(summary.postings).toHaveLength(3);
-    expect(summary.errors).toHaveLength(2);
+    expect(attempts.map((attempt) => [attempt.board.boardToken, attempt.ok])).toEqual([
+      ["stripe", true],
+      ["linear", false],
+      ["palantir", true],
+      ["broken-network", false],
+    ]);
 
-    expect(summary.errors[0]?.entry.boardToken).toBe("linear");
-    expect(summary.errors[0]?.error).toBeInstanceOf(AtsRequestError);
-    expect((summary.errors[0]?.error as AtsRequestError).statusCode).toBe(503);
+    const [, linear, , broken] = attempts;
+    expect(linear?.ok === false && linear.error).toBeInstanceOf(AtsRequestError);
+    expect(linear?.ok === false && (linear.error as AtsRequestError).statusCode).toBe(503);
+    expect(broken?.ok === false && (broken.error as AtsRequestError).statusCode).toBeNull();
+  });
 
-    expect(summary.errors[1]?.entry.boardToken).toBe("broken-network");
-    expect(summary.errors[1]?.error).toBeInstanceOf(AtsRequestError);
-    expect((summary.errors[1]?.error as AtsRequestError).statusCode).toBeNull();
+  it("does not let a hung provider delay boards of other providers", async () => {
+    const completed: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("greenhouse")) {
+        await new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+      }
+      completed.push(url);
+      return jsonResponse(LEVER_PLAID_BOARD_PAYLOAD);
+    }) as typeof fetch;
+
+    const attempts = await pollBoards(
+      [
+        { source: "greenhouse", boardToken: "slow", company: "Slow", companyLogoUrl: null },
+        { source: "lever", boardToken: "plaid", company: "Plaid", companyLogoUrl: null },
+      ],
+      { fetchImpl, seenExternalIdsFor: () => new Set(), boardTimeoutMs: 200 },
+    );
+
+    expect(completed).toEqual(["https://api.lever.co/v0/postings/plaid?mode=json"]);
+    expect(attempts[0]?.ok).toBe(false);
+    expect(attempts[1]?.ok).toBe(true);
   });
 });

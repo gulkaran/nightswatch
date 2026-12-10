@@ -57,6 +57,13 @@
       "when": 1740000007000,
       "tag": "0007_glass_opacity_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1740000008000,
+      "tag": "0008_boards_catalog",
+      "breakpoints": true
     }
   ]
 }

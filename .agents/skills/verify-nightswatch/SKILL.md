@@ -90,6 +90,8 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `PATCH $BASE_URL/api/applications/<id>/answers/<answerId>` saves an edited answer, emits an `application.updated` SSE event, and returns HTTP `409` on read-only applications.
 - `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
 - `GET $BASE_URL/api/providers` reports installed subscription CLI providers (`codex`, `claude`, `agy`).
+- `GET $BASE_URL/api/boards` lists the SQLite board catalog with health. `POST $BASE_URL/api/boards` adds a board, and `PATCH $BASE_URL/api/boards/<id>` sets `status` to `active`, `paused`, or `retired`.
+- `POST $BASE_URL/api/scan` polls active boards that are not cooling down and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and `boardErrors`.
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single Greenhouse, Ashby, or Lever URL, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.

@@ -43,6 +43,32 @@ export const knowledgeDocs = sqliteTable(
   (table) => [index("idx_knowledge_docs_kind").on(table.kind)],
 );
 
+export const boards = sqliteTable(
+  "boards",
+  {
+    id: text("id").primaryKey(),
+    source: text("source").notNull(),
+    boardToken: text("board_token").notNull(),
+    company: text("company").notNull(),
+    companyLogoUrl: text("company_logo_url"),
+    status: text("status").notNull().default("active"),
+    discoverySource: text("discovery_source").notNull(),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    cooldownUntil: text("cooldown_until"),
+    lastPolledAt: text("last_polled_at"),
+    lastSuccessAt: text("last_success_at"),
+    lastYieldAt: text("last_yield_at"),
+    lastPostingCount: integer("last_posting_count"),
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_boards_source_token").on(table.source, table.boardToken),
+    index("idx_boards_status_cooldown").on(table.status, table.cooldownUntil),
+  ],
+);
+
 export const jobPostings = sqliteTable(
   "job_postings",
   {
@@ -224,6 +250,7 @@ export const schema = {
   candidateProfiles,
   providerPreferences,
   knowledgeDocs,
+  boards,
   jobPostings,
   applications,
   tailoredResumes,

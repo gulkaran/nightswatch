@@ -1,8 +1,16 @@
-import type { ExtractedKeyword } from "@nightswatch/shared";
+import type { BoardTarget, ExtractedKeyword } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
+import { addBoard, findBoard, listBoards, setBoardStatus } from "../boards/repo.js";
+import { type AppDatabase, openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
-import { getApplicationDetail, getRuntimeState, listApplications } from "../db/queries.js";
+import {
+  getApplicationDetail,
+  getRuntimeState,
+  listApplications,
+  updateRuntimeState,
+} from "../db/queries.js";
+import { boards, jobPostings } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { resetStagePrompt, upsertStagePrompt } from "../settings/index.js";
@@ -25,6 +33,21 @@ function createMockFetch(payloads: Record<string, unknown>): typeof fetch {
     });
   }) as typeof fetch;
 }
+
+/** Replaces the seeded catalog so a test controls exactly which boards a poll touches. */
+function useOnlyBoards(db: AppDatabase, targets: BoardTarget[]): void {
+  db.delete(boards).run();
+  for (const target of targets) {
+    addBoard(db, target, "seed");
+  }
+}
+
+const STRIPE_BOARD: BoardTarget = {
+  source: "greenhouse",
+  boardToken: "stripe",
+  company: "Stripe",
+  companyLogoUrl: null,
+};
 
 function createStubRunner(keywords: ExtractedKeyword[]): StructuredProviderRunner {
   return {
@@ -50,14 +73,7 @@ describe("Phase 1A pipeline orchestrator", () => {
       seedScenario(handle.db, handle.sqlite, "onboarded");
       expect(getRuntimeState(handle.db).firstSyncCompleted).toBe(false);
 
-      const boardCatalog = [
-        {
-          ats: "greenhouse" as const,
-          boardToken: "stripe",
-          company: "Stripe",
-          companyLogoUrl: null,
-        },
-      ];
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
 
       const firstPollFetch = createMockFetch({
         "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": {
@@ -78,7 +94,6 @@ describe("Phase 1A pipeline orchestrator", () => {
         db: handle.db,
         sqlite: handle.sqlite,
         eventBus,
-        catalog: boardCatalog,
         fetchImpl: firstPollFetch,
       });
 
@@ -123,7 +138,6 @@ describe("Phase 1A pipeline orchestrator", () => {
         db: handle.db,
         sqlite: handle.sqlite,
         eventBus,
-        catalog: boardCatalog,
         fetchImpl: secondPollFetch,
         extractKeywords: {
           enabled: true,
@@ -296,6 +310,219 @@ describe("Phase 1A pipeline orchestrator", () => {
         runner: capturingRunner,
       });
       expect(seenPrompts[1]).toBe(DEFAULT_EXTRACT_KEYWORDS_PROMPT);
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+const STRIPE_LISTING_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true";
+const LINEAR_LISTING_URL =
+  "https://api.ashbyhq.com/posting-api/job-board/linear?includeCompensation=true";
+
+function stripeJob(id: number, content = "<p>Craft TypeScript, React, and GraphQL workflows.</p>") {
+  return {
+    id,
+    title: "Senior Product Engineer",
+    absolute_url: `https://boards.greenhouse.io/stripe/jobs/${id}`,
+    location: { name: "Remote - US" },
+    content,
+    updated_at: "2026-04-15T18:00:00Z",
+  };
+}
+
+/** Counts requests per URL; `null` payloads answer HTTP 503. */
+function createCountingFetch(payloads: Record<string, unknown>) {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push(url);
+    const payload = payloads[url];
+    if (payload === undefined || payload === null) {
+      return new Response("unavailable", { status: 503, statusText: "Service Unavailable" });
+    }
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  return { calls, fetchImpl };
+}
+
+describe("board catalog polling", () => {
+  it("boots fresh databases with the starter catalog from SQLite", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      const catalog = listBoards(handle.db);
+      expect(catalog).toHaveLength(22);
+      expect(new Set(catalog.map((board) => board.source))).toEqual(
+        new Set(["greenhouse", "ashby", "lever"]),
+      );
+      expect(catalog.every((board) => board.status === "active")).toBe(true);
+      expect(catalog.every((board) => board.discoverySource === "seed")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("polls only active boards, so pause, resume, retire, and add take effect on the next poll", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      const { calls, fetchImpl } = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] },
+        [LINEAR_LISTING_URL]: { jobs: [] },
+      });
+      const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      const stripeId = findBoard(handle.db, "greenhouse", "STRIPE")?.id as string;
+
+      expect((await poll()).boardsPolled).toBe(1);
+      expect(calls).toEqual([STRIPE_LISTING_URL]);
+
+      setBoardStatus(handle.db, stripeId, "paused");
+      expect((await poll()).boardsPolled).toBe(0);
+      expect(calls).toHaveLength(1);
+
+      setBoardStatus(handle.db, stripeId, "active");
+      addBoard(handle.db, {
+        source: "ashby",
+        boardToken: "linear",
+        company: "Linear",
+        companyLogoUrl: null,
+      });
+      expect((await poll()).boardsPolled).toBe(2);
+      expect(calls.slice(1).sort()).toEqual([LINEAR_LISTING_URL, STRIPE_LISTING_URL].sort());
+
+      setBoardStatus(handle.db, stripeId, "retired");
+      expect((await poll()).boardsPolled).toBe(1);
+      expect(calls.at(-1)).toBe(LINEAR_LISTING_URL);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("cools a board down after 3 failures and resets it on the first success after expiry", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      const failing = createCountingFetch({ [STRIPE_LISTING_URL]: null });
+      const poll = (fetchImpl: typeof fetch) =>
+        runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const result = await poll(failing.fetchImpl);
+        expect(result.boardErrors).toHaveLength(1);
+        expect(result.boardErrors[0]?.error).toContain("HTTP 503");
+      }
+      const cooled = findBoard(handle.db, "greenhouse", "stripe");
+      expect(cooled?.consecutiveFailures).toBe(3);
+      expect(cooled?.lastError).toContain("HTTP 503");
+      const cooldownMs = Date.parse(cooled?.cooldownUntil ?? "") - Date.now();
+      expect(cooldownMs).toBeGreaterThan(5.9 * 60 * 60 * 1000);
+      expect(cooldownMs).toBeLessThanOrEqual(6 * 60 * 60 * 1000);
+
+      const skipped = await poll(failing.fetchImpl);
+      expect(skipped.boardsPolled).toBe(0);
+      expect(skipped.boardsCoolingDown).toBe(1);
+      expect(failing.calls).toHaveLength(3);
+
+      // Expire the cooldown instead of waiting six hours.
+      handle.db
+        .update(boards)
+        .set({ cooldownUntil: new Date(Date.now() - 1000).toISOString() })
+        .where(eq(boards.id, cooled?.id as string))
+        .run();
+
+      const healthy = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } });
+      const recovered = await poll(healthy.fetchImpl);
+      expect(recovered.boardsPolled).toBe(1);
+      expect(recovered.boardErrors).toEqual([]);
+      expect(findBoard(handle.db, "greenhouse", "stripe")).toMatchObject({
+        consecutiveFailures: 0,
+        cooldownUntil: null,
+        lastError: null,
+        lastPostingCount: 1,
+      });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("re-polls an unchanged board as seen without duplicating rows or re-running extraction", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      const { fetchImpl } = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },
+      });
+      let extractionCalls = 0;
+      const runner: StructuredProviderRunner = {
+        async runStructured(request) {
+          extractionCalls += 1;
+          return {
+            data: request.schema.parse({ keywords: [] }),
+            provider: request.provider,
+            model: null,
+            durationMs: 1,
+            retries: 0,
+            rawOutput: "{}",
+          };
+        },
+      };
+      const poll = () =>
+        runBoardPoll({
+          db: handle.db,
+          sqlite: handle.sqlite,
+          fetchImpl,
+          extractKeywords: { enabled: true, provider: "claude", runner },
+        });
+
+      updateRuntimeState(handle.db, { firstSyncCompleted: true });
+      const second = await poll();
+      expect(second.discoveredCount).toBe(2);
+      expect(extractionCalls).toBe(2);
+      const afterSecond = findBoard(handle.db, "greenhouse", "stripe");
+
+      const third = await poll();
+      expect(third.discoveredCount).toBe(0);
+      expect(third.existingCount).toBe(2);
+      expect(third.createdApplicationIds).toEqual([]);
+      expect(extractionCalls).toBe(2);
+      expect(handle.db.select().from(jobPostings).all()).toHaveLength(2);
+      const afterThird = findBoard(handle.db, "greenhouse", "stripe");
+      expect(afterThird?.lastPostingCount).toBe(2);
+      expect(afterThird?.lastYieldAt).not.toBeNull();
+      expect(Date.parse(afterThird?.lastYieldAt ?? "")).toBeGreaterThanOrEqual(
+        Date.parse(afterSecond?.lastYieldAt ?? ""),
+      );
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("re-hydrates a stored posting whose body was empty", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      const empty = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1, "")] } });
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: empty.fetchImpl });
+      expect(handle.db.select().from(jobPostings).get()?.description).toBe("");
+
+      const full = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } });
+      const result = await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: full.fetchImpl,
+      });
+      expect(result.discoveredCount).toBe(0);
+      expect(handle.db.select().from(jobPostings).all()).toHaveLength(1);
+      expect(handle.db.select().from(jobPostings).get()?.description).toBe(
+        "Craft TypeScript, React, and GraphQL workflows.",
+      );
     } finally {
       handle.close();
     }

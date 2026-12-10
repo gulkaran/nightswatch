@@ -3,10 +3,11 @@ import path from "node:path";
 import {
   ApplicationBucketSchema,
   ApplicationStatusSchema,
-  AtsProviderSchema,
-  type BoardCatalogEntry,
+  BoardListResponseSchema,
+  BoardResponseSchema,
   CliProviderSchema,
   CompleteOnboardingRequestSchema,
+  CreateBoardRequestSchema,
   CreateKnowledgeStoryRequestSchema,
   DeleteKnowledgeDocResponseSchema,
   HealthResponseSchema,
@@ -21,6 +22,7 @@ import {
   RunAnywayResponseSchema,
   ScanNowResponseSchema,
   SettingsResponseSchema,
+  SourceIdSchema,
   type SseEvent,
   StartOnboardingAgentsRequestSchema,
   TailorResumeRequestSchema,
@@ -28,6 +30,7 @@ import {
   TailorTraceResponseSchema,
   UpdateAnswerRequestSchema,
   UpdateAppSettingsRequestSchema,
+  UpdateBoardRequestSchema,
   UpdateOperatingModeRequestSchema,
   UpdateProfileSettingsRequestSchema,
   UpdateProviderPreferenceRequestSchema,
@@ -39,12 +42,14 @@ import {
 import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { AtsJobNotFoundError, AtsRequestError, UnsupportedJobUrlError } from "../ats/index.js";
 import {
-  AtsJobNotFoundError,
-  AtsRequestError,
-  BUILT_IN_BOARD_CATALOG,
-  UnsupportedJobUrlError,
-} from "../ats/index.js";
+  BoardConflictError,
+  addBoard,
+  countActiveBoards,
+  listBoards,
+  setBoardStatus,
+} from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
 import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
@@ -148,7 +153,6 @@ export interface CreateAppDependencies {
   startedAtMs?: number;
   heartbeatIntervalMs?: number;
   fetchImpl?: typeof fetch;
-  boardCatalog?: readonly BoardCatalogEntry[];
   agenticRunner?: AgenticProviderRunner;
   structuredRunner?: StructuredProviderRunner;
   readResearchPage?: typeof readResearchPage;
@@ -578,13 +582,55 @@ export function createApp(deps: CreateAppDependencies): Hono {
         db,
         sqlite,
         eventBus,
-        catalog: deps.boardCatalog,
         fetchImpl: deps.fetchImpl,
       });
       return c.json(ScanNowResponseSchema.parse(result), 200);
     } finally {
       scanInFlight = false;
     }
+  });
+
+  app.get("/api/boards", (c) => {
+    return c.json(BoardListResponseSchema.parse({ boards: listBoards(db) }), 200);
+  });
+
+  app.post("/api/boards", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsedBody = CreateBoardRequestSchema.safeParse(bodyResult.data);
+    if (!parsedBody.success) {
+      return c.json({ error: "Invalid board payload", issues: parsedBody.error.issues }, 400);
+    }
+    try {
+      const board = addBoard(db, {
+        ...parsedBody.data,
+        companyLogoUrl: parsedBody.data.companyLogoUrl ?? null,
+      });
+      return c.json(BoardResponseSchema.parse({ board }), 201);
+    } catch (error) {
+      if (error instanceof BoardConflictError) {
+        return c.json({ error: error.message }, 409);
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/boards/:id", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsedBody = UpdateBoardRequestSchema.safeParse(bodyResult.data);
+    if (!parsedBody.success) {
+      return c.json({ error: "Invalid board update", issues: parsedBody.error.issues }, 400);
+    }
+    const board = setBoardStatus(db, c.req.param("id"), parsedBody.data.status);
+    if (!board) {
+      return c.json({ error: "Board not found" }, 404);
+    }
+    return c.json(BoardResponseSchema.parse({ board }), 200);
   });
 
   app.get("/api/applications", (c) => {
@@ -612,9 +658,9 @@ export function createApp(deps: CreateAppDependencies): Hono {
       status = parsedStatus.data;
     }
 
-    let ats: z.infer<typeof AtsProviderSchema> | undefined;
+    let ats: z.infer<typeof SourceIdSchema> | undefined;
     if (rawAts !== undefined && rawAts.length > 0) {
-      const parsedAts = AtsProviderSchema.safeParse(rawAts);
+      const parsedAts = SourceIdSchema.safeParse(rawAts);
       if (!parsedAts.success) {
         return c.json({ error: `Invalid ats filter: ${rawAts}` }, 400);
       }
@@ -940,7 +986,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     const providerUsage = getProviderUsageMetrics(db);
     const modelRoutes = listStageModelRoutes(db);
     const prompts = listStagePrompts(db);
-    const boardCatalogCount = (deps.boardCatalog ?? BUILT_IN_BOARD_CATALOG).length;
+    const boardCatalogCount = countActiveBoards(db);
 
     return c.json(
       SettingsResponseSchema.parse({

@@ -1,18 +1,21 @@
 import {
-  type BoardCatalogEntry,
+  type BoardTarget,
   type NormalizedAtsPosting,
   NormalizedAtsPostingSchema,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import {
-  type AtsAdapter,
   type AtsFetchOptions,
+  type BoardPollOutcome,
   type FetchPostingParams,
+  type PollBoardContext,
+  type SourceAdapter,
   fetchAtsJson,
   formatCurrencyRange,
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
+  outcomeFromListing,
 } from "./client.js";
 import { htmlToPlainText } from "./html.js";
 
@@ -163,24 +166,25 @@ function normalizeLeverPosting(
 }
 
 export async function pollLeverBoard(
-  entry: BoardCatalogEntry,
-  options?: AtsFetchOptions,
-): Promise<NormalizedAtsPosting[]> {
-  const url = `${LEVER_API_BASE}/${encodeURIComponent(entry.boardToken)}?mode=json`;
+  board: BoardTarget,
+  context: PollBoardContext,
+): Promise<BoardPollOutcome> {
+  const url = `${LEVER_API_BASE}/${encodeURIComponent(board.boardToken)}?mode=json`;
   const postings = await fetchAtsJson({
     ats: "lever",
     url,
     schema: LeverBoardResponseSchema,
-    options,
+    options: context,
   });
 
-  return postings.map((posting) =>
+  const listed = postings.map((posting) =>
     normalizeLeverPosting(posting, {
-      boardToken: entry.boardToken,
-      company: entry.company,
-      companyLogoUrl: entry.companyLogoUrl,
+      boardToken: board.boardToken,
+      company: board.company,
+      companyLogoUrl: board.companyLogoUrl,
     }),
   );
+  return outcomeFromListing(listed, context.seenExternalIds);
 }
 
 export async function fetchLeverPosting(
@@ -206,8 +210,9 @@ export async function fetchLeverPosting(
   });
 }
 
-export const leverAdapter: AtsAdapter = {
-  ats: "lever",
+export const leverAdapter: SourceAdapter = {
+  source: "lever",
+  maxConcurrentBoards: 4,
   pollBoard: pollLeverBoard,
   fetchPosting: fetchLeverPosting,
 };

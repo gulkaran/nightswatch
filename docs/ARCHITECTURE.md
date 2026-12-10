@@ -20,6 +20,7 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `runtime_state` stores onboarding status, active `operating_mode`, `daemon_state`, and `last_visited_at`.
 - `candidate_profiles` stores the candidate profile and serialized target roles.
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
+- `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, and `last_error`.
 - `job_postings` stores ATS postings keyed uniquely by `(ats, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
@@ -29,11 +30,29 @@ The core tables cover daemon state, candidate knowledge, and every application a
 
 Candidate knowledge retrieval replaces embedding search (`@huggingface/transformers`, `sqlite-vec`, and `sharp`) with SQLite FTS5 and structured SQL reads. Migration `apps/server/drizzle/0001_fts5_knowledge.sql` defines the external-content virtual table `knowledge_docs_fts` backed by `knowledge_docs` (`content_rowid='rowid'`) over `title` and `content`. Three triggers keep the index synchronized automatically (`knowledge_docs_ai` on insert, `knowledge_docs_ad` on delete, and `knowledge_docs_au` on update).
 
+## Board catalog and sources
+
+The `boards` table is the only list of boards that polling reads. Adding, pausing, resuming, or retiring a row changes the next poll without a code change or a restart.
+
+- `openDatabase` inserts the starter boards from `apps/server/src/boards/starter.ts` after migrations, with `ON CONFLICT DO NOTHING`. A paused or retired starter board stays that way across restarts. Every seed scenario writes the full starter set so the next boot adds nothing.
+- `SOURCE_REGISTRY` in `packages/shared/src/domain.ts` describes each source. `kind: "ats"` sources (`greenhouse`, `ashby`, `lever`) are multi-tenant and need a board token. `kind: "company"` sources are single-company and boardless. `applyCapability` is `auto_apply` (Tier 1, headless Playwright submit) or `extension_assist` (Tier 2, autofill in the user's browser through the planned Chrome extension). All current sources are Tier 1.
+- Each `SourceAdapter` in `apps/server/src/ats/` receives the board and a seen-set. The seen-set holds the stored `external_id`s for that source with a non-empty description. A stored posting with an empty description stays out of the seen-set for 14 days after discovery, so the poll retries its detail fetch.
+- An adapter returns a `BoardPollOutcome` with four parts. `postings` holds new postings and re-hydrated postings. `seenExternalIds` holds stored postings that are still listed. `unreadableExternalIds` holds postings whose detail fetch failed with a timeout, a `429`, a `5xx`, or an empty `200`. A `404` or a `410` is not unreadable, because it shows the posting is gone. `completedCleanly` is false when the listing aborted part way.
+- `pollBoards` in `apps/server/src/ats/registry.ts` gives each source its own worker pool, sized by the adapter's `maxConcurrentBoards`. Each board gets a 30 second timeout, so a slow provider never delays boards of another provider.
+
+Board health follows one rule set, implemented in `apps/server/src/boards/health.ts`.
+
+- A poll skips boards that are `paused` or `retired`, or whose `cooldown_until` is in the future.
+- A failed poll increments `consecutive_failures` and records `last_error`. From 3 consecutive failures, `cooldown_until` is set to `now + min(24h, 6h * 2^(failures - 3))`. A listing that did not complete cleanly counts as a failure.
+- A successful poll resets `consecutive_failures`, clears `cooldown_until` and `last_error`, and stamps `last_success_at`. It stamps `last_yield_at` when the board listed at least one posting, even if every posting was already stored or filtered out.
+
+Planned extensions build on this catalog. Phase 2 fills `boards` from a Common Crawl harvester with `discovery_source = 'common_crawl'`. Phase 3 adds `last_seen_at`, `closed_at`, `closed_reason`, and `archived_at` to postings. Phase 3 also adds an unseen-close sweep that skips any board whose poll failed, timed out, was in cooldown, or had more than 5% unreadable detail fetches. Postings are soft-closed and never deleted.
+
 ## Autopilot pipeline
 
 Each application moves through six ordered stages defined by `PipelineStageSchema` in `packages/shared/src/domain.ts`.
 
-1. `discover` polls the built-in Greenhouse, Ashby, and Lever board catalog on the configured interval (default 15 minutes) or ingests a single pasted board URL. The first sync indexes postings without queueing them.
+1. `discover` polls the due boards in the SQLite `boards` catalog on the configured interval (default 15 minutes) or ingests a single pasted board URL. The first sync indexes postings without queueing them. Only new postings run through the later stages, so a re-poll of an unchanged board runs no filter or keyword extraction.
 2. `filter` evaluates deterministic rules against the candidate profile and discovery settings, assigning a `passed` or `skipped` verdict with an exact reason and no LLM call.
 3. `extract_keywords` runs a configured fast AI model as a dedicated trace step to produce exact character-offset `KeywordSpan` entries (`matched`, `missing`, and `stretch`) on the posting description.
 4. `tailor_resume` runs an agentic tool-calling loop over candidate knowledge docs and `template.tex`. It compiles the tailored LaTeX into a PDF with Tectonic (XeTeX) and saves structured `ResumeDiffHunk` records.
@@ -47,6 +66,7 @@ Every stage writes a `trace_steps` row with provider, model, duration, retry cou
 `apps/server` exposes JSON endpoints under `/api/*` and a real-time SSE stream validated against `@nightswatch/shared`.
 
 - Health and status checks run through `GET /api/health` (`HealthResponseSchema`), which reports `status`, `service`, `version`, `authMode`, `schemaVersion`, and `uptimeSeconds`.
+- `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). `POST /api/boards` adds a `manual` board (`CreateBoardRequestSchema`) and returns HTTP `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
 - Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
 - The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, and `daemon.state_changed`).
 

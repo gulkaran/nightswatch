@@ -1,43 +1,30 @@
+export { ashbyAdapter, fetchAshbyPosting, pollAshbyBoard } from "./ashby.js";
 export {
-  ashbyAdapter,
-  fetchAshbyPosting,
-  pollAshbyBoard,
-} from "./ashby.js";
-export {
-  BUILT_IN_BOARD_CATALOG,
-  DEV_SEED_BOARD_CATALOG,
-  findCatalogEntry,
-} from "./catalog.js";
-export {
-  ATS_ADAPTERS,
-  type AtsAdapter,
   type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
-  type BoardPollFailure,
-  type BoardPollSuccess,
+  type BoardPollOutcome,
   type FetchPostingParams,
-  fetchPostingByUrl,
-  getAtsAdapter,
   type NormalizedRemotePolicy,
   normalizeRemotePolicy,
-  type PollCatalogOptions,
-  type PollCatalogResult,
-  pollBoard,
-  pollCatalog,
+  outcomeFromListing,
+  type PollBoardContext,
+  type SourceAdapter,
 } from "./client.js";
-export {
-  fetchGreenhousePosting,
-  greenhouseAdapter,
-  pollGreenhouseBoard,
-} from "./greenhouse.js";
+export { fetchGreenhousePosting, greenhouseAdapter, pollGreenhouseBoard } from "./greenhouse.js";
 export { decodeHtmlEntities, htmlToPlainText } from "./html.js";
+export { fetchLeverPosting, leverAdapter, pollLeverBoard } from "./lever.js";
 export {
-  fetchLeverPosting,
-  leverAdapter,
-  pollLeverBoard,
-} from "./lever.js";
+  type BoardLookup,
+  type BoardPollAttempt,
+  DEFAULT_BOARD_TIMEOUT_MS,
+  fetchPostingByUrl,
+  type PollBoardsOptions,
+  pollBoards,
+  SOURCE_ADAPTERS,
+} from "./registry.js";
 export {
+  type KnownBoardLookup,
   type ParsedJobUrl,
   parseJobUrl,
   UnsupportedJobUrlError,

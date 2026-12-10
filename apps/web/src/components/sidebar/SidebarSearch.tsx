@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import type { AtsProvider } from "@nightswatch/shared";
+import type { SourceId } from "@nightswatch/shared";
 import { Check, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -9,7 +9,7 @@ export type SidebarStatusFacet = "needs_input" | "working" | "submitted";
 
 export interface SidebarFilterState {
   statuses: SidebarStatusFacet[];
-  ats: AtsProvider[];
+  ats: SourceId[];
   companies: string[];
 }
 
@@ -29,7 +29,7 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: SidebarStatusFacet; label: string }
   { value: "submitted", label: "Submitted" },
 ];
 
-const ATS_OPTIONS: ReadonlyArray<{ value: AtsProvider; label: string }> = [
+const ATS_OPTIONS: ReadonlyArray<{ value: SourceId; label: string }> = [
   { value: "greenhouse", label: "Greenhouse" },
   { value: "ashby", label: "Ashby" },
   { value: "lever", label: "Lever" },

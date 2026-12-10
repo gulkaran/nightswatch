@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { type BetterSQLite3Database, drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { z } from "zod";
+import { ensureStarterBoards } from "../boards/repo.js";
 import { schema } from "./schema.js";
 
 export type SqliteDatabase = Database.Database;
@@ -42,6 +43,7 @@ export function openDatabase(dbPath: string): DatabaseHandle {
 
   const db = drizzle(sqlite, { schema });
   applyMigrations(db);
+  ensureStarterBoards(db);
 
   let closed = false;
   const close = () => {

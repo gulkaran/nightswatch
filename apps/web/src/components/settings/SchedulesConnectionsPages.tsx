@@ -354,12 +354,12 @@ export function ConnectionsSettingsPage({
 
       <SettingsSection title="Job boards & portfolio sources">
         <SettingsRow
-          label="Built-in ATS catalog"
-          description="Greenhouse, Ashby, and Lever boards monitored automatically."
+          label="Board catalog"
+          description="Active Greenhouse, Ashby, and Lever boards polled on every scan."
         >
           <div className="flex items-center gap-2">
             <Radar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <Badge variant="matched">{boardCatalogCount} boards</Badge>
+            <Badge variant="matched">{boardCatalogCount} active boards</Badge>
           </div>
         </SettingsRow>
 

@@ -12,7 +12,6 @@ import {
   ApplicationStatusSchema,
   type ApplicationSummary,
   ApplicationSummarySchema,
-  type AtsProvider,
   CandidateProfileDetailsSchema,
   type ChatCounts,
   ChatSectionSchema,
@@ -35,6 +34,7 @@ import {
   type OperatingMode,
   OperatingModeSchema,
   ResumeDiffHunkSchema,
+  type SourceId,
   type TailorTraceSnapshot,
   TailorTraceSnapshotSchema,
   TailoredResumeSchema,
@@ -203,7 +203,7 @@ export function listApplications(
   filters: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
-    ats?: AtsProvider;
+    ats?: SourceId;
     company?: string;
     q?: string;
   } = {},

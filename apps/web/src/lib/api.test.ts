@@ -417,8 +417,10 @@ describe("API boundary validation", () => {
       createJsonFetch(200, {
         isFirstSync: false,
         boardsPolled: 3,
+        boardsCoolingDown: 0,
         discoveredCount: 2,
         existingCount: 5,
+        unreadableCount: 0,
         passedCount: 1,
         skippedCount: 1,
         createdApplicationIds: ["app-1"],

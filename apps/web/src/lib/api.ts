@@ -9,7 +9,6 @@ import {
   type ApplicationStatus,
   type ApplicationSummary,
   ApplicationSummaryListSchema,
-  type AtsProvider,
   type AuthLoginRequest,
   AuthLoginRequestSchema,
   type AuthLoginResponse,
@@ -46,6 +45,7 @@ import {
   ScanNowResponseSchema,
   type SettingsResponse,
   SettingsResponseSchema,
+  type SourceId,
   type SseEvent,
   SseEventSchema,
   type StartOnboardingAgentsRequest,
@@ -127,7 +127,7 @@ export const queryKeys = {
   applications: (filters?: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
-    ats?: AtsProvider;
+    ats?: SourceId;
     company?: string;
     q?: string;
   }) => ["applications", filters ?? {}] as const,
@@ -359,7 +359,7 @@ export function fetchApplications(
   filters: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
-    ats?: AtsProvider;
+    ats?: SourceId;
     company?: string;
     q?: string;
   } = {},

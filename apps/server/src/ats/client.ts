@@ -1,10 +1,5 @@
-import type { AtsProvider, BoardCatalogEntry, NormalizedAtsPosting } from "@nightswatch/shared";
+import type { BoardTarget, NormalizedAtsPosting, SourceId } from "@nightswatch/shared";
 import type { z } from "zod";
-import { fetchAshbyPosting, pollAshbyBoard } from "./ashby.js";
-import { findCatalogEntry } from "./catalog.js";
-import { fetchGreenhousePosting, pollGreenhouseBoard } from "./greenhouse.js";
-import { fetchLeverPosting, pollLeverBoard } from "./lever.js";
-import { parseJobUrl } from "./url-parser.js";
 
 export type NormalizedRemotePolicy = "Remote" | "Hybrid" | "Onsite" | "Unknown";
 
@@ -20,39 +15,77 @@ export interface FetchPostingParams {
   companyLogoUrl?: string | null;
 }
 
-export interface AtsAdapter {
-  readonly ats: AtsProvider;
-  pollBoard(entry: BoardCatalogEntry, options?: AtsFetchOptions): Promise<NormalizedAtsPosting[]>;
+export interface PollBoardContext extends AtsFetchOptions {
+  /** Stored external IDs with a readable body. Adapters skip detail requests for these. */
+  readonly seenExternalIds: ReadonlySet<string>;
+}
+
+export interface BoardPollOutcome {
+  /** New postings, or stored postings re-hydrated because their body was empty. */
+  readonly postings: NormalizedAtsPosting[];
+  /** Stored postings confirmed still listed. Only their timestamps need refreshing. */
+  readonly seenExternalIds: string[];
+  /** Listed postings whose detail fetch failed transiently (timeout, 429, 5xx, empty 200). */
+  readonly unreadableExternalIds: string[];
+  /** False when the listing aborted part way, so absence from it proves nothing. */
+  readonly completedCleanly: boolean;
+}
+
+export interface SourceAdapter {
+  readonly source: SourceId;
+  /** Boards of this source polled at once, so one slow provider cannot starve the rest. */
+  readonly maxConcurrentBoards: number;
+  pollBoard(board: BoardTarget, context: PollBoardContext): Promise<BoardPollOutcome>;
   fetchPosting(
     params: FetchPostingParams,
     options?: AtsFetchOptions,
   ): Promise<NormalizedAtsPosting>;
 }
 
+/**
+ * For sources whose listing already carries full postings: split the listing into
+ * new postings and seen IDs. Hydrating adapters build their outcome themselves.
+ */
+export function outcomeFromListing(
+  listed: readonly NormalizedAtsPosting[],
+  seenExternalIds: ReadonlySet<string>,
+): BoardPollOutcome {
+  const postings: NormalizedAtsPosting[] = [];
+  const seen: string[] = [];
+  for (const posting of listed) {
+    if (seenExternalIds.has(posting.externalId)) {
+      seen.push(posting.externalId);
+    } else {
+      postings.push(posting);
+    }
+  }
+  return { postings, seenExternalIds: seen, unreadableExternalIds: [], completedCleanly: true };
+}
+
 export class AtsJobNotFoundError extends Error {
-  readonly ats: AtsProvider;
+  readonly source: SourceId;
   readonly boardToken: string;
   readonly externalId: string;
 
-  constructor(ats: AtsProvider, boardToken: string, externalId: string) {
-    super(`ATS posting not found (${ats}/${boardToken}/${externalId})`);
+  constructor(source: SourceId, boardToken: string, externalId: string) {
+    super(`ATS posting not found (${source}/${boardToken}/${externalId})`);
     this.name = "AtsJobNotFoundError";
-    this.ats = ats;
+    this.source = source;
     this.boardToken = boardToken;
     this.externalId = externalId;
   }
 }
 
 export class AtsRequestError extends Error {
-  readonly ats: AtsProvider;
+  readonly source: SourceId;
   readonly url: string;
   readonly statusCode: number | null;
 
-  constructor(ats: AtsProvider, url: string, statusCode: number | null, detail: string) {
+  constructor(source: SourceId, url: string, statusCode: number | null, detail: string) {
     const statusLabel = statusCode === null ? "" : ` (HTTP ${statusCode})`;
-    super(`ATS request failed for ${ats}${statusLabel}: ${detail}`);
+    super(`ATS request failed for ${source}${statusLabel}: ${detail}`);
     this.name = "AtsRequestError";
-    this.ats = ats;
+    this.source = source;
     this.url = url;
     this.statusCode = statusCode;
   }
@@ -171,7 +204,7 @@ export function formatCurrencyRange(params: {
 }
 
 export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
-  ats: AtsProvider;
+  ats: SourceId;
   url: string;
   schema: TSchema;
   options?: AtsFetchOptions;
@@ -228,143 +261,4 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
   }
 
   return parsed.data;
-}
-
-export const ATS_ADAPTERS: Readonly<Record<AtsProvider, AtsAdapter>> = Object.freeze({
-  greenhouse: {
-    ats: "greenhouse",
-    pollBoard: (entry, options) => pollGreenhouseBoard(entry, options),
-    fetchPosting: (params, options) => fetchGreenhousePosting(params, options),
-  },
-  ashby: {
-    ats: "ashby",
-    pollBoard: (entry, options) => pollAshbyBoard(entry, options),
-    fetchPosting: (params, options) => fetchAshbyPosting(params, options),
-  },
-  lever: {
-    ats: "lever",
-    pollBoard: (entry, options) => pollLeverBoard(entry, options),
-    fetchPosting: (params, options) => fetchLeverPosting(params, options),
-  },
-});
-
-export function getAtsAdapter(ats: AtsProvider): AtsAdapter {
-  return ATS_ADAPTERS[ats];
-}
-
-export async function pollBoard(
-  entry: BoardCatalogEntry,
-  options?: AtsFetchOptions,
-): Promise<NormalizedAtsPosting[]> {
-  return getAtsAdapter(entry.ats).pollBoard(entry, options);
-}
-
-export async function fetchPostingByUrl(
-  url: string,
-  options?: AtsFetchOptions,
-): Promise<NormalizedAtsPosting> {
-  const parsed = parseJobUrl(url);
-  const catalogEntry = findCatalogEntry(parsed.ats, parsed.boardToken);
-  return getAtsAdapter(parsed.ats).fetchPosting(
-    {
-      boardToken: parsed.boardToken,
-      externalId: parsed.externalId,
-      company: catalogEntry?.company,
-      companyLogoUrl: catalogEntry?.companyLogoUrl ?? null,
-    },
-    options,
-  );
-}
-
-export interface BoardPollSuccess {
-  readonly entry: BoardCatalogEntry;
-  readonly postings: NormalizedAtsPosting[];
-}
-
-export interface BoardPollFailure {
-  readonly entry: BoardCatalogEntry;
-  readonly error: Error;
-  readonly message: string;
-}
-
-export interface PollCatalogOptions extends AtsFetchOptions {
-  concurrency?: number;
-}
-
-export interface PollCatalogResult {
-  readonly results: BoardPollSuccess[];
-  readonly postings: NormalizedAtsPosting[];
-  readonly errors: BoardPollFailure[];
-}
-
-export async function pollCatalog(
-  entries: readonly BoardCatalogEntry[],
-  options?: PollCatalogOptions,
-): Promise<PollCatalogResult> {
-  if (entries.length === 0) {
-    return { results: [], postings: [], errors: [] };
-  }
-
-  const requestedConcurrency = options?.concurrency ?? 4;
-  const workerCount = Math.max(1, Math.min(entries.length, Math.floor(requestedConcurrency) || 1));
-
-  type Outcome = { ok: true; value: BoardPollSuccess } | { ok: false; failure: BoardPollFailure };
-
-  const outcomes: Array<Outcome | undefined> = new Array(entries.length);
-  let nextIndex = 0;
-
-  const fetchOptions: AtsFetchOptions = {
-    fetchImpl: options?.fetchImpl,
-    signal: options?.signal,
-  };
-
-  async function worker(): Promise<void> {
-    while (true) {
-      const currentIndex = nextIndex;
-      nextIndex += 1;
-      if (currentIndex >= entries.length) {
-        return;
-      }
-
-      const entry = entries[currentIndex];
-      if (!entry) {
-        return;
-      }
-
-      try {
-        const postings = await pollBoard(entry, fetchOptions);
-        outcomes[currentIndex] = { ok: true, value: { entry, postings } };
-      } catch (caught) {
-        const error = caught instanceof Error ? caught : new Error(String(caught));
-        outcomes[currentIndex] = {
-          ok: false,
-          failure: {
-            entry,
-            error,
-            message: error.message,
-          },
-        };
-      }
-    }
-  }
-
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-  const results: BoardPollSuccess[] = [];
-  const postings: NormalizedAtsPosting[] = [];
-  const errors: BoardPollFailure[] = [];
-
-  for (const outcome of outcomes) {
-    if (!outcome) {
-      continue;
-    }
-    if (outcome.ok) {
-      results.push(outcome.value);
-      postings.push(...outcome.value.postings);
-    } else {
-      errors.push(outcome.failure);
-    }
-  }
-
-  return { results, postings, errors };
 }

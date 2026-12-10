@@ -4,7 +4,8 @@ import {
   ApplicationAnswerSchema,
   type ApplicationBucket,
   ApplicationStatusSchema,
-  AtsProviderSchema,
+  BoardSchema,
+  BoardStatusSchema,
   CandidateProfileSchema,
   type ChatSection,
   CliProviderSchema,
@@ -24,6 +25,7 @@ import {
   RoutableStageSchema,
   SalaryCurrencySchema,
   ScheduleWindowSchema,
+  SourceIdSchema,
   StageModelRouteSchema,
   StagePromptEntrySchema,
   StageStatusSchema,
@@ -50,7 +52,7 @@ export const ApplicationSummarySchema = z.object({
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
   title: z.string().min(1),
-  ats: AtsProviderSchema,
+  ats: SourceIdSchema,
   status: ApplicationStatusSchema,
   needsInputReason: NeedsInputReasonSchema.nullable(),
   filterReason: z.string().nullable(),
@@ -233,7 +235,8 @@ export const TailorTraceResponseSchema = z.object({
 export type TailorTraceResponse = z.infer<typeof TailorTraceResponseSchema>;
 
 export const BoardScanErrorSchema = z.object({
-  ats: z.string(),
+  boardId: z.string().min(1),
+  source: SourceIdSchema,
   boardToken: z.string(),
   company: z.string(),
   error: z.string(),
@@ -243,6 +246,8 @@ export type BoardScanError = z.infer<typeof BoardScanErrorSchema>;
 export const ScanNowResponseSchema = z.object({
   isFirstSync: z.boolean(),
   boardsPolled: z.number().int().nonnegative(),
+  boardsCoolingDown: z.number().int().nonnegative(),
+  unreadableCount: z.number().int().nonnegative(),
   discoveredCount: z.number().int().nonnegative(),
   existingCount: z.number().int().nonnegative(),
   passedCount: z.number().int().nonnegative(),
@@ -251,6 +256,29 @@ export const ScanNowResponseSchema = z.object({
   boardErrors: z.array(BoardScanErrorSchema),
 });
 export type ScanNowResponse = z.infer<typeof ScanNowResponseSchema>;
+
+export const BoardListResponseSchema = z.object({
+  boards: z.array(BoardSchema),
+});
+export type BoardListResponse = z.infer<typeof BoardListResponseSchema>;
+
+export const CreateBoardRequestSchema = z.object({
+  source: SourceIdSchema,
+  boardToken: z.string().trim().min(1),
+  company: z.string().trim().min(1),
+  companyLogoUrl: z.string().url().nullable().optional(),
+});
+export type CreateBoardRequest = z.infer<typeof CreateBoardRequestSchema>;
+
+export const UpdateBoardRequestSchema = z.object({
+  status: BoardStatusSchema,
+});
+export type UpdateBoardRequest = z.infer<typeof UpdateBoardRequestSchema>;
+
+export const BoardResponseSchema = z.object({
+  board: BoardSchema,
+});
+export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
 export const RunAnywayResponseSchema = z.object({
   detail: ApplicationDetailSchema,

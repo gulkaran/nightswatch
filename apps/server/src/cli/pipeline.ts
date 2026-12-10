@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { CliProviderSchema, type TailorResumeResult } from "@nightswatch/shared";
-import { BUILT_IN_BOARD_CATALOG, DEV_SEED_BOARD_CATALOG } from "../ats/index.js";
 import { loadConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { getApplicationDetail } from "../db/queries.js";
@@ -52,7 +51,7 @@ function printUsage(): void {
     `${[
       "Usage:",
       "  tsx src/cli/pipeline.ts providers",
-      "  tsx src/cli/pipeline.ts poll [--dev] [--extract-keywords] [--provider claude|codex|agy] [--model <id>]",
+      "  tsx src/cli/pipeline.ts poll [--extract-keywords] [--provider claude|codex|agy] [--model <id>]",
       "  tsx src/cli/pipeline.ts ingest-url <url> [--extract-keywords] [--provider claude|codex|agy] [--model <id>]",
       "  tsx src/cli/pipeline.ts keywords <applicationId> [--provider claude|codex|agy] [--model <id>] [--prompt-file <path>]",
       "  tsx src/cli/pipeline.ts tailor <job-url-or-application-id> [--resume <path>] [--provider claude|codex|agy] [--model <id>] [--prompt-file <path>] [--keep-tmp]",
@@ -149,7 +148,6 @@ async function main(): Promise<void> {
 
   try {
     if (command === "poll") {
-      const useDev = hasFlag(rest, "--dev");
       const extractEnabled = hasFlag(rest, "--extract-keywords");
       const provider = parseProvider(parseFlagValue(rest, "--provider"));
       const model = parseFlagValue(rest, "--model");
@@ -157,7 +155,6 @@ async function main(): Promise<void> {
       const result = await runBoardPoll({
         db: handle.db,
         sqlite: handle.sqlite,
-        catalog: useDev ? DEV_SEED_BOARD_CATALOG : BUILT_IN_BOARD_CATALOG,
         extractKeywords: extractEnabled ? { enabled: true, provider, model } : undefined,
       });
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

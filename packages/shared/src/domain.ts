@@ -6,8 +6,51 @@ export type OperatingMode = z.infer<typeof OperatingModeSchema>;
 export const DaemonStateSchema = z.enum(["running", "paused"]);
 export type DaemonState = z.infer<typeof DaemonStateSchema>;
 
-export const AtsProviderSchema = z.enum(["greenhouse", "ashby", "lever"]);
-export type AtsProvider = z.infer<typeof AtsProviderSchema>;
+export const SourceIdSchema = z.enum(["greenhouse", "ashby", "lever"]);
+export type SourceId = z.infer<typeof SourceIdSchema>;
+
+export const SourceKindSchema = z.enum(["ats", "company"]);
+export type SourceKind = z.infer<typeof SourceKindSchema>;
+
+export const ApplyCapabilitySchema = z.enum(["auto_apply", "extension_assist"]);
+export type ApplyCapability = z.infer<typeof ApplyCapabilitySchema>;
+
+/**
+ * Multi-tenant ATS sources need a per-employer board token. Single-company
+ * sources are boardless and poll one fixed token.
+ */
+export type SourceDescriptor = {
+  readonly id: SourceId;
+  readonly label: string;
+  readonly applyCapability: ApplyCapability;
+} & (
+  | { readonly kind: "ats"; readonly boardless: false }
+  | { readonly kind: "company"; readonly boardless: true }
+);
+
+export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Object.freeze({
+  greenhouse: {
+    id: "greenhouse",
+    label: "Greenhouse",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "auto_apply",
+  },
+  ashby: {
+    id: "ashby",
+    label: "Ashby",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "auto_apply",
+  },
+  lever: {
+    id: "lever",
+    label: "Lever",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "auto_apply",
+  },
+});
 
 export const CliProviderSchema = z.enum(["codex", "claude", "agy"]);
 export type CliProvider = z.infer<typeof CliProviderSchema>;
@@ -143,7 +186,7 @@ export type FilterVerdict = z.infer<typeof FilterVerdictSchema>;
 
 export const JobPostingSchema = z.object({
   id: z.string().min(1),
-  ats: AtsProviderSchema,
+  ats: SourceIdSchema,
   externalId: z.string().min(1),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
@@ -335,16 +378,44 @@ export const CandidateProfileSchema = z.object({
 });
 export type CandidateProfile = z.infer<typeof CandidateProfileSchema>;
 
-export const BoardCatalogEntrySchema = z.object({
-  ats: AtsProviderSchema,
-  boardToken: z.string().min(1),
-  company: z.string().min(1),
+export const BoardStatusSchema = z.enum(["active", "paused", "retired"]);
+export type BoardStatus = z.infer<typeof BoardStatusSchema>;
+
+export const BoardDiscoverySourceSchema = z.enum(["seed", "common_crawl", "manual"]);
+export type BoardDiscoverySource = z.infer<typeof BoardDiscoverySourceSchema>;
+
+/** What an adapter needs to poll one board. */
+export const BoardTargetSchema = z.object({
+  source: SourceIdSchema,
+  boardToken: z.string().trim().min(1),
+  company: z.string().trim().min(1),
   companyLogoUrl: z.string().url().nullable().default(null),
 });
-export type BoardCatalogEntry = z.infer<typeof BoardCatalogEntrySchema>;
+export type BoardTarget = z.infer<typeof BoardTargetSchema>;
+
+/** Runtime health of one board, rewritten after every poll. */
+export const BoardHealthSchema = z.object({
+  consecutiveFailures: z.number().int().nonnegative(),
+  cooldownUntil: z.string().datetime({ offset: true }).nullable(),
+  lastPolledAt: z.string().datetime({ offset: true }).nullable(),
+  lastSuccessAt: z.string().datetime({ offset: true }).nullable(),
+  lastYieldAt: z.string().datetime({ offset: true }).nullable(),
+  lastPostingCount: z.number().int().nonnegative().nullable(),
+  lastError: z.string().nullable(),
+});
+export type BoardHealth = z.infer<typeof BoardHealthSchema>;
+
+export const BoardSchema = BoardTargetSchema.extend({
+  id: z.string().min(1),
+  status: BoardStatusSchema,
+  discoverySource: BoardDiscoverySourceSchema,
+  createdAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+}).merge(BoardHealthSchema);
+export type Board = z.infer<typeof BoardSchema>;
 
 export const NormalizedAtsPostingSchema = z.object({
-  ats: AtsProviderSchema,
+  ats: SourceIdSchema,
   externalId: z.string().min(1),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),

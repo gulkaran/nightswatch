@@ -376,6 +376,9 @@ export function MissionControlPage() {
               {lastScanResult.boardsPolled} boards · {lastScanResult.discoveredCount} new ·{" "}
               {lastScanResult.passedCount} passed · {lastScanResult.skippedCount} skipped
             </span>
+            {lastScanResult.boardsCoolingDown > 0 ? (
+              <Badge variant="stretch">{lastScanResult.boardsCoolingDown} cooling down</Badge>
+            ) : null}
             {lastScanResult.boardErrors.length > 0 ? (
               <Badge variant="missing">
                 {lastScanResult.boardErrors.length} board error

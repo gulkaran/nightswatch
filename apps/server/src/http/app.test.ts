@@ -5,7 +5,9 @@ import {
   ApplicationAnswerSchema,
   ApplicationDetailSchema,
   ApplicationSummarySchema,
-  type BoardCatalogEntry,
+  BoardListResponseSchema,
+  BoardResponseSchema,
+  type BoardTarget,
   HealthResponseSchema,
   IngestJobUrlResponseSchema,
   KnowledgeDocSchema,
@@ -19,9 +21,11 @@ import {
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { addBoard } from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
+import { boards } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
@@ -52,7 +56,7 @@ function createTestHarness(
     dataDir?: string;
     webDistDir?: string;
     fetchImpl?: typeof fetch;
-    boardCatalog?: readonly BoardCatalogEntry[];
+    boards?: readonly BoardTarget[];
     agenticRunner?: AgenticProviderRunner;
     structuredRunner?: StructuredProviderRunner;
     tectonicBin?: string;
@@ -62,6 +66,12 @@ function createTestHarness(
   const handle = openDatabase(":memory:");
   if (options.scenario) {
     seedScenario(handle.db, handle.sqlite, options.scenario);
+  }
+  if (options.boards) {
+    handle.db.delete(boards).run();
+    for (const target of options.boards) {
+      addBoard(handle.db, target, "seed");
+    }
   }
   const eventBus = new EventBus();
   const dataDir = options.dataDir ?? "/tmp/nightswatch-test";
@@ -82,7 +92,6 @@ function createTestHarness(
     startedAtMs: Date.now() - 5_000,
     heartbeatIntervalMs: 60_000,
     fetchImpl: options.fetchImpl,
-    boardCatalog: options.boardCatalog,
     agenticRunner: options.agenticRunner,
     structuredRunner: options.structuredRunner,
     tectonicBin: options.tectonicBin,
@@ -110,7 +119,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(8);
+      expect(health.schemaVersion).toBe(9);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -842,8 +851,8 @@ describe("HTTP API & SSE", () => {
     const { app, handle } = createTestHarness({
       scenario: "onboarded",
       fetchImpl,
-      boardCatalog: [
-        { ats: "greenhouse", boardToken: "stripe", company: "Stripe", companyLogoUrl: null },
+      boards: [
+        { source: "greenhouse", boardToken: "stripe", company: "Stripe", companyLogoUrl: null },
       ],
     });
     try {
@@ -853,6 +862,66 @@ describe("HTTP API & SSE", () => {
       expect(scan.boardsPolled).toBe(1);
       expect(scan.discoveredCount).toBe(1);
       expect(scan.boardErrors).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("lists, adds, pauses, resumes, and retires catalog boards over HTTP", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    const json = (body: unknown) => ({
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    try {
+      const listRes = await app.request("/api/boards");
+      expect(listRes.status).toBe(200);
+      const listed = BoardListResponseSchema.parse(await listRes.json());
+      expect(listed.boards).toHaveLength(22);
+
+      const createRes = await app.request("/api/boards", {
+        method: "POST",
+        ...json({ source: "lever", boardToken: "plaid", company: "Plaid" }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = BoardResponseSchema.parse(await createRes.json()).board;
+      expect(created).toMatchObject({
+        id: "board-lever-plaid",
+        status: "active",
+        discoverySource: "manual",
+        consecutiveFailures: 0,
+      });
+
+      const duplicateRes = await app.request("/api/boards", {
+        method: "POST",
+        ...json({ source: "lever", boardToken: "PLAID", company: "Plaid" }),
+      });
+      expect(duplicateRes.status).toBe(409);
+
+      const invalidRes = await app.request("/api/boards", {
+        method: "POST",
+        ...json({ source: "workday", boardToken: "acme", company: "Acme" }),
+      });
+      expect(invalidRes.status).toBe(400);
+
+      for (const status of ["paused", "active", "retired"] as const) {
+        const patchRes = await app.request(`/api/boards/${created.id}`, {
+          method: "PATCH",
+          ...json({ status }),
+        });
+        expect(patchRes.status).toBe(200);
+        expect(BoardResponseSchema.parse(await patchRes.json()).board.status).toBe(status);
+      }
+
+      const missingRes = await app.request("/api/boards/board-lever-missing", {
+        method: "PATCH",
+        ...json({ status: "paused" }),
+      });
+      expect(missingRes.status).toBe(404);
+
+      const settingsRes = await app.request("/api/settings");
+      const settings = (await settingsRes.json()) as { boardCatalogCount: number };
+      expect(settings.boardCatalogCount).toBe(22);
     } finally {
       handle.close();
     }

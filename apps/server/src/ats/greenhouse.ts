@@ -1,18 +1,21 @@
 import {
-  type BoardCatalogEntry,
+  type BoardTarget,
   type NormalizedAtsPosting,
   NormalizedAtsPostingSchema,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import {
-  type AtsAdapter,
   type AtsFetchOptions,
+  type BoardPollOutcome,
   type FetchPostingParams,
+  type PollBoardContext,
+  type SourceAdapter,
   fetchAtsJson,
   formatCurrencyRange,
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
+  outcomeFromListing,
 } from "./client.js";
 import { decodeHtmlEntities, htmlToPlainText } from "./html.js";
 
@@ -149,24 +152,25 @@ function normalizeGreenhouseJob(
 }
 
 export async function pollGreenhouseBoard(
-  entry: BoardCatalogEntry,
-  options?: AtsFetchOptions,
-): Promise<NormalizedAtsPosting[]> {
-  const url = `${GREENHOUSE_API_BASE}/${encodeURIComponent(entry.boardToken)}/jobs?content=true`;
+  board: BoardTarget,
+  context: PollBoardContext,
+): Promise<BoardPollOutcome> {
+  const url = `${GREENHOUSE_API_BASE}/${encodeURIComponent(board.boardToken)}/jobs?content=true`;
   const payload = await fetchAtsJson({
     ats: "greenhouse",
     url,
     schema: GreenhouseBoardResponseSchema,
-    options,
+    options: context,
   });
 
-  return payload.jobs.map((job) =>
+  const listed = payload.jobs.map((job) =>
     normalizeGreenhouseJob(job, {
-      boardToken: entry.boardToken,
-      company: entry.company,
-      companyLogoUrl: entry.companyLogoUrl,
+      boardToken: board.boardToken,
+      company: board.company,
+      companyLogoUrl: board.companyLogoUrl,
     }),
   );
+  return outcomeFromListing(listed, context.seenExternalIds);
 }
 
 export async function fetchGreenhousePosting(
@@ -192,8 +196,9 @@ export async function fetchGreenhousePosting(
   });
 }
 
-export const greenhouseAdapter: AtsAdapter = {
-  ats: "greenhouse",
+export const greenhouseAdapter: SourceAdapter = {
+  source: "greenhouse",
+  maxConcurrentBoards: 4,
   pollBoard: pollGreenhouseBoard,
   fetchPosting: fetchGreenhousePosting,
 };

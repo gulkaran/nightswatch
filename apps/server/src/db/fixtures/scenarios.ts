@@ -2,6 +2,8 @@ import {
   type ApplicationAnswer,
   ApplicationAnswerSchema,
   ApplicationStatusSchema,
+  type Board,
+  BoardSchema,
   type ChatMessage,
   ChatMessageSchema,
   type DaemonState,
@@ -27,11 +29,14 @@ import {
   TraceStepSchema,
 } from "@nightswatch/shared";
 import { z } from "zod";
+import { boardIdFor } from "../../boards/repo.js";
+import { STARTER_BOARDS } from "../../boards/starter.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import {
   appSettings,
   applicationAnswers,
   applications,
+  boards,
   candidateProfiles,
   chatMessages,
   jobPostings,
@@ -81,6 +86,7 @@ interface ScenarioDataset {
   };
   profiles: CandidateProfileSeed[];
   knowledgeDocs: KnowledgeDoc[];
+  boards: Board[];
   jobPostings: JobPosting[];
   applications: ApplicationSeed[];
   tailoredResumes: TailoredResume[];
@@ -94,6 +100,7 @@ export interface SeedResult {
   counts: {
     profiles: number;
     knowledgeDocs: number;
+    boards: number;
     jobPostings: number;
     applications: number;
     tailoredResumes: number;
@@ -1141,6 +1148,63 @@ function buildManualApprovalBundle(options: {
   return { posting, application, resume, answers, steps, chats };
 }
 
+/**
+ * Every scenario carries the full starter catalog so the boot-time starter bootstrap
+ * never re-adds a board a scenario left out. Overrides are keyed by board ID.
+ */
+function buildStarterBoards(
+  createdAt: string,
+  overrides: Readonly<Record<string, Partial<Board>>> = {},
+): Board[] {
+  return STARTER_BOARDS.map((target) => {
+    const id = boardIdFor(target.source, target.boardToken);
+    return BoardSchema.parse({
+      ...target,
+      id,
+      status: "active",
+      discoverySource: "seed",
+      consecutiveFailures: 0,
+      cooldownUntil: null,
+      lastPolledAt: null,
+      lastSuccessAt: null,
+      lastYieldAt: null,
+      lastPostingCount: null,
+      lastError: null,
+      createdAt,
+      updatedAt: createdAt,
+      ...overrides[id],
+    });
+  });
+}
+
+function buildPolledStarterBoards(createdAt: string, polledAt: string): Board[] {
+  const healthy = Object.fromEntries(
+    STARTER_BOARDS.map((target) => [
+      boardIdFor(target.source, target.boardToken),
+      {
+        lastPolledAt: polledAt,
+        lastSuccessAt: polledAt,
+        lastYieldAt: polledAt,
+        lastPostingCount: 12,
+        updatedAt: polledAt,
+      },
+    ]),
+  );
+  return buildStarterBoards(createdAt, {
+    ...healthy,
+    "board-lever-zoox": { status: "paused", updatedAt: polledAt },
+    "board-greenhouse-discord": {
+      consecutiveFailures: 2,
+      lastPolledAt: polledAt,
+      lastSuccessAt: null,
+      lastYieldAt: null,
+      lastPostingCount: null,
+      lastError: "ATS request failed for greenhouse (HTTP 503): Service Unavailable",
+      updatedAt: polledAt,
+    },
+  });
+}
+
 function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
   switch (scenario) {
     case "fresh":
@@ -1155,6 +1219,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         },
         profiles: [],
         knowledgeDocs: [],
+        boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
@@ -1175,6 +1240,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
+        boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
@@ -1202,6 +1268,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
+        boards: buildPolledStarterBoards("2026-04-15T18:00:00.000Z", "2026-04-15T19:00:00.000Z"),
         jobPostings: [
           stripe.posting,
           linear.posting,
@@ -1270,6 +1337,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
+        boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
         jobPostings: [notion.posting, ramp.posting, vercel.posting],
         applications: [notion.application, ramp.application, vercel.application],
         tailoredResumes: [notion.resume, ramp.resume, vercel.resume],
@@ -1304,6 +1372,7 @@ export function seedScenario(
     db.delete(tailoredResumes).run();
     db.delete(applications).run();
     db.delete(jobPostings).run();
+    db.delete(boards).run();
     db.delete(knowledgeDocs).run();
     db.delete(candidateProfiles).run();
     db.delete(runtimeState).run();
@@ -1376,6 +1445,10 @@ export function seedScenario(
           updatedAt: doc.updatedAt,
         })
         .run();
+    }
+
+    for (const board of dataset.boards) {
+      db.insert(boards).values(board).run();
     }
 
     for (const posting of dataset.jobPostings) {
@@ -1481,6 +1554,7 @@ export function seedScenario(
     counts: {
       profiles: dataset.profiles.length,
       knowledgeDocs: dataset.knowledgeDocs.length,
+      boards: dataset.boards.length,
       jobPostings: dataset.jobPostings.length,
       applications: dataset.applications.length,
       tailoredResumes: dataset.tailoredResumes.length,

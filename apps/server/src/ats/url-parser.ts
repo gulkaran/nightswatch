@@ -1,8 +1,10 @@
-import type { AtsProvider } from "@nightswatch/shared";
-import { findCatalogEntry } from "./catalog.js";
+import type { SourceId } from "@nightswatch/shared";
+
+/** Resolves a board token against the catalog, returning its canonical token. */
+export type KnownBoardLookup = (source: SourceId, boardToken: string) => string | null;
 
 export interface ParsedJobUrl {
-  readonly ats: AtsProvider;
+  readonly ats: SourceId;
   readonly boardToken: string;
   readonly externalId: string;
 }
@@ -96,7 +98,7 @@ function parseLeverUrl(segments: string[], rawUrl: string): ParsedJobUrl {
   throw new UnsupportedJobUrlError(rawUrl, "unrecognized Lever job URL format");
 }
 
-export function parseJobUrl(rawUrl: string): ParsedJobUrl {
+export function parseJobUrl(rawUrl: string, lookupKnownBoard?: KnownBoardLookup): ParsedJobUrl {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
     throw new UnsupportedJobUrlError(rawUrl, "URL is empty");
@@ -133,9 +135,9 @@ export function parseJobUrl(rawUrl: string): ParsedJobUrl {
     const hostLabels = host.split(".").filter((label) => label.length > 0 && label !== "www");
     const candidateToken = hostLabels.length >= 2 ? hostLabels[hostLabels.length - 2] : undefined;
     if (candidateToken) {
-      const catalogMatch = findCatalogEntry("greenhouse", candidateToken);
-      if (catalogMatch) {
-        return { ats: "greenhouse", boardToken: catalogMatch.boardToken, externalId: ghJid };
+      const knownToken = lookupKnownBoard?.("greenhouse", candidateToken) ?? null;
+      if (knownToken) {
+        return { ats: "greenhouse", boardToken: knownToken, externalId: ghJid };
       }
     }
   }
