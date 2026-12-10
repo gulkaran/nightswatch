@@ -14,6 +14,7 @@ Run all commands from the repository root using `pnpm` 12.26.0 on Node 24.
 - `pnpm run test` builds `@nightswatch/shared` and runs Vitest suites across all workspace packages.
 - `pnpm run build` compiles `@nightswatch/shared`, `@nightswatch/web`, and `@nightswatch/server` in dependency order.
 - `pnpm run dev` starts the Hono backend and Vite frontend in parallel for local development.
+- `pnpm run boards:harvest -- [greenhouse|ashby|lever ...] [--apply] [--limit <n>]` discovers boards on Common Crawl and probes each new one. Without `--apply` it is a dry run that writes no boards.
 - `pnpm run db:migrate` applies Drizzle SQL migrations in `apps/server/drizzle`.
 - `pnpm run db:seed -- <scenario>` resets the database through Drizzle migrations and loads one typed fixture (`fresh`, `onboarded`, `active-autopilot`, or `manual-review`).
 - `pnpm run db:checkpoint -- save <name>` snapshots the current SQLite database into the data directory.

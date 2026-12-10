@@ -21,6 +21,7 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `candidate_profiles` stores the candidate profile and serialized target roles.
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
 - `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, `last_error`, and `last_failure_kind`.
+- `board_harvest_runs` records each Common Crawl harvest: `trigger` (`cli` or `settings`), `sources_json`, `dry_run`, `status` (`running`, `succeeded`, or `failed`), per-source `reports_json`, `error`, `started_at`, and `finished_at`.
 - `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
@@ -38,7 +39,8 @@ The `boards` table is the only list of boards that polling reads. Adding, pausin
 - `SOURCE_REGISTRY` in `packages/shared/src/domain.ts` describes each source. `kind: "ats"` sources (`greenhouse`, `ashby`, `lever`) are multi-tenant and need a board token. `kind: "company"` sources are single-company and boardless. `applyCapability` is `auto_apply` (Tier 1, headless Playwright submit) or `extension_assist` (Tier 2, autofill in the user's browser through the planned Chrome extension). All current sources are Tier 1.
 - Each `SourceAdapter` in `apps/server/src/ats/` receives the board and a seen-set. The seen-set holds the stored `external_id`s for that source with a non-empty description. A stored posting with an empty description stays out of the seen-set for 14 days after discovery, so the poll retries its detail fetch.
 - An adapter returns a `BoardPollOutcome` with four parts. `postings` holds new postings and re-hydrated postings. `seenExternalIds` holds stored postings that are still listed. `unreadableExternalIds` holds postings whose detail fetch failed with a timeout, a `429`, a `5xx`, or an empty `200`. A `404` or a `410` is not unreadable, because it shows the posting is gone. `completedCleanly` is false when the listing aborted part way.
-- `pollBoards` in `apps/server/src/ats/registry.ts` gives each source its own worker pool, sized by the adapter's `maxConcurrentBoards`. Each board gets a 30 second timeout, so a slow provider never delays boards of another provider.
+- `pollBoards` in `apps/server/src/ats/registry.ts` gives each source its own worker pool, sized by the adapter's `maxConcurrentBoards`. Each board gets a 30 second timeout, so a slow provider never delays boards of another provider. `pollBoards` passes each board's result to an `onAttempt` callback as soon as it lands, so a poll holds at most one outcome per worker however large the catalog grows.
+- A `common_crawl` board indexes its open postings on its first successful poll, the same way the first sync does. Later polls queue its new postings normally. Manual and seed boards run the full pipeline from their first poll.
 
 Board health follows one rule set, implemented in `apps/server/src/boards/health.ts`.
 
@@ -51,7 +53,28 @@ Board health follows one rule set, implemented in `apps/server/src/boards/health
 
 `job_postings.board_id` gives Phase 3 a per-board scope for close sweeps.
 
-Planned extensions build on this catalog. Phase 2 fills `boards` from a Common Crawl harvester with `discovery_source = 'common_crawl'`. Phase 3 adds `last_seen_at`, `closed_at`, `closed_reason`, and `archived_at` to postings. Phase 3 also adds an unseen-close sweep that skips any board whose poll failed, timed out, was in cooldown, or had more than 5% unreadable detail fetches. Postings are soft-closed and never deleted.
+## Common Crawl board harvester
+
+The harvester grows `boards` with live Greenhouse, Ashby, and Lever boards found in Common Crawl's URL index. Common Crawl publishes monthly, so the harvester runs on demand from `pnpm run boards:harvest` or **Settings > Connections**, never inside the poll loop.
+
+A harvest runs these steps for each source in turn.
+
+1. `sweepCommonCrawl` in `apps/server/src/ats/harvest/commoncrawl.ts` reads the 3 newest snapshots from `https://index.commoncrawl.org/collinfo.json`. It asks each snapshot's CDX API for the page count with `showNumPages=true&pageSize=1`, then reads up to 40 pages with `fl=url`.
+2. Each source's `crawlPatterns` in `apps/server/src/ats/harvest/probers.ts` names where its boards live. A `path` pattern (`boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com`, `jobs.lever.co`) takes the first path segment as the token. A `subdomain` pattern takes the first host label and queries `*.<domain>` with no path glob, because the index answers `*.<domain>/*` with HTTP `502`. `parseBoardUrl` reads board URLs with the same patterns.
+3. The harvester folds candidate tokens to lowercase to remove duplicates, then drops every token already in `boards` in any status. A harvest never reactivates a paused or retired board.
+4. Each remaining candidate gets one live probe of the public listing. Probes run 4 at a time per source and start at least 250 ms apart. A probe answers `live`, `empty`, `missing` (`404` or `410`), or `failed`.
+5. A live board is kept only when at least one posting passes `isNorthAmericaPosting` in `apps/server/src/boards/north-america.ts`. A posting passes when an ATS country code is `US` or `CA`, when a location names a US or Canadian place, or when the posting is remote without naming a region outside North America.
+6. The harvester names a kept board from the listing (Greenhouse `company_name`), the Greenhouse board metadata, or the Ashby or Lever storefront `<title>`. The humanized token is the last resort. A kept board is inserted with `discovery_source = 'common_crawl'` and `ON CONFLICT DO NOTHING`.
+
+Common Crawl's index answers `504` under load, so each request retries `429`, `5xx`, and network errors after 3, 10, 30, and 60 seconds. A page count or page that still fails after its retries is tried once more after every other request of the sweep has run, because the index often recovers within minutes. A page whose body is cut mid-stream keeps every complete JSON line read before the cut. A request that fails in both rounds is skipped and listed in the source report's `crawlFailures`. A source fails only when no snapshot yields a page.
+
+The harvester records each run in `board_harvest_runs` and rewrites the run's `reports_json` after each source, so **Settings** shows progress. A Settings harvest writes its progress lines to the server log as `boards.harvest` events. At startup the server marks leftover `running` runs with `trigger = 'settings'` as failed. A CLI run interrupted with `SIGINT` or `SIGTERM` marks itself failed.
+
+Manual boards skip the North America gate. `POST /api/boards` accepts a board URL or a source and token. When the request omits `company`, the server probes the board for its name and returns HTTP `404` when the board does not exist.
+
+## Planned board catalog extensions
+
+Phase 3 adds `last_seen_at`, `closed_at`, `closed_reason`, and `archived_at` to postings. Phase 3 also adds an unseen-close sweep that skips any board whose poll failed, timed out, was in cooldown, or had more than 5% unreadable detail fetches. Postings are soft-closed and never deleted.
 
 ## Autopilot pipeline
 
@@ -71,7 +94,7 @@ Every stage writes a `trace_steps` row with provider, model, duration, retry cou
 `apps/server` exposes JSON endpoints under `/api/*` and a real-time SSE stream validated against `@nightswatch/shared`.
 
 - Health and status checks run through `GET /api/health` (`HealthResponseSchema`), which reports `status`, `service`, `version`, `authMode`, `schemaVersion`, and `uptimeSeconds`.
-- `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). `POST /api/boards` adds a `manual` board (`CreateBoardRequestSchema`) and returns HTTP `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
+- `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). It accepts `q` (case-insensitive match on token or company), `status`, and `limit`, and reports `total` before `limit` applies. `GET /api/boards/summary` reports per-source counts of active, cooling down, paused, and retired boards, plus the latest harvest run (`BoardCatalogSummarySchema`). `POST /api/boards/harvest` starts a background harvest for `sources` (default all) and returns HTTP `202` with the run, or HTTP `409` while one is running. `POST /api/boards` adds a `manual` board from a source and token or from a `url` (`CreateBoardRequestSchema`). It returns HTTP `400` for an unsupported URL, `404` for a board that does not exist, and `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
 - `GET /api/applications` filters by `bucket`, `status`, `source`, `company`, and `q`.
 - Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
 - The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, and `daemon.state_changed`).

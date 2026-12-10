@@ -41,14 +41,18 @@ Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instanc
 
 ## Board catalog
 
-Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards through `/api/boards`, and the next poll follows the change.
+Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards in **Settings > Connections** or through `/api/boards`, and the next poll follows the change.
 
 - A poll skips paused and retired boards.
 - A board that times out or returns server errors 3 polls in a row cools down for 15 minutes. The cooldown doubles on each further failure, up to 24 hours.
 - A board that rate-limits Nightswatch cools down at once for as long as the board asks.
 - A board that no longer exists cools down for 24 hours and is flagged so you can retire it.
 - The first successful poll after a cooldown resets the board to healthy.
-- A planned Common Crawl harvester will grow the catalog automatically with boards discovered on the web.
+
+A harvest grows the catalog with boards found on the web. It reads Common Crawl's index of Greenhouse, Ashby, and Lever board URLs, checks each new board against its live listing, and adds only boards with at least one open posting in the US or Canada or open to remote work from anywhere. Run it from **Harvest boards** in **Settings > Connections** or with `pnpm run boards:harvest`. A harvest takes several minutes and runs again safely. It skips boards you already have, so it never brings back a board you paused or retired.
+
+- A harvested board indexes its existing postings on its first poll without queueing them, so a large harvest does not flood the pipeline. Its later postings are queued normally.
+- A board you add yourself skips the North America check. Paste a board or job URL, or enter a board token and choose its source.
 
 ## Sidebar
 
@@ -94,7 +98,7 @@ Settings exposes ten configuration areas for the daemon and candidate profile.
 - **Providers** manages subscription CLIs (`codex`, `claude`, and `agy` OAuth) behind one provider interface. It displays install status, sign-in status, exact login commands, health checks, and token and run counts without dollar cost estimates. API keys and Ollama are excluded from the initial build.
 - **Stage Model Routing** assigns a provider, model, and reasoning effort to each pipeline stage.
 - **Prompts** displays and edits the system prompt for each stage, with a reset-to-default action.
-- **Connections** manages Gmail IMAP, Linq iMessage, job boards, and portfolio sources with sync status and reconnect controls. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions.
+- **Connections** manages Gmail IMAP, Linq iMessage, job boards, and portfolio sources with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions.
 - **Schedules & Night Mode** defines recurring work windows and one-time sessions with start time, end time, time zone, and operating mode. When enabled, the active schedule sets the operating mode. When disabled, your manual mode selection applies.
 
 ## Build order

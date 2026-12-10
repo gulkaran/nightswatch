@@ -5,7 +5,9 @@ Nightswatch polls only the boards stored in the SQLite `boards` table. You can l
 ## Sub-features
 
 - `boards-starter` boots every database with 22 `seed` boards across `greenhouse`, `ashby`, and `lever`, all `active`.
-- `boards-manage` lists boards with `GET /api/boards`, adds a `manual` board with `POST /api/boards` (HTTP `201`, or `409` for a case-insensitive duplicate, or `400` for an unknown source), and sets `status` with `PATCH /api/boards/<id>` (HTTP `404` for an unknown ID).
+- `boards-manage` lists boards with `GET /api/boards`, filtered by `q`, `status`, and `limit` with the match count in `total`. It adds a `manual` board with `POST /api/boards` from a source and token or from a board or job `url` (HTTP `201`, `409` for a case-insensitive duplicate, `400` for an unknown source or unsupported URL, or `404` when `company` is omitted and the live board does not exist). It sets `status` with `PATCH /api/boards/<id>` (HTTP `404` for an unknown ID).
+- `boards-summary` reports per-source `active`, `coolingDown`, `paused`, and `retired` counts and the latest harvest run with `GET /api/boards/summary`.
+- `boards-settings` shows the same counts in **Settings > Connections > Job boards**, adds a board by URL or token, searches the catalog, and pauses, resumes, retires, or restores a board from its row.
 - `boards-scope` makes `POST /api/scan` and `pnpm run pipe:poll` poll only `active` boards that are not cooling down. `boardsPolled` reports the count.
 - `boards-health` stamps `lastSuccessAt`, `lastYieldAt`, and `lastPostingCount` on success. On failure it increments `consecutiveFailures` and records `lastError` and `lastFailureKind`, then sets `cooldownUntil` from the failure kind.
 - `boards-linkage` stores the polling board's ID in `job_postings.board_id`, exposed as `jobPosting.boardId` in `GET /api/applications/<id>`. `POST /api/jobs/ingest-url` sets it when the URL's board is in the catalog and leaves it null otherwise.
@@ -15,7 +17,7 @@ Nightswatch polls only the boards stored in the SQLite `boards` table. You can l
 
 - Call `GET /api/boards`, `POST /api/boards`, `PATCH /api/boards/<id>`, and `POST /api/scan` against a running instance.
 - Click **Scan now** on Mission Control (`/`) and read the scan summary.
-- Open **Settings** and read the **Board catalog** row, which shows the active board count from `GET /api/settings` `boardCatalogCount`.
+- Open **Settings**, choose **Connections**, and use the **Job boards** section. The counts table is labeled `Board counts by source`, the search box `Search boards`, the add field `Add a board`, and each row action `<Action> <Company>`, such as `Pause GitLab`.
 
 ## Driving it with control-nightswatch
 
@@ -23,7 +25,7 @@ Preconditions:
 
 - Build the workspace with `pnpm run build`.
 - Launch an isolated `onboarded` instance with `control-nightswatch.mjs launch --scenario onboarded --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
-- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 11`.
+- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 12`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 - The host can reach the public Greenhouse, Ashby, and Lever APIs.
 
@@ -35,7 +37,8 @@ Preconditions:
 - **Confirm the cooldown skip.** Run `POST /api/scan` again. The response has `boardsPolled: 3`, `boardsCoolingDown: 1`, and `boardErrors: []`. In a browser, click **Scan now** on `/` and confirm the scan summary shows the `1 cooling down` badge.
 - **Confirm board linkage.** Run `sqlite3 "$RUN_DIR/data/nightswatch.sqlite" "select board_id, count(*) from job_postings group by board_id"`. Every posting from the scans has the ID of one of the 3 active boards. Ingest `https://boards.greenhouse.io/stripe/jobs/<id>` with an ID from a live Stripe posting and confirm the response has `detail.jobPosting.boardId: "board-greenhouse-stripe"`.
 - **Retire the board.** Run `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"status":"retired"}' "$BASE_URL/api/boards/board-greenhouse-nightswatch-verify-missing-board"`. The next scan reports `boardsCoolingDown: 0`.
-- **Confirm statuses survive a fresh database open.** Run `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data" pnpm -s run pipe:poll`. The CLI opens the database, which re-runs the starter bootstrap, and reports `boardsPolled: 3`. `GET /api/settings` reports `boardCatalogCount: 3`.
+- **Confirm statuses survive a fresh database open.** Run `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data" pnpm -s run pipe:poll`. The CLI opens the database, which re-runs the starter bootstrap, and reports `boardsPolled: 3`. `GET /api/boards/summary` reports `active: 1` for each of `greenhouse`, `ashby`, and `lever`.
+- **Add a board by URL from Settings.** Open **Settings > Connections**, type `https://job-boards.greenhouse.io/gitlab/jobs/123` into **Add a board**, and press Enter. The field clears, and typing `gitlab` into **Search boards** shows one row, `GitLab`, with `Greenhouse · gitlab · Not polled yet`. Click **Pause GitLab**. The row shows a `Paused` badge, and the counts table shows `1` under **Paused** for Greenhouse. `curl -fsS "$BASE_URL/api/boards?q=gitlab"` confirms `status: "paused"` and `discoverySource: "manual"`.
 
 ## Gotchas
 
