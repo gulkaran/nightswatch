@@ -402,7 +402,7 @@ describe("board catalog polling", () => {
     }
   });
 
-  it("cools a board down after 3 failures and resets it on the first success after expiry", async () => {
+  it("cools a board down after 3 transient failures and resets it on the first success after expiry", async () => {
     const handle = openDatabase(":memory:");
     try {
       seedScenario(handle.db, handle.sqlite, "onboarded");
@@ -419,16 +419,17 @@ describe("board catalog polling", () => {
       const cooled = findBoard(handle.db, "greenhouse", "stripe");
       expect(cooled?.consecutiveFailures).toBe(3);
       expect(cooled?.lastError).toContain("HTTP 503");
+      expect(cooled?.lastFailureKind).toBe("transient");
       const cooldownMs = Date.parse(cooled?.cooldownUntil ?? "") - Date.now();
-      expect(cooldownMs).toBeGreaterThan(5.9 * 60 * 60 * 1000);
-      expect(cooldownMs).toBeLessThanOrEqual(6 * 60 * 60 * 1000);
+      expect(cooldownMs).toBeGreaterThan(14 * 60 * 1000);
+      expect(cooldownMs).toBeLessThanOrEqual(15 * 60 * 1000);
 
       const skipped = await poll(failing.fetchImpl);
       expect(skipped.boardsPolled).toBe(0);
       expect(skipped.boardsCoolingDown).toBe(1);
       expect(failing.calls).toHaveLength(3);
 
-      // Expire the cooldown instead of waiting six hours.
+      // Expire the cooldown instead of waiting for it.
       handle.db
         .update(boards)
         .set({ cooldownUntil: new Date(Date.now() - 1000).toISOString() })
@@ -445,6 +446,33 @@ describe("board catalog polling", () => {
         lastError: null,
         lastPostingCount: 1,
       });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("cools a missing board for 24h on its first 404 and reports it as gone", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      const missing = (async () =>
+        new Response("not found", { status: 404, statusText: "Not Found" })) as typeof fetch;
+
+      const result = await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: missing,
+      });
+      expect(result.boardErrors[0]?.failureKind).toBe("gone");
+      const board = findBoard(handle.db, "greenhouse", "stripe");
+      expect(board?.lastFailureKind).toBe("gone");
+      const cooldownMs = Date.parse(board?.cooldownUntil ?? "") - Date.now();
+      expect(cooldownMs).toBeGreaterThan(23.9 * 60 * 60 * 1000);
+
+      const next = await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: missing });
+      expect(next.boardsPolled).toBe(0);
+      expect(next.boardsCoolingDown).toBe(1);
     } finally {
       handle.close();
     }

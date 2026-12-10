@@ -395,6 +395,10 @@ export const BoardTargetSchema = z.object({
 });
 export type BoardTarget = z.infer<typeof BoardTargetSchema>;
 
+/** Why the last poll failed. `gone` boards (404 or 410) are candidates for retirement. */
+export const BoardFailureKindSchema = z.enum(["transient", "rate_limited", "gone"]);
+export type BoardFailureKind = z.infer<typeof BoardFailureKindSchema>;
+
 /** Runtime health of one board, rewritten after every poll. */
 export const BoardHealthSchema = z.object({
   consecutiveFailures: z.number().int().nonnegative(),
@@ -404,6 +408,7 @@ export const BoardHealthSchema = z.object({
   lastYieldAt: z.string().datetime({ offset: true }).nullable(),
   lastPostingCount: z.number().int().nonnegative().nullable(),
   lastError: z.string().nullable(),
+  lastFailureKind: BoardFailureKindSchema.nullable(),
 });
 export type BoardHealth = z.infer<typeof BoardHealthSchema>;
 

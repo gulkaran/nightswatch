@@ -60,6 +60,7 @@ export const boards = sqliteTable(
     lastYieldAt: text("last_yield_at"),
     lastPostingCount: integer("last_posting_count"),
     lastError: text("last_error"),
+    lastFailureKind: text("last_failure_kind"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

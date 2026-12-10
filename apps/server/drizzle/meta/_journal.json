@@ -71,6 +71,13 @@
       "when": 1740000009000,
       "tag": "0009_job_postings_source_board",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1740000010000,
+      "tag": "0010_board_failure_kind",
+      "breakpoints": true
     }
   ]
 }

@@ -20,7 +20,7 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `runtime_state` stores onboarding status, active `operating_mode`, `daemon_state`, and `last_visited_at`.
 - `candidate_profiles` stores the candidate profile and serialized target roles.
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
-- `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, and `last_error`.
+- `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, `last_error`, and `last_failure_kind`.
 - `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
@@ -43,8 +43,11 @@ The `boards` table is the only list of boards that polling reads. Adding, pausin
 Board health follows one rule set, implemented in `apps/server/src/boards/health.ts`.
 
 - A poll skips boards that are `paused` or `retired`, or whose `cooldown_until` is in the future.
-- A failed poll increments `consecutive_failures` and records `last_error`. From 3 consecutive failures, `cooldown_until` is set to `now + min(24h, 6h * 2^(failures - 3))`. A listing that did not complete cleanly counts as a failure.
-- A successful poll resets `consecutive_failures`, clears `cooldown_until` and `last_error`, and stamps `last_success_at`. It stamps `last_yield_at` when the board listed at least one posting, even if every posting was already stored or filtered out.
+- A failed poll increments `consecutive_failures`, records `last_error`, and records `last_failure_kind`. The kind sets the cooldown.
+  - `transient` covers timeouts, network errors, `5xx`, unparseable payloads, and listings that did not complete. The first 2 failures get no cooldown. From the third, `cooldown_until` is `now + min(24h, 15m * 2^(failures - 3))`.
+  - `rate_limited` is a `429`. The board cools down at once for the `Retry-After` delay, capped at 24h. Without the header the cooldown is `min(24h, 15m * 2^(failures - 1))`.
+  - `gone` is a `404` or `410` on the listing. The board cools down at once for 24h. `last_failure_kind = 'gone'` marks it as a candidate for retirement.
+- A successful poll resets `consecutive_failures`, clears `cooldown_until`, `last_error`, and `last_failure_kind`, and stamps `last_success_at`. It stamps `last_yield_at` when the board listed at least one posting, even if every posting was already stored or filtered out.
 
 `job_postings.board_id` gives Phase 3 a per-board scope for close sweeps.
 

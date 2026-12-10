@@ -44,7 +44,10 @@ Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instanc
 Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards through `/api/boards`, and the next poll follows the change.
 
 - A poll skips paused and retired boards.
-- A board that fails 3 polls in a row cools down for 6 hours. The cooldown doubles on each further failure, up to 24 hours. The first successful poll after the cooldown resets the board to healthy.
+- A board that times out or returns server errors 3 polls in a row cools down for 15 minutes. The cooldown doubles on each further failure, up to 24 hours.
+- A board that rate-limits Nightswatch cools down at once for as long as the board asks.
+- A board that no longer exists cools down for 24 hours and is flagged so you can retire it.
+- The first successful poll after a cooldown resets the board to healthy.
 - A planned Common Crawl harvester will grow the catalog automatically with boards discovered on the web.
 
 ## Sidebar

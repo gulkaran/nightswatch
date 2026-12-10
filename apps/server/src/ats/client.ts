@@ -80,15 +80,37 @@ export class AtsRequestError extends Error {
   readonly source: SourceId;
   readonly url: string;
   readonly statusCode: number | null;
+  /** Parsed `Retry-After` header, when the response carried one. */
+  readonly retryAfterMs: number | null;
 
-  constructor(source: SourceId, url: string, statusCode: number | null, detail: string) {
+  constructor(
+    source: SourceId,
+    url: string,
+    statusCode: number | null,
+    detail: string,
+    retryAfterMs: number | null = null,
+  ) {
     const statusLabel = statusCode === null ? "" : ` (HTTP ${statusCode})`;
     super(`ATS request failed for ${source}${statusLabel}: ${detail}`);
     this.name = "AtsRequestError";
     this.source = source;
     this.url = url;
     this.statusCode = statusCode;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** Reads `Retry-After` as delay seconds or an HTTP date. */
+export function parseRetryAfterMs(header: string | null, now: Date = new Date()): number | null {
+  if (header === null || header.trim() === "") {
+    return null;
+  }
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed) * 1000;
+  }
+  const at = Date.parse(trimmed);
+  return Number.isNaN(at) ? null : Math.max(0, at - now.getTime());
 }
 
 export function normalizeRemotePolicy(
@@ -236,7 +258,13 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
 
   if (!response.ok) {
     const detail = response.statusText || "Unexpected non-OK response";
-    throw new AtsRequestError(params.source, params.url, response.status, detail);
+    throw new AtsRequestError(
+      params.source,
+      params.url,
+      response.status,
+      detail,
+      parseRetryAfterMs(response.headers.get("retry-after")),
+    );
   }
 
   let rawJson: unknown;

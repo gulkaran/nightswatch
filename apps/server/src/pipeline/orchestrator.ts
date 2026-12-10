@@ -12,6 +12,7 @@ import {
 } from "@nightswatch/shared";
 import { and, eq } from "drizzle-orm";
 import { fetchPostingByUrl, pollBoards } from "../ats/index.js";
+import { type BoardFailure, classifyPollError } from "../boards/health.js";
 import {
   claimPostingsForBoard,
   countCoolingDownBoards,
@@ -435,19 +436,20 @@ export async function runBoardPoll(input: {
 
   for (const attempt of attempts) {
     const { board } = attempt;
-    const reportError = (error: string) => {
-      recordBoardPoll(input.db, board, { kind: "failed", error });
+    const reportFailure = (failure: BoardFailure) => {
+      recordBoardPoll(input.db, board, { kind: "failed", failure });
       boardErrors.push({
         boardId: board.id,
         source: board.source,
         boardToken: board.boardToken,
         company: board.company,
-        error,
+        failureKind: failure.kind,
+        error: failure.error,
       });
     };
 
     if (!attempt.ok) {
-      reportError(attempt.error.message);
+      reportFailure(classifyPollError(attempt.error));
       continue;
     }
 
@@ -492,7 +494,7 @@ export async function runBoardPoll(input: {
           outcome.unreadableExternalIds.length,
       });
     } else {
-      reportError("Board listing did not complete");
+      reportFailure({ kind: "transient", error: "Board listing did not complete" });
     }
   }
 

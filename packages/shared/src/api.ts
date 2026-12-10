@@ -4,6 +4,7 @@ import {
   ApplicationAnswerSchema,
   type ApplicationBucket,
   ApplicationStatusSchema,
+  BoardFailureKindSchema,
   BoardSchema,
   BoardStatusSchema,
   CandidateProfileSchema,
@@ -239,6 +240,7 @@ export const BoardScanErrorSchema = z.object({
   source: SourceIdSchema,
   boardToken: z.string(),
   company: z.string(),
+  failureKind: BoardFailureKindSchema,
   error: z.string(),
 });
 export type BoardScanError = z.infer<typeof BoardScanErrorSchema>;

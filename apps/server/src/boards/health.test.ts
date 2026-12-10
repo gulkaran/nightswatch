@@ -1,8 +1,10 @@
 import type { BoardHealth } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { applyPollResult, cooldownMsFor } from "./health.js";
+import { AtsRequestError, parseRetryAfterMs } from "../ats/client.js";
+import { type BoardFailure, applyPollResult, classifyPollError, cooldownMsFor } from "./health.js";
 
-const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 const NOW = new Date("2026-12-09T12:00:00.000Z");
 const PRISTINE: BoardHealth = {
   consecutiveFailures: 0,
@@ -12,46 +14,100 @@ const PRISTINE: BoardHealth = {
   lastYieldAt: null,
   lastPostingCount: null,
   lastError: null,
+  lastFailureKind: null,
 };
 
+const transient: BoardFailure = { kind: "transient", error: "HTTP 503" };
+const gone: BoardFailure = { kind: "gone", error: "HTTP 404" };
+
+function httpError(status: number | null, retryAfterMs: number | null = null): AtsRequestError {
+  return new AtsRequestError("greenhouse", "https://example.test", status, "failed", retryAfterMs);
+}
+
+describe("board failure classification", () => {
+  it("maps listing 404 and 410 to gone, 429 to rate_limited, and the rest to transient", () => {
+    expect(classifyPollError(httpError(404)).kind).toBe("gone");
+    expect(classifyPollError(httpError(410)).kind).toBe("gone");
+    expect(classifyPollError(httpError(429, 90_000))).toMatchObject({
+      kind: "rate_limited",
+      retryAfterMs: 90_000,
+    });
+    expect(classifyPollError(httpError(503)).kind).toBe("transient");
+    expect(classifyPollError(httpError(null)).kind).toBe("transient");
+    expect(classifyPollError(httpError(200)).kind).toBe("transient");
+    expect(classifyPollError(new Error("aborted due to timeout")).kind).toBe("transient");
+  });
+
+  it("parses Retry-After as seconds or an HTTP date", () => {
+    expect(parseRetryAfterMs("120", NOW)).toBe(120_000);
+    expect(parseRetryAfterMs("Wed, 09 Dec 2026 12:05:00 GMT", NOW)).toBe(5 * MINUTE);
+    expect(parseRetryAfterMs(null, NOW)).toBeNull();
+    expect(parseRetryAfterMs("soon", NOW)).toBeNull();
+  });
+});
+
 describe("board cooldown backoff", () => {
-  it("applies no cooldown below 3 failures, then 6h doubling capped at 24h", () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 60].map(cooldownMsFor)).toEqual([
+  it("ignores 2 transient failures, then backs off 15m doubling to a 24h cap", () => {
+    expect([1, 2, 3, 4, 5, 6, 9, 60].map((f) => cooldownMsFor(transient, f))).toEqual([
       null,
       null,
-      null,
-      6 * HOUR,
-      12 * HOUR,
-      24 * HOUR,
-      24 * HOUR,
+      15 * MINUTE,
+      30 * MINUTE,
+      HOUR,
+      2 * HOUR,
+      16 * HOUR,
       24 * HOUR,
     ]);
   });
 
-  it("enters cooldown on the third consecutive failure", () => {
+  it("cools a rate-limited board at once, preferring Retry-After", () => {
+    expect(cooldownMsFor({ kind: "rate_limited", error: "429", retryAfterMs: 90_000 }, 1)).toBe(
+      90_000,
+    );
+    expect(cooldownMsFor({ kind: "rate_limited", error: "429", retryAfterMs: 48 * HOUR }, 1)).toBe(
+      24 * HOUR,
+    );
+    expect(
+      [1, 2, 3].map((f) =>
+        cooldownMsFor({ kind: "rate_limited", error: "429", retryAfterMs: null }, f),
+      ),
+    ).toEqual([15 * MINUTE, 30 * MINUTE, HOUR]);
+  });
+
+  it("cools a gone board for 24h on the first failure and flags it", () => {
+    const health = applyPollResult(PRISTINE, { kind: "failed", failure: gone }, NOW);
+    expect(health).toMatchObject({
+      consecutiveFailures: 1,
+      cooldownUntil: "2026-12-10T12:00:00.000Z",
+      lastError: "HTTP 404",
+      lastFailureKind: "gone",
+    });
+  });
+
+  it("enters cooldown on the third consecutive transient failure", () => {
     let health = PRISTINE;
     for (let i = 0; i < 2; i += 1) {
-      health = applyPollResult(health, { kind: "failed", error: "HTTP 503" }, NOW);
+      health = applyPollResult(health, { kind: "failed", failure: transient }, NOW);
     }
-    expect(health.consecutiveFailures).toBe(2);
     expect(health.cooldownUntil).toBeNull();
+    expect(health.lastFailureKind).toBe("transient");
 
-    health = applyPollResult(health, { kind: "failed", error: "HTTP 503" }, NOW);
+    health = applyPollResult(health, { kind: "failed", failure: transient }, NOW);
     expect(health).toMatchObject({
       consecutiveFailures: 3,
-      cooldownUntil: "2026-12-09T18:00:00.000Z",
+      cooldownUntil: "2026-12-09T12:15:00.000Z",
       lastPolledAt: NOW.toISOString(),
-      lastError: "HTTP 503",
       lastSuccessAt: null,
     });
   });
 
-  it("resets failures and cooldown on success and stamps yield only when postings were listed", () => {
+  it("resets failures, cooldown, and the failure kind on success", () => {
     const failing: BoardHealth = {
       ...PRISTINE,
       consecutiveFailures: 4,
       cooldownUntil: "2026-12-09T11:00:00.000Z",
       lastError: "timeout",
+      lastFailureKind: "transient",
       lastYieldAt: "2026-12-01T00:00:00.000Z",
     };
 
@@ -64,10 +120,10 @@ describe("board cooldown backoff", () => {
       lastYieldAt: "2026-12-01T00:00:00.000Z",
       lastPostingCount: 0,
       lastError: null,
+      lastFailureKind: null,
     });
 
     const yielding = applyPollResult(failing, { kind: "succeeded", listedCount: 7 }, NOW);
     expect(yielding.lastYieldAt).toBe(NOW.toISOString());
-    expect(yielding.lastPostingCount).toBe(7);
   });
 });

@@ -1178,6 +1178,7 @@ function buildStarterBoards(
       lastYieldAt: null,
       lastPostingCount: null,
       lastError: null,
+      lastFailureKind: null,
       createdAt,
       updatedAt: createdAt,
       ...overrides[id],
@@ -1208,6 +1209,7 @@ function buildPolledStarterBoards(createdAt: string, polledAt: string): Board[] 
       lastYieldAt: null,
       lastPostingCount: null,
       lastError: "ATS request failed for greenhouse (HTTP 503): Service Unavailable",
+      lastFailureKind: "transient",
       updatedAt: polledAt,
     },
   });

@@ -20,7 +20,7 @@ Preconditions:
 
 - Build the workspace with `pnpm run build`.
 - Launch an isolated `onboarded` instance with `control-nightswatch.mjs launch --scenario onboarded --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
-- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 10`.
+- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 11`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 
 - **Check provider health.** Query installed subscription CLIs. Run `curl -fsS "$BASE_URL/api/providers" | tee "$EVIDENCE_DIR/providers.json"`. The response returns HTTP `200` with `providers` entries for `codex`, `claude`, and `agy`.
