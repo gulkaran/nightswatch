@@ -2,8 +2,10 @@ import {
   ApiError,
   type FetchLike,
   completeOnboarding,
+  createBoard,
   fetchApplicationDetail,
   fetchApplications,
+  fetchBoards,
   fetchHealth,
   fetchMissionControl,
   ingestJobUrl,
@@ -600,5 +602,22 @@ describe("parseSseEvent", () => {
   it("returns null for malformed JSON or unknown event types", () => {
     expect(parseSseEvent("{not valid json")).toBeNull();
     expect(parseSseEvent(JSON.stringify({ type: "unknown.event" }))).toBeNull();
+  });
+});
+
+describe("board catalog client", () => {
+  it("sends only the set filters as query parameters", async () => {
+    const urls: string[] = [];
+    const fetchImpl = createJsonFetch(200, { boards: [], total: 0 }, (url) => urls.push(url));
+    await fetchBoards({ q: "", limit: 50 }, fetchImpl);
+    await fetchBoards({ q: "acme", status: "retired", limit: 50 }, fetchImpl);
+    expect(urls).toEqual(["/api/boards?limit=50", "/api/boards?q=acme&status=retired&limit=50"]);
+  });
+
+  it("surfaces the server's error for a board that does not exist", async () => {
+    const fetchImpl = createJsonFetch(404, { error: 'No Ashby board named "nope"' });
+    await expect(createBoard({ url: "https://jobs.ashbyhq.com/nope" }, fetchImpl)).rejects.toThrow(
+      'No Ashby board named "nope"',
+    );
   });
 });

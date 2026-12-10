@@ -13,11 +13,23 @@ import {
   AuthLoginRequestSchema,
   type AuthLoginResponse,
   AuthLoginResponseSchema,
+  type BoardCatalogSummary,
+  BoardCatalogSummarySchema,
+  type BoardHarvestResponse,
+  BoardHarvestResponseSchema,
+  type BoardListQuery,
+  type BoardListResponse,
+  BoardListResponseSchema,
+  type BoardResponse,
+  BoardResponseSchema,
+  type BoardStatus,
   type CandidateProfile,
   CandidateProfileSchema,
   type CliProvider,
   type CompleteOnboardingInput,
   CompleteOnboardingRequestSchema,
+  type CreateBoardRequest,
+  CreateBoardRequestSchema,
   type CreateKnowledgeStoryRequest,
   CreateKnowledgeStoryRequestSchema,
   type DeleteKnowledgeDocResponse,
@@ -48,6 +60,7 @@ import {
   type SourceId,
   type SseEvent,
   SseEventSchema,
+  type StartBoardHarvestRequest,
   type StartOnboardingAgentsRequest,
   StartOnboardingAgentsRequestSchema,
   type TailorResumeRequest,
@@ -105,6 +118,10 @@ export const API_ENDPOINTS = {
   settingsStories: "/api/settings/stories",
   settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
   scan: "/api/scan",
+  boards: "/api/boards",
+  board: (id: string) => `/api/boards/${encodeURIComponent(id)}`,
+  boardsSummary: "/api/boards/summary",
+  boardsHarvest: "/api/boards/harvest",
   ingestJobUrl: "/api/jobs/ingest-url",
   applications: "/api/applications",
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
@@ -124,6 +141,8 @@ export const queryKeys = {
   onboarding: ["onboarding"] as const,
   providers: ["providers"] as const,
   settings: ["settings"] as const,
+  boardsSummary: ["boards-summary"] as const,
+  boards: (filters: { q: string; status?: BoardStatus }) => ["boards", filters] as const,
   applications: (filters?: {
     bucket?: ApplicationBucket;
     status?: ApplicationStatus;
@@ -396,6 +415,72 @@ export function triggerBoardScan(fetchImpl?: FetchLike): Promise<ScanNowResponse
     url: API_ENDPOINTS.scan,
     method: "POST",
     parse: (payload) => parseApiResponse(ScanNowResponseSchema, payload, "board scan"),
+    fetchImpl,
+  });
+}
+
+export function fetchBoardsSummary(fetchImpl?: FetchLike): Promise<BoardCatalogSummary> {
+  return requestJson({
+    url: API_ENDPOINTS.boardsSummary,
+    parse: (payload) => parseApiResponse(BoardCatalogSummarySchema, payload, "board summary"),
+    fetchImpl,
+  });
+}
+
+export function fetchBoards(
+  query: BoardListQuery,
+  fetchImpl?: FetchLike,
+): Promise<BoardListResponse> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  const search = params.toString();
+  return requestJson({
+    url: search ? `${API_ENDPOINTS.boards}?${search}` : API_ENDPOINTS.boards,
+    parse: (payload) => parseApiResponse(BoardListResponseSchema, payload, "boards"),
+    fetchImpl,
+  });
+}
+
+export function createBoard(
+  input: CreateBoardRequest,
+  fetchImpl?: FetchLike,
+): Promise<BoardResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.boards,
+    method: "POST",
+    body: CreateBoardRequestSchema.parse(input),
+    parse: (payload) => parseApiResponse(BoardResponseSchema, payload, "board"),
+    fetchImpl,
+  });
+}
+
+export function updateBoardStatus(
+  id: string,
+  status: BoardStatus,
+  fetchImpl?: FetchLike,
+): Promise<BoardResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.board(id),
+    method: "PATCH",
+    body: { status },
+    parse: (payload) => parseApiResponse(BoardResponseSchema, payload, "board"),
+    fetchImpl,
+  });
+}
+
+export function startBoardHarvest(
+  input: StartBoardHarvestRequest = {},
+  fetchImpl?: FetchLike,
+): Promise<BoardHarvestResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.boardsHarvest,
+    method: "POST",
+    body: input,
+    parse: (payload) => parseApiResponse(BoardHarvestResponseSchema, payload, "board harvest"),
     fetchImpl,
   });
 }

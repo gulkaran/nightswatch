@@ -12,6 +12,7 @@ import type {
 } from "@nightswatch/shared";
 import { Globe, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { JobBoardsSection } from "./JobBoardsSection";
 import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
 
 const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
@@ -349,6 +350,8 @@ export function ConnectionsSettingsPage({
           </div>
         </div>
       </SettingsSection>
+
+      <JobBoardsSection />
 
       <SettingsSection title="Portfolio sources">
         <SettingsRow
