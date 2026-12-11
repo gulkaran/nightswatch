@@ -95,7 +95,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `GET $BASE_URL/api/boards/summary` reports per-source board counts and the latest harvest run. `POST $BASE_URL/api/boards/harvest` starts a background Common Crawl harvest (HTTP `202`, or `409` while one runs).
 - `POST $BASE_URL/api/scan` polls active boards that are not cooling down and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and `boardErrors`. It then closes, reopens, and deletes postings and reports `closedCount`, `reopenedCount`, and `deletedCount`.
 - `PATCH $BASE_URL/api/settings` updates app settings, including `deleteClosedPostingsAfterDays` (1 to 365).
-- `POST $BASE_URL/api/jobs/ingest-url` ingests a single Greenhouse, Ashby, Lever, Amazon, Google, Apple, IBM, Uber, or Meta posting URL, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
+- `POST $BASE_URL/api/jobs/ingest-url` ingests a single posting URL from any source in `SOURCE_REGISTRY`, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.

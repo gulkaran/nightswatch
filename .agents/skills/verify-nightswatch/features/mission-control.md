@@ -9,7 +9,7 @@ Mission Control is the home page at `/` where you inspect pipeline buckets, swit
 - `mc-daemon-toggle` pauses and resumes the daemon via `PATCH /api/runtime` and updates the header status badge.
 - `mc-sidebar` toggles the left sidebar, searches applications via **Search applications**, and filters by status, ATS, and company via **Filter applications**.
 - `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
-- `mc-paste-url` ingests a single Greenhouse, Ashby, or Lever job URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
+- `mc-paste-url` ingests a single supported ATS or company posting URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
 - `mc-run-anyway` displays deterministic skip reasons in **Filtered / Skipped** and overrides a filtered application to `working` via **Run Anyway** (`POST /api/applications/<id>/run-anyway`).
 - `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
 - `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`).

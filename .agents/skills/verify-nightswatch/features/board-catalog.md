@@ -4,7 +4,7 @@ Nightswatch polls only the boards stored in the SQLite `boards` table. You can l
 
 ## Sub-features
 
-- `boards-starter` boots every database with 22 `seed` boards across `greenhouse`, `ashby`, and `lever`, all `active`.
+- `boards-starter` boots the onboarded scenario with 22 ATS boards and six company boards, all active.
 - `boards-manage` lists boards with `GET /api/boards`, filtered by `q`, `status`, and `limit` with the match count in `total`. It adds a `manual` board with `POST /api/boards` from a source and token or from a board or job `url` (HTTP `201`, `409` for a case-insensitive duplicate, `400` for an unknown source or unsupported URL, or `404` when `company` is omitted and the live board does not exist). It sets `status` with `PATCH /api/boards/<id>` (HTTP `404` for an unknown ID).
 - `boards-summary` reports per-source `active`, `coolingDown`, `paused`, and `retired` counts and the latest harvest run with `GET /api/boards/summary`.
 - `boards-settings` shows the same counts in **Settings > Connections > Job boards**, adds a board by URL or token, searches the catalog, and pauses, resumes, retires, or restores a board from its row.
@@ -29,7 +29,7 @@ Preconditions:
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 - The host can reach the public Greenhouse, Ashby, and Lever APIs.
 
-- **List the starter catalog.** Run `curl -fsS "$BASE_URL/api/boards" | tee "$EVIDENCE_DIR/boards-initial.json"`. The response has 22 boards, all `status: "active"` and `discoverySource: "seed"`.
+- **List the starter catalog.** Run `curl -fsS "$BASE_URL/api/boards" | tee "$EVIDENCE_DIR/boards-initial.json"`. The response has 28 boards, all `status: "active"` and `discoverySource: "seed"`.
 - **Narrow the catalog to 3 boards.** Pause every board except `board-greenhouse-stripe`, `board-ashby-linear`, and `board-lever-palantir`. Run `for id in $(node -e 'for (const b of JSON.parse(require("fs").readFileSync(process.argv[1])).boards) if (!["stripe","linear","palantir"].includes(b.boardToken)) console.log(b.id)' "$EVIDENCE_DIR/boards-initial.json"); do curl -fsS -o /dev/null -w "%{http_code} " -X PATCH -H "Content-Type: application/json" -d '{"status":"paused"}' "$BASE_URL/api/boards/$id"; done`. Each request prints `200`.
 - **Scan the active boards.** Run `curl -fsS -X POST "$BASE_URL/api/scan" | tee "$EVIDENCE_DIR/scan-1.json"`. The response has `isFirstSync: true`, `boardsPolled: 3`, `boardsCoolingDown: 0`, and `boardErrors: []`. A second `GET /api/boards` shows `consecutiveFailures: 0` and non-null `lastSuccessAt` and `lastPostingCount` on the 3 active boards.
 - **Re-scan unchanged boards.** Run `curl -fsS -X POST "$BASE_URL/api/scan" | tee "$EVIDENCE_DIR/scan-2.json"`. The response has `discoveredCount: 0`, `createdApplicationIds: []`, and `existingCount` equal to `discoveredCount` from the first scan, unless the live boards changed in between.

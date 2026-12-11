@@ -8,8 +8,8 @@ Nightswatch is moving to a discover-first flow. You discover and curate postings
 
 Each job source declares how Nightswatch can apply to its postings.
 
-- **Tier 1 (`auto_apply`).** Greenhouse, Ashby, Lever, and later Workable. Nightswatch tailors the resume and autofills and submits the form in headless Playwright, or pauses for approval first.
-- **Tier 2 (`extension_assist`).** Amazon, Google, Apple, IBM, Uber, and Meta career sites, with Workday and other ATS platforms planned. Nightswatch already discovers these postings. Applying is planned. Nightswatch will tailor the resume PDF and prepare answers, and a Nightswatch Chrome extension will autofill the live form in your own browser.
+- **Tier 1 (`auto_apply`).** Greenhouse, Ashby, Lever, and Workable. The Tier 1 workflow uses headless Playwright to fill and submit forms or pause for approval first. Workable supports discovery and URL ingestion. Its form automation is pending.
+- **Tier 2 (`extension_assist`).** Rippling, Gem, SmartRecruiters, Workday, Oracle, iCIMS, Jobvite, JazzHR, and the Amazon, Google, Apple, IBM, Uber, and Meta career sites. Nightswatch already discovers these postings. Applying is planned. Nightswatch will tailor the resume PDF and prepare answers, and a Nightswatch Chrome extension will autofill the live form in your own browser.
 
 Nightswatch pulls only from employer ATS boards and company career pages. It does not use job aggregators, and it focuses on North American companies.
 
@@ -37,7 +37,7 @@ First-run onboarding collects only the setup required to start discovering jobs.
 2. Upload your base resume to convert it to LaTeX and run initial onboarding research.
 3. Configure your discovery filters.
 
-Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with a starter board catalog of 22 North American tech companies on Greenhouse, Ashby, and Lever, so you do not pick companies up front.
+Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with 22 starter boards on Greenhouse, Ashby, and Lever plus six company career sites, so you do not pick companies up front.
 
 ## Board catalog
 
@@ -49,7 +49,7 @@ Nightswatch stores every board it polls in its SQLite database. You can list, ad
 - A board that no longer exists cools down for 24 hours and is flagged so you can retire it.
 - The first successful poll after a cooldown resets the board to healthy.
 
-A harvest grows the catalog with boards found on the web. It reads Common Crawl's index of Greenhouse, Ashby, and Lever board URLs, checks each new board against its live listing, and adds only boards with at least one open posting in the US or Canada or open to remote work from anywhere. Run it from **Harvest boards** in **Settings > Connections** or with `pnpm run boards:harvest`. A harvest takes several minutes and runs again safely. It skips boards you already have, so it never brings back a board you paused or retired.
+A harvest grows the catalog with boards found on the web. It reads Common Crawl's index of supported ATS board URLs, checks each new board against its live listing, and adds only boards with at least one open posting in the US or Canada or open to remote work from anywhere. Run it from **Harvest boards** in **Settings > Connections** or with `pnpm run boards:harvest`. A harvest takes several minutes and runs again safely. It skips boards you already have, so it never brings back a board you paused or retired.
 
 - A new board indexes its existing postings without queueing them until its first successful poll, so a large harvest or a new company career site does not flood the pipeline. Its later postings are queued normally.
 - A board you add yourself skips the North America check. Paste a board or job URL, or enter a board token and choose its source.
@@ -68,7 +68,7 @@ The collapsible sidebar holds the single list of application agents. Nightswatch
 
 Mission Control is the home view shown when you open Nightswatch or click **Nightswatch** in the breadcrumb.
 
-- Top controls include the operating mode selector, global **Paused** switch, live daemon status, **Scan Now**, and **Paste Job URL**. **Paste Job URL** runs Nightswatch on a single Greenhouse, Ashby, or Lever URL and rejects other boards.
+- Top controls include the operating mode selector, global **Paused** switch, live daemon status, **Scan Now**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
 - **Needs Your Input** lists waiting applications as single-line rows that open on click.
 - **Active** tracks live hiring stages (`screening`, `interviewing`, `post_interview`, and `offer`). Recruiting mail arriving via Gmail IMAP advances these stages automatically.
