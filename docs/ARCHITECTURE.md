@@ -160,7 +160,3 @@ Instead, the container configures persistent paths inside the `/data` volume.
 - `PATH` prepends `/data/bin` so user-installed CLI binaries persist across container restarts and image upgrades.
 - `XDG_CONFIG_HOME=/data/config`, `XDG_DATA_HOME=/data/share`, and `XDG_CACHE_HOME=/data/cache` keep OAuth tokens, CLI settings, and caches inside `/data`.
 - Users install, authenticate, and upgrade only the subscription CLIs they use without rebuilding the Docker image.
-
-## Adapter attribution
-
-The multi-tenant adapters use discovery and polling techniques ported from [Freehire](https://github.com/strelov1/freehire). Its [MIT license](../apps/server/src/ats/tenants/LICENSE.freehire) accompanies the adapters. Nightswatch contacts the providers directly.
