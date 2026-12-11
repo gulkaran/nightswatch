@@ -38,7 +38,11 @@ import {
 } from "../db/schema.js";
 import { buildConvertResumeSystemPrompt } from "../onboarding/convert-prompt.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "../onboarding/research-prompt.js";
-import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "../pipeline/prompts.js";
+import {
+  DEFAULT_EXTRACT_KEYWORDS_PROMPT,
+  DEFAULT_RANK_FINDINGS_PROMPT,
+} from "../pipeline/prompts.js";
+import { resolveAgyModelId } from "../providers/inspect.js";
 import { buildTailorSystemPrompt } from "../resume/tailor-prompt.js";
 
 const DEFAULT_AUTOFILL_PROMPT = `You are an application autofill agent. Given a candidate profile, tailored resume, reusable stories, and ATS form fields, produce accurate, concise, truthful answers in the candidate's voice.
@@ -62,6 +66,12 @@ export const STAGE_PROMPT_METADATA: readonly StagePromptMetadata[] = [
     label: "Keyword Extraction",
     description: "Extracts exact ATS keywords and skill spans from each job posting.",
     getDefaultPrompt: () => DEFAULT_EXTRACT_KEYWORDS_PROMPT,
+  },
+  {
+    stage: "rank_findings",
+    label: "Rank Findings",
+    description: "Orders one company's findings by fit from their extracted keywords.",
+    getDefaultPrompt: () => DEFAULT_RANK_FINDINGS_PROMPT,
   },
   {
     stage: "tailor_resume",
@@ -95,6 +105,11 @@ export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
   extract_keywords: {
     provider: "agy",
     model: "gemini-4-hydrogen",
+    thinkingLevel: "low",
+  },
+  rank_findings: {
+    provider: "agy",
+    model: "gemini-4-neon",
     thinkingLevel: "low",
   },
   tailor_resume: {
@@ -251,6 +266,19 @@ export function getStageModelRoute(db: AppDatabase, stage: RoutableStage): Stage
     thinkingLevel: saved?.thinkingLevel ?? fallback.thinkingLevel,
     updatedAt: saved?.updatedAt ?? null,
   });
+}
+
+/** The configured provider for a stage and the model id that provider's CLI expects. */
+export function resolveStageTarget(
+  db: AppDatabase,
+  stage: RoutableStage,
+): { provider: CliProvider; model: string } {
+  const route = getStageModelRoute(db, stage);
+  return {
+    provider: route.provider,
+    model:
+      route.provider === "agy" ? resolveAgyModelId(route.model, route.thinkingLevel) : route.model,
+  };
 }
 
 export function upsertStageModelRoute(

@@ -70,11 +70,10 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 
 - Top controls include the operating mode selector, global **Paused** switch, live daemon status, **Scan Now**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
-- **Needs Your Input** lists waiting applications as single-line rows that open on click.
-- **Active** tracks live hiring stages (`screening`, `interviewing`, `post_interview`, and `offer`). Recruiting mail arriving via Gmail IMAP advances these stages automatically.
-- **Recent Runs** lists recent agent runs as single-line rows that open on click.
-- **Filtered / Skipped** logs deterministically skipped postings with the exact skip reason and a one-click **Run Anyway** override.
-- **Closed / Archived** groups terminal outcomes (`rejected`, `withdrawn`, and `dismissed`).
+- **Needs Your Action** lists applications waiting on you, grouped by company.
+- **Recent Findings** lists every open posting that passed your filters, grouped into collapsible companies. Ingest runs only the deterministic filter, so findings cost no AI calls.
+- **Rank** on a company reads each of its roles with the fast keyword model, one call per role without cached keywords. One more call then orders the roles against your profile and gives each a one-sentence rationale. Use it to pick the few roles at a company worth applying to.
+- Opening a finding creates its application. **Tailor resume** extracts keywords first when the posting has none, so a ranked posting reuses the keywords from its Rank run.
 
 ## Application View
 

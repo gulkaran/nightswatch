@@ -11,8 +11,9 @@ import {
   ingestJobUrl,
   loginWithToken,
   markMissionControlVisited,
+  openFinding,
   parseSseEvent,
-  runApplicationAnyway,
+  rankCompanyFindings,
   triggerBoardScan,
   updateApplicationAnswer,
   updateOperatingMode,
@@ -233,21 +234,11 @@ describe("API boundary validation", () => {
         matched: 5,
         matchedDelta: 5,
       },
-      counts: {
-        needs_input: 1,
-        working: 0,
-        submitted: 2,
-        active: 1,
-        filtered: 1,
-        closed: 0,
-      },
       needsInput: [],
       working: [],
-      active: [],
-      recentRuns: [],
-      filtered: [],
-      closed: [],
       submitted: [],
+      findings: [],
+      rankRuns: [],
     };
 
     const result = await fetchMissionControl(createJsonFetch(200, payload));
@@ -337,21 +328,11 @@ describe("API boundary validation", () => {
         matched: 5,
         matchedDelta: 5,
       },
-      counts: {
-        needs_input: 1,
-        working: 0,
-        submitted: 2,
-        active: 1,
-        filtered: 1,
-        closed: 0,
-      },
       needsInput: [],
       working: [],
-      active: [],
-      recentRuns: [],
-      filtered: [],
-      closed: [],
       submitted: [],
+      findings: [],
+      rankRuns: [],
     };
     const result = await updateOperatingMode(
       { operatingMode: "full_autopilot", daemonState: "paused" },
@@ -461,21 +442,11 @@ describe("API boundary validation", () => {
           matched: 0,
           matchedDelta: 0,
         },
-        counts: {
-          needs_input: 0,
-          working: 0,
-          submitted: 0,
-          active: 0,
-          filtered: 0,
-          closed: 0,
-        },
         needsInput: [],
         working: [],
-        active: [],
-        recentRuns: [],
-        filtered: [],
-        closed: [],
         submitted: [],
+        findings: [],
+        rankRuns: [],
       }),
     );
     expect(visitResult.sinceLastVisited.submitted).toBe(0);
@@ -497,16 +468,30 @@ describe("API boundary validation", () => {
     ).rejects.toThrow("Unsupported job board URL");
     expect(JSON.parse(ingestBody)).toEqual({ url: "https://example.com/nope" });
 
-    let runAnywayUrl = "";
+    let openUrl = "";
     await expect(
-      runApplicationAnyway(
-        "app-missing",
-        createJsonFetch(404, { error: "Application not found" }, (url) => {
-          runAnywayUrl = url;
+      openFinding(
+        "job-missing",
+        createJsonFetch(404, { error: "Posting not found" }, (url) => {
+          openUrl = url;
         }),
       ),
-    ).rejects.toThrow("Application not found");
-    expect(runAnywayUrl).toBe("/api/applications/app-missing/run-anyway");
+    ).rejects.toThrow("Posting not found");
+    expect(openUrl).toBe("/api/postings/job-missing/application");
+
+    let rankBody = "";
+    const ranking = await rankCompanyFindings(
+      "Acme",
+      createJsonFetch(
+        202,
+        { run: { status: "running", company: "Acme", total: 3, extracted: 1 } },
+        (_url, init) => {
+          rankBody = typeof init?.body === "string" ? init.body : "";
+        },
+      ),
+    );
+    expect(JSON.parse(rankBody)).toEqual({ company: "Acme" });
+    expect(ranking.run.status).toBe("running");
 
     await expect(
       completeOnboarding({

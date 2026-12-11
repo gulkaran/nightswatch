@@ -15,8 +15,8 @@ import {
   KnowledgeDocSchema,
   MissionControlResponseSchema,
   OnboardingStateResponseSchema,
+  OpenFindingResponseSchema,
   ProvidersHealthResponseSchema,
-  RunAnywayResponseSchema,
   ScanNowResponseSchema,
   SseEventSchema,
   TailorResumeResponseSchema,
@@ -28,7 +28,7 @@ import { addBoard } from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
-import { boards } from "../db/schema.js";
+import { boards, jobPostings } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
@@ -123,13 +123,13 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(13);
+      expect(health.schemaVersion).toBe(14);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
       const freshControl = MissionControlResponseSchema.parse(await freshRes.json());
       expect(freshControl.onboarded).toBe(false);
-      expect(freshControl.recentRuns).toHaveLength(0);
+      expect(freshControl.findings).toHaveLength(0);
 
       seedScenario(handle.db, handle.sqlite, "active-autopilot");
       const activeRes = await app.request("/api/mission-control");
@@ -140,9 +140,8 @@ describe("HTTP API & SSE", () => {
       expect(activeControl.needsInput.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.working.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.submitted.length).toBeGreaterThanOrEqual(1);
-      expect(activeControl.active.length).toBeGreaterThanOrEqual(1);
-      expect(activeControl.filtered.length).toBeGreaterThanOrEqual(1);
-      expect(activeControl.closed.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.findings.length).toBeGreaterThanOrEqual(1);
+      expect(activeControl.rankRuns).toEqual([]);
     } finally {
       handle.close();
     }
@@ -761,56 +760,87 @@ describe("HTTP API & SSE", () => {
     }
   });
 
-  it("overrides a filtered application via POST /api/applications/:id/run-anyway and emits SSE", async () => {
-    const { app, handle, eventBus } = createTestHarness({ scenario: "active-autopilot" });
-    const events: Array<{ type: string; applicationId?: string; status?: string }> = [];
-    const unsubscribe = eventBus.subscribe((event) => {
-      if (event.type === "application.updated") {
-        events.push({
-          type: event.type,
-          applicationId: event.applicationId,
-          status: event.status,
-        });
-      }
-    });
-
+  it("opens a finding as an application once via POST /api/postings/:id/application", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {
-      const beforeMc = MissionControlResponseSchema.parse(
-        await (await app.request("/api/mission-control")).json(),
-      );
-      const filteredApp = beforeMc.filtered[0];
-      expect(filteredApp).toBeDefined();
-      if (!filteredApp) {
-        return;
-      }
+      const posting = handle.db
+        .insert(jobPostings)
+        .values({
+          id: "job-unopened",
+          source: "greenhouse",
+          boardId: null,
+          externalId: "acme:9001",
+          company: "Acme",
+          companyLogoUrl: null,
+          title: "Software Engineer",
+          location: "Remote",
+          remotePolicy: "remote",
+          salaryRange: null,
+          url: "https://boards.greenhouse.io/acme/jobs/9001",
+          description: "Build TypeScript services.",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpansJson: "[]",
+          discoveredAt: "2026-04-15T18:00:00.000Z",
+          lastSeenAt: "2026-04-15T18:00:00.000Z",
+        })
+        .returning()
+        .get();
 
-      const runAnywayRes = await app.request(`/api/applications/${filteredApp.id}/run-anyway`, {
+      const readFinding = async () => {
+        const control = MissionControlResponseSchema.parse(
+          await (await app.request("/api/mission-control")).json(),
+        );
+        return control.findings.find((finding) => finding.postingId === posting.id);
+      };
+      expect((await readFinding())?.applicationId).toBeNull();
+
+      const first = await app.request(`/api/postings/${posting.id}/application`, {
         method: "POST",
       });
-      expect(runAnywayRes.status).toBe(200);
-      const payload = RunAnywayResponseSchema.parse(await runAnywayRes.json());
-      expect(payload.detail.application.status).toBe("working");
-      expect(events).toContainEqual({
-        type: "application.updated",
-        applicationId: filteredApp.id,
-        status: "working",
-      });
+      expect(first.status).toBe(201);
+      const { applicationId } = OpenFindingResponseSchema.parse(await first.json());
 
-      const repeatRes = await app.request(`/api/applications/${filteredApp.id}/run-anyway`, {
+      const again = await app.request(`/api/postings/${posting.id}/application`, {
         method: "POST",
       });
-      expect(repeatRes.status).toBe(409);
+      expect(again.status).toBe(200);
+      expect(OpenFindingResponseSchema.parse(await again.json()).applicationId).toBe(applicationId);
 
-      const missingRes = await app.request("/api/applications/does-not-exist/run-anyway", {
+      const finding = await readFinding();
+      expect(finding?.applicationId).toBe(applicationId);
+      expect(finding?.applicationStatus).toBe("working");
+      expect((await app.request(`/api/applications/${applicationId}`)).status).toBe(200);
+
+      const missing = await app.request("/api/postings/does-not-exist/application", {
         method: "POST",
       });
-      expect(missingRes.status).toBe(404);
+      expect(missing.status).toBe(404);
     } finally {
-      unsubscribe();
       handle.close();
     }
   });
 
+  it("rejects ranking a company with no open findings", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    try {
+      const res = await app.request("/api/findings/rank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company: "Nobody Inc" }),
+      });
+      expect(res.status).toBe(404);
+
+      const bad = await app.request("/api/findings/rank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(bad.status).toBe(400);
+    } finally {
+      handle.close();
+    }
+  });
   it("updates lastVisitedAt checkpoint via POST /api/runtime/visit", async () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {

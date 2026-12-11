@@ -139,15 +139,6 @@ describe("Phase 1A pipeline orchestrator", () => {
         sqlite: handle.sqlite,
         eventBus,
         fetchImpl: secondPollFetch,
-        extractKeywords: {
-          enabled: true,
-          provider: "claude",
-          runner: createStubRunner([
-            { keyword: "TypeScript", category: "technology", importance: "required" },
-            { keyword: "React", category: "technology", importance: "required" },
-            { keyword: "WebAssembly", category: "technology", importance: "preferred" },
-          ]),
-        },
       });
 
       expect(second.isFirstSync).toBe(false);
@@ -167,16 +158,12 @@ describe("Phase 1A pipeline orchestrator", () => {
         throw new Error("Expected Senior Product Engineer application to be created");
       }
 
+      // Ingest runs only the deterministic filter. Keywords wait for Rank or Tailor.
       const detail = getApplicationDetail(handle.db, passedApp.id);
-      expect(detail?.jobPosting.keywordSpans.map((s) => s.text)).toEqual([
-        "TypeScript",
-        "React",
-        "WebAssembly",
-      ]);
+      expect(detail?.jobPosting.keywordSpans).toEqual([]);
       expect(detail?.traceSteps.map((s) => `${s.stage}:${s.status}`)).toEqual([
         "discover:succeeded",
         "filter:succeeded",
-        "extract_keywords:succeeded",
       ]);
     } finally {
       handle.close();
@@ -228,7 +215,6 @@ describe("Phase 1A pipeline orchestrator", () => {
 
       const extraction = await runKeywordExtractionForApplication({
         db: handle.db,
-        sqlite: handle.sqlite,
         eventBus,
         applicationId: first.detail.application.id,
         provider: "codex",
@@ -294,7 +280,6 @@ describe("Phase 1A pipeline orchestrator", () => {
 
       await runKeywordExtractionForApplication({
         db: handle.db,
-        sqlite: handle.sqlite,
         applicationId: ingested.detail.application.id,
         provider: "codex",
         runner: capturingRunner,
@@ -304,7 +289,6 @@ describe("Phase 1A pipeline orchestrator", () => {
       resetStagePrompt(handle.db, "extract_keywords");
       await runKeywordExtractionForApplication({
         db: handle.db,
-        sqlite: handle.sqlite,
         applicationId: ingested.detail.application.id,
         provider: "codex",
         runner: capturingRunner,
@@ -519,7 +503,7 @@ describe("board catalog polling", () => {
     }
   });
 
-  it("re-polls an unchanged board as seen without duplicating rows or re-running extraction", async () => {
+  it("re-polls an unchanged board as seen without duplicating rows", async () => {
     const handle = openDatabase(":memory:");
     try {
       seedScenario(handle.db, handle.sqlite, "onboarded");
@@ -527,40 +511,18 @@ describe("board catalog polling", () => {
       const { fetchImpl } = createCountingFetch({
         [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },
       });
-      let extractionCalls = 0;
-      const runner: StructuredProviderRunner = {
-        async runStructured(request) {
-          extractionCalls += 1;
-          return {
-            data: request.schema.parse({ keywords: [] }),
-            provider: request.provider,
-            model: null,
-            durationMs: 1,
-            retries: 0,
-            rawOutput: "{}",
-          };
-        },
-      };
-      const poll = () =>
-        runBoardPoll({
-          db: handle.db,
-          sqlite: handle.sqlite,
-          fetchImpl,
-          extractKeywords: { enabled: true, provider: "claude", runner },
-        });
+      const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
 
       updateRuntimeState(handle.db, { firstSyncCompleted: true });
       handle.db.update(boards).set({ lastSuccessAt: "2026-04-15T18:00:00.000Z" }).run();
       const second = await poll();
       expect(second.discoveredCount).toBe(2);
-      expect(extractionCalls).toBe(2);
       const afterSecond = findBoard(handle.db, "greenhouse", "stripe");
 
       const third = await poll();
       expect(third.discoveredCount).toBe(0);
       expect(third.existingCount).toBe(2);
       expect(third.createdApplicationIds).toEqual([]);
-      expect(extractionCalls).toBe(2);
       expect(handle.db.select().from(jobPostings).all()).toHaveLength(2);
       const afterThird = findBoard(handle.db, "greenhouse", "stripe");
       expect(afterThird?.lastPostingCount).toBe(2);

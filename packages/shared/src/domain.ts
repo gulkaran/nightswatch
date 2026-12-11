@@ -865,6 +865,7 @@ export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
 
 export const RoutableStageSchema = z.enum([
   "extract_keywords",
+  "rank_findings",
   "tailor_resume",
   "autofill",
   "onboarding_conversion",

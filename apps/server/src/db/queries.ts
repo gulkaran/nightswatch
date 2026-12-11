@@ -3,7 +3,6 @@ import {
   type ApplicationAnswer,
   ApplicationAnswerSchema,
   type ApplicationBucket,
-  type ApplicationBucketCounts,
   type ApplicationDetail,
   ApplicationDetailSchema,
   type ApplicationLatestStep,
@@ -20,6 +19,8 @@ import {
   type CompleteOnboardingRequest,
   type DaemonState,
   DaemonStateSchema,
+  type Finding,
+  FindingSchema,
   JobPostingSchema,
   KeywordSpanSchema,
   type KnowledgeDoc,
@@ -33,6 +34,7 @@ import {
   OnboardingAgentsStateSchema,
   type OperatingMode,
   OperatingModeSchema,
+  type RankRun,
   ResumeDiffHunkSchema,
   type SourceId,
   type TailorTraceSnapshot,
@@ -44,7 +46,7 @@ import {
   getApplicationBucket,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
-import { and, asc, desc, eq, isNull, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "./client.js";
 import {
@@ -57,6 +59,7 @@ import {
   knowledgeDocs,
   onboardingAgentRuns,
   onboardingResumeSources,
+  postingRanks,
   providerPreferences,
   runtimeState,
   tailorTraces,
@@ -282,53 +285,58 @@ function toUtcMonthIndex(iso: string | null): number | null {
   return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
 
-export function getMissionControl(db: AppDatabase): MissionControlResponse {
+/** Open postings that passed the filter, ranked ones first by position, then the newest. */
+function listFindings(db: AppDatabase): Finding[] {
+  const rows = db
+    .select({
+      postingId: jobPostings.id,
+      applicationId: applications.id,
+      applicationStatus: applications.status,
+      company: jobPostings.company,
+      companyLogoUrl: jobPostings.companyLogoUrl,
+      title: jobPostings.title,
+      location: jobPostings.location,
+      remotePolicy: jobPostings.remotePolicy,
+      source: jobPostings.source,
+      discoveredAt: jobPostings.discoveredAt,
+      rankPosition: postingRanks.position,
+      rankRationale: postingRanks.rationale,
+      rankedAt: postingRanks.rankedAt,
+    })
+    .from(jobPostings)
+    .leftJoin(applications, eq(applications.jobPostingId, jobPostings.id))
+    .leftJoin(postingRanks, eq(postingRanks.jobPostingId, jobPostings.id))
+    .where(and(isNull(jobPostings.closedAt), eq(jobPostings.filterVerdict, "passed")))
+    .orderBy(
+      sql`${postingRanks.position} IS NULL`,
+      asc(postingRanks.position),
+      desc(jobPostings.discoveredAt),
+    )
+    .all();
+
+  return rows.map(({ rankPosition, rankRationale, rankedAt, ...row }) =>
+    FindingSchema.parse({
+      ...row,
+      rank:
+        rankPosition !== null && rankRationale !== null && rankedAt !== null
+          ? { position: rankPosition, rationale: rankRationale, rankedAt }
+          : null,
+    }),
+  );
+}
+
+export function getMissionControl(
+  db: AppDatabase,
+  rankRuns: readonly RankRun[] = [],
+): MissionControlResponse {
   const runtime = getRuntimeState(db);
   const allApps = listApplications(db);
-
-  const needsInput: ApplicationSummary[] = [];
-  const working: ApplicationSummary[] = [];
-  const submitted: ApplicationSummary[] = [];
-  const active: ApplicationSummary[] = [];
-  const filtered: ApplicationSummary[] = [];
-  const closed: ApplicationSummary[] = [];
-
-  for (const app of allApps) {
-    const bucket = getApplicationBucket(app.status);
-    switch (bucket) {
-      case "needs_input":
-        needsInput.push(app);
-        break;
-      case "working":
-        working.push(app);
-        break;
-      case "submitted":
-        submitted.push(app);
-        break;
-      case "active":
-        active.push(app);
-        break;
-      case "filtered":
-        filtered.push(app);
-        break;
-      case "closed":
-        closed.push(app);
-        break;
-      default: {
-        const _exhaustive: never = bucket;
-        return _exhaustive;
-      }
-    }
-  }
-
-  const counts: ApplicationBucketCounts = {
-    needs_input: needsInput.length,
-    working: working.length,
-    submitted: submitted.length,
-    active: active.length,
-    filtered: filtered.length,
-    closed: closed.length,
-  };
+  const inBucket = (bucket: ApplicationBucket) =>
+    allApps.filter((app) => getApplicationBucket(app.status) === bucket);
+  const needsInput = inBucket("needs_input");
+  const working = inBucket("working");
+  const submitted = inBucket("submitted");
+  const active = inBucket("active");
 
   const lastVisited = runtime.lastVisitedAt;
   const isSinceLastVisited = (timestamp: string | null): boolean => {
@@ -443,14 +451,11 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     activity,
     usage,
     thisMonth,
-    counts,
     needsInput,
     working,
-    active,
-    recentRuns: allApps.slice(0, 10),
-    filtered,
-    closed,
     submitted,
+    findings: listFindings(db),
+    rankRuns,
   });
 }
 
@@ -712,71 +717,6 @@ export function getTailorTrace(db: AppDatabase, applicationId: string): TailorTr
   } catch {
     return null;
   }
-}
-
-export type RunAnywayResult =
-  | { kind: "not_found" }
-  | { kind: "not_filtered"; status: ApplicationStatus }
-  | { kind: "updated"; detail: ApplicationDetail; updatedAt: string };
-
-export function overrideFilteredApplication(
-  db: AppDatabase,
-  applicationId: string,
-): RunAnywayResult {
-  const row = db
-    .select({
-      id: applications.id,
-      status: applications.status,
-    })
-    .from(applications)
-    .where(eq(applications.id, applicationId))
-    .get();
-
-  if (!row) {
-    return { kind: "not_found" };
-  }
-
-  const currentStatus = ApplicationStatusSchema.parse(row.status);
-  if (currentStatus !== "filtered") {
-    return { kind: "not_filtered", status: currentStatus };
-  }
-
-  const updatedAt = new Date().toISOString();
-  db.update(applications)
-    .set({
-      status: "working",
-      needsInputReason: null,
-      updatedAt,
-    })
-    .where(eq(applications.id, applicationId))
-    .run();
-
-  db.insert(traceSteps)
-    .values({
-      id: `step-${crypto.randomUUID().slice(0, 12)}`,
-      applicationId,
-      stage: "filter",
-      status: "succeeded",
-      provider: null,
-      model: null,
-      durationMs: 0,
-      retries: 0,
-      error: "Manual Run Anyway override",
-      startedAt: updatedAt,
-      finishedAt: updatedAt,
-    })
-    .run();
-
-  const detail = getApplicationDetail(db, applicationId);
-  if (!detail) {
-    return { kind: "not_found" };
-  }
-
-  return {
-    kind: "updated",
-    detail,
-    updatedAt,
-  };
 }
 
 export interface ProviderPreferenceRecord {

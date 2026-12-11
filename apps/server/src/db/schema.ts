@@ -124,6 +124,20 @@ export const jobPostings = sqliteTable(
   ],
 );
 
+/** A posting's place in its company's latest Rank run. The row is absent until one ranks it. */
+export const postingRanks = sqliteTable(
+  "posting_ranks",
+  {
+    jobPostingId: text("job_posting_id")
+      .primaryKey()
+      .references(() => jobPostings.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    rationale: text("rationale").notNull(),
+    rankedAt: text("ranked_at").notNull(),
+  },
+  (table) => [check("posting_ranks_position", sql`${table.position} >= 1`)],
+);
+
 export const applications = sqliteTable(
   "applications",
   {
@@ -292,6 +306,7 @@ export const schema = {
   appSettings,
   stageModelRoutes,
   stagePrompts,
+  postingRanks,
   applicationAnswers,
   traceSteps,
   chatMessages,

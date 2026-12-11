@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   AppSettingsSchema,
   ApplicationAnswerSchema,
-  type ApplicationBucket,
   ApplicationStatusSchema,
   AtsSourceIdSchema,
   BoardFailureKindSchema,
@@ -75,16 +74,6 @@ export const ChatCountsSchema = z.object({
 }) satisfies z.ZodType<Record<ChatSection, number>>;
 export type ChatCounts = z.infer<typeof ChatCountsSchema>;
 
-export const ApplicationBucketCountsSchema = z.object({
-  needs_input: z.number().int().nonnegative(),
-  working: z.number().int().nonnegative(),
-  submitted: z.number().int().nonnegative(),
-  active: z.number().int().nonnegative(),
-  filtered: z.number().int().nonnegative(),
-  closed: z.number().int().nonnegative(),
-}) satisfies z.ZodType<Record<ApplicationBucket, number>>;
-export type ApplicationBucketCounts = z.infer<typeof ApplicationBucketCountsSchema>;
-
 export const ApplicationDetailSchema = z.object({
   application: ApplicationSummarySchema,
   readOnly: z.boolean(),
@@ -142,6 +131,47 @@ export const MissionControlMonthlyStatsSchema = z.object({
 });
 export type MissionControlMonthlyStats = z.infer<typeof MissionControlMonthlyStatsSchema>;
 
+/** Where a company's Rank run stands. A finished run leaves no entry; its ranks are persisted. */
+export const RankRunSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("running"),
+    company: z.string().min(1),
+    total: z.number().int().nonnegative(),
+    extracted: z.number().int().nonnegative(),
+  }),
+  z.object({
+    status: z.literal("failed"),
+    company: z.string().min(1),
+    error: z.string().min(1),
+    finishedAt: z.string().datetime({ offset: true }),
+  }),
+]);
+export type RankRun = z.infer<typeof RankRunSchema>;
+
+export const FindingRankSchema = z.object({
+  /** 1 is the best fit among the company's findings when it was ranked. */
+  position: z.number().int().positive(),
+  rationale: z.string(),
+  rankedAt: z.string().datetime({ offset: true }),
+});
+export type FindingRank = z.infer<typeof FindingRankSchema>;
+
+/** An open posting that passed the filter. It has an application only once someone opens it. */
+export const FindingSchema = z.object({
+  postingId: z.string().min(1),
+  applicationId: z.string().min(1).nullable(),
+  applicationStatus: ApplicationStatusSchema.nullable(),
+  company: z.string().min(1),
+  companyLogoUrl: z.string().nullable(),
+  title: z.string().min(1),
+  location: z.string(),
+  remotePolicy: z.string(),
+  source: SourceIdSchema,
+  discoveredAt: z.string().datetime({ offset: true }),
+  rank: FindingRankSchema.nullable(),
+});
+export type Finding = z.infer<typeof FindingSchema>;
+
 export const MissionControlResponseSchema = z.object({
   onboarded: z.boolean(),
   operatingMode: OperatingModeSchema,
@@ -151,14 +181,12 @@ export const MissionControlResponseSchema = z.object({
   activity: MissionControlActivitySchema,
   usage: MissionControlUsageSchema,
   thisMonth: MissionControlMonthlyStatsSchema,
-  counts: ApplicationBucketCountsSchema,
   needsInput: z.array(ApplicationSummarySchema),
   working: z.array(ApplicationSummarySchema),
-  active: z.array(ApplicationSummarySchema),
-  recentRuns: z.array(ApplicationSummarySchema),
-  filtered: z.array(ApplicationSummarySchema),
-  closed: z.array(ApplicationSummarySchema),
   submitted: z.array(ApplicationSummarySchema),
+  /** Ranked findings first by position, then the newest. */
+  findings: z.array(FindingSchema),
+  rankRuns: z.array(RankRunSchema),
 });
 export type MissionControlResponse = z.infer<typeof MissionControlResponseSchema>;
 
@@ -183,6 +211,21 @@ export const IngestJobUrlResponseSchema = z.object({
   detail: ApplicationDetailSchema,
 });
 export type IngestJobUrlResponse = z.infer<typeof IngestJobUrlResponseSchema>;
+
+export const RankFindingsRequestSchema = z.object({
+  company: z.string().min(1),
+});
+export type RankFindingsRequest = z.infer<typeof RankFindingsRequestSchema>;
+
+export const RankFindingsResponseSchema = z.object({
+  run: RankRunSchema,
+});
+export type RankFindingsResponse = z.infer<typeof RankFindingsResponseSchema>;
+
+export const OpenFindingResponseSchema = z.object({
+  applicationId: z.string().min(1),
+});
+export type OpenFindingResponse = z.infer<typeof OpenFindingResponseSchema>;
 
 export const ProviderModelSchema = z.object({
   id: z.string().min(1),
@@ -339,11 +382,6 @@ export const BoardResponseSchema = z.object({
   board: BoardSchema,
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
-
-export const RunAnywayResponseSchema = z.object({
-  detail: ApplicationDetailSchema,
-});
-export type RunAnywayResponse = z.infer<typeof RunAnywayResponseSchema>;
 
 export const OnboardingStateResponseSchema = z.object({
   onboarded: z.boolean(),

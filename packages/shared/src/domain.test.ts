@@ -256,7 +256,7 @@ describe("API schemas", () => {
     ).toBe(false);
   });
 
-  it("parses MissionControlResponse and requires all bucket counts", () => {
+  it("parses MissionControlResponse findings and rank runs", () => {
     const valid = MissionControlResponseSchema.parse({
       onboarded: true,
       operatingMode: "approve_before_submit",
@@ -280,32 +280,33 @@ describe("API schemas", () => {
         matched: 5,
         matchedDelta: 3,
       },
-      counts: {
-        needs_input: 1,
-        working: 0,
-        submitted: 2,
-        active: 1,
-        filtered: 3,
-        closed: 0,
-      },
       needsInput: [sampleSummary],
       working: [],
-      active: [],
-      recentRuns: [sampleSummary],
-      filtered: [],
-      closed: [],
       submitted: [],
+      findings: [
+        {
+          postingId: "job-1",
+          applicationId: null,
+          applicationStatus: null,
+          company: "Stripe",
+          companyLogoUrl: null,
+          title: "Software Engineer, Payments",
+          location: "Remote",
+          remotePolicy: "remote",
+          source: "greenhouse",
+          discoveredAt: NOW,
+          rank: { position: 1, rationale: "Matches the payments work.", rankedAt: NOW },
+        },
+      ],
+      rankRuns: [{ status: "running", company: "Ramp", total: 4, extracted: 1 }],
     });
-    expect(valid.counts.needs_input).toBe(1);
+    expect(valid.findings[0]?.rank?.position).toBe(1);
 
-    const missingCount = MissionControlResponseSchema.safeParse({
+    const failedWithoutError = MissionControlResponseSchema.safeParse({
       ...valid,
-      counts: {
-        needs_input: 1,
-        working: 0,
-      },
+      rankRuns: [{ status: "failed", company: "Ramp", finishedAt: NOW }],
     });
-    expect(missingCount.success).toBe(false);
+    expect(failedWithoutError.success).toBe(false);
   });
 
   it("validates mutation request payloads", () => {

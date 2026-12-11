@@ -46,13 +46,15 @@ import {
   OnboardingAgentsResponseSchema,
   type OnboardingStateResponse,
   OnboardingStateResponseSchema,
+  type OpenFindingResponse,
+  OpenFindingResponseSchema,
   type ProviderStatusResponse,
   ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
   ProvidersHealthResponseSchema,
+  type RankFindingsResponse,
+  RankFindingsResponseSchema,
   type RoutableStage,
-  type RunAnywayResponse,
-  RunAnywayResponseSchema,
   type ScanNowResponse,
   ScanNowResponseSchema,
   type SettingsResponse,
@@ -125,7 +127,9 @@ export const API_ENDPOINTS = {
   ingestJobUrl: "/api/jobs/ingest-url",
   applications: "/api/applications",
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
-  applicationRunAnyway: (id: string) => `/api/applications/${encodeURIComponent(id)}/run-anyway`,
+  postingApplication: (postingId: string) =>
+    `/api/postings/${encodeURIComponent(postingId)}/application`,
+  findingsRank: "/api/findings/rank",
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
@@ -485,14 +489,28 @@ export function startBoardHarvest(
   });
 }
 
-export function runApplicationAnyway(
-  applicationId: string,
+/** Returns the posting's application, creating it the first time a finding is opened. */
+export function openFinding(
+  postingId: string,
   fetchImpl?: FetchLike,
-): Promise<RunAnywayResponse> {
+): Promise<OpenFindingResponse> {
   return requestJson({
-    url: API_ENDPOINTS.applicationRunAnyway(applicationId),
+    url: API_ENDPOINTS.postingApplication(postingId),
     method: "POST",
-    parse: (payload) => parseApiResponse(RunAnywayResponseSchema, payload, "run anyway"),
+    parse: (payload) => parseApiResponse(OpenFindingResponseSchema, payload, "open finding"),
+    fetchImpl,
+  });
+}
+
+export function rankCompanyFindings(
+  company: string,
+  fetchImpl?: FetchLike,
+): Promise<RankFindingsResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.findingsRank,
+    method: "POST",
+    body: { company },
+    parse: (payload) => parseApiResponse(RankFindingsResponseSchema, payload, "rank findings"),
     fetchImpl,
   });
 }
@@ -939,6 +957,7 @@ const SSE_EVENT_NAMES = [
   "daemon.state_changed",
   "tailor.trace_updated",
   "onboarding.agent_updated",
+  "findings.rank_updated",
 ] as const;
 
 export function useNightswatchEvents(): SseConnectionStatus {
@@ -987,6 +1006,10 @@ export function useNightswatchEvents(): SseConnectionStatus {
             queryKeys.tailorTrace(parsed.applicationId),
             { trace: parsed.trace },
           );
+          break;
+        case "findings.rank_updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
           break;
         case "onboarding.agent_updated":
           setStatus("connected");

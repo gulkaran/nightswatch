@@ -53,9 +53,12 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 
 - Place the operating mode selector (`Full Autopilot`, `Approve Before Submit`, `Discover`), global **Paused** switch, live daemon status, **Scan Now** button, and **Paste Job URL** input in the top bar.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
-- Render **Needs Your Input**, **Active**, **Recent Runs**, **Filtered / Skipped**, and **Closed / Archived** as stacked single-line list sections.
-- Clicking any application row opens `/apps/$id`.
-- Each row in **Filtered / Skipped** shows the exact deterministic skip reason and a one-click **Run Anyway** button.
+- Render **Needs Your Action** and **Recent Findings** as two stacked sections below the activity, usage, and monthly cards.
+- Group the rows of both sections by company. Each company is a collapsible row with its logo, name, and role count. **Needs Your Action** companies start expanded and **Recent Findings** companies start collapsed.
+- Order **Recent Findings** companies by their newest posting. Inside a company, ranked roles come first by position, then the newest unranked roles.
+- Give each **Recent Findings** company a **Rank** button, labeled **Re-rank** once any of its roles has a rank. While a run reads postings, the button shows `Reading <done>/<total>`, then `Ranking`. A failed run shows its error under the company row.
+- A ranked row shows its position and the ranker's one-sentence rationale. An unranked row shows its location.
+- Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
 
 ## Application View layout and top breadcrumbs
 

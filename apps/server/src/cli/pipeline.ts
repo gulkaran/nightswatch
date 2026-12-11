@@ -51,8 +51,8 @@ function printUsage(): void {
     `${[
       "Usage:",
       "  tsx src/cli/pipeline.ts providers",
-      "  tsx src/cli/pipeline.ts poll [--extract-keywords] [--provider claude|codex|agy] [--model <id>]",
-      "  tsx src/cli/pipeline.ts ingest-url <url> [--extract-keywords] [--provider claude|codex|agy] [--model <id>]",
+      "  tsx src/cli/pipeline.ts poll",
+      "  tsx src/cli/pipeline.ts ingest-url <url>",
       "  tsx src/cli/pipeline.ts keywords <applicationId> [--provider claude|codex|agy] [--model <id>] [--prompt-file <path>]",
       "  tsx src/cli/pipeline.ts tailor <job-url-or-application-id> [--resume <path>] [--provider claude|codex|agy] [--model <id>] [--prompt-file <path>] [--keep-tmp]",
     ].join("\n")}\n`,
@@ -148,14 +148,9 @@ async function main(): Promise<void> {
 
   try {
     if (command === "poll") {
-      const extractEnabled = hasFlag(rest, "--extract-keywords");
-      const provider = parseProvider(parseFlagValue(rest, "--provider"));
-      const model = parseFlagValue(rest, "--model");
-
       const result = await runBoardPoll({
         db: handle.db,
         sqlite: handle.sqlite,
-        extractKeywords: extractEnabled ? { enabled: true, provider, model } : undefined,
       });
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;
@@ -169,15 +164,10 @@ async function main(): Promise<void> {
         return;
       }
 
-      const extractEnabled = hasFlag(rest, "--extract-keywords");
-      const provider = parseProvider(parseFlagValue(rest, "--provider"));
-      const model = parseFlagValue(rest, "--model");
-
       const result = await ingestJobByUrl({
         db: handle.db,
         sqlite: handle.sqlite,
         url,
-        extractKeywords: extractEnabled ? { enabled: true, provider, model } : undefined,
       });
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;
@@ -198,7 +188,6 @@ async function main(): Promise<void> {
 
       const result = await runKeywordExtractionForApplication({
         db: handle.db,
-        sqlite: handle.sqlite,
         applicationId,
         provider,
         model,
@@ -241,7 +230,6 @@ async function main(): Promise<void> {
         if (ingested.detail.jobPosting.keywordSpans.length === 0) {
           await runKeywordExtractionForApplication({
             db: handle.db,
-            sqlite: handle.sqlite,
             applicationId,
             provider,
             model,
@@ -258,7 +246,6 @@ async function main(): Promise<void> {
         if (detail.jobPosting.keywordSpans.length === 0) {
           await runKeywordExtractionForApplication({
             db: handle.db,
-            sqlite: handle.sqlite,
             applicationId,
             provider,
             model,

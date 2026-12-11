@@ -13,6 +13,7 @@ import {
   getMissionControl,
   getOnboardingAgentsState,
   getOnboardingResumeSource,
+  listApplications,
   saveOnboardingResumeSource,
   updateApplicationAnswer,
   upsertOnboardingAgentRun,
@@ -40,10 +41,10 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(13);
+      expect(getSchemaVersion(handle.sqlite)).toBe(14);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(13);
+      expect(getSchemaVersion(handle.sqlite)).toBe(14);
 
       const tables = handle.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -129,7 +130,8 @@ describe("Seed scenarios", () => {
       expect(freshControl.onboarded).toBe(false);
       expect(freshControl.operatingMode).toBe("discover");
       expect(freshControl.daemonState).toBe("paused");
-      expect(freshControl.counts.needs_input).toBe(0);
+      expect(freshControl.needsInput).toHaveLength(0);
+      expect(freshControl.findings).toHaveLength(0);
 
       const onboardedResult = seedScenario(handle.db, handle.sqlite, "onboarded");
       expect(onboardedResult.counts.profiles).toBe(1);
@@ -144,14 +146,12 @@ describe("Seed scenarios", () => {
       const autopilotControl = getMissionControl(handle.db);
       expect(autopilotControl.onboarded).toBe(true);
       expect(autopilotControl.operatingMode).toBe("full_autopilot");
-      expect(autopilotControl.counts.needs_input).toBeGreaterThanOrEqual(1);
-      expect(autopilotControl.counts.working).toBeGreaterThanOrEqual(1);
-      expect(autopilotControl.counts.submitted).toBeGreaterThanOrEqual(1);
-      expect(autopilotControl.counts.active).toBeGreaterThanOrEqual(1);
-      expect(autopilotControl.counts.filtered).toBeGreaterThanOrEqual(1);
-      expect(autopilotControl.counts.closed).toBeGreaterThanOrEqual(1);
+      expect(autopilotControl.needsInput.length).toBeGreaterThanOrEqual(1);
+      expect(autopilotControl.working.length).toBeGreaterThanOrEqual(1);
+      expect(autopilotControl.submitted.length).toBeGreaterThanOrEqual(1);
+      expect(autopilotControl.findings.length).toBeGreaterThanOrEqual(1);
 
-      for (const summary of autopilotControl.recentRuns) {
+      for (const summary of listApplications(handle.db)) {
         const detail = getApplicationDetail(handle.db, summary.id);
         expect(detail).not.toBeNull();
         if (!detail) {

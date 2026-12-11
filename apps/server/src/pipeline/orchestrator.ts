@@ -41,19 +41,9 @@ import {
   createCliProviderRunner,
 } from "../providers/index.js";
 import { type FinalResumeValidator, tailorResumeForApplication } from "../resume/index.js";
-import { getAppSettings, getCustomStagePrompt } from "../settings/index.js";
-import { extractKeywordsForPosting } from "./extract-keywords.js";
+import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
+import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
 import { evaluatePostingFilter } from "./filter.js";
-
-export interface KeywordExtractionOptions {
-  enabled: boolean;
-  provider: CliProvider;
-  model?: string;
-  promptOverride?: string;
-  runner?: StructuredProviderRunner;
-  timeoutMs?: number;
-  maxRetries?: number;
-}
 
 export interface IngestPostingResult {
   created: boolean;
@@ -61,7 +51,6 @@ export interface IngestPostingResult {
   applicationId: string | null;
   filterVerdict: "passed" | "skipped";
   filterReason: string | null;
-  keywordSpans: KeywordSpan[];
 }
 
 export interface PollRunResult {
@@ -131,12 +120,44 @@ function recordTraceStep(
     .run();
 }
 
+type JobPostingRow = typeof jobPostings.$inferSelect;
+
+/** Runs the fast keyword model on one posting and caches its spans on the posting row. */
+export async function extractPostingKeywords(input: {
+  db: AppDatabase;
+  posting: JobPostingRow;
+  target: { provider: CliProvider; model?: string };
+  runner: StructuredProviderRunner;
+  promptOverride?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+}): Promise<KeywordExtractionResult> {
+  const extraction = await extractKeywordsForPosting({
+    postingId: input.posting.id,
+    title: input.posting.title,
+    company: input.posting.company,
+    description: input.posting.description,
+    provider: input.target.provider,
+    model: input.target.model,
+    promptOverride: input.promptOverride ?? getCustomStagePrompt(input.db, "extract_keywords"),
+    runner: input.runner,
+    timeoutMs: input.timeoutMs,
+    maxRetries: input.maxRetries,
+  });
+  input.db
+    .update(jobPostings)
+    .set({ keywordSpansJson: JSON.stringify(extraction.spans) })
+    .where(eq(jobPostings.id, input.posting.id))
+    .run();
+  return extraction;
+}
+
 export async function runKeywordExtractionForApplication(input: {
   db: AppDatabase;
-  sqlite: SqliteDatabase;
   eventBus?: EventBus;
   applicationId: string;
-  provider: CliProvider;
+  /** Overrides the configured extract_keywords route. */
+  provider?: CliProvider;
   model?: string;
   promptOverride?: string;
   runner?: StructuredProviderRunner;
@@ -157,32 +178,23 @@ export async function runKeywordExtractionForApplication(input: {
     throw new Error(`Application not found: ${input.applicationId}`);
   }
 
-  const runner = input.runner ?? createCliProviderRunner();
+  const target = input.provider
+    ? { provider: input.provider, model: input.model }
+    : resolveStageTarget(input.db, "extract_keywords");
   const startedAt = new Date().toISOString();
   const startedMs = performance.now();
 
   try {
-    const extraction = await extractKeywordsForPosting({
-      postingId: row.posting.id,
-      title: row.posting.title,
-      company: row.posting.company,
-      description: row.posting.description,
-      provider: input.provider,
-      model: input.model,
-      promptOverride: input.promptOverride ?? getCustomStagePrompt(input.db, "extract_keywords"),
-      runner,
+    const extraction = await extractPostingKeywords({
+      db: input.db,
+      posting: row.posting,
+      target,
+      runner: input.runner ?? createCliProviderRunner(),
+      promptOverride: input.promptOverride,
       timeoutMs: input.timeoutMs,
       maxRetries: input.maxRetries,
     });
     const finishedAt = new Date().toISOString();
-
-    input.db
-      .update(jobPostings)
-      .set({
-        keywordSpansJson: JSON.stringify(extraction.spans),
-      })
-      .where(eq(jobPostings.id, row.posting.id))
-      .run();
 
     input.db
       .update(applications)
@@ -225,8 +237,8 @@ export async function runKeywordExtractionForApplication(input: {
       applicationId: input.applicationId,
       stage: "extract_keywords",
       status: "failed",
-      provider: input.provider,
-      model: input.model ?? null,
+      provider: target.provider,
+      model: target.model ?? null,
       durationMs: Math.round(performance.now() - startedMs),
       retries: 0,
       error: message,
@@ -266,7 +278,6 @@ export async function ingestNormalizedPosting(input: {
   /** Catalog board that listed or owns the posting, or null when the catalog has none. */
   boardId: string | null;
   indexOnly: boolean;
-  extractKeywords?: KeywordExtractionOptions;
 }): Promise<IngestPostingResult> {
   const existingPosting = input.db
     .select()
@@ -304,7 +315,6 @@ export async function ingestNormalizedPosting(input: {
       applicationId: existingApp?.id ?? null,
       filterVerdict: existingPosting.filterVerdict as "passed" | "skipped",
       filterReason: existingPosting.filterReason,
-      keywordSpans: JSON.parse(existingPosting.keywordSpansJson) as KeywordSpan[],
     };
   }
 
@@ -348,7 +358,6 @@ export async function ingestNormalizedPosting(input: {
       applicationId: null,
       filterVerdict: filterResult.verdict,
       filterReason: filterResult.reason,
-      keywordSpans: [],
     };
   }
 
@@ -393,30 +402,12 @@ export async function ingestNormalizedPosting(input: {
     updatedAt: filterEndIso,
   });
 
-  let keywordSpans: KeywordSpan[] = [];
-  if (filterResult.verdict === "passed" && input.extractKeywords?.enabled) {
-    const extraction = await runKeywordExtractionForApplication({
-      db: input.db,
-      sqlite: input.sqlite,
-      eventBus: input.eventBus,
-      applicationId,
-      provider: input.extractKeywords.provider,
-      model: input.extractKeywords.model,
-      promptOverride: input.extractKeywords.promptOverride,
-      runner: input.extractKeywords.runner,
-      timeoutMs: input.extractKeywords.timeoutMs,
-      maxRetries: input.extractKeywords.maxRetries,
-    });
-    keywordSpans = extraction.spans;
-  }
-
   return {
     created: true,
     postingId,
     applicationId,
     filterVerdict: filterResult.verdict,
     filterReason: filterResult.reason,
-    keywordSpans,
   };
 }
 
@@ -425,7 +416,6 @@ export async function runBoardPoll(input: {
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
   fetchImpl?: typeof fetch;
-  extractKeywords?: KeywordExtractionOptions;
 }): Promise<PollRunResult> {
   const runtime = getRuntimeState(input.db);
   const isFirstSync = !runtime.firstSyncCompleted;
@@ -482,7 +472,6 @@ export async function runBoardPoll(input: {
         posting,
         boardId: board.id,
         indexOnly: boardIndexOnly,
-        extractKeywords: boardIndexOnly ? undefined : input.extractKeywords,
       });
 
       if (!ingested.created) {
@@ -561,13 +550,80 @@ export async function runBoardPoll(input: {
   };
 }
 
+/**
+ * Returns the posting's application, creating it with discover and filter trace steps when the
+ * posting has none yet. Null when the posting does not exist.
+ */
+export function ensureApplicationForPosting(input: {
+  db: AppDatabase;
+  eventBus?: EventBus;
+  postingId: string;
+}): { applicationId: string; created: boolean } | null {
+  const posting = input.db
+    .select({ filterVerdict: jobPostings.filterVerdict, filterReason: jobPostings.filterReason })
+    .from(jobPostings)
+    .where(eq(jobPostings.id, input.postingId))
+    .get();
+  if (!posting) {
+    return null;
+  }
+  const existing = input.db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(eq(applications.jobPostingId, input.postingId))
+    .get();
+  if (existing) {
+    return { applicationId: existing.id, created: false };
+  }
+
+  const now = new Date().toISOString();
+  const passed = posting.filterVerdict === "passed";
+  const status: ApplicationStatus = passed ? "working" : "filtered";
+  const applicationId = makeId("app");
+  input.db
+    .insert(applications)
+    .values({
+      id: applicationId,
+      jobPostingId: input.postingId,
+      status,
+      needsInputReason: null,
+      submittedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  recordTraceStep(input.db, {
+    applicationId,
+    stage: "discover",
+    status: "succeeded",
+    durationMs: 0,
+    startedAt: now,
+    finishedAt: now,
+  });
+  recordTraceStep(input.db, {
+    applicationId,
+    stage: "filter",
+    status: passed ? "succeeded" : "skipped",
+    durationMs: 0,
+    error: posting.filterReason,
+    startedAt: now,
+    finishedAt: now,
+  });
+  input.eventBus?.publish({
+    type: "application.updated",
+    applicationId,
+    status,
+    updatedAt: now,
+  });
+  return { applicationId, created: true };
+}
+
 export async function ingestJobByUrl(input: {
   db: AppDatabase;
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
   url: string;
   fetchImpl?: typeof fetch;
-  extractKeywords?: KeywordExtractionOptions;
 }): Promise<IngestJobUrlResult> {
   const { posting, board } = await fetchPostingByUrl(input.url, {
     fetchImpl: input.fetchImpl,
@@ -580,79 +636,21 @@ export async function ingestJobByUrl(input: {
     posting,
     boardId: board?.id ?? null,
     indexOnly: false,
-    extractKeywords: input.extractKeywords,
   });
   // A successful direct fetch is evidence the posting is live.
   markPostingsListed(input.db, posting.source, [posting.externalId], new Date());
 
-  if (!ingested.applicationId) {
-    const now = new Date().toISOString();
-    const status: ApplicationStatus = ingested.filterVerdict === "passed" ? "working" : "filtered";
-    const applicationId = makeId("app");
-    input.db
-      .insert(applications)
-      .values({
-        id: applicationId,
-        jobPostingId: ingested.postingId,
-        status,
-        needsInputReason: null,
-        submittedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run();
-
-    recordTraceStep(input.db, {
-      applicationId,
-      stage: "discover",
-      status: "succeeded",
-      durationMs: 0,
-      startedAt: now,
-      finishedAt: now,
-    });
-
-    recordTraceStep(input.db, {
-      applicationId,
-      stage: "filter",
-      status: ingested.filterVerdict === "passed" ? "succeeded" : "skipped",
-      durationMs: 0,
-      error: ingested.filterReason,
-      startedAt: now,
-      finishedAt: now,
-    });
-
-    input.eventBus?.publish({
-      type: "application.updated",
-      applicationId,
-      status,
-      updatedAt: now,
-    });
-
-    if (ingested.filterVerdict === "passed" && input.extractKeywords?.enabled) {
-      await runKeywordExtractionForApplication({
-        db: input.db,
-        sqlite: input.sqlite,
-        eventBus: input.eventBus,
-        applicationId,
-        provider: input.extractKeywords.provider,
-        model: input.extractKeywords.model,
-        promptOverride: input.extractKeywords.promptOverride,
-        runner: input.extractKeywords.runner,
-        timeoutMs: input.extractKeywords.timeoutMs,
-        maxRetries: input.extractKeywords.maxRetries,
-      });
-    }
-
-    const detail = getApplicationDetail(input.db, applicationId);
-    if (!detail) {
-      throw new Error(`Failed to load newly created application ${applicationId}`);
-    }
-    return { created: true, detail };
+  const ensured = ensureApplicationForPosting({
+    db: input.db,
+    eventBus: input.eventBus,
+    postingId: ingested.postingId,
+  });
+  if (!ensured) {
+    throw new Error(`Failed to load ingested posting ${ingested.postingId}`);
   }
-
-  const detail = getApplicationDetail(input.db, ingested.applicationId);
+  const detail = getApplicationDetail(input.db, ensured.applicationId);
   if (!detail) {
-    throw new Error(`Failed to load application ${ingested.applicationId}`);
+    throw new Error(`Failed to load application ${ensured.applicationId}`);
   }
-  return { created: ingested.created, detail };
+  return { created: ingested.created || ensured.created, detail };
 }

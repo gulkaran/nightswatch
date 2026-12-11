@@ -1,6 +1,9 @@
-import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { ActivityHeatmapCard } from "@/components/mission-control/ActivityHeatmapCard";
+import {
+  NeedsActionSection,
+  RecentFindingsSection,
+} from "@/components/mission-control/CompanySections";
 import { JobUrlComposer } from "@/components/mission-control/JobUrlComposer";
 import { ThisMonthCard, UsageCard } from "@/components/mission-control/StatsCards";
 import { Badge } from "@/components/ui/badge";
@@ -8,8 +11,9 @@ import { Button } from "@/components/ui/button";
 import {
   fetchMissionControl,
   ingestJobUrl,
+  openFinding,
   queryKeys,
-  runApplicationAnyway,
+  rankCompanyFindings,
   triggerBoardScan,
   updateOperatingMode,
 } from "@/lib/api";
@@ -21,198 +25,12 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowUpRight, ChevronRight, RotateCcw, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
-function formatStatusLabel(status: ApplicationStatus): string {
-  switch (status) {
-    case "working":
-      return "Working";
-    case "needs_input":
-      return "Needs Input";
-    case "submitted":
-      return "Submitted";
-    case "screening":
-      return "Screening";
-    case "interviewing":
-      return "Interviewing";
-    case "post_interview":
-      return "Post-Interview";
-    case "offer":
-      return "Offer";
-    case "filtered":
-      return "Filtered";
-    case "rejected":
-      return "Rejected";
-    case "withdrawn":
-      return "Withdrawn";
-    case "dismissed":
-      return "Dismissed";
-    default: {
-      const _exhaustive: never = status;
-      return _exhaustive;
-    }
-  }
-}
-
-function getStatusVariant(
-  status: ApplicationStatus,
-): "default" | "secondary" | "outline" | "matched" | "missing" | "stretch" | "info" {
-  switch (status) {
-    case "needs_input":
-      return "stretch";
-    case "working":
-      return "info";
-    case "submitted":
-    case "screening":
-    case "interviewing":
-    case "post_interview":
-    case "offer":
-      return "matched";
-    case "filtered":
-      return "secondary";
-    case "rejected":
-    case "withdrawn":
-    case "dismissed":
-      return "missing";
-    default: {
-      const _exhaustive: never = status;
-      return _exhaustive;
-    }
-  }
-}
-
-function ApplicationSection({
-  title,
-  items,
-  emptyLabel,
-  defaultOpen = true,
-  highlightPriority = false,
-  showFilterReason = false,
-  onRunAnyway,
-  runningAnywayId,
-}: {
-  title: string;
-  items: readonly ApplicationSummary[];
-  emptyLabel: string;
-  defaultOpen?: boolean;
-  highlightPriority?: boolean;
-  showFilterReason?: boolean;
-  onRunAnyway?: (applicationId: string) => void;
-  runningAnywayId?: string | null;
-}) {
-  const [isOpen, setIsOpen] = useState(defaultOpen);
-
-  return (
-    <section className="context-glass overflow-hidden rounded-2xl">
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        onClick={() => setIsOpen((prev) => !prev)}
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="truncate text-[13px] font-semibold tracking-tight text-foreground">
-            {title}
-          </h2>
-          <Badge variant={highlightPriority && items.length > 0 ? "stretch" : "secondary"}>
-            <span className="tabular-nums">{items.length}</span>
-          </Badge>
-        </div>
-        <ChevronRight
-          className={cn(
-            "h-4 w-4 shrink-0 text-icon-muted transition-transform duration-150 ease-out",
-            isOpen && "rotate-90",
-          )}
-          aria-hidden="true"
-        />
-      </button>
-
-      <div
-        className={cn(
-          "grid transition-[grid-template-rows,opacity] duration-150 ease-out",
-          isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-        )}
-      >
-        <div className="overflow-hidden">
-          <div className="border-t border-border/70">
-            {items.length === 0 ? (
-              <div className="px-4 py-5 text-[13px] text-muted-foreground">{emptyLabel}</div>
-            ) : (
-              <ul className="divide-y divide-border/60">
-                {items.map((item) => (
-                  <li key={item.id} className="flex items-center justify-between">
-                    <Link
-                      to="/apps/$id"
-                      params={{ id: item.id }}
-                      className="group flex min-w-0 flex-1 items-center justify-between gap-4 px-4 py-2.5 transition-colors hover:bg-accent/70"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <CompanyAvatar
-                          company={item.company}
-                          logoUrl={item.companyLogoUrl}
-                          className="h-7 w-7 rounded-md text-xs"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13px] font-medium text-foreground">
-                            {item.title}
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <span className="truncate">{item.company}</span>
-                            {showFilterReason && item.filterReason ? (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="truncate text-error-foreground">
-                                  {item.filterReason}
-                                </span>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2.5">
-                        <Badge variant={getStatusVariant(item.status)}>
-                          {formatStatusLabel(item.status)}
-                        </Badge>
-                        <span className="hidden shrink-0 tabular-nums text-xs text-secondary-label sm:inline">
-                          {formatRelativeTime(item.updatedAt)}
-                        </span>
-                        <ArrowUpRight
-                          className="h-4 w-4 text-icon-muted transition-transform duration-100 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
-                          aria-hidden="true"
-                        />
-                      </div>
-                    </Link>
-                    {onRunAnyway ? (
-                      <div className="shrink-0 pr-4">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          aria-label={`Run anyway for ${item.company} ${item.title}`}
-                          disabled={runningAnywayId === item.id}
-                          onClick={() => onRunAnyway(item.id)}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          {runningAnywayId === item.id ? "Queueing..." : "Run Anyway"}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 export function MissionControlPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
   const [jobUrlInput, setJobUrlInput] = useState("");
   const [lastScanResult, setLastScanResult] = useState<ScanNowResponse | null>(null);
-  const [runningAnywayId, setRunningAnywayId] = useState<string | null>(null);
-  const [runAnywayError, setRunAnywayError] = useState<string | null>(null);
 
   const missionQuery = useQuery({
     queryKey: queryKeys.missionControl,
@@ -247,23 +65,18 @@ export function MissionControlPage() {
     },
   });
 
-  const runAnywayMutation = useMutation({
-    mutationFn: (applicationId: string) => runApplicationAnyway(applicationId),
-    onMutate: (applicationId) => {
-      setRunningAnywayId(applicationId);
-      setRunAnywayError(null);
-    },
-    onSuccess: (result) => {
+  const openFindingMutation = useMutation({
+    mutationFn: (postingId: string) => openFinding(postingId),
+    onSuccess: ({ applicationId }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.application(result.detail.application.id),
-      });
+      void navigate({ to: "/apps/$id", params: { id: applicationId } });
     },
-    onError: (error) => {
-      setRunAnywayError(error.message);
-    },
+  });
+
+  const rankMutation = useMutation({
+    mutationFn: (company: string) => rankCompanyFindings(company),
     onSettled: () => {
-      setRunningAnywayId(null);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
     },
   });
 
@@ -403,44 +216,38 @@ export function MissionControlPage() {
         <ThisMonthCard thisMonth={data.thisMonth} className="md:col-span-1 lg:col-span-3" />
       </div>
 
-      {runAnywayError ? (
+      {openFindingMutation.isError || rankMutation.isError ? (
         <div
           role="alert"
-          className="rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
+          className="flex items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
         >
-          Unable to override filtered application: {runAnywayError}
+          <span>
+            {openFindingMutation.isError
+              ? `Unable to open posting: ${openFindingMutation.error.message}`
+              : `Unable to start ranking: ${rankMutation.error?.message}`}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Dismiss error"
+            onClick={() => {
+              openFindingMutation.reset();
+              rankMutation.reset();
+            }}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
         </div>
       ) : null}
 
       <div className="space-y-4">
-        <ApplicationSection
-          title="Needs Your Input"
-          items={data.needsInput}
-          emptyLabel="No applications need your input right now."
-          highlightPriority
-        />
-        <ApplicationSection
-          title="Active"
-          items={data.active}
-          emptyLabel="No active interview-stage applications yet."
-        />
-        <ApplicationSection
-          title="Recent Runs"
-          items={data.recentRuns}
-          emptyLabel="No recent pipeline runs yet."
-        />
-        <ApplicationSection
-          title="Filtered / Skipped"
-          items={data.filtered}
-          emptyLabel="No filtered postings."
-          showFilterReason
-          onRunAnyway={(applicationId) => runAnywayMutation.mutate(applicationId)}
-          runningAnywayId={runningAnywayId}
-        />
-        <ApplicationSection
-          title="Closed / Archived"
-          items={data.closed}
-          emptyLabel="No closed applications."
+        <NeedsActionSection items={data.needsInput} />
+        <RecentFindingsSection
+          findings={data.findings}
+          rankRuns={data.rankRuns}
+          onRank={(company) => rankMutation.mutate(company)}
+          onOpen={(postingId) => openFindingMutation.mutate(postingId)}
+          openingPostingId={openFindingMutation.isPending ? openFindingMutation.variables : null}
         />
       </div>
     </div>

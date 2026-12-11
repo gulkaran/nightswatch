@@ -23,6 +23,10 @@ const STAGE_META: Readonly<Record<RoutableStage, { label: string; description: s
     label: "Keyword Extraction",
     description: "Fast model to highlight matched and missing skills on each posting.",
   },
+  rank_findings: {
+    label: "Rank Findings",
+    description: "Orders one company's findings by fit from their extracted keywords.",
+  },
   tailor_resume: {
     label: "Resume Tailoring",
     description: "Agentic LaTeX editing loop with Tectonic PDF layout validation.",
