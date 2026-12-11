@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import type { SourceId } from "@nightswatch/shared";
+import { AtsSourceIdSchema, SOURCE_REGISTRY, type SourceId } from "@nightswatch/shared";
 import { Check, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -29,11 +29,12 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: SidebarStatusFacet; label: string }
   { value: "submitted", label: "Submitted" },
 ];
 
-const ATS_OPTIONS: ReadonlyArray<{ value: SourceId; label: string }> = [
-  { value: "greenhouse", label: "Greenhouse" },
-  { value: "ashby", label: "Ashby" },
-  { value: "lever", label: "Lever" },
-];
+/** Company sources are left out because the Company facet already covers them. */
+const ATS_OPTIONS: ReadonlyArray<{ value: SourceId; label: string }> =
+  AtsSourceIdSchema.options.map((source) => ({
+    value: source,
+    label: SOURCE_REGISTRY[source].label,
+  }));
 
 function toggleValue<T>(list: readonly T[], value: T): T[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
