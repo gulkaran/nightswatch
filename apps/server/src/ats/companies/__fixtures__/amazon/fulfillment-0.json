@@ -1,0 +1,48 @@
+{
+  "error": null,
+  "hits": 1,
+  "facets": {},
+  "content": {
+    "sidebar": {},
+    "search_results": {}
+  },
+  "jobs": [
+    {
+      "basic_qualifications": "- 1+ years of Microsoft Office products and applications experience<br/>- High school or equivalent<br/>- Work a flexible schedule/shift/work area, including we",
+      "business_category": "fulfillment-ops",
+      "city": "Uxbridge",
+      "company_name": "Amazon.com Services LLC",
+      "country_code": "USA",
+      "description": "The Process Assistant is assigned to the Area Manager, and will hold responsibilities specific to the different Fulfillment Center areas.<br/> <br/>Key Job Elements: <br/>- Support and work in the department as required<br/>- Helping suppor",
+      "department_cost_center": null,
+      "description_short": "The Process Assistant is assigned to the Area Manager, and will hold responsibilities specific to the different Fulfillm",
+      "display_distance": null,
+      "id": "98ede4d9-2b6f-487a-aa40-6c747dbb9ce6",
+      "id_icims": "10621457",
+      "is_intern": null,
+      "is_manager": null,
+      "job_category": "Fulfillment & Operations Management",
+      "job_family": "Fulfillment Center",
+      "job_function_id": null,
+      "job_path": "/en/jobs/10621457/process-assistant",
+      "job_schedule_type": "full-time",
+      "location": "US, MA, Uxbridge",
+      "locations": [
+        "{\"normalizedStateName\":\"Massachusetts\",\"normalizedCountryCode\":\"USA\",\"city\":\"Uxbridge\",\"countryIso3a\":\"USA\",\"countryIso2a\":\"US\",\"locationNonStemming\":\"United States, MA, Uxbridge\",\"coordinates\":\"42.06418,-71.62246\",\"normalizedCountyName\":\"Worcester\",\"type\":\"ONSITE\",\"normalizedCountryName\":\"United States\",\"normalizedLocation\":\"Uxbridge, Massachusetts, USA\",\"location\":\"US, MA, Uxbridge\",\"region\":\"MA\",\"buildingCodeList\":[\"ORH5\"],\"normalizedCityName\":\"Uxbridge\"}"
+      ],
+      "normalized_location": "Uxbridge, Massachusetts, USA",
+      "optional_search_labels": ["hourly"],
+      "posted_date": "December  4, 2026",
+      "preferred_qualifications": "- Education beyond High School, and/or prior experience managing employees<br/>- Excellent interpersonal skills<br/>- Demonstrated problem solving skills and an<br/><br/>USA, MA, Uxbridge - 25.50 - 28.50 USD hourly",
+      "primary_search_label": "fulfillment-ops.team-fulfillment-center-management",
+      "source_system": "JobCreator",
+      "state": "MA",
+      "title": "Process Assistant",
+      "university_job": null,
+      "updated_time": "1 day",
+      "url_next_step": "https://account.amazon.jobs/jobs/10621457/apply",
+      "team": null
+    }
+  ],
+  "job_posting_search_request": "{\"jobPostingSearchRequest\":{\"query\":null,\"excludeFacets\":[{\"name\":\"businessCategory\",\"values\":[{\"name\":\"a-confidential-job\"}]},{\"name\":\"isPostedExternally\",\"values\":[{\"name\":\"0\"}]},{\"name\":\"isUnsearchable\",\"values\":[{\"name\":\"1\"}]}],\"filterFacets\":[{\"name\":\"normalizedCountryCode\",\"values\":[{\"name\":\"USA\"},{\"name\":\"CAN\"}]}],\"start\":0,\"size\":\"1\",\"sort\":{\"sortOrder\":\"DESCENDING\",\"sortType\":\"SCORE\"},\"location\":null,\"accessLevel\":\"EXTERNAL\",\"includeFacets\":[],\"locationFacets\":[],\"jobTypeFacets\":[],\"contentFilterFacets\":[],\"treatment\":\"OM\"}}"
+}

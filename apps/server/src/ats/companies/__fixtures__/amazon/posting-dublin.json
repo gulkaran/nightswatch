@@ -1,0 +1,48 @@
+{
+  "error": null,
+  "hits": 1,
+  "facets": {},
+  "content": {
+    "sidebar": {},
+    "search_results": {}
+  },
+  "jobs": [
+    {
+      "basic_qualifications": "- Experience (non-internship) in professional software development<br/>- Experience designing or architecting (design patterns, reliability and scaling) of new ",
+      "business_category": "amazon-security",
+      "city": "Dublin",
+      "company_name": "Amazon Development Centre Ireland Limited",
+      "country_code": "IRL",
+      "description": "Stolen passwords and phished sessions are still among the most common ways attackers get into companies. Our team builds and runs the sign-in service that Amazon employees use to reach internal and third-party applications every day. It is ",
+      "department_cost_center": null,
+      "description_short": "Stolen passwords and phished sessions are still among the most common ways attackers get into companies. Our team builds",
+      "display_distance": null,
+      "id": "75e23614-a676-477e-9497-f8813dd823b2",
+      "id_icims": "10626445",
+      "is_intern": null,
+      "is_manager": null,
+      "job_category": "Software Development",
+      "job_family": "Software Development",
+      "job_function_id": null,
+      "job_path": "/en/jobs/10626445/software-development-engineer-amazon-foundational-security-services",
+      "job_schedule_type": "full-time",
+      "location": "IE, D, Dublin",
+      "locations": [
+        "{\"normalizedCountryCode\":\"IRL\",\"city\":\"Dublin\",\"countryIso3a\":\"IRL\",\"countryIso2a\":\"IE\",\"locationNonStemming\":\"Ireland, D, Dublin\",\"coordinates\":\"53.34807,-6.24827\",\"normalizedCountyName\":\"County Dublin\",\"type\":\"ONSITE\",\"normalizedCountryName\":\"Ireland\",\"normalizedLocation\":\"Dublin, IRL\",\"location\":\"IE, D, Dublin\",\"region\":\"D\",\"buildingCodeList\":[\"DUB14\"],\"normalizedCityName\":\"Dublin\"}"
+      ],
+      "normalized_location": "Dublin, IRL",
+      "optional_search_labels": [],
+      "posted_date": "December 10, 2026",
+      "preferred_qualifications": "- Bachelor's degree in computer science or equivalent<br/>- Experience with full software development life cycle, including coding standards, code reviews, sour",
+      "primary_search_label": "amazon-security.team-devices-security",
+      "source_system": "JobCreator",
+      "state": "D",
+      "title": "Software Development Engineer, Amazon Foundational Security Services",
+      "university_job": null,
+      "updated_time": "about 3 hours",
+      "url_next_step": "https://account.amazon.jobs/jobs/10626445/apply",
+      "team": null
+    }
+  ],
+  "job_posting_search_request": "{\"jobPostingSearchRequest\":{\"query\":null,\"excludeFacets\":[{\"name\":\"businessCategory\",\"values\":[{\"name\":\"a-confidential-job\"}]},{\"name\":\"isPostedExternally\",\"values\":[{\"name\":\"0\"}]},{\"name\":\"isUnsearchable\",\"values\":[{\"name\":\"1\"}]}],\"filterFacets\":[{\"name\":\"normalizedCountryCode\",\"values\":[{\"name\":\"USA\"},{\"name\":\"CAN\"}]}],\"start\":0,\"size\":\"1\",\"sort\":{\"sortOrder\":\"DESCENDING\",\"sortType\":\"SCORE\"},\"location\":null,\"accessLevel\":\"EXTERNAL\",\"includeFacets\":[],\"locationFacets\":[],\"jobTypeFacets\":[],\"contentFilterFacets\":[],\"treatment\":\"OM\"}}"
+}

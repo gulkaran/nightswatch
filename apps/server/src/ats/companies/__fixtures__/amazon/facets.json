@@ -1,0 +1,57 @@
+{
+  "error": null,
+  "hits": 10000,
+  "facets": {
+    "category_facet": [
+      {
+        "Software Development": 150
+      },
+      {
+        "Fulfillment & Operations Management": 1
+      }
+    ]
+  },
+  "content": {
+    "sidebar": {},
+    "search_results": {}
+  },
+  "jobs": [
+    {
+      "basic_qualifications": "- 5+ years of technical product or program management experience<br/>- 7+ years of working directly with engineering teams experience<br/>- 3+ years of software",
+      "business_category": "consumer_engagement",
+      "city": "Seattle",
+      "company_name": "Amazon.com Services LLC",
+      "country_code": "USA",
+      "description": "Alexa+ is transforming how hundreds of millions of customers shop by voice, and delivering on that promise depends as much on how we build as on what we build. We're looking for a Principal Technical Program Manager to define and deliver th",
+      "department_cost_center": null,
+      "description_short": "Alexa+ is transforming how hundreds of millions of customers shop by voice, and delivering on that promise depends as mu",
+      "display_distance": null,
+      "id": "15224572-ec92-4afe-a24e-0fef704afeee",
+      "id_icims": "10605150",
+      "is_intern": null,
+      "is_manager": null,
+      "job_category": "Project/Program/Product Management--Technical",
+      "job_family": "Technical Program Management",
+      "job_function_id": null,
+      "job_path": "/en/jobs/10605150/sr-technical-program-manager-alexa-shopping",
+      "job_schedule_type": "full-time",
+      "location": "US, WA, Seattle",
+      "locations": [
+        "{\"normalizedStateName\":\"Washington\",\"normalizedCountryCode\":\"USA\",\"city\":\"Seattle\",\"countryIso3a\":\"USA\",\"countryIso2a\":\"US\",\"locationNonStemming\":\"United States, WA, Seattle\",\"coordinates\":\"47.60357,-122.32945\",\"normalizedCountyName\":\"King\",\"type\":\"ONSITE\",\"normalizedCountryName\":\"United States\",\"normalizedLocation\":\"Seattle, Washington, USA\",\"location\":\"US, WA, Seattle\",\"region\":\"WA\",\"buildingCodeList\":[\"SEA20\"],\"normalizedCityName\":\"Seattle\"}"
+      ],
+      "normalized_location": "Seattle, Washington, USA",
+      "optional_search_labels": [],
+      "posted_date": "November 14, 2026",
+      "preferred_qualifications": "- 5+ years of project management disciplines including scope, schedule, budget, quality, along with risk and critical path management experience<br/>- Experienc<br/><br/>USA, WA, Seattle - 148,700.00 - 201,200.00 USD annually",
+      "primary_search_label": "consumer_engagement.team-shopping-foundations",
+      "source_system": "JobCreator",
+      "state": "WA",
+      "title": "Sr. Technical Program Manager, Alexa Shopping",
+      "university_job": null,
+      "updated_time": "9 minutes",
+      "url_next_step": "https://account.amazon.jobs/jobs/10605150/apply",
+      "team": null
+    }
+  ],
+  "job_posting_search_request": "{\"jobPostingSearchRequest\":{\"query\":null,\"excludeFacets\":[{\"name\":\"businessCategory\",\"values\":[{\"name\":\"a-confidential-job\"}]},{\"name\":\"isPostedExternally\",\"values\":[{\"name\":\"0\"}]},{\"name\":\"isUnsearchable\",\"values\":[{\"name\":\"1\"}]}],\"filterFacets\":[{\"name\":\"normalizedCountryCode\",\"values\":[{\"name\":\"USA\"},{\"name\":\"CAN\"}]}],\"start\":0,\"size\":\"1\",\"sort\":{\"sortOrder\":\"DESCENDING\",\"sortType\":\"SCORE\"},\"location\":null,\"accessLevel\":\"EXTERNAL\",\"includeFacets\":[],\"locationFacets\":[],\"jobTypeFacets\":[],\"contentFilterFacets\":[],\"treatment\":\"OM\"}}"
+}
