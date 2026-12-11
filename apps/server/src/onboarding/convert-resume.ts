@@ -406,7 +406,7 @@ export async function runOnboardingResumeConversion(
       mcpServer: {
         name: "nightswatch",
         command: mcpLaunch.command,
-        args: mcpLaunch.args,
+        args: [...mcpLaunch.args, "--conversion"],
         env: {
           NIGHTSWATCH_RUN_DIR: runDir,
           NIGHTSWATCH_DATA_DIR: resolvedDataDir,
@@ -422,7 +422,6 @@ export async function runOnboardingResumeConversion(
     let winningTex: string | null = null;
     let winningPdfPath: string | null = null;
     let winningMetrics: ResumeValidationMetrics | null = null;
-    let warning: string | null = null;
 
     if (lastPassing && currentTex === lastPassing.tex) {
       winningTex = lastPassing.tex;
@@ -435,6 +434,7 @@ export async function runOnboardingResumeConversion(
           executeResumeValidate({
             runDir: opts.runDir,
             texFile: "resume.tex",
+            conversion: true,
             dataDir: opts.dataDir,
             cacheDir: opts.cacheDir,
             tectonicBin: opts.tectonicBin,
@@ -456,17 +456,6 @@ export async function runOnboardingResumeConversion(
         winningTex = lastPassing.tex;
         winningPdfPath = lastPassing.pdfPath;
         winningMetrics = lastPassing.metrics;
-      } else if (
-        fs.existsSync(finalPdfPath) &&
-        finalCheck.metrics.pageCount === 1 &&
-        finalCheck.metrics.errors.length === 0 &&
-        !finalCheck.metrics.overlappingText &&
-        finalCheck.metrics.marginIssues.length === 0
-      ) {
-        winningTex = currentTex;
-        winningPdfPath = finalPdfPath;
-        winningMetrics = finalCheck.metrics;
-        warning = `Compiled cleanly to 1 page (${Math.round(finalCheck.metrics.fillPct)}% fill). Add more details later to reach 95%+ fill.`;
       } else {
         throw new Error(`Converted resume failed Tectonic validation: ${finalCheck.metrics.hint}`);
       }
@@ -505,7 +494,7 @@ export async function runOnboardingResumeConversion(
       currentStepLabel: "Converted resume to LaTeX",
       steps: completedSteps.slice(-8),
       doneLabel: `Converted to LaTeX · 1 page · ${fillLabel}`,
-      warning,
+      warning: null,
       error: null,
       pdfAvailable: true,
       finishedAt,

@@ -31,7 +31,7 @@ describe("validateResumePdf (real pdfjs-dist)", () => {
     expect(metrics.hint).toContain("PASS");
   });
 
-  it("fails an underfilled 1-page PDF and gives an actionable line-count hint", async () => {
+  it("requires minimum fill only for tailoring", async () => {
     const pdf = buildTestPdf([
       [
         { x: 40, y: 740, text: "Alex Rivera", fontSize: 12 },
@@ -45,6 +45,11 @@ describe("validateResumePdf (real pdfjs-dist)", () => {
     expect(metrics.fillPct).toBeLessThan(50);
     expect(metrics.remainingLines).toBeGreaterThan(20);
     expect(metrics.hint).toContain("underfilled");
+
+    const conversion = await validateResumePdf({ pdf, conversion: true });
+    expect(conversion.ok).toBe(true);
+    expect(conversion.fillPct).toBe(metrics.fillPct);
+    expect(conversion.hint).toContain("PASS");
   });
 
   it("fails a 2-page PDF and reports overflowLines from page 2", async () => {

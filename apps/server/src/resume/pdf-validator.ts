@@ -15,6 +15,7 @@ interface TextBox {
 }
 
 export interface ValidateResumePdfInput {
+  conversion?: boolean;
   pdf: Buffer | Uint8Array;
   log?: string;
   compileErrors?: string[];
@@ -62,7 +63,7 @@ function boxesOverlap(a: TextBox, b: TextBox): boolean {
 }
 
 function buildHint(input: {
-  ok: boolean;
+  conversion?: boolean;
   pageCount: number;
   fillPct: number;
   usableHeightPt: number;
@@ -86,7 +87,7 @@ function buildHint(input: {
         : "content overflowed onto page 2+";
     return `FAIL: Resume is ${input.pageCount} pages (${overflowNote}). Trim wordy bullets or prune lower-priority content to fit cleanly on 1 page without shrinking fonts below 10pt or margins below 0.5in.`;
   }
-  if (input.fillPct < TARGET_FILL_PCT) {
+  if (!input.conversion && input.fillPct < TARGET_FILL_PCT) {
     const neededPt = Math.max(
       0,
       input.usableHeightPt * (TARGET_FILL_PCT / 100) - input.contentHeightPt,
@@ -95,7 +96,9 @@ function buildHint(input: {
     return `FAIL: Page 1 is underfilled (${input.fillPct}%, target >= ${TARGET_FILL_PCT}%). Add ~${neededLines} line(s) (~${Math.round(neededPt)}pt) of high-signal technical detail, expand concise bullets, or restore a cut skill/bullet.`;
   }
   if (input.overlappingText) {
-    return "FAIL: Overlapping text detected on page 1. Fix spacing or negative vertical skips so lines do not collide.";
+    return input.conversion
+      ? "FAIL: Overlapping text detected on page 1. Restore the template layout."
+      : "FAIL: Overlapping text detected on page 1. Fix spacing or negative vertical skips so lines do not collide.";
   }
   if (input.marginIssues.length > 0) {
     return `FAIL: Margin spillover detected (${input.marginIssues[0]}). Keep text within 0.5in margins.`;
@@ -209,13 +212,13 @@ export async function validateResumePdf(
 
   const ok =
     pageCount === 1 &&
-    fillPct >= TARGET_FILL_PCT &&
+    (input.conversion || fillPct >= TARGET_FILL_PCT) &&
     dedupedErrors.length === 0 &&
     !overlappingText &&
     marginIssueList.length === 0;
 
   const hint = buildHint({
-    ok,
+    conversion: input.conversion,
     pageCount,
     fillPct,
     usableHeightPt,

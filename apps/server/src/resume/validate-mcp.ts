@@ -56,6 +56,7 @@ export function resolveValidateMcpLaunchSpec(): ValidateMcpLaunchSpec {
 
 export interface RunResumeValidateOptions {
   runDir: string;
+  conversion?: boolean;
   texFile?: string;
   dataDir?: string;
   cacheDir?: string;
@@ -141,6 +142,7 @@ export async function executeResumeValidate(
       const pdfBuffer = await readFile(compileResult.pdfPath);
       metrics = await validateResumePdf({
         pdf: pdfBuffer,
+        conversion: options.conversion,
         log: compileResult.log,
         compileErrors: compileResult.errors,
       });
@@ -210,6 +212,7 @@ interface JsonRpcResponse {
 
 export interface ValidateMcpHandlerOptions {
   runDir: string;
+  conversion?: boolean;
   dataDir?: string;
   cacheDir?: string;
   tectonicBin?: string;
@@ -273,8 +276,7 @@ export function createValidateMcpHandler(options: ValidateMcpHandlerOptions) {
           tools: [
             {
               name: "resume_validate",
-              description:
-                "Compile resume.tex in the current run directory with Tectonic and validate page count (must be 1), page fill percentage (must be >= 95%), margins, text overlap, and LaTeX errors.",
+              description: `Compile resume.tex with Tectonic and validate page count (must be 1), ${options.conversion ? "" : "page fill (must be >= 95%), "}margins, text overlap, and LaTeX errors.`,
               inputSchema: {
                 type: "object",
                 properties: {
@@ -326,6 +328,7 @@ export function createValidateMcpHandler(options: ValidateMcpHandlerOptions) {
         dataDir: options.dataDir,
         cacheDir: options.cacheDir,
         tectonicBin: options.tectonicBin,
+        conversion: options.conversion,
         attemptNumber: attemptCounter,
       });
 
@@ -473,6 +476,7 @@ if (isEntrypoint) {
   const tectonicBin = process.env.NIGHTSWATCH_TECTONIC_BIN;
 
   startValidateMcpStdioServer({
+    conversion: process.argv.includes("--conversion"),
     runDir,
     dataDir,
     cacheDir,
