@@ -1,5 +1,11 @@
 import type { NormalizedAtsPosting } from "@nightswatch/shared";
-import { AtsJobNotFoundError, type BoardPollOutcome } from "./client.js";
+import {
+  AtsJobNotFoundError,
+  AtsRequestError,
+  type BoardPollOutcome,
+  type PollBoardContext,
+  isEnterpriseThrottle,
+} from "./client.js";
 import { runPool } from "./pool.js";
 
 /**
@@ -12,7 +18,7 @@ import { runPool } from "./pool.js";
  */
 export async function hydrateListing<TRef extends { readonly externalId: string }>(params: {
   listed: readonly TRef[];
-  seenExternalIds: ReadonlySet<string>;
+  seenExternalIds: PollBoardContext["seenExternalIds"];
   concurrency: number;
   signal?: AbortSignal;
   fetchDetail: (ref: TRef) => Promise<NormalizedAtsPosting>;
@@ -34,14 +40,17 @@ export async function hydrateListing<TRef extends { readonly externalId: string 
 
   const postings: NormalizedAtsPosting[] = [];
   const unreadable: string[] = [];
+  let throttled = false;
   await runPool(toFetch, params.concurrency, async (ref) => {
-    if (params.signal?.aborted) {
+    if (throttled || params.signal?.aborted) {
       unreadable.push(ref.externalId);
       return;
     }
     try {
       postings.push(await params.fetchDetail(ref));
     } catch (error) {
+      if (error instanceof AtsRequestError && isEnterpriseThrottle(error.source, error.statusCode))
+        throttled = true;
       if (!(error instanceof AtsJobNotFoundError)) {
         unreadable.push(ref.externalId);
       }
@@ -52,6 +61,6 @@ export async function hydrateListing<TRef extends { readonly externalId: string 
     postings,
     seenExternalIds: seen,
     unreadableExternalIds: unreadable,
-    completedCleanly: params.signal?.aborted !== true,
+    completedCleanly: !throttled && params.signal?.aborted !== true,
   };
 }

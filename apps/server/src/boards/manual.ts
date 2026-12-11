@@ -11,9 +11,29 @@ export class BoardNotFoundError extends Error {
 
 /** The board a manual add names, or null when its URL is not a supported board host. */
 export function boardFromRequest(request: CreateBoardRequest): ParsedBoardUrl | null {
-  return "url" in request
-    ? parseBoardUrl(request.url)
-    : { source: request.source, boardToken: request.boardToken };
+  if ("url" in request) return parseBoardUrl(request.url);
+  const { source, boardToken } = request;
+  const pattern = BOARD_PROBERS[source].crawlPatterns[0];
+  if (!pattern) return null;
+  if (pattern.kind === "path") {
+    if (!/^[\w-][\w.-]*$/i.test(boardToken)) return null;
+    return parseBoardUrl(`https://${pattern.host}/${boardToken}`);
+  }
+  let path: string;
+  if (source === "workday" || source === "oracle") {
+    const match = /^([a-z0-9.-]+)\/([\w.-]+)$/i.exec(boardToken);
+    if (!match) return null;
+    path =
+      source === "oracle"
+        ? `${match[1]}/hcmUI/CandidateExperience/en/sites/${match[2]}`
+        : boardToken;
+  } else {
+    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(boardToken)) return null;
+    const slug = source === "icims" ? `careers-${boardToken}` : boardToken;
+    path = boardToken.includes(".") ? boardToken : `${slug}.${pattern.domain}`;
+  }
+  const parsed = parseBoardUrl(`https://${path}`);
+  return parsed?.source === source ? parsed : null;
 }
 
 /**

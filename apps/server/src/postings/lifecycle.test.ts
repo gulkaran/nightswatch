@@ -259,3 +259,38 @@ describe("retention", () => {
     }
   });
 });
+
+it("requires readable details to reopen a previously closed tenant job", async () => {
+  const handle = openDatabase(":memory:");
+  try {
+    seedScenario(handle.db, handle.sqlite, "onboarded");
+    handle.db.delete(boards).run();
+    addBoard(
+      handle.db,
+      { source: "rippling", boardToken: "acme", company: "Acme", companyLogoUrl: null },
+      "manual",
+    );
+    const poll = (ids: string[], unreadable = false) =>
+      runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: async (input) => {
+          if (String(input).endsWith("/jobs"))
+            return Response.json(ids.map((uuid) => ({ uuid, name: "Engineer" })));
+          if (unreadable) return new Response(null, { status: 503 });
+          return Response.json({ name: "Engineer", description: { role: "Build apps" } });
+        },
+      });
+    await poll(["one", "two"]);
+    ageEveryPosting(handle.db, 3);
+    expect((await poll(["one"])).closedCount).toBe(1);
+    expect(await poll(["one", "two"], true)).toMatchObject({
+      unreadableCount: 1,
+      reopenedCount: 0,
+      existingCount: 1,
+    });
+    expect((await poll(["one", "two"])).reopenedCount).toBe(1);
+  } finally {
+    handle.close();
+  }
+});

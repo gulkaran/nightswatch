@@ -268,7 +268,7 @@ export function recordBoardPoll(
 }
 
 /**
- * External IDs already stored for a source with a readable body. Adapters skip detail
+ * External IDs of open postings with a readable body. Adapters skip detail
  * requests for these. Empty-body rows stay out of the set until the retry window passes.
  * External IDs are unique per source, so the set is loaded once per source per poll run.
  */
@@ -280,6 +280,7 @@ export function loadSeenExternalIds(db: AppDatabase, source: SourceId, now: Date
     .where(
       and(
         eq(jobPostings.source, source),
+        isNull(jobPostings.closedAt),
         or(ne(jobPostings.description, ""), lte(jobPostings.discoveredAt, retryCutoff)),
       ),
     )

@@ -6,8 +6,21 @@ export type OperatingMode = z.infer<typeof OperatingModeSchema>;
 export const DaemonStateSchema = z.enum(["running", "paused"]);
 export type DaemonState = z.infer<typeof DaemonStateSchema>;
 
-/** Multi-tenant ATS platforms, one board per employer. */
-export const AtsSourceIdSchema = z.enum(["greenhouse", "ashby", "lever"]);
+/** Multi-tenant ATS platforms with employer-specific boards. */
+export const AtsSourceIdSchema = z.enum([
+  "greenhouse",
+  "ashby",
+  "lever",
+  "workable",
+  "rippling",
+  "gem",
+  "smartrecruiters",
+  "workday",
+  "oracle",
+  "icims",
+  "jobvite",
+  "jazzhr",
+]);
 export type AtsSourceId = z.infer<typeof AtsSourceIdSchema>;
 
 /** Single-company career sites, each polled as one boardless board. */
@@ -59,6 +72,69 @@ export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Obj
     kind: "ats",
     boardless: false,
     applyCapability: "auto_apply",
+  },
+  workable: {
+    id: "workable",
+    label: "Workable",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "auto_apply",
+  },
+  rippling: {
+    id: "rippling",
+    label: "Rippling",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  gem: {
+    id: "gem",
+    label: "Gem",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  smartrecruiters: {
+    id: "smartrecruiters",
+    label: "SmartRecruiters",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  workday: {
+    id: "workday",
+    label: "Workday",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  oracle: {
+    id: "oracle",
+    label: "Oracle",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  icims: {
+    id: "icims",
+    label: "iCIMS",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  jobvite: {
+    id: "jobvite",
+    label: "Jobvite",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
+  },
+  jazzhr: {
+    id: "jazzhr",
+    label: "JazzHR",
+    kind: "ats",
+    boardless: false,
+    applyCapability: "extension_assist",
   },
   amazon: {
     id: "amazon",

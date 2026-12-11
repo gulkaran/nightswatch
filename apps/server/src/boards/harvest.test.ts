@@ -274,3 +274,54 @@ describe("executeHarvestRun", () => {
     }
   });
 });
+
+it("harvests distinct Workday sites and gates each on its own location evidence", async () => {
+  const host = "acme.wd5.myworkdayjobs.com";
+  const page = (locationsText: string) =>
+    Response.json({
+      total: 1,
+      jobPostings: [{ externalPath: "/job/engineer_JR1", locationsText }],
+    });
+  const web = createFakeWeb({
+    cdx: {
+      "CC-MAIN-2026-47": {
+        "*.myworkdayjobs.com": [
+          cdxLines(
+            [
+              "en-US/External/job/Seattle/Engineer_JR1",
+              "External",
+              "fr-CA/Canada",
+              "Europe",
+              "sitemap.xml",
+              "wday",
+              "static",
+              "api",
+              "en-US/assets",
+              "robots.txt",
+            ].map((p) => `https://${host}/${p}`),
+          ),
+        ],
+      },
+    },
+    routes: {
+      [`https://${host}/wday/cxs/acme/External/jobs`]: () => page("Seattle, WA"),
+      [`https://${host}/wday/cxs/acme/Canada/jobs`]: () => page("Toronto, ON"),
+      [`https://${host}/wday/cxs/acme/Europe/jobs`]: () => page("Berlin, Germany"),
+    },
+  });
+  const { catalog, inserted } = memoryCatalog();
+  const [report] = await harvestBoards(catalog, {
+    ...FAST,
+    sources: ["workday"],
+    dryRun: false,
+    fetchImpl: web.fetch,
+  });
+  expect(report).toMatchObject({
+    candidateCount: 3,
+    probedCount: 3,
+    liveCount: 3,
+    northAmericaCount: 2,
+    insertedCount: 2,
+  });
+  expect(inserted.map((b) => b.boardToken).sort()).toEqual([`${host}/Canada`, `${host}/External`]);
+});

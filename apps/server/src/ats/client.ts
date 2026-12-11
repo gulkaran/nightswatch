@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { BoardTarget, NormalizedAtsPosting, SourceId } from "@nightswatch/shared";
 import type { z } from "zod";
 
@@ -9,6 +10,7 @@ export interface AtsFetchOptions {
 }
 
 export interface FetchPostingParams {
+  postingUrl?: URL;
   boardToken: string;
   externalId: string;
   company?: string;
@@ -17,7 +19,7 @@ export interface FetchPostingParams {
 
 export interface PollBoardContext extends AtsFetchOptions {
   /** Stored external IDs with a readable body. Adapters skip detail requests for these. */
-  readonly seenExternalIds: ReadonlySet<string>;
+  readonly seenExternalIds: Pick<ReadonlySet<string>, "has">;
 }
 
 export interface BoardPollOutcome {
@@ -65,7 +67,7 @@ export interface CompanyJobUrl {
  */
 export function outcomeFromListing(
   listed: readonly NormalizedAtsPosting[],
-  seenExternalIds: ReadonlySet<string>,
+  seenExternalIds: Pick<ReadonlySet<string>, "has">,
 ): BoardPollOutcome {
   const postings: NormalizedAtsPosting[] = [];
   const seen: string[] = [];
@@ -242,52 +244,75 @@ export function formatCurrencyRange(params: {
   return max !== null ? `Up to ${formatAmount(max)}` : null;
 }
 
-export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
+interface AtsRequest {
   source: SourceId;
   url: string;
-  schema: TSchema;
+  headers?: Record<string, string>;
   options?: AtsFetchOptions;
   notFoundContext?: { boardToken: string; externalId: string };
   /** Sent as a JSON POST body. Without it the request is a GET. */
   body?: unknown;
-}): Promise<z.infer<TSchema>> {
+}
+
+export function isEnterpriseThrottle(source: SourceId, status: number | null) {
+  return (source === "workday" || source === "oracle") && (status === 403 || status === 429);
+}
+
+export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
   const fetchImpl = params.options?.fetchImpl ?? fetch;
+  const signal = params.options?.signal;
+  for (let attempt = 0; ; attempt++) {
+    let response: Response;
+    try {
+      response = await fetchImpl(params.url, {
+        method: params.body === undefined ? "GET" : "POST",
+        headers: {
+          ...(params.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...params.headers,
+        },
+        body: params.body === undefined ? undefined : JSON.stringify(params.body),
+        signal,
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new AtsRequestError(params.source, params.url, null, detail);
+    }
 
-  let response: Response;
-  try {
-    response = await fetchImpl(params.url, {
-      method: params.body === undefined ? "GET" : "POST",
-      headers: {
-        Accept: "application/json",
-        ...(params.body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: params.body === undefined ? undefined : JSON.stringify(params.body),
-      signal: params.options?.signal,
-    });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new AtsRequestError(params.source, params.url, null, detail);
-  }
-
-  if (response.status === 404 && params.notFoundContext) {
-    throw new AtsJobNotFoundError(
-      params.source,
-      params.notFoundContext.boardToken,
-      params.notFoundContext.externalId,
-    );
-  }
-
-  if (!response.ok) {
-    const detail = response.statusText || "Unexpected non-OK response";
+    if (response.ok) {
+      return response;
+    }
+    await response.body?.cancel();
+    const status = response.status;
+    if ((status === 404 || status === 410) && params.notFoundContext) {
+      throw new AtsJobNotFoundError(
+        params.source,
+        params.notFoundContext.boardToken,
+        params.notFoundContext.externalId,
+      );
+    }
+    const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
+    const wait = retryAfter ?? 1000 * 2 ** attempt;
+    if (isEnterpriseThrottle(params.source, status) && attempt < 2 && wait <= 30_000) {
+      await delay(wait, undefined, { signal });
+      continue;
+    }
     throw new AtsRequestError(
       params.source,
       params.url,
-      response.status,
-      detail,
-      parseRetryAfterMs(response.headers.get("retry-after")),
+      status,
+      response.statusText || "Unexpected non-OK response",
+      retryAfter,
     );
   }
+}
 
+export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(
+  params: AtsRequest & { schema: TSchema },
+): Promise<z.infer<TSchema>> {
+  const response = await fetchAtsResponse({
+    ...params,
+    headers: { Accept: "application/json", ...params.headers },
+  });
   let rawJson: unknown;
   try {
     rawJson = await response.json();

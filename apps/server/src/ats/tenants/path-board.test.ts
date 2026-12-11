@@ -1,0 +1,312 @@
+import { describe, expect, it } from "vitest";
+import { isNorthAmericaPosting } from "../../boards/north-america.js";
+import { AtsRequestError } from "../client.js";
+import { createFakeWeb, json } from "../harvest/test-web.js";
+import { gemAdapter } from "./gem.js";
+import { ripplingAdapter } from "./rippling.js";
+import { smartrecruitersAdapter } from "./smartrecruiters.js";
+import { resolveWorkableShortUrl, workableAdapter } from "./workable.js";
+
+const board = { boardToken: "Acme", company: "Acme", companyLogoUrl: null };
+const job = { name: "Data Engineer", location: { city: "Toronto", country: "ca", hybrid: true } };
+const smartBase = "https://api.smartrecruiters.com/v1/companies/Acme/postings";
+
+it.each([
+  [workableAdapter, "apply.workable.com"],
+  [ripplingAdapter, "ats.rippling.com"],
+  [gemAdapter, "jobs.gem.com"],
+  [smartrecruitersAdapter, "jobs.smartrecruiters.com"],
+] as const)(
+  "keeps service files and host lookalikes out of $0.source discovery",
+  (adapter, host) => {
+    const board = new URL(`https://${host}/Acme/`);
+    expect(adapter.parseUrl(board)).toEqual({ boardToken: "Acme", externalId: null });
+    for (const path of ["/robots.txt", "/sitemap.xml", "/api", "/bad%2Ftoken"]) {
+      expect(adapter.parseUrl(new URL(path, board))).toBeNull();
+    }
+    expect(adapter.parseUrl(new URL(`https://${host}.invalid/Acme`))).toBeNull();
+  },
+);
+
+describe("Workable", () => {
+  it("groups repeated shortcodes and reads the inline description with one widget request", async () => {
+    const widget = "https://apply.workable.com/api/v1/widget/accounts/Acme?details=true";
+    const entry = {
+      shortcode: "ABC",
+      title: "Data Engineer",
+      description: "<p>Clean &amp; join</p>",
+      telecommuting: true,
+      published_on: "2026-09-05",
+    };
+    const web = createFakeWeb({
+      routes: {
+        [widget]: () =>
+          json({
+            name: "Acme Inc.",
+            jobs: [
+              { ...entry, city: "Paris", country: "France" },
+              { ...entry, locations: [{ city: "Toronto", country: "Canada", countryCode: "CA" }] },
+            ],
+          }),
+      },
+    });
+    const opts = { fetchImpl: web.fetch };
+    const target = { ...board, source: workableAdapter.source };
+    const outcome = await workableAdapter.pollBoard(target, {
+      ...opts,
+      seenExternalIds: new Set(),
+    });
+    expect(web.requests).toEqual([widget]);
+    expect(outcome.postings).toMatchObject([
+      {
+        externalId: "ABC",
+        description: "Clean & join",
+        location: "Paris, France; Toronto, Canada",
+        url: "https://apply.workable.com/Acme/j/ABC/",
+        remotePolicy: "Remote",
+        publishedAt: "2026-09-05T00:00:00.000Z",
+      },
+    ]);
+    expect(
+      (await workableAdapter.pollBoard(target, { ...opts, seenExternalIds: new Set(["ABC"]) }))
+        .seenExternalIds,
+    ).toEqual(["ABC"]);
+    const probe = await workableAdapter.probeListing("Acme", opts);
+    expect(probe.listedCompany).toBe("Acme Inc.");
+    expect(probe.postings.map(isNorthAmericaPosting)).toEqual([false, true]);
+    const params = { boardToken: "Acme", externalId: "ABC" };
+    expect(
+      workableAdapter.parseUrl(new URL("https://apply.workable.com/Acme/j/ABC/apply/?from=site")),
+    ).toEqual(params);
+    expect(await workableAdapter.fetchPosting(params, opts)).toMatchObject({
+      ...outcome.postings[0],
+      company: "Acme Inc.",
+    });
+  });
+
+  it("only resolves short links through a Workable redirect for the same job", async () => {
+    const short = new URL("http://apply.workable.com/j/ABC/apply?ref=job");
+    expect(workableAdapter.parseUrl(short)).toBeNull();
+    const resolve = (location: string) =>
+      resolveWorkableShortUrl(short, {
+        fetchImpl: async (url, init) => {
+          expect(url).toBe("https://apply.workable.com/j/ABC");
+          expect(init?.redirect).toBe("manual");
+          return new Response(null, { status: 301, headers: { location } });
+        },
+      });
+    expect((await resolve("/Acme/j/ABC")).href).toBe("https://apply.workable.com/Acme/j/ABC");
+    await expect(resolve("https://example.org/Acme/j/ABC")).rejects.toThrow(AtsRequestError);
+    await expect(resolve("/Acme/j/OTHER")).rejects.toThrow(AtsRequestError);
+  });
+});
+
+describe("Rippling", () => {
+  it("fetches one role per UUID, retaining all locations and skipping stored details", async () => {
+    const base = "https://ats.rippling.com/api/v1/board/Acme/jobs";
+    const url = "https://ats.rippling.com/Acme/jobs/u-1";
+    const params = { boardToken: "Acme", externalId: "u-1" };
+    expect(ripplingAdapter.parseUrl(new URL(url))).toEqual(params);
+    const row = { uuid: "u-1", name: "Software Engineer", url };
+    const web = createFakeWeb({
+      routes: {
+        [base]: () =>
+          json(
+            ["Vancouver, BC", "Boston, MA"].map((label) => ({ ...row, workLocation: { label } })),
+          ),
+        [`${base}/u-1`]: () =>
+          json({
+            ...row,
+            description: { company: "About us", role: "<p>Write code</p>" },
+            createdOn: "2026-08-12T12:08:39-07:00",
+          }),
+      },
+    });
+    const target = { ...board, source: ripplingAdapter.source };
+    const poll = (...ids: string[]) =>
+      ripplingAdapter.pollBoard(target, { fetchImpl: web.fetch, seenExternalIds: new Set(ids) });
+    expect((await poll()).postings).toMatchObject([
+      {
+        externalId: "u-1",
+        url,
+        location: "Vancouver, BC; Boston, MA",
+        description: "Write code",
+        publishedAt: "2026-08-12T19:08:39.000Z",
+      },
+    ]);
+    expect((await poll("u-1")).seenExternalIds).toEqual(["u-1"]);
+    expect(web.requests).toEqual([base, `${base}/u-1`, base]);
+    expect(
+      (await ripplingAdapter.probeListing("Acme", { fetchImpl: web.fetch })).postings.some(
+        isNorthAmericaPosting,
+      ),
+    ).toBe(true);
+    expect(await ripplingAdapter.fetchPosting(params, { fetchImpl: web.fetch })).toMatchObject({
+      url,
+      description: "Write code",
+    });
+  });
+
+  it("keeps empty and failed details unreadable and drops gone details", async () => {
+    const details: Record<string, Response> = {
+      blank: json({ description: { role: "<p>&nbsp;</p>" } }),
+      missing: new Response(null, { status: 410 }),
+      failed: new Response(null, { status: 503 }),
+    };
+    const result = await ripplingAdapter.pollBoard(
+      { ...board, source: "rippling" },
+      {
+        fetchImpl: async (input) =>
+          details[String(input).split("/").at(-1) ?? ""] ??
+          json(Object.keys(details).map((uuid) => ({ uuid, name: "Engineer" }))),
+        seenExternalIds: new Set(),
+      },
+    );
+    expect(result.unreadableExternalIds.sort()).toEqual(["blank", "failed"]);
+    expect(result.postings).toEqual([]);
+  });
+});
+
+describe("Gem", () => {
+  const gemJob = {
+    title: "Architect",
+    extId: "am9icG9zdDqxzgwCiFICT9Rjx7q7vY_g",
+    locations: [{ city: "Toronto", isoCountry: "CAN" }],
+    job: { locationType: "HYBRID" },
+  };
+  const listing = { data: { oatsExternalJobPostings: { jobPostings: [gemJob] } } };
+  const target = { ...board, source: gemAdapter.source };
+  it("uses the public GraphQL operations and converts epoch seconds and ISO3 location codes", async () => {
+    const params = { boardToken: "Acme", externalId: gemJob.extId };
+    const url = `https://jobs.gem.com/Acme/${gemJob.extId}`;
+    expect(gemAdapter.parseUrl(new URL(url))).toEqual(params);
+    const operations: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      expect(input).toBe("https://jobs.gem.com/api/public/graphql");
+      expect(init?.method).toBe("POST");
+      const request = JSON.parse(String(init?.body));
+      operations.push(request.operationName);
+      expect(request.variables.boardId).toBe("Acme");
+      if (request.operationName === "JobBoardList") return json(listing);
+      expect(request.variables.extId).toBe(gemJob.extId);
+      return json({
+        data: {
+          oatsExternalJobPosting: {
+            ...gemJob,
+            descriptionHtml: "<p>Build</p>",
+            firstPublishedTsSec: 1704067200,
+          },
+        },
+      });
+    };
+    const result = await gemAdapter.pollBoard(target, { fetchImpl, seenExternalIds: new Set() });
+    expect(result.postings).toMatchObject([
+      {
+        url,
+        description: "Build",
+        location: "Toronto, CA",
+        remotePolicy: "Hybrid",
+        publishedAt: "2024-01-01T00:00:00.000Z",
+      },
+    ]);
+    await gemAdapter.pollBoard(target, { fetchImpl, seenExternalIds: new Set([gemJob.extId]) });
+    expect(operations).toEqual(["JobBoardList", "ExternalJobPostingQuery", "JobBoardList"]);
+    expect((await gemAdapter.probeListing("Acme", { fetchImpl })).postings[0]?.countryCode).toBe(
+      "CA",
+    );
+    expect(await gemAdapter.fetchPosting(params, { fetchImpl })).toEqual(result.postings[0]);
+  });
+
+  it("rejects partial GraphQL listings and keeps errored details unreadable", async () => {
+    const errors = [{ message: "Partial response" }];
+    const seenExternalIds = new Set<string>();
+    await expect(
+      gemAdapter.pollBoard(target, {
+        fetchImpl: async () => json({ ...listing, errors }),
+        seenExternalIds,
+      }),
+    ).rejects.toThrow(AtsRequestError);
+    const result = await gemAdapter.pollBoard(target, {
+      fetchImpl: async (_, init) =>
+        json(
+          String(init?.body).includes("JobBoardList")
+            ? listing
+            : { errors, data: { oatsExternalJobPosting: null } },
+        ),
+      seenExternalIds,
+    });
+    expect(result.unreadableExternalIds).toEqual([gemJob.extId]);
+  });
+});
+
+describe("SmartRecruiters", () => {
+  const target = { ...board, source: smartrecruitersAdapter.source };
+  const first = `${smartBase}?limit=100&offset=0`;
+  const next = `${smartBase}?limit=100&offset=100`;
+  const page = {
+    totalFound: 101,
+    content: Array.from({ length: 100 }, (_, i) => ({ ...job, id: String(i + 1) })),
+  };
+  it("walks listing pages before hydrating, joining role sections and accepting job slugs", async () => {
+    const postingUrl = "https://jobs.smartrecruiters.com/Acme/101-data-engineer";
+    const params = { boardToken: "Acme", externalId: "101" };
+    expect(smartrecruitersAdapter.parseUrl(new URL(postingUrl))).toEqual(params);
+    expect(
+      smartrecruitersAdapter.parseUrl(new URL("https://careers.smartrecruiters.com/Acme/")),
+    ).toEqual({ boardToken: "Acme", externalId: null });
+    const web = createFakeWeb({
+      routes: {
+        [first]: () => json(page),
+        [next]: () => json({ totalFound: 101, content: [{ ...job, id: "101" }] }),
+        [`${smartBase}/101`]: () =>
+          json({
+            ...job,
+            postingUrl,
+            jobAd: {
+              sections: {
+                companyDescription: { text: "About us" },
+                jobDescription: { text: "<p>Build</p>" },
+                qualifications: { text: "SQL" },
+              },
+            },
+          }),
+      },
+    });
+    const opts = { fetchImpl: web.fetch };
+    const seenExternalIds = new Set(page.content.map((job) => job.id));
+    const result = await smartrecruitersAdapter.pollBoard(target, { ...opts, seenExternalIds });
+    expect(result.postings).toMatchObject([
+      {
+        externalId: "101",
+        url: postingUrl,
+        description: "Build\n\nSQL",
+        location: "Toronto, CA",
+        remotePolicy: "Hybrid",
+      },
+    ]);
+    seenExternalIds.add("101");
+    await smartrecruitersAdapter.pollBoard(target, { ...opts, seenExternalIds });
+    expect(web.requests).toEqual([first, next, `${smartBase}/101`, first, next]);
+    expect(
+      (await smartrecruitersAdapter.probeListing("Acme", opts)).postings.some(
+        isNorthAmericaPosting,
+      ),
+    ).toBe(true);
+    expect(await smartrecruitersAdapter.fetchPosting(params, opts)).toEqual(result.postings[0]);
+  });
+
+  it("withholds coverage on incomplete pages and marks empty details unreadable", async () => {
+    const seenExternalIds = new Set<string>();
+    const fetchImpl: typeof fetch = async (input) =>
+      json(input === first ? page : { totalFound: 101, content: [] });
+    await expect(
+      smartrecruitersAdapter.pollBoard(target, { fetchImpl, seenExternalIds }),
+    ).rejects.toThrow(AtsRequestError);
+    const result = await smartrecruitersAdapter.pollBoard(target, {
+      seenExternalIds,
+      fetchImpl: async (input) =>
+        json(input === first ? { totalFound: 1, content: [{ ...job, id: "101" }] } : {}),
+    });
+    expect(result.unreadableExternalIds).toEqual(["101"]);
+  });
+});

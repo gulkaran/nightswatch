@@ -10,12 +10,15 @@ import { uberAdapter } from "./companies/uber.js";
 import { greenhouseAdapter } from "./greenhouse.js";
 import { leverAdapter } from "./lever.js";
 import { runPool } from "./pool.js";
+import { mapTenants, tenantSource } from "./tenants/index.js";
+import { resolveWorkableShortUrl } from "./tenants/workable.js";
 import { type KnownBoardLookup, parseJobUrl } from "./url-parser.js";
 
 export const SOURCE_ADAPTERS: Readonly<Record<SourceId, SourceAdapter>> = Object.freeze({
   greenhouse: greenhouseAdapter,
   ashby: ashbyAdapter,
   lever: leverAdapter,
+  ...mapTenants(tenantSource),
   amazon: amazonAdapter,
   google: googleAdapter,
   apple: appleAdapter,
@@ -44,11 +47,14 @@ export async function fetchPostingByUrl<TBoard extends BoardTarget>(
   const lookupKnownBoard: KnownBoardLookup | undefined = findBoard
     ? (source, token) => findBoard(source, token)?.boardToken ?? null
     : undefined;
-  const parsed = parseJobUrl(url, lookupKnownBoard);
+  const input = URL.parse(url);
+  const resolved = input ? await resolveWorkableShortUrl(input, options) : null;
+  const parsed = parseJobUrl(resolved?.href ?? url, lookupKnownBoard);
   const board = findBoard?.(parsed.source, parsed.boardToken) ?? null;
   const posting = await SOURCE_ADAPTERS[parsed.source].fetchPosting(
     {
       boardToken: parsed.boardToken,
+      postingUrl: resolved ?? undefined,
       externalId: parsed.externalId,
       company: board?.company,
       companyLogoUrl: board?.companyLogoUrl ?? null,

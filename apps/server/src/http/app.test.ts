@@ -750,7 +750,8 @@ describe("HTTP API & SSE", () => {
       expect(stripeApps).toHaveLength(1);
       expect(stripeApps[0]?.id).toBe("app-stripe-staff-fe");
 
-      const badAtsRes = await app.request("/api/applications?source=workday");
+      expect((await app.request("/api/applications?source=workday")).status).toBe(200);
+      const badAtsRes = await app.request("/api/applications?source=unknown");
       expect(badAtsRes.status).toBe(400);
 
       const badStatusRes = await app.request("/api/applications?status=unknown");
@@ -936,6 +937,17 @@ describe("HTTP API & SSE", () => {
           { source: "greenhouse", active: 10, coolingDown: 0, paused: 0, retired: 0 },
           { source: "ashby", active: 8, coolingDown: 0, paused: 0, retired: 0 },
           { source: "lever", active: 4, coolingDown: 0, paused: 0, retired: 1 },
+          ...[
+            "workable",
+            "rippling",
+            "gem",
+            "smartrecruiters",
+            "workday",
+            "oracle",
+            "icims",
+            "jobvite",
+            "jazzhr",
+          ].map((source) => ({ source, active: 0, coolingDown: 0, paused: 0, retired: 0 })),
           ...["amazon", "google", "apple", "ibm", "uber", "meta"].map((source) => ({
             source,
             active: 1,

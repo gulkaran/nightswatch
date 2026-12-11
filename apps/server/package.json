@@ -26,6 +26,7 @@
     "drizzle-orm": "^0.41.0",
     "hono": "^4.7.6",
     "impit": "^0.14.10",
+    "node-html-parser": "7.0.1",
     "pdfjs-dist": "^6.5.438",
     "zod": "^3.24.2"
   },

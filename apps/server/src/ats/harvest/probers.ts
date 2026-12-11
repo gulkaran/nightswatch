@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { PostingLocation } from "../../boards/north-america.js";
 import { type AtsFetchOptions, AtsRequestError, fetchAtsJson } from "../client.js";
 import { decodeHtmlEntities } from "../html.js";
+import type { TenantAdapter } from "../tenants/contract.js";
+import { mapTenants } from "../tenants/index.js";
 import type { CrawlPattern } from "./commoncrawl.js";
 
 /** What one live request says about a candidate board. */
@@ -22,7 +24,7 @@ export type BoardProbe =
 
 export interface BoardProber {
   readonly source: AtsSourceId;
-  /** Where Common Crawl finds this source's boards. Phase 5 sources add patterns here. */
+  /** Where Common Crawl finds this source's boards. */
   readonly crawlPatterns: readonly CrawlPattern[];
   /** The board token a URL on one of this source's board hosts names, or null. */
   boardTokenFromUrl(url: URL): string | null;
@@ -261,10 +263,28 @@ const leverProber: BoardProber = {
     storefrontTitle(`https://jobs.lever.co/${encodeURIComponent(boardToken)}`, "", options),
 };
 
+function tenantProber(adapter: TenantAdapter): BoardProber {
+  return {
+    source: adapter.source,
+    crawlPatterns: adapter.crawlPatterns,
+    boardTokenFromUrl: (url) => adapter.parseUrl(url)?.boardToken ?? null,
+    async probe(token, options) {
+      try {
+        const { listedCompany, postings } = await adapter.probeListing(token, options);
+        return liveOrEmpty(listedCompany, postings);
+      } catch (error) {
+        return probeFailure(error);
+      }
+    },
+    resolveCompany: adapter.resolveCompany ?? (async () => null),
+  };
+}
+
 export const BOARD_PROBERS: Readonly<Record<AtsSourceId, BoardProber>> = Object.freeze({
   greenhouse: greenhouseProber,
   ashby: ashbyProber,
   lever: leverProber,
+  ...mapTenants(tenantProber),
 });
 
 export interface ParsedBoardUrl {
@@ -280,6 +300,7 @@ export function parseBoardUrl(rawUrl: string): ParsedBoardUrl | null {
   } catch {
     return null;
   }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   for (const prober of Object.values(BOARD_PROBERS)) {
     const boardToken = prober.boardTokenFromUrl(url);
     if (boardToken !== null) {

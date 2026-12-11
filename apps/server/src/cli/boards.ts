@@ -5,7 +5,7 @@ import { loadConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 
 const USAGE = `Usage:
-  pnpm run boards:harvest -- [greenhouse|ashby|lever ...] [--apply] [--limit <n>] [--interval-ms <ms>] [--concurrency <n>]
+  pnpm run boards:harvest -- [${AtsSourceIdSchema.options.join("|")} ...] [--apply] [--limit <n>] [--interval-ms <ms>] [--concurrency <n>]
 
 Discovers boards on Common Crawl, probes each unknown one live, and keeps boards with at
 least one North America posting. Without --apply it is a dry run that writes no boards.

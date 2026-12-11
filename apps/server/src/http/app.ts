@@ -674,7 +674,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     const request = parsedBody.data;
     const ref = boardFromRequest(request);
     if (!ref) {
-      return c.json({ error: "Not a Greenhouse, Ashby, or Lever board URL" }, 400);
+      return c.json({ error: "Unsupported board URL or token" }, 400);
     }
     if (findBoard(db, ref.source, ref.boardToken)) {
       return c.json({ error: new BoardConflictError(ref.source, ref.boardToken).message }, 409);

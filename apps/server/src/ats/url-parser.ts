@@ -12,6 +12,7 @@ import { googleJobUrl } from "./companies/google.js";
 import { ibmJobUrl } from "./companies/ibm.js";
 import { metaJobUrl } from "./companies/meta.js";
 import { uberJobUrl } from "./companies/uber.js";
+import { TENANTS } from "./tenants/index.js";
 
 /** Resolves a board token against the catalog, returning its canonical token. */
 export type KnownBoardLookup = (source: SourceId, boardToken: string) => string | null;
@@ -156,6 +157,13 @@ export function parseJobUrl(rawUrl: string, lookupKnownBoard?: KnownBoardLookup)
 
   if (LEVER_HOSTS.has(host)) {
     return parseLeverUrl(segments, rawUrl);
+  }
+
+  for (const adapter of Object.values(TENANTS)) {
+    const match = adapter.parseUrl(parsed);
+    if (match?.externalId) {
+      return { source: adapter.source, boardToken: match.boardToken, externalId: match.externalId };
+    }
   }
 
   const companySource = companySourceForHost(host);
