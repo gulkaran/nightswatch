@@ -735,7 +735,7 @@ export function JobDiscoverySettingsPage({
       <SettingsSection title="Polling, retention & submission limits">
         <SettingsRow
           label="Polling interval (minutes)"
-          description="How often Nightswatch checks Greenhouse, Ashby, and Lever boards."
+          description="How often Nightswatch checks active job boards."
         >
           <Input
             type="number"

@@ -98,7 +98,7 @@ export function JobUrlComposer({
               type="url"
               value={jobUrlInput}
               onChange={(event) => onJobUrlChange(event.target.value)}
-              placeholder="Paste a Greenhouse, Ashby, or Lever job URL..."
+              placeholder="Paste a job URL..."
               aria-label="Paste job URL"
               className="w-full min-w-0 bg-transparent py-1.5 text-[14px] text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
             />
