@@ -1,4 +1,10 @@
-import { type BoardTarget, BoardTargetSchema } from "@nightswatch/shared";
+import {
+  type BoardTarget,
+  BoardTargetSchema,
+  CompanySourceIdSchema,
+  SOURCE_REGISTRY,
+  companyBoardToken,
+} from "@nightswatch/shared";
 import { z } from "zod";
 
 /**
@@ -29,5 +35,10 @@ export const STARTER_BOARDS: readonly BoardTarget[] = Object.freeze(
     { source: "lever", boardToken: "spotify", company: "Spotify" },
     { source: "lever", boardToken: "zoox", company: "Zoox" },
     { source: "lever", boardToken: "wealthfront", company: "Wealthfront" },
+    ...CompanySourceIdSchema.options.map((source) => ({
+      source,
+      boardToken: companyBoardToken(source),
+      company: SOURCE_REGISTRY[source].label,
+    })),
   ]),
 );

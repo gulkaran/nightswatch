@@ -1,10 +1,10 @@
 import {
+  type AtsSourceId,
   type BoardHarvestRun,
   BoardHarvestRunSchema,
   type BoardHarvestSourceReport,
   type BoardHarvestTrigger,
   type BoardTarget,
-  type SourceId,
 } from "@nightswatch/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { humanizeBoardToken } from "../ats/client.js";
@@ -14,7 +14,7 @@ import {
   sweepCommonCrawl,
 } from "../ats/harvest/commoncrawl.js";
 import { BOARD_PROBERS } from "../ats/harvest/probers.js";
-import { runPool } from "../ats/registry.js";
+import { runPool } from "../ats/pool.js";
 import type { AppDatabase } from "../db/client.js";
 import { boardHarvestRuns } from "../db/schema.js";
 import { countNorthAmericaPostings } from "./north-america.js";
@@ -28,13 +28,13 @@ const DEFAULT_PROBE_TIMEOUT_MS = 30_000;
 /** The slice of the board catalog a harvest reads and writes. */
 export interface HarvestCatalog {
   /** Lowercased tokens of every board of the source, in any status. */
-  knownTokens(source: SourceId): ReadonlySet<string>;
+  knownTokens(source: AtsSourceId): ReadonlySet<string>;
   /** Writes a live North American board unless it exists. Returns whether it was written. */
   insert(target: BoardTarget): boolean;
 }
 
 export interface HarvestOptions {
-  sources: readonly SourceId[];
+  sources: readonly AtsSourceId[];
   dryRun: boolean;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -71,7 +71,7 @@ function message(error: unknown): string {
 }
 
 async function discoverCandidates(
-  source: SourceId,
+  source: AtsSourceId,
   options: HarvestOptions,
 ): Promise<{ tokens: string[]; crawlFailures: string[]; error: string | null }> {
   const prober = BOARD_PROBERS[source];
@@ -109,7 +109,7 @@ async function discoverCandidates(
 }
 
 async function harvestSource(
-  source: SourceId,
+  source: AtsSourceId,
   catalog: HarvestCatalog,
   options: HarvestOptions,
 ): Promise<BoardHarvestSourceReport> {
@@ -239,7 +239,7 @@ export function getLatestHarvestRun(db: AppDatabase): BoardHarvestRun | null {
 
 export function createHarvestRun(
   db: AppDatabase,
-  input: { trigger: BoardHarvestTrigger; sources: readonly SourceId[]; dryRun: boolean },
+  input: { trigger: BoardHarvestTrigger; sources: readonly AtsSourceId[]; dryRun: boolean },
   now: Date = new Date(),
 ): BoardHarvestRun {
   const id = `harvest-${now.getTime()}-${Math.random().toString(36).slice(2, 8)}`;

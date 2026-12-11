@@ -1,4 +1,4 @@
-import type { SourceId } from "@nightswatch/shared";
+import type { AtsSourceId } from "@nightswatch/shared";
 import { z } from "zod";
 import type { PostingLocation } from "../../boards/north-america.js";
 import { type AtsFetchOptions, AtsRequestError, fetchAtsJson } from "../client.js";
@@ -21,7 +21,7 @@ export type BoardProbe =
   | { readonly kind: "failed"; readonly error: string };
 
 export interface BoardProber {
-  readonly source: SourceId;
+  readonly source: AtsSourceId;
   /** Where Common Crawl finds this source's boards. Phase 5 sources add patterns here. */
   readonly crawlPatterns: readonly CrawlPattern[];
   /** The board token a URL on one of this source's board hosts names, or null. */
@@ -261,14 +261,14 @@ const leverProber: BoardProber = {
     storefrontTitle(`https://jobs.lever.co/${encodeURIComponent(boardToken)}`, "", options),
 };
 
-export const BOARD_PROBERS: Readonly<Record<SourceId, BoardProber>> = Object.freeze({
+export const BOARD_PROBERS: Readonly<Record<AtsSourceId, BoardProber>> = Object.freeze({
   greenhouse: greenhouseProber,
   ashby: ashbyProber,
   lever: leverProber,
 });
 
 export interface ParsedBoardUrl {
-  readonly source: SourceId;
+  readonly source: AtsSourceId;
   readonly boardToken: string;
 }
 

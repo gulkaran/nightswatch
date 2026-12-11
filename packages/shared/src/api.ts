@@ -4,6 +4,7 @@ import {
   ApplicationAnswerSchema,
   type ApplicationBucket,
   ApplicationStatusSchema,
+  AtsSourceIdSchema,
   BoardFailureKindSchema,
   BoardHarvestRunSchema,
   BoardSchema,
@@ -287,10 +288,13 @@ const CreateBoardFieldsSchema = z.object({
   companyLogoUrl: z.string().url().nullable().optional(),
 });
 
-/** A manual board, named by source and token or by any board or job URL. */
+/**
+ * A manual board, named by source and token or by any board or job URL. Only multi-tenant
+ * ATS sources take manual boards; single-company boards are seeded.
+ */
 export const CreateBoardRequestSchema = z.union([
   CreateBoardFieldsSchema.extend({
-    source: SourceIdSchema,
+    source: AtsSourceIdSchema,
     boardToken: z.string().trim().min(1),
   }),
   CreateBoardFieldsSchema.extend({
@@ -317,7 +321,7 @@ export const BoardCatalogSummarySchema = z.object({
 export type BoardCatalogSummary = z.infer<typeof BoardCatalogSummarySchema>;
 
 export const StartBoardHarvestRequestSchema = z.object({
-  sources: z.array(SourceIdSchema).min(1).optional(),
+  sources: z.array(AtsSourceIdSchema).min(1).optional(),
 });
 export type StartBoardHarvestRequest = z.infer<typeof StartBoardHarvestRequestSchema>;
 

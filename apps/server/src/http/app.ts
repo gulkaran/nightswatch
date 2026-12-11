@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   ApplicationBucketSchema,
   ApplicationStatusSchema,
+  AtsSourceIdSchema,
   BoardCatalogSummarySchema,
   BoardHarvestResponseSchema,
   BoardListQuerySchema,
@@ -645,7 +646,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
     const run = createHarvestRun(db, {
       trigger: "settings",
-      sources: parsedBody.data.sources ?? SourceIdSchema.options,
+      sources: parsedBody.data.sources ?? AtsSourceIdSchema.options,
       dryRun: false,
     });
     harvestInFlight = executeHarvestRun(db, run, {

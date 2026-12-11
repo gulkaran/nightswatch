@@ -35,11 +35,20 @@ export interface SourceAdapter {
   readonly source: SourceId;
   /** Boards of this source polled at once, so one slow provider cannot starve the rest. */
   readonly maxConcurrentBoards: number;
+  /** How long one board's poll may run before it is aborted and counted as failed. */
+  readonly boardTimeoutMs: number;
   pollBoard(board: BoardTarget, context: PollBoardContext): Promise<BoardPollOutcome>;
   fetchPosting(
     params: FetchPostingParams,
     options?: AtsFetchOptions,
   ): Promise<NormalizedAtsPosting>;
+}
+
+/** How `Paste Job URL` recognizes a single-company source's posting URLs. */
+export interface CompanyJobUrl {
+  readonly hosts: ReadonlySet<string>;
+  /** The posting ID a direct posting URL names, or null when the path is not a posting. */
+  externalIdFromUrl(url: URL): string | null;
 }
 
 /**

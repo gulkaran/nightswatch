@@ -11,12 +11,12 @@ import {
 } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/time";
 import {
+  type AtsSourceId,
+  AtsSourceIdSchema,
   type Board,
   type BoardHarvestRun,
   type BoardStatus,
   SOURCE_REGISTRY,
-  type SourceId,
-  SourceIdSchema,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Radar } from "lucide-react";
@@ -26,7 +26,7 @@ import { SettingsSelect } from "./SettingsPrimitives";
 const LIST_LIMIT = 50;
 const NUMBER = new Intl.NumberFormat("en-US");
 
-const SOURCE_OPTIONS = SourceIdSchema.options.map((source) => ({
+const SOURCE_OPTIONS = AtsSourceIdSchema.options.map((source) => ({
   value: source,
   label: SOURCE_REGISTRY[source].label,
 }));
@@ -137,7 +137,7 @@ export function JobBoardsSection() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | BoardStatus>("all");
   const [newBoard, setNewBoard] = useState("");
-  const [newBoardSource, setNewBoardSource] = useState<SourceId>("greenhouse");
+  const [newBoardSource, setNewBoardSource] = useState<AtsSourceId>("greenhouse");
   const debouncedSearch = useDebounced(search.trim(), 250);
   const listFilters = {
     q: debouncedSearch,
@@ -283,7 +283,7 @@ export function JobBoardsSection() {
               value={newBoardSource}
               options={SOURCE_OPTIONS}
               disabled={isUrl}
-              onChange={(value) => setNewBoardSource(SourceIdSchema.parse(value))}
+              onChange={(value) => setNewBoardSource(AtsSourceIdSchema.parse(value))}
             />
             <Button
               size="sm"

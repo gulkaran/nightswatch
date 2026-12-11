@@ -213,6 +213,7 @@ export async function fetchLeverPosting(
 export const leverAdapter: SourceAdapter = {
   source: "lever",
   maxConcurrentBoards: 4,
+  boardTimeoutMs: 30_000,
   pollBoard: pollLeverBoard,
   fetchPosting: fetchLeverPosting,
 };

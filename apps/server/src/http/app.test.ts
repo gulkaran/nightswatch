@@ -881,7 +881,13 @@ describe("HTTP API & SSE", () => {
       const listRes = await app.request("/api/boards");
       expect(listRes.status).toBe(200);
       const listed = BoardListResponseSchema.parse(await listRes.json());
-      expect(listed.boards).toHaveLength(22);
+      expect(listed.boards).toHaveLength(28);
+
+      const companyRes = await app.request("/api/boards", {
+        method: "POST",
+        ...json({ source: "amazon", boardToken: "amazon-two", company: "Amazon" }),
+      });
+      expect(companyRes.status).toBe(400);
 
       const createRes = await app.request("/api/boards", {
         method: "POST",
@@ -930,15 +936,22 @@ describe("HTTP API & SSE", () => {
           { source: "greenhouse", active: 10, coolingDown: 0, paused: 0, retired: 0 },
           { source: "ashby", active: 8, coolingDown: 0, paused: 0, retired: 0 },
           { source: "lever", active: 4, coolingDown: 0, paused: 0, retired: 1 },
+          ...["amazon", "google", "apple", "ibm", "uber", "meta"].map((source) => ({
+            source,
+            active: 1,
+            coolingDown: 0,
+            paused: 0,
+            retired: 0,
+          })),
         ],
         latestHarvest: null,
       });
 
-      // Matches ashby "replit" and lever "plaid", case-insensitively.
+      // Matches apple "apple", ashby "replit", and lever "plaid", case-insensitively.
       const searchRes = await app.request("/api/boards?q=PL&limit=1");
       const searched = BoardListResponseSchema.parse(await searchRes.json());
-      expect(searched.total).toBe(2);
-      expect(searched.boards.map((board) => board.boardToken)).toEqual(["replit"]);
+      expect(searched.total).toBe(3);
+      expect(searched.boards.map((board) => board.boardToken)).toEqual(["apple"]);
       const retiredRes = await app.request("/api/boards?status=retired");
       expect(BoardListResponseSchema.parse(await retiredRes.json()).boards).toHaveLength(1);
     } finally {

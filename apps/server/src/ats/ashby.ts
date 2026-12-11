@@ -202,6 +202,7 @@ export async function fetchAshbyPosting(
 export const ashbyAdapter: SourceAdapter = {
   source: "ashby",
   maxConcurrentBoards: 4,
+  boardTimeoutMs: 30_000,
   pollBoard: pollAshbyBoard,
   fetchPosting: fetchAshbyPosting,
 };

@@ -1,4 +1,17 @@
-import type { SourceId } from "@nightswatch/shared";
+import {
+  type CompanySourceId,
+  CompanySourceIdSchema,
+  SOURCE_REGISTRY,
+  type SourceId,
+  companyBoardToken,
+} from "@nightswatch/shared";
+import type { CompanyJobUrl } from "./client.js";
+import { amazonJobUrl } from "./companies/amazon.js";
+import { appleJobUrl } from "./companies/apple.js";
+import { googleJobUrl } from "./companies/google.js";
+import { ibmJobUrl } from "./companies/ibm.js";
+import { metaJobUrl } from "./companies/meta.js";
+import { uberJobUrl } from "./companies/uber.js";
 
 /** Resolves a board token against the catalog, returning its canonical token. */
 export type KnownBoardLookup = (source: SourceId, boardToken: string) => string | null;
@@ -29,6 +42,21 @@ const GREENHOUSE_HOSTS = new Set([
 const ASHBY_HOSTS = new Set(["jobs.ashbyhq.com"]);
 
 const LEVER_HOSTS = new Set(["jobs.lever.co", "jobs.eu.lever.co"]);
+
+const COMPANY_JOB_URLS: Readonly<Record<CompanySourceId, CompanyJobUrl>> = Object.freeze({
+  amazon: amazonJobUrl,
+  google: googleJobUrl,
+  apple: appleJobUrl,
+  ibm: ibmJobUrl,
+  uber: uberJobUrl,
+  meta: metaJobUrl,
+});
+
+function companySourceForHost(host: string): CompanySourceId | null {
+  return (
+    CompanySourceIdSchema.options.find((source) => COMPANY_JOB_URLS[source].hosts.has(host)) ?? null
+  );
+}
 
 function decodeSegment(segment: string, rawUrl: string): string {
   try {
@@ -128,6 +156,18 @@ export function parseJobUrl(rawUrl: string, lookupKnownBoard?: KnownBoardLookup)
 
   if (LEVER_HOSTS.has(host)) {
     return parseLeverUrl(segments, rawUrl);
+  }
+
+  const companySource = companySourceForHost(host);
+  if (companySource !== null) {
+    const externalId = COMPANY_JOB_URLS[companySource].externalIdFromUrl(parsed);
+    if (externalId === null) {
+      throw new UnsupportedJobUrlError(
+        rawUrl,
+        `not a ${SOURCE_REGISTRY[companySource].label} posting URL`,
+      );
+    }
+    return { source: companySource, boardToken: companyBoardToken(companySource), externalId };
   }
 
   const ghJid = parsed.searchParams.get("gh_jid")?.trim();

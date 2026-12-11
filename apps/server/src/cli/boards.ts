@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { type SourceId, SourceIdSchema } from "@nightswatch/shared";
+import { type AtsSourceId, AtsSourceIdSchema } from "@nightswatch/shared";
 import { createHarvestRun, executeHarvestRun } from "../boards/harvest.js";
 import { loadConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
@@ -39,10 +39,10 @@ async function harvest(args: string[]): Promise<void> {
     process.stdout.write(USAGE);
     return;
   }
-  const sources: SourceId[] =
+  const sources: AtsSourceId[] =
     positionals.length > 0
-      ? positionals.map((raw) => SourceIdSchema.parse(raw))
-      : [...SourceIdSchema.options];
+      ? positionals.map((raw) => AtsSourceIdSchema.parse(raw))
+      : [...AtsSourceIdSchema.options];
 
   const handle = openDatabase(loadConfig().dbPath);
   const controller = new AbortController();

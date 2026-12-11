@@ -51,7 +51,7 @@ Nightswatch stores every board it polls in its SQLite database. You can list, ad
 
 A harvest grows the catalog with boards found on the web. It reads Common Crawl's index of Greenhouse, Ashby, and Lever board URLs, checks each new board against its live listing, and adds only boards with at least one open posting in the US or Canada or open to remote work from anywhere. Run it from **Harvest boards** in **Settings > Connections** or with `pnpm run boards:harvest`. A harvest takes several minutes and runs again safely. It skips boards you already have, so it never brings back a board you paused or retired.
 
-- A harvested board indexes its existing postings on its first poll without queueing them, so a large harvest does not flood the pipeline. Its later postings are queued normally.
+- A new board indexes its existing postings without queueing them until its first successful poll, so a large harvest or a new company career site does not flood the pipeline. Its later postings are queued normally.
 - A board you add yourself skips the North America check. Paste a board or job URL, or enter a board token and choose its source.
 
 ## Sidebar

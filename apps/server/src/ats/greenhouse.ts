@@ -199,6 +199,7 @@ export async function fetchGreenhousePosting(
 export const greenhouseAdapter: SourceAdapter = {
   source: "greenhouse",
   maxConcurrentBoards: 4,
+  boardTimeoutMs: 30_000,
   pollBoard: pollGreenhouseBoard,
   fetchPosting: fetchGreenhousePosting,
 };

@@ -1,14 +1,27 @@
 import type { BoardTarget, NormalizedAtsPosting, SourceId } from "@nightswatch/shared";
 import { ashbyAdapter } from "./ashby.js";
 import type { AtsFetchOptions, BoardPollOutcome, SourceAdapter } from "./client.js";
+import { amazonAdapter } from "./companies/amazon.js";
+import { appleAdapter } from "./companies/apple.js";
+import { googleAdapter } from "./companies/google.js";
+import { ibmAdapter } from "./companies/ibm.js";
+import { metaAdapter } from "./companies/meta.js";
+import { uberAdapter } from "./companies/uber.js";
 import { greenhouseAdapter } from "./greenhouse.js";
 import { leverAdapter } from "./lever.js";
+import { runPool } from "./pool.js";
 import { type KnownBoardLookup, parseJobUrl } from "./url-parser.js";
 
 export const SOURCE_ADAPTERS: Readonly<Record<SourceId, SourceAdapter>> = Object.freeze({
   greenhouse: greenhouseAdapter,
   ashby: ashbyAdapter,
   lever: leverAdapter,
+  amazon: amazonAdapter,
+  google: googleAdapter,
+  apple: appleAdapter,
+  ibm: ibmAdapter,
+  uber: uberAdapter,
+  meta: metaAdapter,
 });
 
 /** Catalog lookup for company metadata and custom-domain URL resolution. */
@@ -45,37 +58,17 @@ export async function fetchPostingByUrl<TBoard extends BoardTarget>(
   return { posting, board };
 }
 
-export const DEFAULT_BOARD_TIMEOUT_MS = 30_000;
-
 export type BoardPollAttempt<TBoard extends BoardTarget> =
   | { readonly board: TBoard; readonly ok: true; readonly outcome: BoardPollOutcome }
   | { readonly board: TBoard; readonly ok: false; readonly error: Error };
 
 export interface PollBoardsOptions<TBoard extends BoardTarget> extends AtsFetchOptions {
   seenExternalIdsFor: (source: SourceId) => ReadonlySet<string>;
-  boardTimeoutMs?: number;
   /**
    * Receives each board's result as soon as it lands. The board's worker waits for it, so
    * a catalog of thousands of boards never holds more than one outcome per worker.
    */
   onAttempt: (attempt: BoardPollAttempt<TBoard>) => Promise<void> | void;
-}
-
-/** Runs `task` over `items` with at most `width` in flight. */
-export async function runPool<T>(
-  items: readonly T[],
-  width: number,
-  task: (item: T) => Promise<void>,
-) {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next] as T;
-      next += 1;
-      await task(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(width, items.length)) }, worker));
 }
 
 /**
@@ -90,14 +83,13 @@ export async function pollBoards<TBoard extends BoardTarget>(
   for (const board of boards) {
     bySource.set(board.source, [...(bySource.get(board.source) ?? []), board]);
   }
-  const timeoutMs = options.boardTimeoutMs ?? DEFAULT_BOARD_TIMEOUT_MS;
 
   await Promise.all(
     [...bySource].map(([source, sourceBoards]) => {
       const adapter = SOURCE_ADAPTERS[source];
       const seenExternalIds = options.seenExternalIdsFor(source);
       return runPool(sourceBoards, adapter.maxConcurrentBoards, async (board) => {
-        const timeout = AbortSignal.timeout(timeoutMs);
+        const timeout = AbortSignal.timeout(adapter.boardTimeoutMs);
         const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
         let attempt: BoardPollAttempt<TBoard>;
         try {

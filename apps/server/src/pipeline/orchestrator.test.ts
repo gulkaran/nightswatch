@@ -354,10 +354,24 @@ describe("board catalog polling", () => {
     const handle = openDatabase(":memory:");
     try {
       const catalog = searchBoards(handle.db, {}).boards;
-      expect(catalog).toHaveLength(22);
+      expect(catalog).toHaveLength(28);
       expect(new Set(catalog.map((board) => board.source))).toEqual(
-        new Set(["greenhouse", "ashby", "lever"]),
+        new Set([
+          "greenhouse",
+          "ashby",
+          "lever",
+          "amazon",
+          "google",
+          "apple",
+          "ibm",
+          "uber",
+          "meta",
+        ]),
       );
+      expect(catalog.find((board) => board.source === "ibm")).toMatchObject({
+        boardToken: "ibm",
+        company: "IBM",
+      });
       expect(catalog.every((board) => board.status === "active")).toBe(true);
       expect(catalog.every((board) => board.discoverySource === "seed")).toBe(true);
     } finally {
@@ -509,6 +523,7 @@ describe("board catalog polling", () => {
         });
 
       updateRuntimeState(handle.db, { firstSyncCompleted: true });
+      handle.db.update(boards).set({ lastSuccessAt: "2026-04-15T18:00:00.000Z" }).run();
       const second = await poll();
       expect(second.discoveredCount).toBe(2);
       expect(extractionCalls).toBe(2);
@@ -531,12 +546,11 @@ describe("board catalog polling", () => {
     }
   });
 
-  it("indexes a harvested board's backlog on its first poll, then queues its new postings", async () => {
+  it("indexes any new board's backlog on its first poll, then queues its new postings", async () => {
     const handle = openDatabase(":memory:");
     try {
       seedScenario(handle.db, handle.sqlite, "onboarded");
-      handle.db.delete(boards).run();
-      addBoard(handle.db, STRIPE_BOARD, "common_crawl");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateRuntimeState(handle.db, { firstSyncCompleted: true, operatingMode: "full_autopilot" });
       const payloads: Record<string, unknown> = {
         [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },

@@ -6,7 +6,18 @@ export type OperatingMode = z.infer<typeof OperatingModeSchema>;
 export const DaemonStateSchema = z.enum(["running", "paused"]);
 export type DaemonState = z.infer<typeof DaemonStateSchema>;
 
-export const SourceIdSchema = z.enum(["greenhouse", "ashby", "lever"]);
+/** Multi-tenant ATS platforms, one board per employer. */
+export const AtsSourceIdSchema = z.enum(["greenhouse", "ashby", "lever"]);
+export type AtsSourceId = z.infer<typeof AtsSourceIdSchema>;
+
+/** Single-company career sites, each polled as one boardless board. */
+export const CompanySourceIdSchema = z.enum(["amazon", "google", "apple", "ibm", "uber", "meta"]);
+export type CompanySourceId = z.infer<typeof CompanySourceIdSchema>;
+
+export const SourceIdSchema = z.enum([
+  ...AtsSourceIdSchema.options,
+  ...CompanySourceIdSchema.options,
+]);
 export type SourceId = z.infer<typeof SourceIdSchema>;
 
 export const SourceKindSchema = z.enum(["ats", "company"]);
@@ -20,12 +31,11 @@ export type ApplyCapability = z.infer<typeof ApplyCapabilitySchema>;
  * sources are boardless and poll one fixed token.
  */
 export type SourceDescriptor = {
-  readonly id: SourceId;
   readonly label: string;
   readonly applyCapability: ApplyCapability;
 } & (
-  | { readonly kind: "ats"; readonly boardless: false }
-  | { readonly kind: "company"; readonly boardless: true }
+  | { readonly id: AtsSourceId; readonly kind: "ats"; readonly boardless: false }
+  | { readonly id: CompanySourceId; readonly kind: "company"; readonly boardless: true }
 );
 
 export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Object.freeze({
@@ -50,7 +60,54 @@ export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Obj
     boardless: false,
     applyCapability: "auto_apply",
   },
+  amazon: {
+    id: "amazon",
+    label: "Amazon",
+    kind: "company",
+    boardless: true,
+    applyCapability: "extension_assist",
+  },
+  google: {
+    id: "google",
+    label: "Google",
+    kind: "company",
+    boardless: true,
+    applyCapability: "extension_assist",
+  },
+  apple: {
+    id: "apple",
+    label: "Apple",
+    kind: "company",
+    boardless: true,
+    applyCapability: "extension_assist",
+  },
+  ibm: {
+    id: "ibm",
+    label: "IBM",
+    kind: "company",
+    boardless: true,
+    applyCapability: "extension_assist",
+  },
+  uber: {
+    id: "uber",
+    label: "Uber",
+    kind: "company",
+    boardless: true,
+    applyCapability: "extension_assist",
+  },
+  meta: {
+    id: "meta",
+    label: "Meta",
+    kind: "company",
+    boardless: true,
+    applyCapability: "extension_assist",
+  },
 });
+
+/** The token of the one board a single-company source polls: the source ID itself. */
+export function companyBoardToken(source: CompanySourceId): string {
+  return source;
+}
 
 export const CliProviderSchema = z.enum(["codex", "claude", "agy"]);
 export type CliProvider = z.infer<typeof CliProviderSchema>;
@@ -458,7 +515,7 @@ export type BoardHarvestTrigger = z.infer<typeof BoardHarvestTriggerSchema>;
 
 /** One source's yield from a harvest run, from Common Crawl candidates to inserted boards. */
 export const BoardHarvestSourceReportSchema = z.object({
-  source: SourceIdSchema,
+  source: AtsSourceIdSchema,
   /** Distinct tokens Common Crawl named, case-folded. */
   candidateCount: z.number().int().nonnegative(),
   /** Candidates already in `boards` in any status, so never probed. */
@@ -482,7 +539,7 @@ export type BoardHarvestSourceReport = z.infer<typeof BoardHarvestSourceReportSc
 export const BoardHarvestRunSchema = z.object({
   id: z.string().min(1),
   trigger: BoardHarvestTriggerSchema,
-  sources: z.array(SourceIdSchema).min(1),
+  sources: z.array(AtsSourceIdSchema).min(1),
   dryRun: z.boolean(),
   status: BoardHarvestStatusSchema,
   /** Finished sources so far, in run order. */

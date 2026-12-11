@@ -468,10 +468,9 @@ export async function runBoardPoll(input: {
     unreadableCount += outcome.unreadableExternalIds.length;
     claimPostingsForBoard(input.db, board, outcome.seenExternalIds);
 
-    // A harvested board's backlog is indexed, not queued, the same way the first sync is,
-    // so adding thousands of boards never floods the pipeline with old postings.
-    const boardIndexOnly =
-      indexOnly || (board.discoverySource === "common_crawl" && board.lastSuccessAt === null);
+    // A board's backlog is indexed, not queued, until its first successful poll, the same way
+    // the first sync is, so a new board never floods the pipeline with old postings.
+    const boardIndexOnly = indexOnly || board.lastSuccessAt === null;
 
     for (const posting of outcome.postings) {
       const ingested = await ingestNormalizedPosting({

@@ -248,6 +248,9 @@ describe("parseJobUrl", () => {
       "https://jobs.ashbyhq.com/linear/abc/unknown",
       "https://jobs.lever.co/plaid",
       "https://jobs.lever.co/plaid/abc/details",
+      // Company career hosts whose path names no posting.
+      "https://www.amazon.jobs/en/teams",
+      "https://www.metacareers.com/jobs",
     ];
 
     for (const url of invalidUrls) {
@@ -588,7 +591,7 @@ describe("ATS adapters and client registry", () => {
       {
         fetchImpl,
         seenExternalIdsFor: () => new Set(),
-        boardTimeoutMs: 200,
+        signal: AbortSignal.timeout(200),
         onAttempt: (attempt) => {
           settled.push([attempt.board.boardToken, attempt.ok]);
         },
