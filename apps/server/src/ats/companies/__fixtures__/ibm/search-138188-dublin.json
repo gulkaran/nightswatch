@@ -1,0 +1,54 @@
+{
+  "took": 22,
+  "timed_out": false,
+  "hits": {
+    "total": {
+      "value": 1,
+      "relation": "eq"
+    },
+    "max_score": null,
+    "hits": [
+      {
+        "_index": "genesis-prod-1788036777996",
+        "_id": "002c33c41c8da79147c488398c443c86750b663af5c6161f6647b3950d19feff",
+        "_score": null,
+        "_source": {
+          "dcdate": "2026-12-04",
+          "title": "IBM Pre-doctoral Researcher",
+          "body": "At IBM Research, we are the innovation engine of IBM. Exploring what’s next in computing and shaping the technologies the world will rely on tomorrow. From advancing AI and hybrid cloud to pioneering practical quantum computing, we anticipate challenges and unlock new opportunities for clients, partners, and society. Working in Research means joining a team that accelerates discovery at the intersection of high-performance computing, AI, quantum, and cloud. You’ll collaborate with leading scientists, engineers, and visionaries to push boundaries and turn ideas into reality. With a culture built on curiosity, creativity, and collaboration, IBM Research offers the opportunity to grow your career while contributing to breakthroughs that transform industries and change the world. This is a fully funded 4-year PhD position at the intersection of AI and Security as part of a new initiative between IBM Research Europe and Trinity College Dublin (TCD). The selected student will be registered at TCD and employed by IBM for the duration of the PhD with the following benefits: Access to resources and expertise at IBM Research and TCD A substantial PhD salary (>40,000 euro per annum) TCD PhD program fees (EU or non-EU level) fully funded A degree in computer science, applied mathematics, engineering or similar. Basics of Machine Learning and AI: knowledge of ML fundamentals. Programming skills: Python, version control, ability to write complex code from scratch and extend existing code. Interest in performing research - including evaluation of existing literature, ideation, authoring research publications. Ability to move quickly from idea to software prototype for evaluation and demonstration. Excellent spoken and written English Knowledge of GenAI approaches: model architectures, fine-tuning, transfer learning. Advanced programming skills: Python, data preprocessing (pandas), experience with AI/ML libraries such as Pytorch is beneficial.  Previously published academic papers. Ireland Research Hybrid Internship Dublin, IE Dublin (0066) IBM Ireland Limited Applied Mathematics Artificial Intelligence Computer Science Engineering English Literature Machine Learning Computer Programming Publications Python Research Software Data Preparation Version Control Pandas Library PyTorch Ideation Scratch Programming Language Transfer Learning Academic Papers",
+          "field_keyword_05": "Ireland",
+          "field_keyword_08": "Research",
+          "field_keyword_17": "Hybrid",
+          "field_keyword_18": "Internship",
+          "field_keyword_19": "Dublin, IE",
+          "field_keyword_21": ["Dublin"],
+          "field_keyword_20": "(0066) IBM Ireland Limited",
+          "field_keyword_23": [
+            "Applied Mathematics",
+            "Artificial Intelligence",
+            "Computer Science",
+            "Engineering",
+            "English",
+            "Literature",
+            "Machine Learning",
+            "Computer Programming",
+            "Publications",
+            "Python",
+            "Research",
+            "Software",
+            "Data Preparation",
+            "Version Control",
+            "Pandas Library",
+            "PyTorch",
+            "Ideation",
+            "Scratch Programming Language",
+            "Transfer Learning",
+            "Academic Papers"
+          ],
+          "field_text_01": 138188
+        },
+        "sort": ["002c33c41c8da79147c488398c443c86750b663af5c6161f6647b3950d19feff"]
+      }
+    ]
+  }
+}

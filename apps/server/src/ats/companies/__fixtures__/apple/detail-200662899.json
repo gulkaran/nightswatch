@@ -1,0 +1,157 @@
+{
+  "res": {
+    "positionId": "200662899",
+    "type": "PIPE",
+    "postingTitle": "DDR Mixed-Signal Circuit Design Engineer",
+    "transformedPostingTitle": "ddr-mixed-signal-circuit-design-engineer",
+    "jobSummary": "At Apple, we work every single day to craft products that enrich people’s lives. Do you love working on challenges that no one has solved yet? We have an opportunity for a detailed and extraordinarily hardworking PHY Analog/Mixed-Signal Circuit Designer. As a member of our multifaceted group, you will have the unique and great opportunity to shape upcoming products that will delight and inspire millions of Apple’s customers every day! \n\nIn this role, we are the center of a PHY design effort collaborating with Platform Architecture, Logic Designers, SIPI, Layout, DV and Timing Teams, with a critical impact on delivering best in class PHY designs. You will be required to do transistor level Analog/Mixed-Signal Circuit Designs, working with Layout Teams on the physical implementation of industry leading PHY designs. The ideal candidate will have significant experience in Analog/Mixed-Signal Circuit Design.",
+    "description": "As an Analog/Mixed-Signal Circuit Design Engineer, you will be involved with all phases of high-performance PHY designs from architectural concept to delivery of our final GDS.",
+    "responsibilities": "Created detailed specifications for analog / mixed signal IP \nDesign analog / mixed signal IP from the high level concept to the transistor level, delivering the final GDS and required collaterals \nSupervise Layout Designers as they create the IP GDS\nRun pre silicon verification flows to ensure the design’s robustness\nCharacterize the silicon and debug as needed",
+    "minimumQualifications": "BS and a minimum of 10 years relevant industry experience",
+    "preferredQualifications": "Proven understanding of all aspects of Analog/Mixed Signal Circuit Design of PHYs. TX, RX, Delay Locked Loops, Phase Interpolators, Delay Lines, Duty Cycle Correctors, reference generators, etc. \nKnowledge of Basic SoC Architecture and HDL languages like Verilog to be able to collaborate with logic design team.\nSolid understanding of Circuit Verification tools (Simulators, Extraction, EMIR, Noise, SigEM, etc.). \nGenerate block/chip level specifications.\nPerform block level verification to close the design by meeting performance, power and area specifications.\nParticipate in establishing Design Methodologies to ensure accurate, by construction designs.",
+    "homeOffice": false,
+    "postDateInGMT": "2026-12-10T23:28:58.880+00:00",
+    "locations": [
+      {
+        "id": "postLocation-SFMETRO",
+        "name": "San Francisco Bay Area",
+        "city": null,
+        "stateProvince": "California",
+        "countryName": "United States",
+        "level": 4
+      },
+      {
+        "id": "postLocation-AST",
+        "name": "Austin",
+        "city": "Austin",
+        "stateProvince": "Texas",
+        "countryName": "United States",
+        "level": 5
+      },
+      {
+        "id": "postLocation-BVT",
+        "name": "Beaverton",
+        "city": "Beaverton",
+        "stateProvince": "Oregon",
+        "countryName": "United States",
+        "level": 5
+      },
+      {
+        "id": "postLocation-MBA",
+        "name": "Melbourne",
+        "city": "Melbourne",
+        "stateProvince": "Florida",
+        "countryName": "United States",
+        "level": 5
+      },
+      {
+        "id": "postLocation-SDO",
+        "name": "San Diego",
+        "city": "San Diego",
+        "stateProvince": "California",
+        "countryName": "United States",
+        "level": 5
+      },
+      {
+        "id": "postLocation-WMH",
+        "name": "Waltham",
+        "city": "Waltham",
+        "stateProvince": "Massachusetts",
+        "countryName": "United States",
+        "level": 5
+      }
+    ],
+    "postingFooters": [
+      {
+        "postLocationId": "postLocation-MBA",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      },
+      {
+        "postLocationId": "postLocation-SDO",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 1,
+              "name": "Pay & Benefits",
+              "content": "At Apple, base pay is one part of our total compensation package and is determined within a range. This provides the opportunity to progress as you grow and develop within a role. The base pay range for this role is between $175,000 and $308,500, and your base pay will depend on your skills, qualifications, experience, and location.<br><br>Apple employees also have the opportunity to become an Apple shareholder through participation in Apple’s discretionary employee stock programs. Apple employees are eligible for discretionary restricted stock unit awards, and can purchase Apple stock at a discount if voluntarily participating in Apple’s Employee Stock Purchase Plan. You’ll also receive benefits including: Comprehensive medical and dental coverage, retirement benefits, a range of discounted products and free services, and for formal education related to advancing your career at Apple, reimbursement for certain educational expenses — including tuition. Additionally, this role might be eligible for discretionary bonuses or commission payments as well as relocation. <a href='https://www.apple.com/careers/us/benefits.html' target='_blank' aria-label='Learn more about Apple Benefits (Opens in new window)'>Learn more about Apple Benefits<span class='icon icon-after icon-external' aria-hidden='true'></span></a><br><br>Note: Apple benefit, compensation and employee stock programs are subject to eligibility requirements and other terms of the applicable plan or program.<br>",
+              "label": "Pay & Benefits"
+            },
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      },
+      {
+        "postLocationId": "postLocation-BVT",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      },
+      {
+        "postLocationId": "postLocation-WMH",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 1,
+              "name": "Pay & Benefits",
+              "content": "At Apple, base pay is one part of our total compensation package and is determined within a range. This provides the opportunity to progress as you grow and develop within a role. The base pay range for this role is between $165,800 and $292,400, and your base pay will depend on your skills, qualifications, experience, and location.<br><br>Apple employees also have the opportunity to become an Apple shareholder through participation in Apple’s discretionary employee stock programs. Apple employees are eligible for discretionary restricted stock unit awards, and can purchase Apple stock at a discount if voluntarily participating in Apple’s Employee Stock Purchase Plan. You’ll also receive benefits including: Comprehensive medical and dental coverage, retirement benefits, a range of discounted products and free services, and for formal education related to advancing your career at Apple, reimbursement for certain educational expenses — including tuition. Additionally, this role might be eligible for discretionary bonuses or commission payments as well as relocation. <a href='https://www.apple.com/careers/us/benefits.html' target='_blank' aria-label='Learn more about Apple Benefits (Opens in new window)'>Learn more about Apple Benefits<span class='icon icon-after icon-external' aria-hidden='true'></span></a><br><br>Note: Apple benefit, compensation and employee stock programs are subject to eligibility requirements and other terms of the applicable plan or program.<br>",
+              "label": "Pay & Benefits"
+            },
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      },
+      {
+        "postLocationId": "postLocation-AST",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      },
+      {
+        "postLocationId": "postLocation-SFMETRO",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 1,
+              "name": "Pay & Benefits",
+              "content": "At Apple, base pay is one part of our total compensation package and is determined within a range. This provides the opportunity to progress as you grow and develop within a role. The base pay range for this role is between $184,700 and $324,800, and your base pay will depend on your skills, qualifications, experience, and location.<br><br>Apple employees also have the opportunity to become an Apple shareholder through participation in Apple’s discretionary employee stock programs. Apple employees are eligible for discretionary restricted stock unit awards, and can purchase Apple stock at a discount if voluntarily participating in Apple’s Employee Stock Purchase Plan. You’ll also receive benefits including: Comprehensive medical and dental coverage, retirement benefits, a range of discounted products and free services, and for formal education related to advancing your career at Apple, reimbursement for certain educational expenses — including tuition. Additionally, this role might be eligible for discretionary bonuses or commission payments as well as relocation. <a href='https://www.apple.com/careers/us/benefits.html' target='_blank' aria-label='Learn more about Apple Benefits (Opens in new window)'>Learn more about Apple Benefits<span class='icon icon-after icon-external' aria-hidden='true'></span></a><br><br>Note: Apple benefit, compensation and employee stock programs are subject to eligibility requirements and other terms of the applicable plan or program.<br>",
+              "label": "Pay & Benefits"
+            },
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

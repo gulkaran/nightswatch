@@ -1,0 +1,44 @@
+{
+  "res": {
+    "positionId": "200697048",
+    "type": "PIPE",
+    "postingTitle": "US-Expert",
+    "transformedPostingTitle": "us-expert",
+    "jobSummary": "Apple Retail is where the best of Apple comes together. We bring our expertise to help people do what they love, delivering an only-at-Apple experience. We believe inclusion is a shared responsibility and we work together to foster a culture where everyone belongs and is inspired to do their best work.\n\nAs an Expert, you possess a deep understanding of our products and services across the Apple ecosystem. You excel at selling products, offering all of Apple’s services, and delivering an exceptional customer experience. An Expert exemplifies what great customer engagement looks like, and mentors others on how to achieve results.",
+    "description": "Demonstrate and sustain top-performing sales and service to Apple customers by seeking to understand their needs, identifying ownership opportunities, presenting products and services, and educating customers on relevant ways to buy products.\n\nBe knowledgeable about and proactively stay up to date on Apple’s products, services, purchase options and Product Zone sales processes. \n\nSupport your peers throughout the store as needed by sharing knowledge about Apple’s products, services, and purchase options, and assist in offering ownership opportunities. \n\nMaintain accuracy and follow guidance.\n\nPerform other tasks as needed, including but not limited to providing customer service and support in other areas of the store. \n\nContribute to an inclusive environment by respecting each other’s differences and having the curiosity to learn.\n\nDemonstrate Apple’s values of inclusion and diversity in daily activities.",
+    "minimumQualifications": "You should:\nBe available to work a schedule based on business needs that may include nights, weekends, and public holidays in the retail store, and reliably attend work as scheduled, in line with local laws and subject to any approved accommodations.\nHave experience in retail or sales, or related work experience.\n",
+    "preferredQualifications": "You can:\nDemonstrate knowledge of Apple products and services. \nShow a track record of producing top-performing sales and customer experience results.\nPersonalize solutions based on customer needs, and effectively communicate them.\nSolve customer concerns using care, learning, and presentation skills.\nWork in a fast-paced environment, often supporting multiple customers at the same time.\nLearn about and deepen your understanding of Apple products and services, and third-party products, to enhance the customer experience. \nSupport and educate the broader team by sharing knowledge, experiences, and insights.",
+    "homeOffice": false,
+    "postDateInGMT": "2026-12-02T14:46:30.808+00:00",
+    "locations": [
+      {
+        "id": "postLocation-R307",
+        "name": "Maine Mall",
+        "city": "South Portland",
+        "stateProvince": "Maine",
+        "countryName": "United States",
+        "level": 6
+      }
+    ],
+    "postingFooters": [
+      {
+        "postLocationId": "postLocation-R307",
+        "localizations": {
+          "en_US": [
+            {
+              "displayOrder": 1,
+              "name": "Pay & Benefits",
+              "content": "At Apple, base pay is one part of our total compensation package and is determined within a range. This provides the opportunity to progress as you grow and develop within a role. The base pay range for this role is between $24.92 and $33.36/hr, and most new hires start at $24.92. Your base pay will depend on your skills, qualifications, experience, and location.<br><br>Apple employees also have the opportunity to become an Apple shareholder through participation in Apple’s discretionary employee stock programs. Apple employees are eligible for discretionary restricted stock unit awards, and can purchase Apple stock at a discount if voluntarily participating in Apple’s Employee Stock Purchase Plan. You’ll also receive benefits including: Comprehensive medical and dental coverage, retirement benefits, a range of discounted products and free services, and for formal education related to advancing your career at Apple, reimbursement for certain educational expenses — including tuition. Additionally, this role might be eligible for discretionary bonuses or commission payments as well as relocation. <a href='https://www.apple.com/careers/us/benefits.html' target='_blank' aria-label='Learn more about Apple Benefits (Opens in new window)'>Learn more about Apple Benefits<span class='icon icon-after icon-external' aria-hidden='true'></span></a><br><br>Note: Apple benefit, compensation and employee stock programs are subject to eligibility requirements and other terms of the applicable plan or program.<br>",
+              "label": "Pay & Benefits"
+            },
+            {
+              "displayOrder": 4,
+              "name": "Application Deadline",
+              "content": "<p>Apple accepts applications to this posting on an ongoing basis.</p>"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "res": {
+    "searchResults": [
+      {
+        "id": "200697048-3107",
+        "positionId": "200697048",
+        "type": "PIPE",
+        "postingTitle": "US-Expert",
+        "transformedPostingTitle": "us-expert",
+        "postDateInGMT": "2026-12-02T14:46:30.808Z",
+        "homeOffice": false,
+        "isMultiLocation": false,
+        "locations": [
+          {
+            "postLocationId": "postLocation-R307",
+            "city": "",
+            "stateProvince": "",
+            "countryName": "United States of America",
+            "metro": "",
+            "region": "",
+            "name": "Maine Mall",
+            "countryID": "iso-country-USA",
+            "level": 6
+          }
+        ]
+      }
+    ],
+    "totalRecords": 4
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "res": {
+    "positionId": "200697622",
+    "type": "REQ",
+    "postingTitle": "Finance Operations Transformation Program Analyst",
+    "transformedPostingTitle": "finance-operations-transformation-program-analyst",
+    "jobSummary": "Imagine what you could do here. At Apple, new ideas quickly become platforms and capabilities that shape how the company operates at global scale. \n\nBring passion, technical depth, and strong leadership, and there's no limit to the impact you can have.",
+    "description": "We are seeking a Finance Operations Transformation Program Manager  who would be responsible for delivering defined workstreams within the GBS Transformation roadmap, helping modernize and optimize finance shared services and operations. \n\nThe role sits in Finance Transformation, based in Bengaluruu, and covers end-to-end processes: procure-to-pay (P2P), order-to-cash (O2C) and record-to-report (R2R). The work involves re-engineering workflows and adopting emerging technologies. The role reports to the Program Manager and works with teams across regions and time zones.",
+    "responsibilities": "Deliver assigned workstreams within the transformation roadmap, from design through adoption.\nPlan and track milestones, dependencies, risks and issues. Report status clearly and escalate early.\nPartner with Finance, IS&T, PMO and operations teams across regions (including India and the global hubs) to roll out new processes, systems and ways of working.\nMap current-state workflows, and identify and help implement automation, AI and analytics opportunities with measurable outcomes.\nSupport data governance and reporting improvements. Use operational analytics to track resource allocation, service provider performance and system efficiency.\nHelp ensure transformation work maintains strong internal controls and meets compliance standards. Flag control impact before changes go live.\nSupport vendor engagement: SLAs/KPIs, performance reviews and continuous improvement.\nDraft business cases, roadmaps and executive updates for review by the program manager and senior leaders.\nCoordinate with adjacent programs to avoid overlaps and conflicts. Raise resourcing and prioritization trade-offs with options.\nMaintain strict confidentiality around strategic data and critical initiatives.\n",
+    "minimumQualifications": "6 years + of experience delivering projects, process improvement or operational controls.\nExperience working with cross-functional project teams.\nBachelors or Masters in Business, Operations Management, Finance, Engineering or equivalent.\n",
+    "preferredQualifications": "Experience in SAP ecosystems (ECC, S/4HANA) , enterprise financial business processes is a strong advantage.\nExperience with ERP systems, automation, data or finance technology\nStrong understanding of finance operations, processes, controls and operating models\nExperience working with vendors, including SLAs/KPIs and performance reviews.\nWorking knowledge of P2P, O2C and R2R processes.\nAbility to prepare and present status updates and business cases to stakeholders.\nAbility to influence stakeholders and drive change in a complex, global organization.\nAbility to work effectively across time zones with globally distributed teams.\nProactive problem solving, bringing recommendations along with problems.\nComfort with ambiguity and incomplete information in a fast-paced environment.\nCuriosity and rigor: drives issues to root cause.\n",
+    "homeOffice": false,
+    "postDateInGMT": "2026-12-09T09:20:41.578+00:00",
+    "locations": [
+      {
+        "id": "postLocation-BGS",
+        "name": "Bengaluru",
+        "city": "Bengaluru",
+        "stateProvince": "Karnataka",
+        "countryName": "India",
+        "level": 5
+      }
+    ],
+    "postingFooters": [
+      {
+        "postLocationId": "postLocation-BGS",
+        "localizations": {
+          "en_US": []
+        }
+      }
+    ]
+  }
+}

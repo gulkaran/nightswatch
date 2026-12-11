@@ -1,0 +1,170 @@
+{
+  "took": 22,
+  "timed_out": false,
+  "hits": {
+    "total": {
+      "value": 4,
+      "relation": "eq"
+    },
+    "max_score": null,
+    "hits": [
+      {
+        "_index": "genesis-prod-1788036777996",
+        "_id": "000d48bfe3f36c1cf1ce9b2b800fe0c2952884255bcff9b72fe03127492f6f36",
+        "_score": null,
+        "_source": {
+          "dcdate": "2026-11-19",
+          "title": "CPI - Développement Test",
+          "body": "L'usine d'IBM à Bromont transforme les semiconducteurs les plus évolués du monde en composants microélectroniques de pointe. Ces derniers sont par la suite utilisés dans toute la gamme de systèmes IBM, ainsi que dans un grand nombre de produits de nos principaux clients externes. L'usine de Bromont est la plus grande installation d'assemblage et d'essai de puces à protubérances en Amérique du nord. L'équipe bromontoise, qui compte plusieurs centaines d'employés, est réputée pour ses compétences, son savoir-faire et son expérience. C'est d'ailleurs grâce à son engagement indéfectible à l'égard de la satisfaction de la clientèle et à sa grande adaptabilité dans un marché concurrentiel et très dynamique que l'usine est demeurée un chef de file dans son secteur. Vous serez aussi séduit par l’emplacement géographique de l’usine qui est situé dans les cantons de l’est, au cœur d’une des plus belles régions du Québec, à mi-chemin entre Montréal et Sherbrooke. L’environnement, la qualité de vie qu’on y retrouve et la multitude de sports et d’activités que l’on peut y pratiquer en font définitivement un milieu de travail et de vie privilégié pour vous et votre famille. IBM vous offre : Environnement de travail sécuritaire, propre et climatisé. Rémunération globale compétitive. Gamme complète d'avantages sociaux. Horaire flexible Trois semaines de vacances dès la première année. Programme d'aide aux employés (PAE). Régime de retraite à cotisation déterminée proportionnelle. Accès à des services de professionnels en santé et à une salle d’entrainement directement sur le lieu de travail. Activités sociales organisées par l'entreprise. Accès sans frais à un Spa de la région. Centre récréatif privé accessible à tous les employés. Rabais corporatif. Un encadrement structuré et un milieu de travail stimulant où vous pourrez développer vos compétences. Sous la responsabilité du directeur des services techniques, vous vous joindrez à une équipe d’ingénieurs et de techniciens spécialisés dans le développement et la qualification de solutions de test électrique pour les semi-conducteurs. Dans le cadre de l'introduction de nouveaux produits, vous serez responsable d'établir et de mettre en œuvre les stratégies de vérification électrique pour des technologies complexes, incluant des microprocesseurs, des architectures ASIC et FPGA, ainsi que des modules RF. Ces mandats s'inscrivent autant dans les projets de développement d'IBM que dans des partenariats avec des clients externes des secteurs de l'aérospatiale et des télécommunications. Vous mettrez à profit vos compétences en ingénierie électrique pour analyser les spécifications techniques, concevoir les cartes d'interface de test (DIB / loadboards), développer les programmes de test et qualifier les solutions complètes sur bancs d'essais et les équipements ATE. Vous agirez également comme point de contact technique auprès des équipes de conception et des clients tout au long du cycle de développement. Vous aurez pour principales responsabilités : Développement et qualification (NPI) : Analyser les devis et spécifications électriques des produits afin d’établir des stratégies de test optimales (ATE, SLT, intégrité du signal et distribution de puissance). Concevoir et modéliser les cartes d'interface de test (DIB / loadboards) et les composantes matérielles requises. Développer les programmes de test, déployer les solutions sur bancs d'essais et assurer leur qualification rigoureuse. Élaborer et approuver les plans de qualification, les devis techniques, les analyses de risques et les rapports d'homologation. Soutien technique et amélioration continue : Assurer le soutien technique de haut niveau et le diagnostic approfondi (troubleshooting) lors d'enjeux de fabrication ou de rendement. Analyser les défaillances électriques afin d'optimiser les rendements manufacturiers, la fiabilité et les temps de test. Communication et rayonnement : Agir comme référence technique et assurer les communications d'ingénierie auprès des équipes de développement IBM et des clients externes. Important - Condition d'emploi  Ce poste implique l'examen, la possession ou le transfert de marchandises et de technologies contrôlées, telles que définies dans le cadre du programme canadien des marchandises contrôlées et des données/technologies ITAR. Pour pouvoir occuper ce poste, vous devez être citoyen canadien ou résident permanent du Canada. Les citoyens canadiens et les résidents permanents doivent faire l'objet d'une évaluation de sécurité dans le cadre du programme canadien des marchandises contrôlées.  Si vous possédez une double ou une troisième nationalité, vous devez non seulement être citoyen canadien ou résident permanent canadien, mais aussi ne pas appartenir à l'un des pays suivants pour pouvoir occuper ce poste : Afghanistan, Biélorussie, République centrafricaine, Chine (RPC) (y compris Hong Kong), Cuba, République démocratique du Congo, Érythrée, Haïti, Iran, Iraq, Liban, Libye, Myanmar (Birmanie), Nicaragua, Corée du Nord, Russie (y compris la Crimée occupée, Donetsk et Louhansk), Somalie, Soudan, Soudan du Sud, Venezuela, Zimbabwe. Tous les candidats devront également se soumettre à une évaluation de sécurité supplémentaire effectuée par un responsable du programme des marchandises contrôlées désigné par IBM, comme condition d'embauche. Baccalauréat en génie électrique Aptitudes à travailler en équipe Facilité à la communication Leadership et négociation Esprit d’innovation Capacité d’analyse et de résolution de problème Bonne maîtrise du français à l'oral et à l'écrit   Expertise dans la conception de cartes, de circuits électroniques Être candidat(e) à la profession d’ingénieur (CPI) ou être admissible à l’obtenir Bonne connaissance de l'anglais à l'oral et à l'écrit L'usine d'IBM à Bromont transforme les semiconducteurs les plus évolués du monde en composants microélectroniques de pointe. Ces derniers sont par la suite utilisés dans toute la gamme de systèmes IBM, ainsi que dans un grand nombre de produits de nos principaux clients externes. L'usine de Bromont est la plus grande installation d'assemblage et d'essai de puces à protubérances en Amérique du nord. L'équipe bromontoise, qui compte plusieurs centaines d'employés, est réputée pour ses compétences, son savoir-faire et son expérience. C'est d'ailleurs grâce à son engagement indéfectible à l'égard de la satisfaction de la clientèle et à sa grande adaptabilité dans un marché concurrentiel et très dynamique que l'usine est demeurée un chef de file dans son secteur. Vous serez aussi séduit par l’emplacement géographique de l’usine qui est situé dans les cantons de l’est, au cœur d’une des plus belles régions du Québec, à mi-chemin entre Montréal et Sherbrooke. L’environnement, la qualité de vie qu’on y retrouve et la multitude de sports et d’activités que l’on peut y pratiquer en font définitivement un milieu de travail et de vie privilégié pour vous et votre famille. IBM vous offre : Environnement de travail sécuritaire, propre et climatisé. Rémunération globale compétitive. Gamme complète d'avantages sociaux. Horaire flexible Trois semaines de vacances dès la première année. Programme d'aide aux employés (PAE). Régime de retraite à cotisation déterminée proportionnelle. Accès à des services de professionnels en santé et à une salle d’entrainement directement sur le lieu de travail. Activités sociales organisées par l'entreprise. Accès sans frais à un Spa de la région. Centre récréatif privé accessible à tous les employés. Rabais corporatif. Un encadrement structuré et un milieu de travail stimulant où vous pourrez développer vos compétences. Sous la responsabilité du directeur des services techniques, vous vous joindrez à une équipe d’ingénieurs et de techniciens spécialisés dans le développement et la qualification de solutions de test électrique pour les semi-conducteurs. Dans le cadre de l'introduction de nouveaux produits, vous serez responsable d'établir et de mettre en œuvre les stratégies de vérification électrique pour des technologies complexes, incluant des microprocesseurs, des architectures ASIC et FPGA, ainsi que des modules RF. Ces mandats s'inscrivent autant dans les projets de développement d'IBM que dans des partenariats avec des clients externes des secteurs de l'aérospatiale et des télécommunications. Vous mettrez à profit vos compétences en ingénierie électrique pour analyser les spécifications techniques, concevoir les cartes d'interface de test (DIB / loadboards), développer les programmes de test et qualifier les solutions complètes sur bancs d'essais et les équipements ATE. Vous agirez également comme point de contact technique auprès des équipes de conception et des clients tout au long du cycle de développement. Vous aurez pour principales responsabilités : Développement et qualification (NPI) : Analyser les devis et spécifications électriques des produits afin d’établir des stratégies de test optimales (ATE, SLT, intégrité du signal et distribution de puissance). Concevoir et modéliser les cartes d'interface de test (DIB / loadboards) et les composantes matérielles requises. Développer les programmes de test, déployer les solutions sur bancs d'essais et assurer leur qualification rigoureuse. Élaborer et approuver les plans de qualification, les devis techniques, les analyses de risques et les rapports d'homologation. Soutien technique et amélioration continue : Assurer le soutien technique de haut niveau et le diagnostic approfondi (troubleshooting) lors d'enjeux de fabrication ou de rendement. Analyser les défaillances électriques afin d'optimiser les rendements manufacturiers, la fiabilité et les temps de test. Communication et rayonnement : Agir comme référence technique et assurer les communications d'ingénierie auprès des équipes de développement IBM et des clients externes. Important - Condition d'emploi  Ce poste implique l'examen, la possession ou le transfert de marchandises et de technologies contrôlées, telles que définies dans le cadre du programme canadien des marchandises contrôlées et des données/technologies ITAR. Pour pouvoir occuper ce poste, vous devez être citoyen canadien ou résident permanent du Canada. Les citoyens canadiens et les résidents permanents doivent faire l'objet d'une évaluation de sécurité dans le cadre du programme canadien des marchandises contrôlées.  Si vous possédez une double ou une troisième nationalité, vous devez non seulement être citoyen canadien ou résident permanent canadien, mais aussi ne pas appartenir à l'un des pays suivants pour pouvoir occuper ce poste : Afghanistan, Biélorussie, République centrafricaine, Chine (RPC) (y compris Hong Kong), Cuba, République démocratique du Congo, Érythrée, Haïti, Iran, Iraq, Liban, Libye, Myanmar (Birmanie), Nicaragua, Corée du Nord, Russie (y compris la Crimée occupée, Donetsk et Louhansk), Somalie, Soudan, Soudan du Sud, Venezuela, Zimbabwe. Tous les candidats devront également se soumettre à une évaluation de sécurité supplémentaire effectuée par un responsable du programme des marchandises contrôlées désigné par IBM, comme condition d'embauche. Baccalauréat en génie électrique Aptitudes à travailler en équipe Facilité à la communication Leadership et négociation Esprit d’innovation Capacité d’analyse et de résolution de problème Bonne maîtrise du français à l'oral et à l'écrit Expertise dans la conception de cartes, de circuits électroniques Être candidat(e) à la profession d’ingénieur (CPI) ou être admissible à l’obtenir Bonne connaissance de l'anglais à l'oral et à l'écrit Canada Infrastructure & Technology Hybrid Entry Level BROMONT, CA BROMONT (0026) IBM Canada Limited - IBM Canada Limitee Appraising Cards Communication English French Leadership Problem Solving Innovation Certified Professional Instructor (certification) Bargaining Power Engineering Electronic Circuits ESPRIT",
+          "field_keyword_05": "Canada",
+          "field_keyword_08": "Infrastructure & Technology",
+          "field_keyword_17": "Hybrid",
+          "field_keyword_18": "Entry Level",
+          "field_keyword_19": "BROMONT, CA",
+          "field_keyword_21": ["BROMONT"],
+          "field_keyword_20": "(0026) IBM Canada Limited - IBM Canada Limitee",
+          "field_keyword_23": [
+            "Appraising",
+            "Cards",
+            "Communication",
+            "English",
+            "French",
+            "Leadership",
+            "Problem Solving",
+            "Innovation",
+            "Certified Professional Instructor (certification)",
+            "Bargaining",
+            "Power Engineering",
+            "Electronic Circuits",
+            "ESPRIT"
+          ],
+          "field_text_01": 145293
+        },
+        "sort": ["000d48bfe3f36c1cf1ce9b2b800fe0c2952884255bcff9b72fe03127492f6f36"]
+      },
+      {
+        "_index": "genesis-prod-1788036777996",
+        "_id": "0016906b41a0756e665cfbc3994bdee085290624f4f871dc3af1120f6e732628",
+        "_score": null,
+        "_source": {
+          "dcdate": "2026-11-02",
+          "title": "Sr. Managing Consultant - Technology Value Management",
+          "body": "A career in IBM Consulting is built on long-term client relationships and close collaboration worldwide. You'll work with leading companies across industries, helping them shape their hybrid cloud and AI journeys. With support from our strategic partners, robust IBM technology, Red Hat, and leading IBM Consulting AI assets, you'll have the tools to drive meaningful change and accelerate client impact. At IBM Consulting, curiosity fuels success. You'll be encouraged to challenge the norm, explore new ideas, and create innovative solutions that deliver real results. Our culture of growth and empathy focuses on your long-term career development while valuing your unique skills and experiences. As Senior Managing Consultant in Technology Value Management, you make the cost and return of a client's technology visible and defensible to both the chief information officer and the chief financial officer. You bring that discipline into cloud and operating model engagements, so every placement and sourcing recommendation carries a fully burdened unit cost. Design technology cost transparency using the Technology Business Management taxonomy, mapping general ledger cost through to applications and services. Define the cloud cost allocation, showback and chargeback model that client finance and platform teams then run under the FinOps Foundation framework. Design the TBM and FinOps practice that keeps those models running: roles, decision rights, review cadence and a maturity path the client can follow after the engagement ends. Identify where cloud and software spend can be reduced, separating one-off savings from structural efficiency that holds across a budget cycle. Define unit cost metrics such as cost per transaction or per customer, and express cloud placement decisions in those terms. Bring AI model and inference cost into the same taxonomy, and test token yield: whether AI use cases remain economically viable at production volume. Build technology budgets and forecasts with client finance, and prioritize investment across run, grow and transform. Define how TBM and FinOps platforms are used across the engagement, separating what the platform delivers as standard from the taxonomy, allocation and governance work it can't do. Benchmark technology spend against defensible peer sets, without letting the benchmark become the target. Prepare software license positions ahead of renewal, timed to the negotiating window. Track benefits realization against the baseline set in the business case through to the financial statements. Build technology and AI business cases from a measured baseline of how the work runs today, the cost of controls and compliance, so the return a client is promised survives a risk review. Manage a team of consultants and work alongside cloud and operating model colleagues on joint engagements. This job can be performed from anywhere in the US. Extensive experience in technology finance or cloud cost advisory roles, including direct experience leading client workstreams. Hands-on experience designing Technology Business Management cost models or cloud allocation and chargeback models, and handing them over to client teams to run. A record of building technology investment business cases from a measured baseline that client finance accepted. Working knowledge of the FinOps Foundation framework and the Technology Business Management taxonomy. Hands-on experience with at least one TBM or FinOps platform, and the ability to separate what the platform delivers from the advisory work around it. Fluency with capital and operating treatment of cloud and software, and comfort working directly with finance functions. FinOps Certified Practitioner or Technology Business Management (TBM) Council certification. Experience with AI cost structures, including inference and token-based pricing. Experience with Apptio, Cloudability, Kubecost or Turbonomic. Software licensing experience with major enterprise vendors. Background in cloud strategy or modernization business cases. Familiarity with how AI governance and regulatory obligations change the cost of AI use cases. United States Consulting Hybrid Professional Multiple Cities Boston Atlanta Dallas Chicago New York (0147) International Business Machines Corporation Artificial Intelligence Business Management Finance Management Software Software Licensing Taxonomy Pricing Cloud Strategy Governance Use Cases Business Case Technology Cost Structures Apptio Cloud Financial Management",
+          "field_keyword_05": "United States",
+          "field_keyword_08": "Consulting",
+          "field_keyword_17": "Hybrid",
+          "field_keyword_18": "Professional",
+          "field_keyword_19": "Multiple Cities",
+          "field_keyword_21": ["Boston", "Atlanta", "Dallas", "Chicago", "New York"],
+          "field_keyword_20": "(0147) International Business Machines Corporation",
+          "field_keyword_23": [
+            "Artificial Intelligence",
+            "Business Management",
+            "Finance",
+            "Management",
+            "Software",
+            "Software Licensing",
+            "Taxonomy",
+            "Pricing",
+            "Cloud Strategy",
+            "Governance",
+            "Use Cases",
+            "Business Case",
+            "Technology",
+            "Cost Structures",
+            "Apptio",
+            "Cloud Financial Management"
+          ],
+          "field_text_01": 139813
+        },
+        "sort": ["0016906b41a0756e665cfbc3994bdee085290624f4f871dc3af1120f6e732628"]
+      },
+      {
+        "_index": "genesis-prod-1788036777996",
+        "_id": "0149ac692b5d5fe9eaeb3d4f74c138fc987d27fc3cfc32a039bf39864254b920",
+        "_score": null,
+        "_source": {
+          "dcdate": "2026-10-19",
+          "title": "Quantum Infrastructure Intern 2027 - Platform Automation",
+          "body": "As part of Quantum Operations, our mission is to build, maintain, and continuously elevate the foundational environment that enables the development and delivery of our Quantum solutions to customers. Our team brings together expertise across Security, Infrastructure, Reliability, Testing, and Performance to ensure our platform remains robust, scalable, and secure. As a Platform Engineer, you will design and build the tooling and automation frameworks that make infrastructure operations easy, deterministic, and repeatable — codifying provisioning, configuration, and deployment processes using infrastructure as code tools such as Terraform. Rather than managing infrastructure directly, your focus will be on creating the software and pipelines that allow other teams to deploy and operate infrastructure reliably and consistently, including building and maintaining CI/CD pipelines that streamline how code and infrastructure changes move through our environments. Currently pursuing a degree in Computer Science, Software Engineering, or a related field Basic proficiency in at least one programming language, such as Python or Go Foundational knowledge of cloud computing concepts (AWS, Azure, GCP, or IBM Cloud), gained through coursework or personal projects Exposure to Infrastructure as Code concepts or tools such as Terraform, CloudFormation, or Pulumi Basic understanding of version control practices using Git Familiarity with the concept of CI/CD pipelines and automated software delivery Basic understanding of containers (e.g., Docker) and how they're used in modern software deployment Strong problem-solving skills and eagerness to learn new technologies Good communication skills and ability to work collaboratively in a team Hands-on experience with Infrastructure as Code tools such as Terraform, CloudFormation, or Pulumi Experience designing and building CI/CD pipelines (e.g., Jenkins, GitLab CI, GitHub Actions, ArgoCD) Practical experience deploying and operating workloads on a major cloud provider (AWS, Azure, GCP, or IBM Cloud) Strong understanding of containerization and orchestration technologies (Docker, Kubernetes) United States Infrastructure & Technology Internship Yorktown Heights, US Yorktown Heights (0147) International Business Machines Corporation Amazon Web Services Automation Cloud Computing Communication Computer Science Docker Git Infrastructure Jenkins Computer Programming Python Software Azure Containerization Google Cloud Platform Kubernetes Terraform Infrastructure as Code Version Control Software Engineering GitHub Actions Musical Orchestration Pulumi Continuous Integration/Continuous Delivery Pipelines GitLab CI Amazon Web Services CloudFormation",
+          "field_keyword_05": "United States",
+          "field_keyword_08": "Infrastructure & Technology",
+          "field_keyword_17": "",
+          "field_keyword_18": "Internship",
+          "field_keyword_19": "Yorktown Heights, US",
+          "field_keyword_21": ["Yorktown Heights"],
+          "field_keyword_20": "(0147) International Business Machines Corporation",
+          "field_keyword_23": [
+            "Amazon Web Services",
+            "Automation",
+            "Cloud Computing",
+            "Communication",
+            "Computer Science",
+            "Docker",
+            "Git",
+            "Infrastructure",
+            "Jenkins",
+            "Computer Programming",
+            "Python",
+            "Software",
+            "Azure",
+            "Containerization",
+            "Google Cloud Platform",
+            "Kubernetes",
+            "Terraform",
+            "Infrastructure as Code",
+            "Version Control",
+            "Software Engineering",
+            "GitHub Actions",
+            "Musical Orchestration",
+            "Pulumi",
+            "Continuous Integration/Continuous Delivery Pipelines",
+            "GitLab CI",
+            "Amazon Web Services CloudFormation"
+          ],
+          "field_text_01": 133127
+        },
+        "sort": ["0149ac692b5d5fe9eaeb3d4f74c138fc987d27fc3cfc32a039bf39864254b920"]
+      },
+      {
+        "_index": "genesis-prod-1788036777996",
+        "_id": "8fefd82acc446755846dcbfa1e56ac559e92a53924def6f591093ef4ba778bb2",
+        "_score": null,
+        "_source": {
+          "dcdate": "2026-11-11",
+          "title": "Enterprise Account Executive - Confluent",
+          "body": "At IBM Global Sales, we bring together innovation, collaboration, and expertise to help clients solve their most complex business challenges. Working across industries and geographies, youâ€™ll partner with colleagues, clients, and partners to co-create solutions that drive digital transformation and lasting impact.Success in Global Sales is built on curiosity, empathy, and collaboration. Youâ€™ll connect technical understanding with strong people skills, building trusted relationships and shaping solutions that improve business and society. With world-class onboarding, continuous learning, and a supportive culture, IBM offers the tools and opportunities to grow your career. Join us and be part of a global team thatâ€™s passionate about driving innovation and making a difference. As a member of the Confluent Enterprise Account Executive Sales Team, an IBM Company, the Enterprise Account Executive is responsible for selling Confluent solutions to our Enterprise Market segment. We expect you to use your prospecting, sales, negotiation, and leadership skills to effectively sell Confluent offerings to leading companies to meet and exceed your quarterly sales target. You must possess a \"consumption/growth\" mentality with a proven track record of success within a value-driven sales model.   What You Will Do: Responsible for driving revenue growth in our large, complex, and highly visible accounts. Proactively prospect, identify, qualify, develop, and close a sales pipeline while continuing to grow consumption in current customer accounts. Leading, driving, and executing a strategic complex sales cycle with responsibility for demonstrating the value of Confluent at C-Level. Become an in-depth expert/SME of Confluent offerings, product suites, and competitive landscape. Develop a deep understanding of your customers, their strategies, and business goals to become a trusted advisor. Work closely with our partner ecosystem teams to sell to or through the ecosystem. Align closely with our Solutions Engineering team on technical wins, Professional Services to deliver world-class customer experience, and Customer Success Management to identify and close expansion opportunities and renewals. 8+ years of experience in quota-carrying sales roles in a competitive market with a focus on growing consumption within accounts/territory. Prior experience in Big Data, Consumption, Cloud, SaaS, Open Source, or Enterprise IT Solutions. Previous sales methodology training (i.e. MEDDPICC, Challenger, etc.). Prior experience in leading and executing a highly complex sales strategy to increase and drive revenue growth. Consistent track record of success and history of overachieving and hitting quota attainment. Ability to articulate, educate, and sell the business value to businesses of all sizes. Experience developing and improving processes and managing change within an organization. Exceptional skills in relationship-building, customer relations, and negotiation skills. • Acquisition or Integration Knowledge: Experience with acquisition or integration agreements, including understanding of associated incentive plans and regulatory requirements, is beneficial for success in this role. • Complex Incentive Plan Management: Experience managing and coordinating participation in complex incentive plans, ensuring compliance with regulatory requirements and organizational policies, is a plus. • Cross-Functional Collaboration: Experience working with various stakeholders to drive program execution and resolve issues in a fast-paced environment is desirable. United States Sales Remote Professional No City, US No City (0147) International Business Machines Corporation Big Data Client Relations History Integration Management Negotiation Regulatory Requirements Sales Software as a Service Training Financial and Operational Combined Uniform Single Reporting Compliance Open Source Account Execution Information Technology Solutions Sales Strategy Cross-functional Collaboration Confluent",
+          "field_keyword_05": "United States",
+          "field_keyword_08": "Sales",
+          "field_keyword_17": "Remote",
+          "field_keyword_18": "Professional",
+          "field_keyword_19": "No City, US",
+          "field_keyword_21": ["No City"],
+          "field_keyword_20": "(0147) International Business Machines Corporation",
+          "field_keyword_23": [
+            "Big Data",
+            "Client Relations",
+            "History",
+            "Integration",
+            "Management",
+            "Negotiation",
+            "Regulatory Requirements",
+            "Sales",
+            "Software as a Service",
+            "Training",
+            "Financial and Operational Combined Uniform Single Reporting",
+            "Compliance",
+            "Open Source",
+            "Account Execution",
+            "Information Technology Solutions",
+            "Sales Strategy",
+            "Cross-functional Collaboration",
+            "Confluent"
+          ],
+          "field_text_01": 142609
+        },
+        "sort": ["8fefd82acc446755846dcbfa1e56ac559e92a53924def6f591093ef4ba778bb2"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "took": 37,
+  "timed_out": false,
+  "hits": {
+    "total": {
+      "value": 1,
+      "relation": "eq"
+    },
+    "max_score": null,
+    "hits": [
+      {
+        "_index": "genesis-prod-1788036777996",
+        "_id": "0017255581e7e28375d4643b7922efc1b0d40ef34d4170f6a6c8ee98c4130cf6",
+        "_score": null,
+        "_source": {
+          "dcdate": "2026-11-25",
+          "title": "Data Engineer-Business Intelligence",
+          "body": "A career in IBM Consulting is built on long-term client relationships and close collaboration worldwide. You'll work with leading companies across industries, helping them shape their hybrid cloud and AI journeys. With support from our strategic partners, robust IBM technology, and Red Hat, you'll have the tools to drive meaningful change and accelerate client impact. At IBM Consulting, curiosity fuels success. You'll be encouraged to challenge the norm, explore new ideas, and create innovative solutions that deliver real results. Our culture of growth and empathy focuses on your long-term career development while valuing your unique skills and experiences. As a Data Engineer: Business Intelligence, you will design, build, and manage solutions using web-based BI reporting technology to provide personalized features and intuitive designs. This role involves integrating Business Intelligence Platforms to enable seamless toggling between reporting and analysis tasks. Your primary responsibilities will include: • Design and Build Solutions: Design and build web-based BI reporting solutions that offer personalized features, such as drill-down capabilities and intuitive design kits, to enhance user experience. • Integrate BI Platforms: Integrate Business Intelligence Platforms to enable users to easily toggle between reporting and analysis tasks, promoting efficient workflows. • Develop Reports: Develop reports that can be distributed over the web, via email, or through portals or file servers, ensuring flexibility in report sharing and access. • Implement Reporting Tools: Implement reporting tools, such as Cognos, Actuate, MicroStrategy, and Tableau, to create interactive dashboards and scorecards that support business decision-making. • Exposure to Business Intelligence: Familiarity with designing, building, and managing solutions using web-based BI reporting technology, including personalized features and intuitive designs. • Experience with Reporting Tools: Hands-on experience with reporting tools such as Cognos, Actuate, MicroStrategy, and Tableau, including creating interactive dashboards and scorecards. • Integration Expertise: Experience with integrating Business Intelligence Platforms to enable seamless toggling between reporting and analysis tasks. • Report Development Skills: Ability to develop reports that can be distributed over the web, via email, or through portals or file servers. • Dashboard Development: Experience with developing dashboards and scorecards using tools like Click and Tableau to support business decision-making. • Familiarity with Dashboards: Exposure to developing dashboards and scorecards using tools like Click and Tableau to support business decision-making. • Knowledge of Reporting Tools: Experience working with various reporting tools such as Cognos, Actuate, MicroStrategy, and Tableau. • Exposure to BI Platforms: Familiarity with integrating Business Intelligence Platforms to enable seamless toggling between reporting and analysis tasks. India Software Engineering Hybrid Professional Bangalore, IN Bangalore (0063) IBM India Private Limited Business Intelligence IBM Cognos Business Intelligence Email Integration Portals Reporting Reporting & Analysis Tableau Business Intelligence Reporting Decision Making MicroStrategy BI Platform Scorecards Dashboard Creation Military Intelligence Technology File Servers",
+          "field_keyword_05": "India",
+          "field_keyword_08": "Software Engineering",
+          "field_keyword_17": "Hybrid",
+          "field_keyword_18": "Professional",
+          "field_keyword_19": "Bangalore, IN",
+          "field_keyword_21": ["Bangalore"],
+          "field_keyword_20": "(0063) IBM India Private Limited",
+          "field_keyword_23": [
+            "Business Intelligence",
+            "IBM Cognos Business Intelligence",
+            "Email",
+            "Integration",
+            "Portals",
+            "Reporting",
+            "Reporting & Analysis",
+            "Tableau",
+            "Business Intelligence Reporting",
+            "Decision Making",
+            "MicroStrategy BI Platform",
+            "Scorecards",
+            "Dashboard Creation",
+            "Military Intelligence",
+            "Technology",
+            "File Servers"
+          ],
+          "field_text_01": 141888
+        },
+        "sort": ["0017255581e7e28375d4643b7922efc1b0d40ef34d4170f6a6c8ee98c4130cf6"]
+      }
+    ]
+  }
+}

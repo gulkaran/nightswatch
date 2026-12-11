@@ -1,0 +1,76 @@
+{
+  "res": {
+    "searchResults": [
+      {
+        "id": "200662899-3543",
+        "positionId": "200662899",
+        "type": "PIPE",
+        "postingTitle": "DDR Mixed-Signal Circuit Design Engineer",
+        "transformedPostingTitle": "ddr-mixed-signal-circuit-design-engineer",
+        "postDateInGMT": "2026-12-10T23:28:58.880Z",
+        "homeOffice": false,
+        "isMultiLocation": true,
+        "locations": [
+          {
+            "postLocationId": "postLocation-SDO",
+            "city": "",
+            "stateProvince": "",
+            "countryName": "United States of America",
+            "metro": "",
+            "region": "",
+            "name": "San Diego",
+            "countryID": "iso-country-USA",
+            "level": 5
+          }
+        ]
+      },
+      {
+        "id": "200662899-6205",
+        "positionId": "200662899",
+        "type": "PIPE",
+        "postingTitle": "DDR Mixed-Signal Circuit Design Engineer",
+        "transformedPostingTitle": "ddr-mixed-signal-circuit-design-engineer",
+        "postDateInGMT": "2026-12-10T23:28:58.880Z",
+        "homeOffice": false,
+        "isMultiLocation": true,
+        "locations": [
+          {
+            "postLocationId": "postLocation-WMH",
+            "city": "",
+            "stateProvince": "",
+            "countryName": "United States of America",
+            "metro": "",
+            "region": "",
+            "name": "Waltham",
+            "countryID": "iso-country-USA",
+            "level": 5
+          }
+        ]
+      },
+      {
+        "id": "200698818-3350",
+        "positionId": "200698818",
+        "type": "PIPE",
+        "postingTitle": "Swift Software Engineer - Productivity Apps",
+        "transformedPostingTitle": "swift-software-engineer-productivity-apps",
+        "postDateInGMT": "2026-12-09T18:48:10.408Z",
+        "homeOffice": false,
+        "isMultiLocation": false,
+        "locations": [
+          {
+            "postLocationId": "postLocation-VAC",
+            "city": "",
+            "stateProvince": "",
+            "countryName": "Canada",
+            "metro": "",
+            "region": "",
+            "name": "Vancouver",
+            "countryID": "iso-country-CAN",
+            "level": 5
+          }
+        ]
+      }
+    ],
+    "totalRecords": 4
+  }
+}

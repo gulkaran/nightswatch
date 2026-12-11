@@ -1,0 +1,34 @@
+{
+  "res": {
+    "positionId": "200698433",
+    "type": "REQ",
+    "postingTitle": "Site Reliabilitly Engineer - ASE Security ",
+    "transformedPostingTitle": "site-reliabilitly-engineer-ase-security",
+    "jobSummary": "People at Apple don't just build products, they craft the kind of experiences that have revolutionized entire industries. The diverse collection of our people and their ideas inspire innovation in everything we do. Imagine what you could do here. Join Apple, and help us leave the world better than we found it.\n\nThe Apple Service Engineering (ASE) team builds and provides the systems and infrastructure that fuel Apple's services, including iCloud, iTunes, Siri, and Maps. We are the foundation on which Apple's software developers build the products our customers love.\n\nWe are looking for a Site Reliability Engineer to join ASE Security SRE, working across the security services that underpin Apple's infrastructure.\n\nIn this role, you will drive reliability engineering across multiple teams. You will lead cross-cutting initiatives, build shared infrastructure and tooling, improve deployment and delivery systems, and help make critical services safer and easier to operate at scale.\n",
+    "description": "We are seeking a Site Reliability Engineer who can work across multiple services and teams while still driving substantial engineering work.\n\nYou will lead cross-cutting reliability initiatives, build shared infrastructure and tooling, improve CI/CD and deployment systems, and automate recurring operational work. You will also work directly with development teams on observability, service architecture, capacity, production readiness, and incident response.\n\nThis role suits an engineer who enjoys getting into complex systems, finding the reliability problems that matter, and driving the engineering work to fix them. You should be able to get productive quickly in unfamiliar environments and influence technical direction across multiple teams.\n",
+    "responsibilities": "Drive cross-cutting reliability engineering initiatives across multiple services and development teams\nBuild and improve infrastructure as code, CI/CD, deployment automation, and shared reliability tooling\nImprove observability, monitoring, alerting, SLOs, and operational controls\nAutomate recurring operational work and reduce toil\nWork with development teams on service architecture, failure handling, capacity, and production readiness\nImprove build, release, rollback, and production delivery safety\nLead or contribute to reliability improvements following incidents and recurring production issues\nProvide production response for selected services\nLead focused SRE engagements where reliability, scale, or operational complexity requires deeper support\nHelp define and apply common reliability standards across ASE Security\n",
+    "minimumQualifications": "Bachelor's degree in Computer Science, a related engineering field, or equivalent experience\n7+ years in Site Reliability Engineering, infrastructure engineering, production engineering, or a similar role\nStrong working experience in at least one of Golang, Swift, Java, Rust, or Python\nExperience building and operating critical production systems with 24/7 support expectations\nStrong experience with infrastructure as code and automated infrastructure management\nExperience designing or operating CI/CD, build, release, and deployment systems\nStrong understanding of distributed systems, networking, storage, and performance at scale\nStrong working knowledge of Linux systems internals and container runtimes\nExperience with observability, monitoring, alerting, SLOs, and fault analysis\nExperience automating operational workflows and reducing recurring toil\nWorking knowledge of TLS, X.509 certificates, authentication, and service-to-service security\nDemonstrated ability to influence technical direction across multiple engineering teams\n",
+    "preferredQualifications": "Experience building shared infrastructure or reliability tooling adopted across multiple teams\nExperience with Kubernetes and container orchestration at scale\nExperience with Terraform, OpenTofu, Pulumi, or similar infrastructure-as-code systems\nExperience designing deployment safety mechanisms, automated rollback, progressive delivery, or release controls\nExperience building or operating large-scale observability platforms\nExperience responding to and leading complex production incidents\nExperience securing infrastructure or operating security-sensitive services\nExperience collaborating with globally distributed engineering teams\nExperience with GenAI tools",
+    "homeOffice": false,
+    "postDateInGMT": "2026-12-09T17:44:29.484+00:00",
+    "locations": [
+      {
+        "id": "postLocation-DUB",
+        "name": "Dublin",
+        "city": "Dublin",
+        "stateProvince": "County Dublin",
+        "countryName": "Ireland",
+        "level": 5
+      }
+    ],
+    "postingFooters": [
+      {
+        "postLocationId": "postLocation-DUB",
+        "localizations": {
+          "en_US": [],
+          "en_UK": []
+        }
+      }
+    ]
+  }
+}
