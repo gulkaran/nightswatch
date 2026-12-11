@@ -214,6 +214,7 @@ export const leverAdapter: SourceAdapter = {
   source: "lever",
   maxConcurrentBoards: 4,
   boardTimeoutMs: 30_000,
+  pollIntervalMs: 0,
   pollBoard: pollLeverBoard,
   fetchPosting: fetchLeverPosting,
 };

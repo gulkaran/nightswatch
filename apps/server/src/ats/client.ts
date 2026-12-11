@@ -31,12 +31,20 @@ export interface BoardPollOutcome {
   readonly completedCleanly: boolean;
 }
 
+/**
+ * Company career sites serve catalogs of thousands of postings, and Amazon or Google cost
+ * over 100 MB per full listing, so they are polled far less often than ATS boards.
+ */
+export const COMPANY_POLL_INTERVAL_MS = 2 * 60 * 60_000;
+
 export interface SourceAdapter {
   readonly source: SourceId;
   /** Boards of this source polled at once, so one slow provider cannot starve the rest. */
   readonly maxConcurrentBoards: number;
   /** How long one board's poll may run before it is aborted and counted as failed. */
   readonly boardTimeoutMs: number;
+  /** Least time between two polls of one board. Zero polls the board on every cycle. */
+  readonly pollIntervalMs: number;
   pollBoard(board: BoardTarget, context: PollBoardContext): Promise<BoardPollOutcome>;
   fetchPosting(
     params: FetchPostingParams,
@@ -240,16 +248,20 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(params: {
   schema: TSchema;
   options?: AtsFetchOptions;
   notFoundContext?: { boardToken: string; externalId: string };
+  /** Sent as a JSON POST body. Without it the request is a GET. */
+  body?: unknown;
 }): Promise<z.infer<TSchema>> {
   const fetchImpl = params.options?.fetchImpl ?? fetch;
 
   let response: Response;
   try {
     response = await fetchImpl(params.url, {
-      method: "GET",
+      method: params.body === undefined ? "GET" : "POST",
       headers: {
         Accept: "application/json",
+        ...(params.body === undefined ? {} : { "Content-Type": "application/json" }),
       },
+      body: params.body === undefined ? undefined : JSON.stringify(params.body),
       signal: params.options?.signal,
     });
   } catch (error) {

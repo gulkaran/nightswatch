@@ -164,7 +164,7 @@ describe("formatSchemaOrgPlace", () => {
         name: "Seattle",
         address: { addressLocality: "Seattle", addressRegion: "Washington", addressCountry: "US" },
       }),
-    ).toBe("Seattle, Washington, US");
+    ).toBe("Seattle, Washington, United States");
     expect(
       formatSchemaOrgPlace({
         name: "Toronto",

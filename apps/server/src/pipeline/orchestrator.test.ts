@@ -416,6 +416,33 @@ describe("board catalog polling", () => {
     }
   });
 
+  it("polls a company board only once its source interval has passed", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [
+        STRIPE_BOARD,
+        { source: "ibm", boardToken: "ibm", company: "IBM", companyLogoUrl: null },
+      ]);
+      const { fetchImpl } = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] },
+      });
+      const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      const polledAt = (hoursAgo: number) =>
+        handle.db
+          .update(boards)
+          .set({ lastPolledAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() })
+          .run();
+      polledAt(1);
+      expect((await poll()).boardsPolled).toBe(1);
+
+      polledAt(3);
+      expect((await poll()).boardsPolled).toBe(2);
+    } finally {
+      handle.close();
+    }
+  });
+
   it("cools a board down after 3 transient failures and resets it on the first success after expiry", async () => {
     const handle = openDatabase(":memory:");
     try {

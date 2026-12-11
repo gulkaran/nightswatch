@@ -181,13 +181,23 @@ export const SchemaOrgJobPostingSchema = z.object({
 });
 export type SchemaOrgJobPosting = z.infer<typeof SchemaOrgJobPostingSchema>;
 
-/** A place's postal address as "City, Region, Country", skipping blank parts. */
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+
+/**
+ * A place's postal address as "City, Region, Country", skipping blank parts. An ISO country
+ * code reads as its name, so "CA" means Canada and never California.
+ */
 export function formatSchemaOrgPlace(place: SchemaOrgPlace): string {
   const address = place.address;
   if (address === null) {
     return "";
   }
-  return [address.addressLocality, address.addressRegion, address.addressCountry]
+  const country = address.addressCountry;
+  const countryName =
+    country !== null && /^[A-Z]{2}$/.test(country)
+      ? (REGION_NAMES.of(country) ?? country)
+      : country;
+  return [address.addressLocality, address.addressRegion, countryName]
     .filter((part): part is string => part !== null)
     .join(", ");
 }

@@ -58,6 +58,18 @@ export async function fetchPostingByUrl<TBoard extends BoardTarget>(
   return { posting, board };
 }
 
+/** Whether the board's source interval has passed since its last poll. */
+export function isPollDue(
+  board: { readonly source: SourceId; readonly lastPolledAt: string | null },
+  now: Date,
+): boolean {
+  if (board.lastPolledAt === null) {
+    return true;
+  }
+  const elapsedMs = now.getTime() - Date.parse(board.lastPolledAt);
+  return elapsedMs >= SOURCE_ADAPTERS[board.source].pollIntervalMs;
+}
+
 export type BoardPollAttempt<TBoard extends BoardTarget> =
   | { readonly board: TBoard; readonly ok: true; readonly outcome: BoardPollOutcome }
   | { readonly board: TBoard; readonly ok: false; readonly error: Error };

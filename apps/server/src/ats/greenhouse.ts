@@ -200,6 +200,7 @@ export const greenhouseAdapter: SourceAdapter = {
   source: "greenhouse",
   maxConcurrentBoards: 4,
   boardTimeoutMs: 30_000,
+  pollIntervalMs: 0,
   pollBoard: pollGreenhouseBoard,
   fetchPosting: fetchGreenhousePosting,
 };

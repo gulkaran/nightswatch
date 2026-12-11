@@ -12,7 +12,7 @@ import {
   type TailorResumeResult,
 } from "@nightswatch/shared";
 import { and, eq } from "drizzle-orm";
-import { type BoardPollAttempt, fetchPostingByUrl, pollBoards } from "../ats/index.js";
+import { type BoardPollAttempt, fetchPostingByUrl, isPollDue, pollBoards } from "../ats/index.js";
 import { type BoardFailure, classifyPollError } from "../boards/health.js";
 import {
   applyBoardSafetyNets,
@@ -431,7 +431,9 @@ export async function runBoardPoll(input: {
   const isFirstSync = !runtime.firstSyncCompleted;
   const indexOnly = isFirstSync || runtime.operatingMode === "discover";
   const startedAt = new Date();
-  const dueBoards = listDueBoards(input.db, startedAt);
+  const dueBoards = listDueBoards(input.db, startedAt).filter((board) =>
+    isPollDue(board, startedAt),
+  );
   const boardsCoolingDown = countCoolingDownBoards(input.db, startedAt);
 
   let discoveredCount = 0;

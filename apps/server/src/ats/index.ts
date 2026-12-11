@@ -19,6 +19,7 @@ export {
   type BoardPollAttempt,
   type FetchedPosting,
   fetchPostingByUrl,
+  isPollDue,
   type PollBoardsOptions,
   pollBoards,
   SOURCE_ADAPTERS,

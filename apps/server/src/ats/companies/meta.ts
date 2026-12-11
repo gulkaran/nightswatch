@@ -1,9 +1,10 @@
-import type { CompanyJobUrl, SourceAdapter } from "../client.js";
+import { COMPANY_POLL_INTERVAL_MS, type CompanyJobUrl, type SourceAdapter } from "../client.js";
 
 export const metaAdapter: SourceAdapter = {
   source: "meta",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
+  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
   pollBoard: async () => {
     throw new Error("meta adapter not implemented");
   },
