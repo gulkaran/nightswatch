@@ -9,7 +9,7 @@ Nightswatch is moving to a discover-first flow. You discover and curate postings
 Each job source declares how Nightswatch can apply to its postings.
 
 - **Tier 1 (`auto_apply`).** Greenhouse, Ashby, Lever, and later Workable. Nightswatch tailors the resume and autofills and submits the form in headless Playwright, or pauses for approval first.
-- **Tier 2 (`extension_assist`).** Workday, big tech career sites, and other ATS platforms (planned). Nightswatch tailors the resume PDF and prepares answers. A Nightswatch Chrome extension then autofills the live form in your own browser.
+- **Tier 2 (`extension_assist`).** Amazon, Google, Apple, IBM, Uber, and Meta career sites, with Workday and other ATS platforms planned. Nightswatch already discovers these postings. Applying is planned. Nightswatch will tailor the resume PDF and prepare answers, and a Nightswatch Chrome extension will autofill the live form in your own browser.
 
 Nightswatch pulls only from employer ATS boards and company career pages. It does not use job aggregators, and it focuses on North American companies.
 
