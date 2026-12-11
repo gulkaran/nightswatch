@@ -37,6 +37,8 @@ The `launch` command performs five steps in order:
 4. Polls `GET /api/health` until HTTP `200` returns `status: "ok"` and `schemaVersion >= 2`, and checks that `GET /` returns HTTP `200` HTML containing `<div id="root">`.
 5. Writes `<run-dir>/state.json` and prints the JSON state to stdout.
 
+To verify against a real database, such as the developer's own `apps/server/data/nightswatch.sqlite`, pass `--from-db <path>` instead of `--scenario`. The script copies a consistent snapshot of that file into `<run-dir>/data` with SQLite's online backup and never writes the source. The server applies pending migrations to the copy at startup. Model routes you change on that instance stay in the copy.
+
 You can run several verification instances side by side because each launch uses its own loopback port and data directory. Never drive a server that another session started.
 
 To verify token authentication mode, pass `--auth-mode token` and an optional `--token <value>`. When you omit `--token`, the server generates `<run-dir>/data/instance.token` with mode `0600`.
@@ -82,7 +84,9 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
 
-- `GET $BASE_URL/api/mission-control` returns operating mode, daemon state, bucket counts, and application lists.
+- `GET $BASE_URL/api/mission-control` returns operating mode, daemon state, the `needsInput`, `working`, and `submitted` application lists, every open filter-passing posting in `findings`, and running or failed `rankRuns`.
+- `POST $BASE_URL/api/findings/rank` with `{"company":"<name>"}` starts a background Rank run (HTTP `202`), returns HTTP `409` while that company is running, and HTTP `404` for a company with no findings. It emits `findings.rank_updated` on each step.
+- `POST $BASE_URL/api/postings/<id>/application` returns the posting's application ID and creates it on first call (HTTP `201`, then `200`).
 - `PATCH $BASE_URL/api/runtime` updates `operatingMode` or `daemonState` and emits a `daemon.state_changed` SSE event.
 - `GET $BASE_URL/api/applications?bucket=<bucket>&q=<query>` lists filtered applications.
 - `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, answers, trace steps, and `readOnly` flag.
@@ -99,7 +103,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
-- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
+- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, `tailor.trace_updated`, `onboarding.agent_updated`, `findings.rank_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
 

@@ -1,16 +1,17 @@
 # Mission Control
 
-Mission Control is the home page at `/` where you inspect pipeline buckets, switch the operating mode, pause or resume the daemon, search applications in the sidebar, and see live updates over Server-Sent Events.
+Mission Control is the home page at `/` where you review filter-passing postings by company, rank a company's roles, switch the operating mode, pause or resume the daemon, search applications in the sidebar, and see live updates over Server-Sent Events.
 
 ## Sub-features
 
-- `mc-overview` loads bucket counts, operating mode, daemon state, and application lists from `/api/mission-control`.
+- `mc-overview` loads operating mode, daemon state, application lists, `findings`, and `rankRuns` from `/api/mission-control`, and renders **Needs Your Action** and **Recent Findings** grouped into collapsible companies.
 - `mc-mode-switch` changes `operatingMode` between `full_autopilot`, `approve_before_submit`, and `discover` and emits `daemon.state_changed` over `/api/events`.
 - `mc-daemon-toggle` pauses and resumes the daemon via `PATCH /api/runtime` and updates the header status badge.
 - `mc-sidebar` toggles the left sidebar, searches applications via **Search applications**, and filters by status, ATS, and company via **Filter applications**.
 - `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
 - `mc-paste-url` ingests a single supported ATS or company posting URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
-- `mc-run-anyway` displays deterministic skip reasons in **Filtered / Skipped** and overrides a filtered application to `working` via **Run Anyway** (`POST /api/applications/<id>/run-anyway`).
+- `mc-open-finding` opens a finding from **Recent Findings**. The first click creates its application through `POST /api/postings/<id>/application` and routes to `/apps/<id>`.
+- `mc-rank` ranks one company's findings via the **Rank <Company>** button (`POST /api/findings/rank`). The button reads `Reading <done>/<total>` and then `Ranking`, and becomes **Re-rank <Company>** with numbered rows and rationales when the run finishes.
 - `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
 - `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`).
 
@@ -28,11 +29,13 @@ Preconditions:
 - `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 
-- **Read baseline state.** Fetch the Mission Control snapshot. Run `curl -fsS "$BASE_URL/api/mission-control" | tee "$EVIDENCE_DIR/mission-control.json"`. The response returns HTTP `200` with `onboarded: true`, `operatingMode: "approve_before_submit"`, `daemonState: "running"`, `counts.needs_input: 2`, and `counts.submitted: 1`.
+- **Read baseline state.** Fetch the Mission Control snapshot. Run `curl -fsS "$BASE_URL/api/mission-control" | tee "$EVIDENCE_DIR/mission-control.json"`. The response returns HTTP `200` with `onboarded: true`, `operatingMode: "approve_before_submit"`, `daemonState: "running"`, two `needsInput` entries, and one `submitted` entry.
 - **Switch operating mode with live SSE capture.** Update the mode to `discover` while subscribed to `/api/events`. Run `node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs sse-probe --run-dir "$RUN_DIR" --timeout-ms 4000 --trigger-cmd 'curl -fsS -X PATCH -H "Content-Type: application/json" -d "{\"operatingMode\":\"discover\"}" "$NIGHTSWATCH_BASE_URL/api/runtime"' > "$EVIDENCE_DIR/sse-probe.json"`. The output reports `ok: true`, `connected: true`, `trigger.exitCode: 0`, and a `daemon.state_changed` event with `operatingMode: "discover"`.
 - **Confirm persistence.** Re-read Mission Control after the update. Run `curl -fsS "$BASE_URL/api/mission-control"`. The JSON payload shows `operatingMode: "discover"` and `daemonState: "running"`.
 - **Toggle daemon state.** Pause and resume the daemon. Run `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"daemonState":"paused"}' "$BASE_URL/api/runtime"` and then `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"daemonState":"running","operatingMode":"approve_before_submit"}' "$BASE_URL/api/runtime"`. The first call returns `daemonState: "paused"` and the second restores `daemonState: "running"` and `operatingMode: "approve_before_submit"`.
 - **Verify web UI controls.** When driving a browser at `$BASE_URL/`, assert the heading **Mission Control**, buttons **Full Autopilot**, **Approve Before Submit**, and **Discover** inside the **Operating mode** section, button **Pause daemon** (which flips to **Resume daemon** when paused), button **Toggle sidebar**, and searchbox **Search applications**. Typing `Notion` into **Search applications** keeps `Notion` visible under **Needs your input** and hides `Ramp`.
+- **Open a finding.** Read a `postingId` with `applicationId: null` from `findings`, then run `curl -fsS -X POST "$BASE_URL/api/postings/<postingId>/application"` twice. The first call returns HTTP `201` and the second HTTP `200` with the same `applicationId`. Re-read Mission Control and confirm the finding now carries that `applicationId` and `applicationStatus: "working"`.
+- **Rank a company.** Rank calls real CLI providers, so launch with `--from-db` on a database that has findings and point the `extract_keywords` and `rank_findings` routes at an installed provider with `PUT /api/settings/model-routes/<stage>`. Pick a company with few findings, because each finding without cached keywords costs one extraction call. Click **Rank <Company>** and wait for **Re-rank <Company>**. Confirm `rankRuns` is empty, the company's findings carry `rank.position` from 1 in order, and `select count(*) from posting_ranks` in the copy matches. A failed run stays in `rankRuns` with `status: "failed"` and its error.
 - **Check onboarding banner.** Launch a separate `fresh` instance and verify `GET /api/mission-control` returns `onboarded: false`, `operatingMode: "discover"`, and `daemonState: "paused"`. In the browser, the **Onboarding setup** section renders **Complete your Nightswatch setup**.
 
 ## Gotchas

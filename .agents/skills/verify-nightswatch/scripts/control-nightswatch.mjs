@@ -17,7 +17,7 @@ const WEB_INDEX_HTML = path.join(WEB_DIST_DIR, "index.html");
 function printUsage() {
   const lines = [
     "Usage:",
-    "  control-nightswatch.mjs launch --scenario <fresh|onboarded|active-autopilot|manual-review> [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>]",
+    "  control-nightswatch.mjs launch (--scenario <fresh|onboarded|active-autopilot|manual-review> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>]",
     "  control-nightswatch.mjs doctor --run-dir <dir>",
     "  control-nightswatch.mjs sse-probe --run-dir <dir> [--timeout-ms <ms>] [--trigger-cmd <cmd>] [--max-events <n>]",
     "  control-nightswatch.mjs stop --run-dir <dir>",
@@ -447,11 +447,18 @@ function printServerLogToStderr(logPath) {
 }
 
 async function handleLaunch(flags) {
-  const scenario = flags.scenario;
-  if (!scenario || !VALID_SCENARIOS.has(scenario)) {
+  const fromDb = flags["from-db"] ? path.resolve(flags["from-db"]) : null;
+  const scenario = flags.scenario ?? null;
+  if ((fromDb === null) === (scenario === null)) {
+    throw new Error("Pass exactly one of --scenario or --from-db.");
+  }
+  if (scenario !== null && !VALID_SCENARIOS.has(scenario)) {
     throw new Error(
-      `Invalid or missing --scenario. Expected one of: ${Array.from(VALID_SCENARIOS).join(", ")}`,
+      `Invalid --scenario. Expected one of: ${Array.from(VALID_SCENARIOS).join(", ")}`,
     );
+  }
+  if (fromDb !== null && !fs.existsSync(fromDb)) {
+    throw new Error(`--from-db file not found at ${fromDb}.`);
   }
 
   const authMode = flags["auth-mode"] ?? "local";
@@ -496,21 +503,34 @@ async function handleLaunch(flags) {
   const omitEnvKeys = (baseEnv, excludedKeys) =>
     Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !excludedKeys.has(key)));
 
-  const seedEnv = {
-    ...omitEnvKeys(process.env, new Set(["NIGHTSWATCH_DB_PATH"])),
-    NIGHTSWATCH_DATA_DIR: dataDir,
-  };
+  if (fromDb !== null) {
+    // An online backup copies a consistent snapshot even while another server holds the file
+    // open in WAL mode. The source is opened read-only and never written. The server applies
+    // pending migrations to the copy when it starts.
+    const { DatabaseSync, backup } = await import("node:sqlite");
+    const source = new DatabaseSync(fromDb, { readOnly: true });
+    try {
+      await backup(source, path.join(dataDir, "nightswatch.sqlite"));
+    } finally {
+      source.close();
+    }
+  } else {
+    const seedEnv = {
+      ...omitEnvKeys(process.env, new Set(["NIGHTSWATCH_DB_PATH"])),
+      NIGHTSWATCH_DATA_DIR: dataDir,
+    };
 
-  const seedResult = spawnSync("pnpm", ["run", "db:seed", "--", scenario], {
-    cwd: REPO_ROOT,
-    env: seedEnv,
-    encoding: "utf8",
-  });
+    const seedResult = spawnSync("pnpm", ["run", "db:seed", "--", scenario], {
+      cwd: REPO_ROOT,
+      env: seedEnv,
+      encoding: "utf8",
+    });
 
-  if (seedResult.status !== 0) {
-    process.stderr.write(seedResult.stdout ?? "");
-    process.stderr.write(seedResult.stderr ?? "");
-    throw new Error(`db:seed failed with exit code ${seedResult.status ?? 1}.`);
+    if (seedResult.status !== 0) {
+      process.stderr.write(seedResult.stdout ?? "");
+      process.stderr.write(seedResult.stderr ?? "");
+      throw new Error(`db:seed failed with exit code ${seedResult.status ?? 1}.`);
+    }
   }
 
   const serverEnv = {
@@ -569,6 +589,7 @@ async function handleLaunch(flags) {
           dataDir,
           logPath,
           scenario,
+          fromDb,
           authMode,
           evidenceDir,
           startedAt: new Date().toISOString(),
