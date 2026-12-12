@@ -133,6 +133,37 @@ export const ApplicationFieldSchema = z
   });
 export type ApplicationField = z.infer<typeof ApplicationFieldSchema>;
 
+/**
+ * What the Form Driver found for one field after filling. `verified` means the page holds the
+ * expected value, `mismatch` that it holds something else, `missing` that an answered field isn't
+ * on the page, and `unresolved` that the field has no answer the page could take.
+ */
+export const FillStatusSchema = z.enum(["verified", "mismatch", "missing", "unresolved"]);
+export type FillStatus = z.infer<typeof FillStatusSchema>;
+
+export const FieldFillReportSchema = z.object({
+  /** The field as filled: the stored schema where Prepare saw it, the page's shape for a gap. */
+  field: FormFieldSchema,
+  status: FillStatusSchema,
+  /** The answer the plan asked for, or null when there was none. */
+  expected: AnswerValueSchema.nullable(),
+  /** The value the page holds, read back from the widget. */
+  observed: AnswerValueSchema.nullable(),
+  detail: z.string().nullable(),
+});
+export type FieldFillReport = z.infer<typeof FieldFillReportSchema>;
+
+/** One frame's fill: every field the page renders, then answered fields it doesn't. */
+export const FillReportSchema = z.object({
+  frameUrl: z.string(),
+  /** Fill rounds run. Each round fills the fields the previous round's writes revealed. */
+  passes: z.number().int().min(0),
+  /** False when new fields were still appearing at the pass cap. */
+  stable: z.boolean(),
+  fields: z.array(FieldFillReportSchema),
+});
+export type FillReport = z.infer<typeof FillReportSchema>;
+
 /** The answer kind each field accepts. A search choice field takes a typeahead query. */
 export function answerKindForField(field: FormField): AnswerKind {
   switch (field.kind) {
