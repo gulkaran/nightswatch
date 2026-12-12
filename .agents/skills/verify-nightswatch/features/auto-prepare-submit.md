@@ -7,7 +7,7 @@
 - `auto-settings-api` reads `settings.autoPrepare` and `settings.autoSubmit` from `GET /api/settings` and updates either one through `PATCH /api/settings`.
 - `auto-prepare-warning` opens the **Turn on Auto Prepare?** alert dialog when the **Auto Prepare** switch turns on. **Turn on Auto Prepare** saves it. **Cancel**, `Escape`, and a backdrop click leave it off and keep Settings open. Turning it off shows no dialog.
 - `auto-submit-toggle` turns **Auto Submit** on or off with no dialog, independent of **Auto Prepare**.
-- `auto-prepare-gate` makes a poll after first sync create applications only while Auto Prepare is on. With it off, new postings wait in **Recent Findings** and no model runs.
+- `auto-prepare-gate` makes a poll after first sync create applications and queue them for Prepare only while Auto Prepare is on. `POST /api/scan` reports them in `queuedPrepareIds`. With it off, new postings wait in **Recent Findings**, `queuedPrepareIds` is empty, and no model runs.
 
 ## How to get to it (user POV)
 
@@ -28,7 +28,7 @@ Preconditions:
 - **Confirm SQLite persistence.** Run `sqlite3 "$RUN_DIR/data/nightswatch.sqlite" "select auto_prepare, auto_submit from app_settings"`. It prints `1|1` after the two patches.
 - **Drive the warning dialog.** Reset both switches to `false` over HTTP, open `$BASE_URL/`, click **Settings**, and click switch `Auto Prepare`. The alert dialog **Turn on Auto Prepare?** appears with focus on **Cancel** and text that ends `spends LLM usage on every one.` Click **Cancel**. The switch stays `aria-checked="false"` and `GET /api/settings` still reports `autoPrepare: false`. Open it again and press `Escape`. The dialog closes and the **Settings** dialog stays open. Open it again and click **Turn on Auto Prepare**. The switch reads `aria-checked="true"` and `GET /api/settings` reports `autoPrepare: true`.
 - **Turn off and toggle Auto Submit.** Click switch `Auto Prepare` again. No dialog appears and it saves `false`. Click switch `Auto Submit`. No dialog appears, and `GET /api/settings` reports `autoSubmit: true` with `autoPrepare: false`. Reload the page and reopen **Settings**. Both switches keep their saved state.
-- **Check the poll gate.** Live scans can't show the gate on demand, because a board yields new postings only when the employer posts them. `apps/server/src/pipeline/orchestrator.test.ts` covers it in `keeps new postings as findings until Auto Prepare is on`. Report the live gate check as not driven, with that reason.
+- **Check the poll gate.** Follow **Show the Auto Prepare gate** in [Prepare](./prepare.md). It uses a `--from-db` copy and deletes a few passed postings, labeled as precondition setup, so the next poll finds them again. It starts the server with no provider CLIs on `PATH`, so the queued jobs fail fast and spend no usage. With Auto Prepare off the scan queues nothing. With it on, `queuedPrepareIds` lists the new applications, and **Working** shows them `running` or `queued`.
 
 ## Gotchas
 

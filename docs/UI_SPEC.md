@@ -102,7 +102,7 @@ Render a floating context card on the right side of the Application View canvas,
 
 - Show the primary action for the current application status. Examples include **Approve & Submit**, manual blocker handoff controls with the original posting link, and the submitted badge with that link.
 - Provide quick jump buttons for **Resume** and **Answers** that trigger the vertical snap transition and push browser history.
-- Include a compact **Trace** dropdown covering all six pipeline stages (`discover`, `filter`, `extract_keywords`, `tailor_resume`, `autofill`, and `submit`). Show duration, provider and model name, retry count, and error text per stage.
+- Include a compact **Trace** dropdown covering all eight pipeline stages (`discover`, `filter`, `capture_form`, `extract_keywords`, `tailor_resume`, `draft_answers`, `fill`, and `submit`). Show duration, provider and model name, retry count, and error text per stage.
 - Show a **Context window** usage indicator for the active section conversation.
 
 ## Bottom-center context-aware composer

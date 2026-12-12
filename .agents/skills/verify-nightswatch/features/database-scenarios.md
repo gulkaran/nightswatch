@@ -34,6 +34,7 @@ Preconditions:
 
 - Always pass `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data"` when running `db:seed` or `db:checkpoint` manually. Omitting it targets `<repo>/data/nightswatch.sqlite`.
 - `active-autopilot` seeds Auto Prepare and Auto Submit on, `manual-review` seeds only Auto Prepare on, and `fresh` and `onboarded` leave both off.
+- Seeds hold typed `application_fields` rows and no `prepare_jobs` rows, so no scenario starts model work on launch. In `manual-review`, `app-ramp-senior-fe` has an unresolved required `ramp-senior-fe-salary` field and reason `unresolved_fields`, and `app-notion-staff-pe` has reason `review_before_submit`. `app-vercel-design-eng` holds submitted fields whose `submittedValue` equals the answer.
 - `manual-review` seeds `job-notion-editor-swe` and `job-notion-ai-pe` as findings with no application, and `job-notion-design-eng` with `dismissed_at` set, so it stays out of `findings`.
 - `fresh` seeds zero `knowledge_docs`, so `/api/knowledge/search?q=TypeScript` returns `{"results":[]}`. Use `onboarded`, `active-autopilot`, or `manual-review` to verify FTS5 search hits.
 - `restoreCheckpoint` deletes `-wal` and `-shm` sidecar files before replacing `nightswatch.sqlite`. Do not restore a checkpoint while a Nightswatch server holds that database open.

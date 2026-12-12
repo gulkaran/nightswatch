@@ -26,7 +26,8 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `job_postings_fts` is an FTS5 index of `posting_id`, `title`, and `description` for passed postings only. Insert, update, and delete triggers on `job_postings` keep it in step. It keys on `posting_id` because `VACUUM` may renumber the implicit rowid of a table with a text primary key.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp. `job_posting_id` uses `ON DELETE RESTRICT`, so a posting that still has an application cannot be deleted.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
-- `application_answers` stores filled form fields uniquely keyed by `(application_id, field_key)`.
+- `application_fields` stores each captured form field once per `(application_id, field_key)`, in form `position` order. A row holds the field schema (`label`, `kind`, `required`, `options_json`, `schema_source`) and its answer (`status`, `value_json`, `origin`), and `submitted_value_json` records what the page held at submit time. `CHECK` constraints keep options on choice kinds only and keep the answer columns consistent with `status`. `value_json` is a typed `AnswerValue` from `packages/shared/src/form.ts`, so a choice stores the platform's option ids, never labels.
+- `prepare_jobs` is the durable Prepare queue, with one row per application: `status` (`queued`, `running`, `succeeded`, or `failed`), `error`, `attempts`, `queued_at`, `started_at`, and `finished_at`.
 - `trace_steps` records per-stage execution history (`stage`, `status`, `provider`, `model`, `duration_ms`, `retries`, `error`, and timestamps).
 - `chat_messages` stores messages scoped by `(application_id, section)` across the three section threads (`job_posting`, `resume`, `answers`).
 - `connection_secrets` stores write-only credentials keyed by `ConnectionSecretIdSchema`, which today holds only `logo_dev`. Values are plaintext, because an encryption key would sit in the same data directory. No response returns a value.
@@ -113,14 +114,16 @@ Retiring a board with `PATCH /api/boards/<id>` closes its open postings with `cl
 
 ## Autopilot pipeline
 
-Each application moves through six ordered stages defined by `PipelineStageSchema` in `packages/shared/src/domain.ts`.
+Each application moves through eight ordered stages defined by `PipelineStageSchema` in `packages/shared/src/domain.ts`. Stages 3 to 6 make up Prepare. One Prepare job runs them in order for an application. Jobs come from `POST /api/postings/<id>/prepare` and, while Auto Prepare is on, from each new passing posting a poll finds. The queue in `apps/server/src/prepare/queue.ts` runs at most two jobs at once, holds a dismissed posting's job until the posting is restored, and requeues `running` jobs on startup. A succeeded job leaves the application in `needs_input` with `review_before_submit` (automatic boards), `extension_required` (assisted boards), or `unresolved_fields` (a required field has no answer).
 
 1. `discover` polls the due boards in the SQLite `boards` catalog on the configured interval (default 15 minutes) or ingests a single pasted board URL. The first sync indexes postings without queueing them. Only new postings run through the later stages, so a re-poll of an unchanged board runs no filter.
 2. `filter` evaluates deterministic rules against the candidate profile and discovery settings, assigning a `passed` or `skipped` verdict with an exact reason and no LLM call.
-3. `extract_keywords` runs a configured fast AI model to produce exact character-offset `KeywordSpan` entries on the posting description and caches them in `keyword_spans_json`. Ingest never runs it. It runs when you tailor a posting with no cached keywords, which records an `extract_keywords` trace step.
-4. `tailor_resume` runs an agentic tool-calling loop over candidate knowledge docs and `template.tex`. It compiles the tailored LaTeX into a PDF with Tectonic (XeTeX) and saves structured `ResumeDiffHunk` records.
-5. `autofill` drives the ATS form in Playwright Chromium, saves every filled `ApplicationAnswer`, and resolves email verification codes through Gmail IMAP when required. It pauses in `needs_input` on unresolvable blockers or in `approve_before_submit` mode.
-6. `submit` submits the completed form, sets the application status to `submitted`, and locks resume and answer edits via `isApplicationReadOnly`.
+3. `capture_form` reads the application form into `application_fields`. Greenhouse (`?questions=true` plus the shared education lists), Ashby (public GraphQL), and Workable (form API) come from their public APIs with platform option ids. Lever publishes no questions, and assisted boards are only reachable in the browser. Both start from the standard profile fields, and the Form Driver's `extract()` will read their live page.
+4. `extract_keywords` runs a configured fast AI model to produce exact character-offset `KeywordSpan` entries on the posting description and caches them in `keyword_spans_json`. Ingest never runs it. Prepare skips it when the posting already has spans.
+5. `tailor_resume` runs an agentic tool-calling loop over candidate knowledge docs and `template.tex`. It compiles the tailored LaTeX into a PDF with Tectonic (XeTeX) and saves structured `ResumeDiffHunk` records. Prepare skips it when a tailored PDF exists.
+6. `draft_answers` answers every field in `apps/server/src/prepare/draft-answers.ts`. Profile rules go first. A sensitive gate keeps EEO, salary, government ID, work authorization, sponsorship, and residence questions away from the model, so the profile answers them or they stay `unresolved`. One structured call to the configured model drafts the rest, limited to each choice field's option ids, and may answer `unresolved`. Essays and flagged answers become `needs_review`. `draftAnswers` takes optional `fieldKeys` to redraft named fields.
+7. `fill` enters the answers into the live form.
+8. `submit` submits the completed form, sets the application status to `submitted`, and locks resume and answer edits via `isApplicationReadOnly`.
 
 Every stage writes a `trace_steps` row with provider, model, duration, retry count, and any error string.
 

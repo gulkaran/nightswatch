@@ -13,7 +13,8 @@ Mission Control is the home page at `/` where you review filter-passing postings
 - `mc-open-finding` opens a finding from **Recent Findings**. The first click creates its application through `POST /api/postings/<id>/application` and routes to `/apps/<id>`.
 - `mc-match-scores` shows each finding's deterministic match score, with companies and rows ordered by score. No model runs.
 - `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
-- `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`).
+- `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`). While Auto Prepare is on, its `queuedPrepareIds` lists the new applications queued for Prepare.
+- `mc-prepare` queues a finding for Prepare from button `Prepare <title>` and shows its **Queued**, **Preparing**, or **Prepare failed** badge. Queued and running jobs list under `working` with `prepareStatus`. See [Prepare](./prepare.md).
 
 ## How to get to it (user POV)
 
@@ -41,6 +42,7 @@ Preconditions:
 ## Gotchas
 
 - `PATCH /api/runtime` returns the full Mission Control payload, not only the runtime row.
+- Each `needsInput` entry carries a `needsInputReason`: `review_before_submit`, `extension_required`, `unresolved_fields`, `blocker_captcha`, `blocker_auth`, `blocker_submission_error`, or `submit_unconfirmed`. In `manual-review`, `app-ramp-senior-fe` reads `unresolved_fields` (**Answers need your input**) and `app-notion-staff-pe` reads `review_before_submit` (**Ready for your review**).
 - In `manual-review`, the sidebar **Working** group shows a count of `0` with no rows because seeded items are `app-notion-staff-pe` (`needs_input`), `app-ramp-senior-fe` (`needs_input`), and `app-vercel-design-eng` (`submitted`). Use `active-autopilot` when you need a `working` application (`app-linear-senior-pe`) in the sidebar.
 - `manual-review` also seeds Notion findings with no application and one dismissed Notion posting, so **Recent Findings** shows `Notion, 3 roles` while the seed holds four Notion postings.
 - Collapsing the sidebar via **Toggle sidebar** hides the **Search applications** input until you expand the sidebar again.
