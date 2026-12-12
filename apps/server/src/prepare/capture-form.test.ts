@@ -1,0 +1,220 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { type FormField, FormFieldSchema } from "@nightswatch/shared";
+import { describe, expect, it } from "vitest";
+import { captureFormSchema, standardProfileFields } from "./capture-form.js";
+
+const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
+
+/** Real ATS responses saved from public endpoints. */
+function readTestdata(name: string): unknown {
+  return JSON.parse(fs.readFileSync(path.join(TESTDATA, name), "utf8"));
+}
+
+function routeFetch(routes: Record<string, unknown>, requested: string[] = []): typeof fetch {
+  return (async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    requested.push(url);
+    if (!(url in routes)) {
+      return new Response("Not Found", { status: 404 });
+    }
+    return new Response(JSON.stringify(routes[url]), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+}
+
+function byKey(fields: readonly FormField[], key: string): FormField {
+  const field = fields.find((entry) => entry.key === key);
+  if (!field) {
+    throw new Error(`No field ${key} in ${fields.map((entry) => entry.key).join(", ")}`);
+  }
+  return field;
+}
+
+function optionIds(field: FormField): string[] {
+  return field.options?.mode === "static" ? field.options.options.map((option) => option.id) : [];
+}
+
+describe("captureFormSchema", () => {
+  it("reads every Greenhouse question with platform ids, conditional follow-ups included", async () => {
+    const captured = await captureFormSchema(
+      { source: "greenhouse", boardToken: "robinhood", externalId: "7776330" },
+      {
+        fetchImpl: routeFetch({
+          "https://boards-api.greenhouse.io/v1/boards/robinhood/jobs/7776330?questions=true":
+            readTestdata("greenhouse-robinhood-7776330.json"),
+        }),
+      },
+    );
+
+    expect(captured.source).toBe("api");
+    for (const field of captured.fields) {
+      expect(FormFieldSchema.parse(field)).toEqual(field);
+      expect(field.source).toBe("api");
+    }
+    const keys = captured.fields.map((field) => field.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    // Hidden coordinates are set by the page, never answered.
+    expect(keys).not.toContain("latitude");
+
+    expect(byKey(captured.fields, "phone")).toMatchObject({ kind: "phone", required: true });
+    expect(byKey(captured.fields, "resume")).toMatchObject({ kind: "file", required: true });
+    // Pasting the resume is an alternative to uploading it, so it isn't required on its own.
+    expect(byKey(captured.fields, "resume_text")).toMatchObject({
+      kind: "textarea",
+      required: false,
+    });
+    expect(byKey(captured.fields, "location")).toMatchObject({ kind: "text", required: true });
+
+    const employment = byKey(captured.fields, "question_65173353");
+    expect(employment.kind).toBe("single_choice");
+    expect(employment.options).toMatchObject({
+      mode: "static",
+      options: expect.arrayContaining([
+        { id: "672526805", label: "I have never worked at Robinhood" },
+      ]),
+    });
+    // Yes/No values arrive as numbers and are kept as the platform's tokens.
+    expect(optionIds(byKey(captured.fields, "question_65173355"))).toEqual(["1", "0"]);
+    // "If you answered Yes above..." follow-ups are captured like any other field.
+    expect(byKey(captured.fields, "question_65173360")).toMatchObject({
+      kind: "text",
+      required: false,
+      label:
+        'If you answered "Yes" to the above question, please provide additional information here:',
+    });
+    expect(byKey(captured.fields, "question_65173362").required).toBe(false);
+
+    // The demographic survey keys on its numeric question id.
+    const race = byKey(captured.fields, "1258");
+    expect(race).toMatchObject({ kind: "single_choice", label: "What is your race or ethnicity?" });
+    expect(optionIds(race)).toContain("7063");
+  });
+
+  it("adds Greenhouse education fields from the board's degree and discipline lists", async () => {
+    const requested: string[] = [];
+    const captured = await captureFormSchema(
+      { source: "greenhouse", boardToken: "discord", externalId: "8942144002" },
+      {
+        fetchImpl: routeFetch(
+          {
+            "https://boards-api.greenhouse.io/v1/boards/discord/jobs/8942144002?questions=true":
+              readTestdata("greenhouse-discord-8942144002.json"),
+            "https://boards-api.greenhouse.io/v1/boards/discord/education/degrees": readTestdata(
+              "greenhouse-discord-degrees.json",
+            ),
+            "https://boards-api.greenhouse.io/v1/boards/discord/education/disciplines":
+              readTestdata("greenhouse-discord-disciplines.json"),
+          },
+          requested,
+        ),
+      },
+    );
+
+    const school = captured.fields.find((field) => field.label === "School");
+    const degree = captured.fields.find((field) => field.label === "Degree");
+    const discipline = captured.fields.find((field) => field.label === "Discipline");
+    // The posting marks education optional.
+    expect(school).toMatchObject({
+      kind: "single_choice",
+      required: false,
+      options: { mode: "search" },
+    });
+    expect(degree?.options).toMatchObject({
+      mode: "static",
+      options: expect.arrayContaining([{ id: "4331007002", label: "Bachelor's Degree" }]),
+    });
+    expect(optionIds(discipline as FormField)).toHaveLength(72);
+    // Hashed keys are stable across captures.
+    expect(school?.key).toMatch(/^f_[0-9a-f]{16}$/);
+    expect(requested).toHaveLength(3);
+  });
+
+  it("reads the Ashby application form and its surveys", async () => {
+    const captured = await captureFormSchema(
+      { source: "ashby", boardToken: "openai", externalId: "240d459b-696d-43eb-8497-fab3e56ecd9b" },
+      {
+        fetchImpl: routeFetch({
+          "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting": readTestdata(
+            "ashby-openai-240d459b.json",
+          ),
+        }),
+      },
+    );
+
+    expect(captured.source).toBe("api");
+    expect(byKey(captured.fields, "_systemfield_name")).toMatchObject({
+      kind: "text",
+      label: "Name",
+    });
+    expect(byKey(captured.fields, "_systemfield_resume")).toMatchObject({
+      kind: "file",
+      required: true,
+    });
+    expect(byKey(captured.fields, "phone").kind).toBe("phone");
+    const authorization = byKey(captured.fields, "question_10174617004");
+    expect(authorization.kind).toBe("single_choice");
+    expect(optionIds(authorization)).toEqual(["32770986004", "32770985004", "32770984004"]);
+    expect(byKey(captured.fields, "question_10174616004[]").kind).toBe("multi_choice");
+    expect(byKey(captured.fields, "question_10174619004").kind).toBe("boolean");
+    // The veteran survey comes from surveyForms.
+    expect(byKey(captured.fields, "e12ab27d-8b91-4297-9f6b-1de415c76ba7").label).toBe(
+      "Veteran Status",
+    );
+  });
+
+  it("reads the Workable form, skipping repeatable groups", async () => {
+    const captured = await captureFormSchema(
+      { source: "workable", boardToken: "huggingface", externalId: "19A136F8E2" },
+      {
+        fetchImpl: routeFetch({
+          "https://apply.workable.com/api/v1/jobs/19A136F8E2/form": readTestdata(
+            "workable-huggingface-19A136F8E2.json",
+          ),
+        }),
+      },
+    );
+
+    const keys = captured.fields.map((field) => field.key);
+    expect(keys).toEqual(expect.arrayContaining(["firstname", "email", "resume", "QA_11844065"]));
+    expect(keys).not.toContain("education");
+    expect(byKey(captured.fields, "phone").kind).toBe("phone");
+    expect(byKey(captured.fields, "QA_11844067")).toMatchObject({
+      kind: "textarea",
+      required: true,
+    });
+    expect(byKey(captured.fields, "CA_10627").options).toMatchObject({
+      mode: "static",
+      options: expect.arrayContaining([{ id: "139527", label: "Available immediately" }]),
+    });
+  });
+
+  it("starts Lever and assisted boards from the standard profile fields without a request", async () => {
+    const requested: string[] = [];
+    for (const source of ["lever", "rippling"] as const) {
+      const captured = await captureFormSchema(
+        { source, boardToken: "acme", externalId: "abc" },
+        { fetchImpl: routeFetch({}, requested) },
+      );
+      expect(captured.source).toBe("profile");
+      expect(captured.fields).toEqual(standardProfileFields());
+    }
+    expect(requested).toEqual([]);
+    expect(
+      standardProfileFields().map((field) => [field.label, field.kind, field.required]),
+    ).toEqual([
+      ["First name", "text", true],
+      ["Last name", "text", true],
+      ["Email", "text", true],
+      ["Phone", "phone", false],
+      ["Location", "text", false],
+      ["LinkedIn profile", "text", false],
+      ["GitHub", "text", false],
+      ["Website", "text", false],
+      ["Resume", "file", true],
+    ]);
+  });
+});

@@ -1,0 +1,296 @@
+{
+  "items": [
+    {
+      "id": 4331015002,
+      "text": "Accounting"
+    },
+    {
+      "id": 4331016002,
+      "text": "African Studies"
+    },
+    {
+      "id": 4331017002,
+      "text": "Agriculture"
+    },
+    {
+      "id": 4331018002,
+      "text": "Anthropology"
+    },
+    {
+      "id": 4331019002,
+      "text": "Applied Health Services"
+    },
+    {
+      "id": 4331020002,
+      "text": "Architecture"
+    },
+    {
+      "id": 4331021002,
+      "text": "Art"
+    },
+    {
+      "id": 4331022002,
+      "text": "Asian Studies"
+    },
+    {
+      "id": 4331023002,
+      "text": "Biology"
+    },
+    {
+      "id": 4331024002,
+      "text": "Business"
+    },
+    {
+      "id": 4331025002,
+      "text": "Business Administration"
+    },
+    {
+      "id": 4331026002,
+      "text": "Chemistry"
+    },
+    {
+      "id": 4331027002,
+      "text": "Classical Languages"
+    },
+    {
+      "id": 4331028002,
+      "text": "Communications & Film"
+    },
+    {
+      "id": 4331029002,
+      "text": "Computer Science"
+    },
+    {
+      "id": 4331030002,
+      "text": "Dentistry"
+    },
+    {
+      "id": 4331031002,
+      "text": "Developing Nations"
+    },
+    {
+      "id": 4331032002,
+      "text": "Discipline Unknown"
+    },
+    {
+      "id": 4331033002,
+      "text": "Earth Sciences"
+    },
+    {
+      "id": 4331034002,
+      "text": "Economics"
+    },
+    {
+      "id": 4331035002,
+      "text": "Education"
+    },
+    {
+      "id": 4331036002,
+      "text": "Electronics"
+    },
+    {
+      "id": 4331037002,
+      "text": "Engineering"
+    },
+    {
+      "id": 4331038002,
+      "text": "English Studies"
+    },
+    {
+      "id": 4331039002,
+      "text": "Environmental Studies"
+    },
+    {
+      "id": 4331040002,
+      "text": "European Studies"
+    },
+    {
+      "id": 4331041002,
+      "text": "Fashion"
+    },
+    {
+      "id": 4331042002,
+      "text": "Finance"
+    },
+    {
+      "id": 4331043002,
+      "text": "Fine Arts"
+    },
+    {
+      "id": 4331044002,
+      "text": "General Studies"
+    },
+    {
+      "id": 4331045002,
+      "text": "Health Services"
+    },
+    {
+      "id": 4331046002,
+      "text": "History"
+    },
+    {
+      "id": 4331048002,
+      "text": "Humanities"
+    },
+    {
+      "id": 4331047002,
+      "text": "Human Resources Management"
+    },
+    {
+      "id": 4331049002,
+      "text": "Industrial Arts & Carpentry"
+    },
+    {
+      "id": 4331050002,
+      "text": "Information Systems"
+    },
+    {
+      "id": 4331051002,
+      "text": "International Relations"
+    },
+    {
+      "id": 4331052002,
+      "text": "Journalism"
+    },
+    {
+      "id": 4331053002,
+      "text": "Languages"
+    },
+    {
+      "id": 4331054002,
+      "text": "Latin American Studies"
+    },
+    {
+      "id": 4331055002,
+      "text": "Law"
+    },
+    {
+      "id": 4331056002,
+      "text": "Linguistics"
+    },
+    {
+      "id": 4331057002,
+      "text": "Manufacturing & Mechanics"
+    },
+    {
+      "id": 4331058002,
+      "text": "Mathematics"
+    },
+    {
+      "id": 4331059002,
+      "text": "Medicine"
+    },
+    {
+      "id": 4331060002,
+      "text": "Middle Eastern Studies"
+    },
+    {
+      "id": 4331061002,
+      "text": "Naval Science"
+    },
+    {
+      "id": 4331062002,
+      "text": "North American Studies"
+    },
+    {
+      "id": 4331063002,
+      "text": "Nuclear Technics"
+    },
+    {
+      "id": 4331064002,
+      "text": "Operations Research & Strategy"
+    },
+    {
+      "id": 4331065002,
+      "text": "Organizational Theory"
+    },
+    {
+      "id": 16771253002,
+      "text": "Other"
+    },
+    {
+      "id": 4331066002,
+      "text": "Philosophy"
+    },
+    {
+      "id": 4331067002,
+      "text": "Physical Education"
+    },
+    {
+      "id": 4331068002,
+      "text": "Physical Sciences"
+    },
+    {
+      "id": 4331069002,
+      "text": "Physics"
+    },
+    {
+      "id": 4331070002,
+      "text": "Political Science"
+    },
+    {
+      "id": 4331071002,
+      "text": "Psychology"
+    },
+    {
+      "id": 4331072002,
+      "text": "Public Policy"
+    },
+    {
+      "id": 4331073002,
+      "text": "Public Service"
+    },
+    {
+      "id": 4331074002,
+      "text": "Religious Studies"
+    },
+    {
+      "id": 4331075002,
+      "text": "Russian & Soviet Studies"
+    },
+    {
+      "id": 4331076002,
+      "text": "Scandinavian Studies"
+    },
+    {
+      "id": 4331077002,
+      "text": "Science"
+    },
+    {
+      "id": 4331078002,
+      "text": "Slavic Studies"
+    },
+    {
+      "id": 4331079002,
+      "text": "Social Science"
+    },
+    {
+      "id": 4331080002,
+      "text": "Social Sciences"
+    },
+    {
+      "id": 4331081002,
+      "text": "Sociology"
+    },
+    {
+      "id": 4331082002,
+      "text": "Speech"
+    },
+    {
+      "id": 4331083002,
+      "text": "Statistics & Decision Theory"
+    },
+    {
+      "id": 4331084002,
+      "text": "Urban Studies"
+    },
+    {
+      "id": 4331085002,
+      "text": "Veterinary Medicine"
+    }
+  ],
+  "meta": {
+    "total_count": 72,
+    "per_page": 100
+  }
+}
