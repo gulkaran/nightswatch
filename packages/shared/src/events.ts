@@ -28,6 +28,17 @@ export const SseApplicationUpdatedEventSchema = z.object({
 });
 export type SseApplicationUpdatedEvent = z.infer<typeof SseApplicationUpdatedEventSchema>;
 
+/** Postings left findings or came back. The applications on them keep their status. */
+export const SsePostingsDismissalChangedEventSchema = z.object({
+  type: z.literal("postings.dismissal_changed"),
+  postingIds: z.array(z.string().min(1)).min(1),
+  /** Null when the postings were restored. */
+  dismissedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type SsePostingsDismissalChangedEvent = z.infer<
+  typeof SsePostingsDismissalChangedEventSchema
+>;
+
 export const SseDaemonStateChangedEventSchema = z.object({
   type: z.literal("daemon.state_changed"),
   daemonState: DaemonStateSchema,
@@ -53,6 +64,7 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseConnectedEventSchema,
   SseHeartbeatEventSchema,
   SseApplicationUpdatedEventSchema,
+  SsePostingsDismissalChangedEventSchema,
   SseDaemonStateChangedEventSchema,
   SseTailorTraceUpdatedEventSchema,
   SseOnboardingAgentUpdatedEventSchema,

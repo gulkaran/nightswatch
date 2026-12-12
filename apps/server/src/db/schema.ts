@@ -123,6 +123,8 @@ export const jobPostings = sqliteTable(
     lastSeenAt: text("last_seen_at").notNull(),
     closedAt: text("closed_at"),
     closedReason: text("closed_reason"),
+    /** Set by Dismiss. The posting leaves findings; any application on it is kept. */
+    dismissedAt: text("dismissed_at"),
   },
   (table) => [
     uniqueIndex("idx_job_postings_source_external").on(table.source, table.externalId),

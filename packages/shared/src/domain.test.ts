@@ -43,11 +43,16 @@ describe("getApplicationBucket", () => {
       filtered: "filtered",
       rejected: "closed",
       withdrawn: "closed",
-      dismissed: "closed",
     };
 
     for (const status of ApplicationStatusSchema.options) {
-      expect(getApplicationBucket(status)).toBe(expected[status]);
+      expect(getApplicationBucket({ status, dismissedAt: null })).toBe(expected[status]);
+    }
+  });
+
+  it("closes the application of a dismissed posting whatever its status", () => {
+    for (const status of ApplicationStatusSchema.options) {
+      expect(getApplicationBucket({ status, dismissedAt: NOW })).toBe("closed");
     }
   });
 });
@@ -65,7 +70,6 @@ describe("isApplicationReadOnly", () => {
       offer: true,
       rejected: true,
       withdrawn: true,
-      dismissed: true,
     };
 
     for (const status of ApplicationStatusSchema.options) {
@@ -149,6 +153,7 @@ describe("API schemas", () => {
     filterReason: null,
     updatedAt: NOW,
     submittedAt: null,
+    dismissedAt: null,
     latestStep: {
       stage: "tailor_resume" as const,
       status: "succeeded" as const,
@@ -189,6 +194,7 @@ describe("API schemas", () => {
         discoveredAt: NOW,
         lastSeenAt: NOW,
         closure: null,
+        dismissedAt: null,
       },
       tailoredResume: {
         id: "res-1",
@@ -428,6 +434,16 @@ describe("SseEventSchema", () => {
         type: "daemon.state_changed",
         daemonState: "paused",
         updatedAt: NOW,
+      },
+      {
+        type: "postings.dismissal_changed",
+        postingIds: ["job-1", "job-2"],
+        dismissedAt: NOW,
+      },
+      {
+        type: "postings.dismissal_changed",
+        postingIds: ["job-1"],
+        dismissedAt: null,
       },
     ];
 

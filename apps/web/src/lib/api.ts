@@ -37,6 +37,7 @@ import {
   CreateKnowledgeStoryRequestSchema,
   type DeleteKnowledgeDocResponse,
   DeleteKnowledgeDocResponseSchema,
+  DismissCompanyRequestSchema,
   type HealthResponse,
   HealthResponseSchema,
   type IngestJobUrlResponse,
@@ -51,10 +52,15 @@ import {
   OnboardingStateResponseSchema,
   type OpenFindingResponse,
   OpenFindingResponseSchema,
+  type PostingDismissal,
+  PostingDismissalSchema,
   type ProviderStatusResponse,
   ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
   ProvidersHealthResponseSchema,
+  RestorePostingsRequestSchema,
+  type RestorePostingsResponse,
+  RestorePostingsResponseSchema,
   type RoutableStage,
   type ScanNowResponse,
   ScanNowResponseSchema,
@@ -134,6 +140,9 @@ export const API_ENDPOINTS = {
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
   postingApplication: (postingId: string) =>
     `/api/postings/${encodeURIComponent(postingId)}/application`,
+  postingDismiss: (postingId: string) => `/api/postings/${encodeURIComponent(postingId)}/dismiss`,
+  postingsRestore: "/api/postings/restore",
+  companyDismiss: "/api/companies/dismiss",
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
@@ -502,6 +511,42 @@ export function openFinding(
     url: API_ENDPOINTS.postingApplication(postingId),
     method: "POST",
     parse: (payload) => parseApiResponse(OpenFindingResponseSchema, payload, "open finding"),
+    fetchImpl,
+  });
+}
+
+export function dismissPosting(
+  postingId: string,
+  fetchImpl?: FetchLike,
+): Promise<PostingDismissal> {
+  return requestJson({
+    url: API_ENDPOINTS.postingDismiss(postingId),
+    method: "POST",
+    parse: (payload) => parseApiResponse(PostingDismissalSchema, payload, "dismiss posting"),
+    fetchImpl,
+  });
+}
+
+export function dismissCompany(company: string, fetchImpl?: FetchLike): Promise<PostingDismissal> {
+  return requestJson({
+    url: API_ENDPOINTS.companyDismiss,
+    method: "POST",
+    body: DismissCompanyRequestSchema.parse({ company }),
+    parse: (payload) => parseApiResponse(PostingDismissalSchema, payload, "dismiss company"),
+    fetchImpl,
+  });
+}
+
+export function restorePostings(
+  postingIds: readonly string[],
+  fetchImpl?: FetchLike,
+): Promise<RestorePostingsResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.postingsRestore,
+    method: "POST",
+    body: RestorePostingsRequestSchema.parse({ postingIds }),
+    parse: (payload) =>
+      parseApiResponse(RestorePostingsResponseSchema, payload, "restore postings"),
     fetchImpl,
   });
 }
@@ -971,6 +1016,7 @@ const SSE_EVENT_NAMES = [
   "connected",
   "heartbeat",
   "application.updated",
+  "postings.dismissal_changed",
   "daemon.state_changed",
   "tailor.trace_updated",
   "onboarding.agent_updated",
@@ -1015,6 +1061,12 @@ export function useNightswatchEvents(): SseConnectionStatus {
           void queryClient.invalidateQueries({
             queryKey: queryKeys.application(parsed.applicationId),
           });
+          break;
+        case "postings.dismissal_changed":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          // Any open canvas may show one of these postings, and the event names no application.
+          void queryClient.invalidateQueries({ queryKey: ["application"] });
           break;
         case "tailor.trace_updated":
           setStatus("connected");

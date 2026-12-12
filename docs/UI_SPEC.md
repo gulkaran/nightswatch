@@ -115,7 +115,7 @@ Position the chat composer at the bottom center of the Application View canvas.
 
 ## Read-only rules after submission
 
-Read-only status follows `isApplicationReadOnly(status)` in `packages/shared/src/domain.ts`. Applications with status `submitted`, `screening`, `interviewing`, `post_interview`, `offer`, `rejected`, `withdrawn`, or `dismissed` are read-only.
+Read-only status follows `isApplicationReadOnly(status)` in `packages/shared/src/domain.ts`. Applications with status `submitted`, `screening`, `interviewing`, `post_interview`, `offer`, `rejected`, or `withdrawn` are read-only.
 
 - Once an application is read-only, lock **Tailored Resume** edits and disable its composer.
 - Once an application is read-only, render **Application Answers** as read-only text and disable its composer.

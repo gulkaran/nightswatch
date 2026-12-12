@@ -25,7 +25,6 @@ const STATUS_LABELS: Record<ApplicationStatus, string> = {
   filtered: "Filtered",
   rejected: "Rejected",
   withdrawn: "Withdrawn",
-  dismissed: "Dismissed",
 };
 
 const STATUS_VARIANTS: Record<
@@ -42,7 +41,6 @@ const STATUS_VARIANTS: Record<
   filtered: "secondary",
   rejected: "missing",
   withdrawn: "missing",
-  dismissed: "missing",
 };
 
 function Disclosure({

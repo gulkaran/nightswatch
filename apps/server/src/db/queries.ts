@@ -219,6 +219,7 @@ export function listApplications(
       filterReason: jobPostings.filterReason,
       updatedAt: applications.updatedAt,
       submittedAt: applications.submittedAt,
+      dismissedAt: jobPostings.dismissedAt,
     })
     .from(applications)
     .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
@@ -236,7 +237,7 @@ export function listApplications(
   const companyFilter = filters.company?.trim().toLowerCase() ?? "";
 
   return summaries.filter((item) => {
-    if (filters.bucket && getApplicationBucket(item.status) !== filters.bucket) {
+    if (filters.bucket && getApplicationBucket(item) !== filters.bucket) {
       return false;
     }
     if (filters.status && item.status !== filters.status) {
@@ -280,7 +281,10 @@ function toUtcMonthIndex(iso: string | null): number | null {
   return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
 
-/** Open postings that passed the filter, best match first. Scored now, so profile edits apply. */
+/**
+ * Open, undismissed postings that passed the filter, best match first. Scored now, so profile
+ * edits apply.
+ */
 function listFindings(db: AppDatabase, nowMs: number): Finding[] {
   const rows = db
     .select({
@@ -299,7 +303,13 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
     })
     .from(jobPostings)
     .leftJoin(applications, eq(applications.jobPostingId, jobPostings.id))
-    .where(and(isNull(jobPostings.closedAt), eq(jobPostings.filterVerdict, "passed")))
+    .where(
+      and(
+        isNull(jobPostings.closedAt),
+        isNull(jobPostings.dismissedAt),
+        eq(jobPostings.filterVerdict, "passed"),
+      ),
+    )
     .all();
   if (rows.length === 0) return [];
 
@@ -329,7 +339,7 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
   const runtime = getRuntimeState(db);
   const allApps = listApplications(db);
   const inBucket = (bucket: ApplicationBucket) =>
-    allApps.filter((app) => getApplicationBucket(app.status) === bucket);
+    allApps.filter((app) => getApplicationBucket(app) === bucket);
   const needsInput = inBucket("needs_input");
   const working = inBucket("working");
   const submitted = inBucket("submitted");
@@ -484,6 +494,7 @@ export function getApplicationDetail(
     filterReason: appRow.posting.filterReason,
     updatedAt: appRow.application.updatedAt,
     submittedAt: appRow.application.submittedAt,
+    dismissedAt: appRow.posting.dismissedAt,
     latestStep: getLatestStep(db, applicationId),
   });
 
@@ -509,6 +520,7 @@ export function getApplicationDetail(
       appRow.posting.closedAt === null
         ? null
         : { closedAt: appRow.posting.closedAt, reason: appRow.posting.closedReason },
+    dismissedAt: appRow.posting.dismissedAt,
   });
 
   const resumeRow = db

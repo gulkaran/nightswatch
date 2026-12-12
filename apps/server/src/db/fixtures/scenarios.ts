@@ -268,6 +268,7 @@ function buildStripeBundle(): {
     discoveredAt: "2026-04-15T18:10:00.000Z",
     lastSeenAt: "2026-04-15T18:10:00.000Z",
     closure: null,
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -511,6 +512,7 @@ function buildLinearBundle(): {
     discoveredAt: "2026-04-15T18:40:00.000Z",
     lastSeenAt: "2026-04-15T18:40:00.000Z",
     closure: null,
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -670,6 +672,7 @@ function buildVercelBundle(): {
     discoveredAt: "2026-04-15T18:05:00.000Z",
     lastSeenAt: "2026-04-15T18:05:00.000Z",
     closure: null,
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -810,6 +813,7 @@ function buildAnthropicBundle(): {
     discoveredAt: "2026-04-12T10:00:00.000Z",
     lastSeenAt: "2026-04-12T10:00:00.000Z",
     closure: null,
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -912,6 +916,7 @@ function buildFilteredDatadogBundle(): {
     discoveredAt: "2026-04-15T18:20:00.000Z",
     lastSeenAt: "2026-04-15T18:20:00.000Z",
     closure: null,
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -986,6 +991,7 @@ function buildClosedAirbnbBundle(): {
     discoveredAt: "2026-04-08T14:00:00.000Z",
     lastSeenAt: "2026-04-12T09:00:00.000Z",
     closure: { closedAt: "2026-04-14T09:30:00.000Z", reason: "unseen" },
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -1042,6 +1048,7 @@ function buildExpiredFilteredFigmaBundle(): {
     discoveredAt: "2026-04-01T12:00:00.000Z",
     lastSeenAt: "2026-04-03T12:00:00.000Z",
     closure: { closedAt: "2026-04-05T12:00:00.000Z", reason: "unseen" },
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -1124,6 +1131,7 @@ function buildManualApprovalBundle(options: {
     discoveredAt: "2026-04-15T18:15:00.000Z",
     lastSeenAt: "2026-04-15T18:15:00.000Z",
     closure: null,
+    dismissedAt: null,
   });
 
   const application = ApplicationSeedSchema.parse({
@@ -1227,6 +1235,37 @@ function buildManualApprovalBundle(options: {
   ];
 
   return { posting, application, resume, answers, steps, chats };
+}
+
+/** An open posting that passed the filter and has no application, as a poll leaves it. */
+function buildNotionFinding(options: {
+  idSuffix: string;
+  title: string;
+  jobNumber: number;
+  description: string;
+  dismissedAt: string | null;
+}): JobPosting {
+  return JobPostingSchema.parse({
+    id: `job-notion-${options.idSuffix}`,
+    source: "ashby",
+    boardId: "board-ashby-notion",
+    externalId: `ashby-notion-${options.idSuffix}`,
+    company: "Notion",
+    companyLogoUrl: null,
+    title: options.title,
+    location: "New York, NY",
+    remotePolicy: "Hybrid",
+    salaryRange: null,
+    url: `https://jobs.ashbyhq.com/notion/${options.jobNumber}`,
+    description: options.description,
+    filterVerdict: "passed",
+    filterReason: null,
+    keywordSpans: [],
+    discoveredAt: "2026-04-15T18:10:00.000Z",
+    lastSeenAt: "2026-04-15T18:10:00.000Z",
+    closure: null,
+    dismissedAt: options.dismissedAt,
+  });
 }
 
 /**
@@ -1416,6 +1455,33 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         updatedAt: "2026-04-15T18:35:00.000Z",
       });
       const vercel = buildVercelBundle();
+      // Notion findings beside its prepared application, one of them already dismissed, so
+      // Dismiss and Dismiss company have rows to act on.
+      const notionFindings = [
+        buildNotionFinding({
+          idSuffix: "editor-swe",
+          title: "Senior Software Engineer, Editor",
+          jobNumber: 8822,
+          description:
+            "Build the Notion editor in TypeScript and React, from block rendering to real-time sync over WebSockets.",
+          dismissedAt: null,
+        }),
+        buildNotionFinding({
+          idSuffix: "ai-pe",
+          title: "Product Engineer, Notion AI",
+          jobNumber: 8823,
+          description:
+            "Ship Notion AI features end to end with TypeScript, React, Node.js, and PostgreSQL.",
+          dismissedAt: null,
+        }),
+        buildNotionFinding({
+          idSuffix: "design-eng",
+          title: "Design Engineer",
+          jobNumber: 8824,
+          description: "Prototype Notion interactions in React and CSS with the design team.",
+          dismissedAt: "2026-04-15T18:40:00.000Z",
+        }),
+      ];
 
       return {
         runtime: {
@@ -1429,7 +1495,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
-        jobPostings: [notion.posting, ramp.posting, vercel.posting],
+        jobPostings: [notion.posting, ramp.posting, vercel.posting, ...notionFindings],
         applications: [notion.application, ramp.application, vercel.application],
         tailoredResumes: [notion.resume, ramp.resume, vercel.resume],
         answers: [...notion.answers, ...ramp.answers, ...vercel.answers],
@@ -1566,6 +1632,7 @@ export function seedScenario(
           lastSeenAt: posting.lastSeenAt,
           closedAt: posting.closure?.closedAt ?? null,
           closedReason: posting.closure?.reason ?? null,
+          dismissedAt: posting.dismissedAt,
         })
         .run();
     }

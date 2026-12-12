@@ -96,8 +96,6 @@ function getStatusMeta(status: ApplicationStatus): {
       return { label: "Rejected", tone: "error" };
     case "withdrawn":
       return { label: "Withdrawn", tone: "muted" };
-    case "dismissed":
-      return { label: "Dismissed", tone: "muted" };
     default: {
       const _exhaustive: never = status;
       return _exhaustive;

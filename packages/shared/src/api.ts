@@ -60,6 +60,8 @@ export const ApplicationSummarySchema = z.object({
   filterReason: z.string().nullable(),
   updatedAt: z.string().datetime({ offset: true }),
   submittedAt: z.string().datetime({ offset: true }).nullable(),
+  /** When the user dismissed the posting. A dismissed posting puts its application in `closed`. */
+  dismissedAt: z.string().datetime({ offset: true }).nullable(),
   latestStep: ApplicationLatestStepSchema.nullable(),
 });
 export type ApplicationSummary = z.infer<typeof ApplicationSummarySchema>;
@@ -219,6 +221,30 @@ export const OpenFindingResponseSchema = z.object({
   applicationId: z.string().min(1),
 });
 export type OpenFindingResponse = z.infer<typeof OpenFindingResponseSchema>;
+
+/** The postings one dismiss request hid from findings. Restore exactly these to undo it. */
+export const PostingDismissalSchema = z.object({
+  postingIds: z.array(z.string().min(1)),
+  dismissedAt: z.string().datetime({ offset: true }),
+});
+export type PostingDismissal = z.infer<typeof PostingDismissalSchema>;
+
+/** Matches postings by their exact `company`, the key findings group by. */
+export const DismissCompanyRequestSchema = z.object({
+  company: z.string().min(1),
+});
+export type DismissCompanyRequest = z.infer<typeof DismissCompanyRequestSchema>;
+
+export const RestorePostingsRequestSchema = z.object({
+  postingIds: z.array(z.string().min(1)).min(1),
+});
+export type RestorePostingsRequest = z.infer<typeof RestorePostingsRequestSchema>;
+
+export const RestorePostingsResponseSchema = z.object({
+  /** The requested postings that were dismissed and are back in findings. */
+  postingIds: z.array(z.string().min(1)),
+});
+export type RestorePostingsResponse = z.infer<typeof RestorePostingsResponseSchema>;
 
 export const ProviderModelSchema = z.object({
   id: z.string().min(1),

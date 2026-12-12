@@ -16,8 +16,11 @@ import {
   MissionControlResponseSchema,
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
+  PostingDismissalSchema,
   ProvidersHealthResponseSchema,
+  RestorePostingsResponseSchema,
   ScanNowResponseSchema,
+  type SseEvent,
   SseEventSchema,
   TailorResumeResponseSchema,
 } from "@nightswatch/shared";
@@ -123,7 +126,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(17);
+      expect(health.schemaVersion).toBe(18);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -820,6 +823,194 @@ describe("HTTP API & SSE", () => {
     } finally {
       handle.close();
     }
+  });
+
+  describe("dismissing postings", () => {
+    const post = (app: ReturnType<typeof createTestHarness>["app"], url: string, body?: unknown) =>
+      app.request(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const readControl = async (app: ReturnType<typeof createTestHarness>["app"]) =>
+      MissionControlResponseSchema.parse(await (await app.request("/api/mission-control")).json());
+    const findingIds = async (app: ReturnType<typeof createTestHarness>["app"]) =>
+      (await readControl(app)).findings.map((finding) => finding.postingId);
+
+    it("hides a prepared finding, keeps its preparation, and restores it on undo", async () => {
+      const { app, handle, eventBus } = createTestHarness({ scenario: "manual-review" });
+      const events: SseEvent[] = [];
+      const unsubscribe = eventBus.subscribe((event) => events.push(event));
+      try {
+        const before = await readControl(app);
+        expect(before.findings.map((finding) => finding.postingId)).toContain(
+          "job-notion-staff-pe",
+        );
+        expect(before.needsInput.map((item) => item.id)).toContain("app-notion-staff-pe");
+
+        const res = await post(app, "/api/postings/job-notion-staff-pe/dismiss");
+        expect(res.status).toBe(200);
+        const dismissal = PostingDismissalSchema.parse(await res.json());
+        expect(dismissal.postingIds).toEqual(["job-notion-staff-pe"]);
+        expect(events).toEqual([
+          {
+            type: "postings.dismissal_changed",
+            postingIds: ["job-notion-staff-pe"],
+            dismissedAt: dismissal.dismissedAt,
+          },
+        ]);
+
+        const dismissed = await readControl(app);
+        expect(dismissed.findings.map((finding) => finding.postingId)).not.toContain(
+          "job-notion-staff-pe",
+        );
+        expect(dismissed.needsInput.map((item) => item.id)).not.toContain("app-notion-staff-pe");
+        const closed = z
+          .array(ApplicationSummarySchema)
+          .parse(await (await app.request("/api/applications?bucket=closed")).json());
+        expect(closed.find((item) => item.id === "app-notion-staff-pe")).toMatchObject({
+          status: "needs_input",
+          dismissedAt: dismissal.dismissedAt,
+        });
+        const detail = ApplicationDetailSchema.parse(
+          await (await app.request("/api/applications/app-notion-staff-pe")).json(),
+        );
+        expect(detail.jobPosting.dismissedAt).toBe(dismissal.dismissedAt);
+        expect(detail.application.status).toBe("needs_input");
+        expect(detail.tailoredResume).not.toBeNull();
+        expect(detail.answers).toHaveLength(2);
+
+        // A repeat dismiss reports the original dismissal.
+        const again = await post(app, "/api/postings/job-notion-staff-pe/dismiss");
+        expect(PostingDismissalSchema.parse(await again.json())).toEqual(dismissal);
+
+        events.length = 0;
+        const restore = await post(app, "/api/postings/restore", {
+          postingIds: ["job-notion-staff-pe"],
+        });
+        expect(restore.status).toBe(200);
+        expect(RestorePostingsResponseSchema.parse(await restore.json()).postingIds).toEqual([
+          "job-notion-staff-pe",
+        ]);
+        expect(events).toEqual([
+          {
+            type: "postings.dismissal_changed",
+            postingIds: ["job-notion-staff-pe"],
+            dismissedAt: null,
+          },
+        ]);
+        const restored = await readControl(app);
+        expect(restored.findings.map((finding) => finding.postingId)).toContain(
+          "job-notion-staff-pe",
+        );
+        expect(restored.needsInput.map((item) => item.id)).toContain("app-notion-staff-pe");
+
+        events.length = 0;
+        const repeat = await post(app, "/api/postings/restore", {
+          postingIds: ["job-notion-staff-pe"],
+        });
+        expect(RestorePostingsResponseSchema.parse(await repeat.json()).postingIds).toEqual([]);
+        expect(events).toEqual([]);
+
+        expect((await post(app, "/api/postings/missing/dismiss")).status).toBe(404);
+        expect((await post(app, "/api/postings/restore", { postingIds: [] })).status).toBe(400);
+      } finally {
+        unsubscribe();
+        handle.close();
+      }
+    });
+
+    it("refuses to dismiss a submitted application with HTTP 409", async () => {
+      const { app, handle, eventBus } = createTestHarness({ scenario: "manual-review" });
+      const events: SseEvent[] = [];
+      const unsubscribe = eventBus.subscribe((event) => events.push(event));
+      try {
+        const res = await post(app, "/api/postings/job-vercel-design-eng/dismiss");
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ status: "submitted" });
+        expect(events).toEqual([]);
+
+        const control = await readControl(app);
+        expect(control.findings.map((finding) => finding.postingId)).toContain(
+          "job-vercel-design-eng",
+        );
+        expect(control.submitted.map((item) => item.id)).toContain("app-vercel-design-eng");
+
+        // Dismiss company leaves a submitted application's posting in place.
+        const company = await post(app, "/api/companies/dismiss", { company: "Vercel" });
+        expect(PostingDismissalSchema.parse(await company.json()).postingIds).toEqual([]);
+        expect(await findingIds(app)).toContain("job-vercel-design-eng");
+      } finally {
+        unsubscribe();
+        handle.close();
+      }
+    });
+
+    it("dismisses every open posting of a company, and undo restores exactly those", async () => {
+      const { app, handle, eventBus } = createTestHarness({ scenario: "manual-review" });
+      handle.db
+        .insert(jobPostings)
+        .values({
+          id: "job-notion-closed",
+          source: "ashby",
+          boardId: null,
+          externalId: "ashby-notion-closed",
+          company: "Notion",
+          companyLogoUrl: null,
+          title: "Support Engineer",
+          location: "Remote",
+          remotePolicy: "remote",
+          salaryRange: null,
+          url: "https://jobs.ashbyhq.com/notion/8000",
+          description: "Help Notion customers.",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpansJson: "[]",
+          discoveredAt: "2026-04-01T18:00:00.000Z",
+          lastSeenAt: "2026-04-01T18:00:00.000Z",
+          closedAt: "2026-04-05T18:00:00.000Z",
+          closedReason: "unseen",
+        })
+        .run();
+      const events: SseEvent[] = [];
+      const unsubscribe = eventBus.subscribe((event) => events.push(event));
+      const openNotion = ["job-notion-ai-pe", "job-notion-editor-swe", "job-notion-staff-pe"];
+      try {
+        expect(await findingIds(app)).not.toContain("job-notion-design-eng");
+
+        const res = await post(app, "/api/companies/dismiss", { company: "Notion" });
+        expect(res.status).toBe(200);
+        const dismissal = PostingDismissalSchema.parse(await res.json());
+        // Neither the closed posting nor the one dismissed earlier is part of this dismissal.
+        expect([...dismissal.postingIds].sort()).toEqual(openNotion);
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+          type: "postings.dismissal_changed",
+          dismissedAt: dismissal.dismissedAt,
+        });
+
+        const control = await readControl(app);
+        expect(control.findings.filter((finding) => finding.company === "Notion")).toEqual([]);
+        expect(control.needsInput.map((item) => item.id)).toEqual(["app-ramp-senior-fe"]);
+
+        const restore = await post(app, "/api/postings/restore", {
+          postingIds: dismissal.postingIds,
+        });
+        expect(
+          [...RestorePostingsResponseSchema.parse(await restore.json()).postingIds].sort(),
+        ).toEqual(openNotion);
+        const notionFindings = (await readControl(app)).findings
+          .filter((finding) => finding.company === "Notion")
+          .map((finding) => finding.postingId)
+          .sort();
+        expect(notionFindings).toEqual(openNotion);
+
+        expect((await post(app, "/api/companies/dismiss", {})).status).toBe(400);
+      } finally {
+        unsubscribe();
+        handle.close();
+      }
+    });
   });
 
   it("scores every finding locally and lists the best match first", async () => {

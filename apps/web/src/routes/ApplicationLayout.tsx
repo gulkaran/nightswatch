@@ -93,8 +93,6 @@ function formatStatusLabel(status: ApplicationStatus): string {
       return "Rejected";
     case "withdrawn":
       return "Withdrawn";
-    case "dismissed":
-      return "Dismissed";
     default: {
       const _exhaustive: never = status;
       return _exhaustive;

@@ -31,5 +31,5 @@ Preconditions:
 ## Gotchas
 
 - `PATCH /api/applications/<id>/answers/<answerId>` returns only the updated `ApplicationAnswer` object, not the full `ApplicationDetail` wrapper.
-- Read-only enforcement applies to `submitted`, `screening`, `interviewing`, `post_interview`, `offer`, `rejected`, `withdrawn`, and `dismissed` applications. Only `working`, `needs_input`, and `filtered` applications allow writes (and `filtered` fixtures ship with zero answers).
+- Read-only enforcement applies to `submitted`, `screening`, `interviewing`, `post_interview`, `offer`, `rejected`, and `withdrawn` applications. Only `working`, `needs_input`, and `filtered` applications allow writes (and `filtered` fixtures ship with zero answers).
 - In the browser, clicking **Save** invalidates React Query caches for both the application detail and Mission Control. Wait for the **Saved** badge or reload the page before asserting persisted text.

@@ -1,5 +1,5 @@
 import type { BoardTarget } from "@nightswatch/shared";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { addBoard, applyBoardSafetyNets, findBoard, setBoardStatus } from "../boards/repo.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
@@ -8,6 +8,7 @@ import { getApplicationDetail, listApplications } from "../db/queries.js";
 import { applications, boards, jobPostings, traceSteps } from "../db/schema.js";
 import { runBoardPoll } from "../pipeline/orchestrator.js";
 import { updateAppSettings } from "../settings/index.js";
+import { dismissPosting } from "./dismissal.js";
 import { deleteExpiredPostings, pollProvesCoverage } from "./lifecycle.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -221,6 +222,43 @@ describe("retention", () => {
       expect(() =>
         handle.db.delete(jobPostings).where(eq(jobPostings.id, "job-airbnb-staff-infra")).run(),
       ).toThrow(/FOREIGN KEY constraint failed/);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("treats a dismissed posting like any other posting with no application, and keeps a dismissed posting's application", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "manual-review");
+      dismissPosting(handle.db, "job-notion-editor-swe");
+      dismissPosting(handle.db, "job-notion-staff-pe");
+      const longAgo = new Date(Date.now() - 30 * DAY_MS).toISOString();
+      handle.db
+        .update(jobPostings)
+        .set({ closedAt: longAgo, closedReason: "unseen" })
+        .where(
+          inArray(jobPostings.id, [
+            "job-notion-editor-swe",
+            "job-notion-ai-pe",
+            "job-notion-staff-pe",
+          ]),
+        )
+        .run();
+
+      // The expired postings with no application go whether or not they were dismissed.
+      expect(deleteExpiredPostings(handle.db, 7, new Date())).toBe(2);
+      expect(posting(handle.db, "ashby-notion-editor-swe")).toBeUndefined();
+      expect(posting(handle.db, "ashby-notion-ai-pe")).toBeUndefined();
+      // An open dismissed posting waits for its own closure, like any open posting.
+      expect(posting(handle.db, "ashby-notion-design-eng")?.dismissedAt).not.toBeNull();
+
+      // The application row keeps its dismissed posting, with its fields and tailored resume.
+      const kept = getApplicationDetail(handle.db, "app-notion-staff-pe");
+      expect(kept?.jobPosting.dismissedAt).not.toBeNull();
+      expect(kept?.application.status).toBe("needs_input");
+      expect(kept?.answers).toHaveLength(2);
+      expect(kept?.tailoredResume).not.toBeNull();
     } finally {
       handle.close();
     }

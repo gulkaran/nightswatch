@@ -3,6 +3,8 @@ import {
   type FetchLike,
   completeOnboarding,
   createBoard,
+  dismissCompany,
+  dismissPosting,
   fetchApplicationDetail,
   fetchApplications,
   fetchBoards,
@@ -13,6 +15,7 @@ import {
   markMissionControlVisited,
   openFinding,
   parseSseEvent,
+  restorePostings,
   triggerBoardScan,
   updateApplicationAnswer,
   updateDaemonState,
@@ -258,6 +261,7 @@ describe("API boundary validation", () => {
         filterReason: null,
         updatedAt: "2026-12-04T20:00:00Z",
         submittedAt: null,
+        dismissedAt: null,
         latestStep: null,
       },
       readOnly: false,
@@ -280,6 +284,7 @@ describe("API boundary validation", () => {
         discoveredAt: "2026-12-04T19:00:00Z",
         lastSeenAt: "2026-12-04T19:00:00Z",
         closure: null,
+        dismissedAt: null,
       },
       tailoredResume: null,
       answers: [],
@@ -492,7 +497,55 @@ describe("API boundary validation", () => {
   });
 });
 
+describe("dismissal client", () => {
+  it("dismisses a posting or a company and restores the postings a dismissal returned", async () => {
+    const requests: Array<{ url: string; method?: string; body?: unknown }> = [];
+    const record = (url: string, init?: RequestInit) =>
+      requests.push({
+        url,
+        method: init?.method,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+    const dismissal = { postingIds: ["job/1"], dismissedAt: "2026-12-12T07:00:00.000Z" };
+
+    expect(await dismissPosting("job/1", createJsonFetch(200, dismissal, record))).toEqual(
+      dismissal,
+    );
+    await dismissCompany("AT&T", createJsonFetch(200, dismissal, record));
+    const restored = await restorePostings(
+      dismissal.postingIds,
+      createJsonFetch(200, { postingIds: ["job/1"] }, record),
+    );
+    expect(restored.postingIds).toEqual(["job/1"]);
+
+    expect(requests).toEqual([
+      { url: "/api/postings/job%2F1/dismiss", method: "POST", body: undefined },
+      { url: "/api/companies/dismiss", method: "POST", body: { company: "AT&T" } },
+      { url: "/api/postings/restore", method: "POST", body: { postingIds: ["job/1"] } },
+    ]);
+  });
+
+  it("surfaces the server's refusal to dismiss a submitted application", async () => {
+    await expect(
+      dismissPosting(
+        "job-1",
+        createJsonFetch(409, { error: 'The application on this posting is "submitted"' }),
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'The application on this posting is "submitted"',
+    });
+  });
+});
+
 describe("parseSseEvent", () => {
+  it("parses postings.dismissal_changed for dismissals and restores", () => {
+    for (const dismissedAt of ["2026-12-12T07:00:00.000Z", null]) {
+      const event = { type: "postings.dismissal_changed", postingIds: ["job-1"], dismissedAt };
+      expect(parseSseEvent(JSON.stringify(event))).toEqual(event);
+    }
+  });
+
   it("parses valid SSE event envelopes", () => {
     const raw = JSON.stringify({
       type: "application.updated",

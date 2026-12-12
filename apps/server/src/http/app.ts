@@ -16,6 +16,7 @@ import {
   CreateBoardRequestSchema,
   CreateKnowledgeStoryRequestSchema,
   DeleteKnowledgeDocResponseSchema,
+  DismissCompanyRequestSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
@@ -23,8 +24,11 @@ import {
   OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
+  PostingDismissalSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
+  RestorePostingsRequestSchema,
+  RestorePostingsResponseSchema,
   RoutableStageParamSchema,
   ScanNowResponseSchema,
   SetConnectionSecretRequestSchema,
@@ -102,6 +106,7 @@ import {
   runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
+import { dismissCompany, dismissPosting, restorePostings } from "../postings/dismissal.js";
 import {
   type AgenticProviderRunner,
   type CliExecutor,
@@ -788,6 +793,63 @@ export function createApp(deps: CreateAppDependencies): Hono {
       OpenFindingResponseSchema.parse({ applicationId: ensured.applicationId }),
       ensured.created ? 201 : 200,
     );
+  });
+
+  const publishDismissalChange = (postingIds: string[], dismissedAt: string | null) => {
+    if (postingIds.length > 0) {
+      eventBus.publish({ type: "postings.dismissal_changed", postingIds, dismissedAt });
+    }
+  };
+
+  app.post("/api/postings/:id/dismiss", (c) => {
+    const result = dismissPosting(db, c.req.param("id"));
+    switch (result.kind) {
+      case "not_found":
+        return c.json({ error: "Posting not found" }, 404);
+      case "submitted":
+        return c.json(
+          {
+            error: `The application on this posting is "${result.status}" and can't be dismissed`,
+            status: result.status,
+          },
+          409,
+        );
+      case "dismissed":
+        publishDismissalChange(result.dismissal.postingIds, result.dismissal.dismissedAt);
+        return c.json(PostingDismissalSchema.parse(result.dismissal), 200);
+      default: {
+        const _exhaustive: never = result;
+        return _exhaustive;
+      }
+    }
+  });
+
+  app.post("/api/companies/dismiss", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = DismissCompanyRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid dismiss company payload", issues: parsed.error.issues }, 400);
+    }
+    const dismissal = dismissCompany(db, parsed.data.company);
+    publishDismissalChange(dismissal.postingIds, dismissal.dismissedAt);
+    return c.json(PostingDismissalSchema.parse(dismissal), 200);
+  });
+
+  app.post("/api/postings/restore", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = RestorePostingsRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid restore payload", issues: parsed.error.issues }, 400);
+    }
+    const postingIds = restorePostings(db, parsed.data.postingIds);
+    publishDismissalChange(postingIds, null);
+    return c.json(RestorePostingsResponseSchema.parse({ postingIds }), 200);
   });
 
   app.get("/api/applications/:id/tailor/trace", (c) => {

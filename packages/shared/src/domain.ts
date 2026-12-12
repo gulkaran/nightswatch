@@ -201,7 +201,6 @@ export const ApplicationStatusSchema = z.enum([
   "filtered",
   "rejected",
   "withdrawn",
-  "dismissed",
 ]);
 export type ApplicationStatus = z.infer<typeof ApplicationStatusSchema>;
 
@@ -224,7 +223,18 @@ export const ApplicationBucketSchema = z.enum([
 ]);
 export type ApplicationBucket = z.infer<typeof ApplicationBucketSchema>;
 
-export function getApplicationBucket(status: ApplicationStatus): ApplicationBucket {
+/**
+ * Checks the posting first: a dismissed posting closes its application whatever the status,
+ * so restoring the posting brings the application back where it was.
+ */
+export function getApplicationBucket(application: {
+  status: ApplicationStatus;
+  dismissedAt: string | null;
+}): ApplicationBucket {
+  if (application.dismissedAt !== null) {
+    return "closed";
+  }
+  const { status } = application;
   switch (status) {
     case "needs_input":
       return "needs_input";
@@ -241,7 +251,6 @@ export function getApplicationBucket(status: ApplicationStatus): ApplicationBuck
       return "filtered";
     case "rejected":
     case "withdrawn":
-    case "dismissed":
       return "closed";
     default: {
       const _exhaustive: never = status;
@@ -263,7 +272,6 @@ export function isApplicationReadOnly(status: ApplicationStatus): boolean {
     case "offer":
     case "rejected":
     case "withdrawn":
-    case "dismissed":
       return true;
     default: {
       const _exhaustive: never = status;
@@ -362,6 +370,8 @@ export const JobPostingSchema = z.object({
   lastSeenAt: z.string().datetime({ offset: true }),
   /** Null while the posting is open. */
   closure: PostingClosureSchema.nullable(),
+  /** When the user dismissed the posting, which keeps it out of findings. Null until then. */
+  dismissedAt: z.string().datetime({ offset: true }).nullable(),
 });
 export type JobPosting = z.infer<typeof JobPostingSchema>;
 
