@@ -55,7 +55,10 @@ export function recordSubmission(
     const submitted = new Map<string, { field: FormField; observed: AnswerValue | null }>();
     for (const report of reports) {
       for (const entry of report.fields) {
-        submitted.set(entry.field.key, { field: entry.field, observed: entry.observed });
+        // A step that doesn't render the field says nothing about what was sent in it.
+        if (entry.status !== "missing") {
+          submitted.set(entry.field.key, { field: entry.field, observed: entry.observed });
+        }
       }
     }
     const at = now.toISOString();

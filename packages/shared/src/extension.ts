@@ -134,7 +134,7 @@ export type DraftPageFieldsResponse = z.infer<typeof DraftPageFieldsResponseSche
 
 /**
  * The record of what was sent: the final fill report of every frame and form step. A field in
- * more than one report takes its value from the last.
+ * more than one report takes its value from the last one that renders it.
  */
 export const MarkSubmittedRequestSchema = z.object({
   reports: z.array(FillReportSchema).min(1).max(50),

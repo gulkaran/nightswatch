@@ -540,6 +540,21 @@ describe("extension engine API", () => {
           },
         ],
       },
+      {
+        // The review step renders no fields: every stored one is missing there.
+        frameUrl: `${WORKDAY_APPLY_TAB}#review`,
+        passes: 0,
+        stable: true,
+        fields: [
+          {
+            field: first.field,
+            status: "missing",
+            expected: { kind: "text", text: "Alex" },
+            observed: null,
+            detail: "The page doesn't render this field",
+          },
+        ],
+      },
     ];
     const route = "/api/extension/applications/app-acme-senior-swe/submitted";
     const res = await extensionRequest(route, { token, body: { reports } });
@@ -548,7 +563,8 @@ describe("extension engine API", () => {
     expect(application).toMatchObject({ status: "submitted", needsInputReason: null });
     expect(application.submittedAt).not.toBeNull();
     const byKey = new Map(application.fields.map((entry) => [entry.field.key, entry]));
-    // The last report wins, and a field nobody stored is kept as the page showed it.
+    // The last report that renders a field wins, and a field nobody stored is kept as the page
+    // showed it.
     expect(byKey.get(first.field.key)?.submittedValue).toEqual({ kind: "text", text: "Alex" });
     expect(byKey.get(unseen.key)).toMatchObject({
       field: { label: "Pronouns", source: "page" },
