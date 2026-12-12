@@ -42,7 +42,8 @@ export interface FillPlan {
   /** The most fill rounds to run while new fields keep appearing. Defaults to 5. */
   maxPasses?: number;
   timing?: Partial<Timing>;
-  onStep?: (step: FillStep) => void;
+  /** Shows the walk. A promise it returns holds the walk until it settles, to pace it for the eye. */
+  onStep?: (step: FillStep) => void | Promise<void>;
 }
 
 const DEFAULT_MAX_PASSES = 5;
@@ -177,9 +178,9 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
-  const step = (event: FillStep) => {
+  const step = async (event: FillStep) => {
     try {
-      plan.onStep?.(event);
+      await plan.onStep?.(event);
     } catch {
       // The walk is a view of the fill; a failing view never stops it.
     }
@@ -203,10 +204,10 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     for (const entry of pending) {
       const key = entry.field.key;
       const anchor = widgetAnchor(entry.page.widget);
-      step({ phase: "start", field: entry.field, anchor });
+      await step({ phase: "start", field: entry.field, anchor });
       const outcome = await write(entry, answers.get(key), env, plan.actuator);
       outcomes.set(key, outcome);
-      step({
+      await step({
         phase: "done",
         field: entry.field,
         anchor,

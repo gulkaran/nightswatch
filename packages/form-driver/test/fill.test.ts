@@ -187,6 +187,31 @@ describe("fill on Lever's native controls", () => {
     });
   });
 
+  it("holds the walk on a step's promise, so a caller can pace it", async () => {
+    const dom = loadPage("lever");
+    const name = query<HTMLInputElement>(dom, 'input[name="name"]');
+    const email = query<HTMLInputElement>(dom, 'input[name="email"]');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const filling = run(dom, "lever", {
+      fields: plan(pageSchema(dom, "lever"), {
+        name: { kind: "text", text: "Ada Lovelace" },
+        email: { kind: "text", text: "ada@example.com" },
+      }),
+      onStep: (step) => (step.phase === "done" && step.field.key === "name" ? held : undefined),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(name.value).toBe("Ada Lovelace");
+    expect(email.value).toBe("");
+
+    release();
+    const report = await filling;
+    expect(email.value).toBe("ada@example.com");
+    expect(reported(report, "email").status).toBe("verified");
+  });
+
   it("reports one field that fails to fill and still fills the rest", async () => {
     const dom = loadPage("lever");
     const base = domActuator();
@@ -231,7 +256,9 @@ describe("fill reads the typed value a widget holds, not what it displays", () =
 
     const report = await run(dom, "workable", {
       fields: plan(storedSchema("workable"), { phone: CANADIAN_PHONE }),
-      onStep: (step) => steps.push(step),
+      onStep: (step) => {
+        steps.push(step);
+      },
     });
 
     expect(reported(report, "phone")).toMatchObject({
