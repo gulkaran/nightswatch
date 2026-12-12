@@ -64,6 +64,8 @@ const HOLDS: Readonly<Record<WidgetKind, readonly AnswerKind[]>> = {
   date: ["date"],
   file: ["file"],
   yes_no_buttons: ["boolean"],
+  list_button: ["choice", "search_choice", "boolean"],
+  prompt: ["choice", "search_choice"],
 };
 
 /** Whether the page's widget can hold an answer to the field. */
@@ -601,6 +603,105 @@ function fileAdapter(widget: Extract<Widget, { kind: "file" }>, env: AdapterEnv)
   };
 }
 
+/** A button that opens a listbox: it shows the chosen option's label, or a placeholder. */
+function listButtonAdapter(
+  widget: Extract<Widget, { kind: "list_button" }>,
+  field: FormField,
+  timing: Timing,
+): Adapter {
+  const { button, layout } = widget;
+  const shown = (): string[] => {
+    const text = collapse(button.textContent);
+    return text && normalizeLabel(text) !== normalizeLabel(layout.placeholder) ? [text] : [];
+  };
+  const read = () => valueFromLabels(field, shown());
+  return {
+    read,
+    async write(value, actuator) {
+      if (answersMatch(value, read())) {
+        return OK;
+      }
+      if (optionsOf(button).length === 0) {
+        await actuator.click(button);
+        await waitUntil(() => optionsOf(button).length > 0, timing);
+      }
+      const chosen = chooseOptions(field, value, optionsOf(button), optionText);
+      if (typeof chosen === "string") {
+        await actuator.press(button, "Escape");
+        return cannot(chosen);
+      }
+      await actuator.click(chosen[0] as HTMLElement);
+      await waitUntil(() => answersMatch(value, read()), timing);
+      return OK;
+    },
+  };
+}
+
+/**
+ * A search box that lists matches on Enter and keeps each pick as a chip. Only the chips count as
+ * the answer: text left in the box is a search nobody committed.
+ */
+function promptAdapter(
+  widget: Extract<Widget, { kind: "prompt" }>,
+  field: FormField,
+  timing: Timing,
+): Adapter {
+  const { input, layout } = widget;
+  const chips = () =>
+    Array.from(widget.field.querySelectorAll(layout.chip))
+      .map((chip) => collapse(chip.textContent))
+      .filter(Boolean);
+  const read = () => valueFromLabels(field, chips());
+  /** The listed matches, less the ones already picked: a chip's label stays in the list too. */
+  const matches = () => {
+    const picked = new Set(chips().map(normalizeLabel));
+    return Array.from(input.ownerDocument.querySelectorAll<HTMLElement>(layout.option)).filter(
+      (option) => isRendered(option) && !picked.has(normalizeLabel(optionText(option))),
+    );
+  };
+  const signature = () => matches().map(optionText).join("|");
+
+  return {
+    read,
+    async write(value, actuator) {
+      if (answersMatch(value, read())) {
+        return OK;
+      }
+      const held = chips();
+      if (held.length > 0) {
+        // Never replace what someone picked.
+        return cannot(`The field already holds "${held.join(", ")}"`);
+      }
+      const query = value.kind === "search_choice" ? value.query : labelsFor(field, value)?.[0];
+      if (!query) {
+        return cannot(`The field has no options for a ${value.kind} answer`);
+      }
+      await actuator.setValue(input, query);
+      await actuator.press(input, "Enter");
+      await waitUntil(() => matches().length > 0, timing);
+      // The list fills in as results land: wait for it to hold still.
+      const deadline = Date.now() + timing.timeoutMs;
+      for (let last = signature(); Date.now() < deadline; ) {
+        await sleep(timing.quietMs);
+        const now = signature();
+        if (now === last) {
+          break;
+        }
+        last = now;
+      }
+      const chosen = chooseOptions(field, value, matches(), optionText);
+      if (typeof chosen === "string") {
+        await actuator.setValue(input, "");
+        await actuator.press(input, "Escape");
+        return cannot(chosen);
+      }
+      await actuator.click(chosen[0] as HTMLElement);
+      await waitUntil(() => answersMatch(value, read()), timing);
+      return OK;
+    },
+  };
+}
+
 function yesNoAdapter(yes: HTMLElement, no: HTMLElement): Adapter {
   const pressed = (button: HTMLElement) => button.getAttribute("aria-pressed") === "true";
   return {
@@ -645,6 +746,10 @@ export function adapterFor(widget: Widget, field: FormField, env: AdapterEnv): A
       return fileAdapter(widget, env);
     case "yes_no_buttons":
       return yesNoAdapter(widget.yes, widget.no);
+    case "list_button":
+      return listButtonAdapter(widget, field, env.timing);
+    case "prompt":
+      return promptAdapter(widget, field, env.timing);
     default: {
       const _exhaustive: never = widget;
       return _exhaustive;

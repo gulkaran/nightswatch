@@ -49,9 +49,25 @@ function focus(el: Element): void {
   }
 }
 
+/** Legacy key codes for the named keys the Form Driver presses. */
+const KEY_CODES: Readonly<Record<string, number>> = {
+  Backspace: 8,
+  Tab: 9,
+  Enter: 13,
+  Escape: 27,
+  ArrowUp: 38,
+  ArrowDown: 40,
+};
+
 function key(el: Element, type: "keydown" | "keypress" | "keyup", name: string): void {
   const win = windowOf(el);
-  el.dispatchEvent(new win.KeyboardEvent(type, { key: name, bubbles: true, cancelable: true }));
+  const event = new win.KeyboardEvent(type, { key: name, bubbles: true, cancelable: true });
+  // Workday's prompts act on Enter only when keyCode says 13, and the constructor leaves it 0.
+  const code = KEY_CODES[name] ?? (name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0);
+  for (const legacy of ["keyCode", "which"]) {
+    Object.defineProperty(event, legacy, { get: () => code });
+  }
+  el.dispatchEvent(event);
 }
 
 /** An Actuator that acts through DOM events, for a content script running inside the page. */

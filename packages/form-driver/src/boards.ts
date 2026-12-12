@@ -28,6 +28,29 @@ export interface FileUploadLayout {
   filename: string;
 }
 
+/** A dropdown that is a button opening a listbox of options, such as Workday's. */
+export interface ListButtonLayout {
+  /** The button. Its text is the chosen option. */
+  button: string;
+  /** What the button says while nothing is chosen. */
+  placeholder: string;
+}
+
+/**
+ * A search box that lists matches once Enter is pressed and shows each pick as a chip, such as
+ * Workday's "How did you hear about us?".
+ */
+export interface PromptLayout {
+  /** The widget's root, holding its search input. */
+  container: string;
+  /** The field's wrapper, which holds the chips. */
+  field: string;
+  /** One listed match. The list renders outside the field. */
+  option: string;
+  /** One picked option. */
+  chip: string;
+}
+
 /**
  * What the Form Driver knows about one board's application page. Every value was read off a real
  * posting, never inferred from "the element with the most inputs" or a button's wording.
@@ -47,6 +70,8 @@ export interface BoardLayout {
   yesNoButtons?: { container: string; yes: string; no: string };
   /** An uploader that swaps its file input for a progress bar, then for the uploaded file's name. */
   fileUpload?: FileUploadLayout;
+  listButton?: ListButtonLayout;
+  prompt?: PromptLayout;
   confirmation: readonly ConfirmationMarker[];
 }
 
@@ -54,6 +79,9 @@ export interface BoardLayout {
  * Layouts recorded from real postings. Greenhouse from job-boards.greenhouse.io/discord (both the
  * board page and the `embed/job_app` iframe render the same form), Lever from jobs.lever.co
  * /palantir, Ashby from jobs.ashbyhq.com/openai, Workable from apply.workable.com/huggingface.
+ * Workday's application steps sit behind a sign-in, so its layout comes from notes taken signed
+ * in on nvidia.wd5.myworkdayjobs.com (github.com/ShahaanK/workday-autopilot, docs/WORKDAY_DOM.md)
+ * and is unverified against a live Nightswatch fill.
  */
 export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = Object.freeze({
   greenhouse: {
@@ -113,6 +141,29 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
     ],
     // Read from Workable's careers bundle, its English success message.
     confirmation: [{ kind: "text", text: "Your application has been submitted successfully." }],
+  },
+  workday: {
+    // Each step of the apply flow renders as its own applyFlow*Page inside applyFlowPage. The
+    // sign-in step is not one, so its email and password never read as application fields.
+    formRoot:
+      '[data-automation-id^="applyFlow"][data-automation-id$="Page"]:not([data-automation-id="applyFlowPage"])',
+    // "Save and Continue" on every step and "Submit" on the last: each click records the step.
+    submitButton: '[data-automation-id="pageFooterNextButton"]',
+    // Radios share a name. Other controls carry ids such as `name--legalName--firstName`. The
+    // resume's file input has neither; its section names it.
+    controlKey: [
+      { attribute: "name" },
+      { attribute: "id" },
+      { closest: '[role="group"][aria-labelledby]', attribute: "aria-labelledby" },
+    ],
+    listButton: { button: 'button[aria-haspopup="listbox"]', placeholder: "Select One" },
+    prompt: {
+      container: '[data-automation-id="multiSelectContainer"]',
+      field: '[data-automation-id^="formField-"]',
+      option: '[data-automation-id="promptOption"]',
+      chip: '[data-automation-id="selectedItem"]',
+    },
+    confirmation: [],
   },
 });
 

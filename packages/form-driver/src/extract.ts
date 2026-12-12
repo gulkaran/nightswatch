@@ -1,5 +1,5 @@
 import type { FieldOption, FormField } from "@nightswatch/shared";
-import type { BoardLayout, FileUploadLayout } from "./boards.js";
+import type { BoardLayout, FileUploadLayout, ListButtonLayout, PromptLayout } from "./boards.js";
 import {
   byDocumentOrder,
   collapse,
@@ -36,7 +36,9 @@ export type Widget =
       input: HTMLInputElement | null;
       uploader: { container: HTMLElement; layout: FileUploadLayout } | null;
     }
-  | { kind: "yes_no_buttons"; yes: HTMLElement; no: HTMLElement };
+  | { kind: "yes_no_buttons"; yes: HTMLElement; no: HTMLElement }
+  | { kind: "list_button"; button: HTMLElement; layout: ListButtonLayout }
+  | { kind: "prompt"; input: HTMLInputElement; field: Element; layout: PromptLayout };
 export type WidgetKind = Widget["kind"];
 
 /** One field the live page renders: its schema as the page shows it, and the widget behind it. */
@@ -62,6 +64,8 @@ export function widgetAnchor(widget: Widget): HTMLElement {
       return widget.boxes[0] as HTMLElement;
     case "yes_no_buttons":
       return widget.yes;
+    case "list_button":
+      return widget.button;
     case "file":
       return widget.uploader?.container ?? (widget.input as HTMLInputElement);
     default:
@@ -132,6 +136,8 @@ function ownLabel(el: Control): QuestionLabel | null {
 /**
  * The question a field's controls answer, in decreasing reliability: the board's recorded label
  * spot, a group or fieldset holding only this field, the control's own label, its placeholder.
+ * A lone text-like control's own label comes before its group, which may be a whole section
+ * that holds only it, such as Workday's "Social Network URLs" around its LinkedIn box.
  */
 function questionLabel(
   controls: Control[],
@@ -151,6 +157,13 @@ function questionLabel(
       }
     }
   }
+  const lone = controls.length === 1 && !isCheckable(first);
+  if (lone) {
+    const found = ownLabel(first);
+    if (found) {
+      return found;
+    }
+  }
   const group = first.closest('fieldset, [role="radiogroup"], [role="group"]');
   if (encloses(group) && !holdsOthers(group)) {
     const legend = Array.from(group.children).find((child) => child.tagName === "LEGEND");
@@ -163,7 +176,7 @@ function questionLabel(
       };
     }
   }
-  if (controls.length === 1) {
+  if (controls.length === 1 && !lone) {
     const found = ownLabel(first);
     if (found) {
       return found;
@@ -281,6 +294,10 @@ function fieldFor(
       return { ...base, kind: "file", options: null };
     case "yes_no_buttons":
       return { ...base, kind: "boolean", options: null };
+    case "list_button":
+    case "prompt":
+      // Neither lists its options until it is opened or searched.
+      return { ...base, kind: "single_choice", options: { mode: "search" } };
     default: {
       const _exhaustive: never = widget;
       return _exhaustive;
@@ -348,6 +365,31 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
         claimed.add(inner);
       }
       add(keyOf(container, root, layout), { kind: "yes_no_buttons", yes, no }, [yes, no]);
+    }
+  }
+
+  if (layout.prompt) {
+    const prompt = layout.prompt;
+    for (const container of root.querySelectorAll(prompt.container)) {
+      const input = container.querySelector<HTMLInputElement>("input");
+      if (!input || !usable(input, root)) {
+        continue;
+      }
+      for (const inner of container.querySelectorAll(CONTROLS)) {
+        claimed.add(inner);
+      }
+      const field = container.closest(prompt.field) ?? container;
+      add(keyOf(input, root, layout), { kind: "prompt", input, field, layout: prompt }, [input]);
+    }
+  }
+  if (layout.listButton) {
+    const listButton = layout.listButton;
+    for (const button of root.querySelectorAll<HTMLElement>(listButton.button)) {
+      if (usable(button, root)) {
+        add(keyOf(button, root, layout), { kind: "list_button", button, layout: listButton }, [
+          button,
+        ]);
+      }
     }
   }
 

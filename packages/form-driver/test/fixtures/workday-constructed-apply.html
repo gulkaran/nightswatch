@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Full Stack Developer</title>
+<!--
+  CONSTRUCTED, NOT SAVED. Workday's application steps sit behind account creation, so no real
+  page could be saved. This page follows notes taken signed in on nvidia.wd5.myworkdayjobs.com
+  (github.com/ShahaanK/workday-autopilot, docs/WORKDAY_DOM.md): each step is an applyFlow*Page
+  inside applyFlowPage, dropdowns are button[aria-haspopup=listbox] whose options render in a
+  separate list, "How did you hear" is a prompt that searches on Enter (keyCode 13 only) and shows
+  picks as selectedItem chips, the resume is a file input inside the Resume/CV section, and
+  pageFooterNextButton moves through the steps. The script below plays Workday's part.
+-->
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #333; }
+  header { background: #fff; padding: 16px 32px; border-bottom: 1px solid #ddd; }
+  main { max-width: 720px; margin: 24px auto; background: #fff; padding: 24px 40px; }
+  ol[data-automation-id="progressBar"] { display: flex; gap: 20px; padding: 0; list-style: none; font-size: 13px; color: #777; }
+  ol[data-automation-id="progressBar"] li[aria-current="step"] { color: #0b77e3; font-weight: 600; }
+  [data-automation-id^="formField-"], fieldset { margin: 18px 0; border: 0; padding: 0; }
+  label, legend { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  abbr { color: #c00; text-decoration: none; }
+  input[type="text"] { width: 320px; padding: 8px; border: 1px solid #999; border-radius: 4px; font: inherit; }
+  fieldset label { display: inline; font-weight: 400; margin-right: 16px; }
+  button[aria-haspopup="listbox"] { width: 338px; padding: 8px; text-align: left; background: #fff; border: 1px solid #999; border-radius: 4px; font: inherit; }
+  [role="group"] { margin: 22px 0; }
+  h3 { font-size: 15px; }
+  [data-automation-id="activeListContainer"] { position: absolute; background: #fff; border: 1px solid #999; box-shadow: 0 4px 12px rgba(0,0,0,.15); z-index: 10; min-width: 300px; }
+  [role="option"], [data-automation-id="promptOption"] { padding: 6px 10px; cursor: pointer; list-style: none; }
+  [data-automation-id="selectedItem"] { display: inline-block; background: #e8f0fe; border-radius: 12px; padding: 2px 10px; margin-top: 6px; }
+  [data-automation-id="file-upload-successful"] { color: #16794c; margin-top: 6px; }
+  footer { max-width: 720px; margin: 0 auto 40px; text-align: right; }
+  footer button { background: #0b77e3; color: #fff; border: 0; border-radius: 4px; padding: 10px 20px; font: inherit; }
+</style>
+</head>
+<body>
+<header><strong>Royal Bank of Canada</strong> careers</header>
+<main data-automation-id="applyFlowPage">
+  <h2 data-automation-id="jobTitleHeading">Full Stack Developer</h2>
+  <ol data-automation-id="progressBar">
+    <li>My Information</li><li>My Experience</li><li>Application Questions</li><li>Review</li>
+  </ol>
+  <div id="step"></div>
+</main>
+<footer data-automation-id="pageFooter">
+  <button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button>
+</footer>
+
+<template data-step="My Information">
+  <div data-automation-id="applyFlowMyInfoPage">
+    <div data-automation-id="formField-source--source">
+      <label for="source--source">How Did You Hear About Us?<abbr title="required">*</abbr></label>
+      <div data-automation-id="multiSelectContainer">
+        <input type="text" id="source--source" placeholder="Search" autocomplete="off">
+      </div>
+    </div>
+    <fieldset data-automation-id="formField-candidateIsPreviousWorker">
+      <legend>Have you previously worked for RBC?<abbr title="required">*</abbr></legend>
+      <input type="radio" id="previousWorker-yes" name="candidateIsPreviousWorker" value="true"><label for="previousWorker-yes">Yes</label>
+      <input type="radio" id="previousWorker-no" name="candidateIsPreviousWorker" value="false"><label for="previousWorker-no">No</label>
+    </fieldset>
+    <div data-automation-id="formField-country--country">
+      <label for="country--country">Country<abbr title="required">*</abbr></label>
+      <button type="button" id="country--country" aria-haspopup="listbox" aria-controls="country--country-list" data-options="Canada|United States of America|United Kingdom">Select One</button>
+    </div>
+    <div data-automation-id="formField-name--legalName--firstName">
+      <label for="name--legalName--firstName">First Name<abbr title="required">*</abbr></label>
+      <input type="text" id="name--legalName--firstName">
+    </div>
+    <div data-automation-id="formField-name--legalName--lastName">
+      <label for="name--legalName--lastName">Last Name<abbr title="required">*</abbr></label>
+      <input type="text" id="name--legalName--lastName">
+    </div>
+    <div data-automation-id="formField-address--city">
+      <label for="address--city">City<abbr title="required">*</abbr></label>
+      <input type="text" id="address--city">
+    </div>
+    <div data-automation-id="formField-phoneNumber--phoneType">
+      <label for="phoneNumber--phoneType">Phone Device Type<abbr title="required">*</abbr></label>
+      <button type="button" id="phoneNumber--phoneType" aria-haspopup="listbox" aria-controls="phoneNumber--phoneType-list" data-options="Home|Mobile|Work">Select One</button>
+    </div>
+    <div data-automation-id="formField-phoneNumber--phoneNumber">
+      <label for="phoneNumber--phoneNumber">Phone Number<abbr title="required">*</abbr></label>
+      <input type="text" id="phoneNumber--phoneNumber">
+    </div>
+  </div>
+</template>
+
+<template data-step="My Experience">
+  <div data-automation-id="applyFlowMyExpPage">
+    <div role="group" aria-labelledby="Resume/CV-section">
+      <h3 id="Resume/CV-section">Resume/CV<abbr title="required">*</abbr></h3>
+      <div data-automation-id="file-upload-drop-zone">
+        <input type="file" data-automation-id="file-upload-input-ref" accept=".pdf,.doc,.docx">
+      </div>
+    </div>
+    <div role="group" aria-labelledby="Social-Network-URLs-section">
+      <h3 id="Social-Network-URLs-section">Social Network URLs</h3>
+      <div data-automation-id="formField-linkedInAccount">
+        <label for="socialNetworkAccounts--linkedInAccount">LinkedIn</label>
+        <input type="text" id="socialNetworkAccounts--linkedInAccount">
+      </div>
+    </div>
+  </div>
+</template>
+
+<template data-step="Application Questions">
+  <div data-automation-id="applyFlowPrimaryQuestionsPage">
+    <div data-automation-id="formField-primaryQuestionnaire--q1">
+      <label for="primaryQuestionnaire--q1">Are you legally eligible to work in Canada?<abbr title="required">*</abbr></label>
+      <button type="button" id="primaryQuestionnaire--q1" aria-haspopup="listbox" aria-controls="primaryQuestionnaire--q1-list" data-options="Yes|No">Select One</button>
+    </div>
+    <div data-automation-id="formField-primaryQuestionnaire--q2">
+      <label for="primaryQuestionnaire--q2">How many years of professional experience do you have building web applications with React?<abbr title="required">*</abbr></label>
+      <input type="text" id="primaryQuestionnaire--q2">
+    </div>
+    <div data-automation-id="formField-primaryQuestionnaire--q3">
+      <label for="primaryQuestionnaire--q3">Will you now or in the future require sponsorship for employment visa status?<abbr title="required">*</abbr></label>
+      <button type="button" id="primaryQuestionnaire--q3" aria-haspopup="listbox" aria-controls="primaryQuestionnaire--q3-list" data-options="Yes|No">Select One</button>
+    </div>
+  </div>
+</template>
+
+<template data-step="Review">
+  <div data-automation-id="applyFlowReviewPage">
+    <h3>Review</h3>
+    <p>Check your application, then press Submit.</p>
+  </div>
+</template>
+
+<script>
+(() => {
+  const steps = Array.from(document.querySelectorAll("template[data-step]"));
+  const holder = document.getElementById("step");
+  const next = document.querySelector('[data-automation-id="pageFooterNextButton"]');
+  let index = 0;
+  const closeLists = () => {
+    for (const list of document.querySelectorAll('[data-automation-id="activeListContainer"]')) list.remove();
+  };
+  const popup = (anchor) => {
+    closeLists();
+    const box = document.createElement("div");
+    box.setAttribute("data-automation-id", "activeListContainer");
+    const rect = anchor.getBoundingClientRect();
+    box.style.left = `${rect.left + window.scrollX}px`;
+    box.style.top = `${rect.bottom + window.scrollY}px`;
+    document.body.append(box);
+    return box;
+  };
+  const show = () => {
+    holder.replaceChildren(steps[index].content.cloneNode(true));
+    document.querySelectorAll('[data-automation-id="progressBar"] li').forEach((li, i) => {
+      if (i === index) li.setAttribute("aria-current", "step");
+      else li.removeAttribute("aria-current");
+    });
+    next.textContent = index === steps.length - 1 ? "Submit" : "Save and Continue";
+  };
+  next.addEventListener("click", () => {
+    closeLists();
+    if (index < steps.length - 1) {
+      index += 1;
+      show();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const button = target.closest('button[aria-haspopup="listbox"]');
+    if (button) {
+      const box = popup(button);
+      const list = document.createElement("ul");
+      list.setAttribute("role", "listbox");
+      list.id = button.getAttribute("aria-controls");
+      for (const label of button.dataset.options.split("|")) {
+        const option = document.createElement("li");
+        option.setAttribute("role", "option");
+        option.textContent = label;
+        option.addEventListener("click", () => {
+          button.textContent = label;
+          closeLists();
+        });
+        list.append(option);
+      }
+      box.append(list);
+      button.setAttribute("aria-expanded", "true");
+      return;
+    }
+    if (!target.closest('[data-automation-id="activeListContainer"]')) closeLists();
+  });
+  const SOURCES = ["Company Website", "Employee Referral", "Glassdoor", "Indeed", "Job Fair", "LinkedIn Jobs", "Other"];
+  document.addEventListener("keydown", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.closest('[data-automation-id="multiSelectContainer"]')) return;
+    if (event.keyCode !== 13) return;
+    const query = input.value.trim().toLowerCase();
+    const field = input.closest('[data-automation-id^="formField-"]');
+    const box = popup(input);
+    for (const label of SOURCES.filter((source) => source.toLowerCase().includes(query))) {
+      const option = document.createElement("div");
+      option.setAttribute("data-automation-id", "promptOption");
+      option.textContent = label;
+      option.addEventListener("click", () => {
+        const chip = document.createElement("div");
+        chip.setAttribute("data-automation-id", "selectedItem");
+        chip.textContent = label;
+        field.append(chip);
+        input.value = "";
+        closeLists();
+      });
+      box.append(option);
+    }
+  });
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "file" || !input.files?.[0]) return;
+    const zone = input.closest('[data-automation-id="file-upload-drop-zone"]');
+    zone.querySelector('[data-automation-id="file-upload-successful"]')?.remove();
+    const done = document.createElement("div");
+    done.setAttribute("data-automation-id", "file-upload-successful");
+    done.textContent = `${input.files[0].name} Successfully Uploaded`;
+    zone.append(done);
+  });
+  show();
+})();
+</script>
+</body>
+</html>
