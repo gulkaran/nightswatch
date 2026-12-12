@@ -60,6 +60,7 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 - Lead each finding row with its score badge, starting under the company chevron, and line the title up with the company name. Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
 - Under the title, show the location, then up to 3 skills you have and up to 2 you lack, such as `Has Go, React +4 · Missing Rust`.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
+- Hovering or focusing a finding row reveals a **Dismiss** button at its right, and a company row reveals **Dismiss company** in the same column. Findings with a submitted application have none. A dismissal removes its rows at once and shows a toast at the bottom center with **Undo** for 8 seconds.
 
 ## Application View layout and top breadcrumbs
 

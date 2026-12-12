@@ -77,8 +77,8 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - The **Settings** button in the sidebar dock opens Settings. **Connections** holds the **Job boards** section with searchbox `Search boards`, field `Add a board`, button `Harvest boards`, and row buttons named `<Action> <Company>`.
 - **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
-- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`.
-- `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), and button `Trace`.
+- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Recent Findings**, each row has button `Dismiss <title>` and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
+- `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), and button `Trace`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
 - `/apps/<id>/answers` opens the Application Answers form. Target each field by its `aria-label` matching the question text, then click `Save` or `Reset`.
 
@@ -86,8 +86,9 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
 
-- `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists, and every open filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
+- `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists, and every open, undismissed, filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
 - `POST $BASE_URL/api/postings/<id>/application` returns the posting's application ID and creates it on first call (HTTP `201`, then `200`).
+- `POST $BASE_URL/api/postings/<id>/dismiss` and `POST $BASE_URL/api/companies/dismiss` (`{"company":"<name>"}`) dismiss postings and return their `postingIds`. A submitted application returns HTTP `409`. `POST $BASE_URL/api/postings/restore` (`{"postingIds":[...]}`) undoes a dismissal. Each emits `postings.dismissal_changed`.
 - `PATCH $BASE_URL/api/runtime` updates `daemonState` and emits a `daemon.state_changed` SSE event.
 - `GET $BASE_URL/api/applications?bucket=<bucket>&q=<query>` lists filtered applications.
 - `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, answers, trace steps, and `readOnly` flag.
@@ -106,7 +107,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
-- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
+- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
 

@@ -39,6 +39,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Mission Control](./mission-control.md) covers daemon pause and resume, live SSE updates, sidebar filtering, and onboarding state.
+- [Dismiss and Dismiss company](./dismiss.md) covers `POST /api/postings/<id>/dismiss`, `POST /api/companies/dismiss`, `POST /api/postings/restore`, the `postings.dismissal_changed` SSE event, HTTP `409` for submitted applications, the **Recent Findings** dismiss buttons, the undo toast, and the **Dismissed** canvas badge.
 - [Auto Prepare and Auto Submit](./auto-prepare-submit.md) covers the **Settings > General** **Applications** switches, the Auto Prepare warning dialog, `PATCH /api/settings` persistence, and the poll gate.
 - [Application canvas](./application-canvas.md) covers breadcrumb navigation, section switching across Job Posting, Resume, and Answers, keyword highlights, and the pipeline trace panel.
 - [Answer editing](./answer-editing.md) covers saving edited answers on editable applications, SSE `application.updated` emission, persistence checks, and HTTP `409` read-only enforcement.

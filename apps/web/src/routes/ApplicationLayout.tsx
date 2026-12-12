@@ -358,6 +358,14 @@ export function ApplicationLayout() {
                 Posting closed
               </Badge>
             ) : null}
+            {detail.jobPosting.dismissedAt ? (
+              <Badge
+                variant="secondary"
+                title={`Dismissed ${new Date(detail.jobPosting.dismissedAt).toLocaleDateString()}`}
+              >
+                Dismissed
+              </Badge>
+            ) : null}
             {detail.readOnly ? (
               <Badge variant="secondary" className="gap-1">
                 <Lock className="h-3 w-3" aria-hidden="true" />

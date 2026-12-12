@@ -9,6 +9,7 @@ Mission Control is the home page at `/` where you review filter-passing postings
 - `mc-sidebar` toggles the left sidebar, searches applications via **Search applications**, and filters by status, ATS, and company via **Filter applications**.
 - `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
 - `mc-paste-url` ingests a single supported ATS or company posting URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
+- `mc-dismiss` dismisses a finding or a whole company from **Recent Findings** with an undo toast. See [Dismiss and Dismiss company](./dismiss.md).
 - `mc-open-finding` opens a finding from **Recent Findings**. The first click creates its application through `POST /api/postings/<id>/application` and routes to `/apps/<id>`.
 - `mc-match-scores` shows each finding's deterministic match score, with companies and rows ordered by score. No model runs.
 - `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
@@ -41,4 +42,5 @@ Preconditions:
 
 - `PATCH /api/runtime` returns the full Mission Control payload, not only the runtime row.
 - In `manual-review`, the sidebar **Working** group shows a count of `0` with no rows because seeded items are `app-notion-staff-pe` (`needs_input`), `app-ramp-senior-fe` (`needs_input`), and `app-vercel-design-eng` (`submitted`). Use `active-autopilot` when you need a `working` application (`app-linear-senior-pe`) in the sidebar.
+- `manual-review` also seeds Notion findings with no application and one dismissed Notion posting, so **Recent Findings** shows `Notion, 3 roles` while the seed holds four Notion postings.
 - Collapsing the sidebar via **Toggle sidebar** hides the **Search applications** input until you expand the sidebar again.

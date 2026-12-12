@@ -1,17 +1,19 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { describeApplicationStatus } from "@/components/sidebar/ApplicationRow";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { groupByCompany } from "@/lib/group-by-company";
 import { formatRelativeTime } from "@/lib/time";
-import type {
-  ApplicationStatus,
-  ApplicationSummary,
-  Finding,
-  FindingMatch,
+import {
+  type ApplicationStatus,
+  type ApplicationSummary,
+  type Finding,
+  type FindingMatch,
+  isApplicationReadOnly,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronRight, EyeOff, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
@@ -145,7 +147,7 @@ function CompanyGroup({
 }) {
   return (
     <div>
-      <div className="flex items-center gap-3 px-4 py-2.5">
+      <div className="group/company flex items-center gap-3 px-4 py-2.5">
         <Disclosure open={open} onToggle={onToggle} label={`${company}, ${count} roles`}>
           <CompanyAvatar
             company={company}
@@ -170,8 +172,19 @@ const ROW_BASE_CLASS =
   "group flex w-full min-w-0 items-center justify-between gap-4 py-2.5 pr-4 text-left transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 /** Indents a row's title under the company name. */
 const ROW_CLASS = cn(ROW_BASE_CLASS, "pl-12");
-/** Starts a finding row at the chevron, so its score badge leads the row. */
-const FINDING_ROW_CLASS = cn(ROW_BASE_CLASS, "pl-4");
+/**
+ * Starts a finding row at the chevron, so its score badge leads the row, and ends it before the
+ * dismiss slot, which lines up with the company header's dismiss button.
+ */
+const FINDING_ROW_CLASS = cn(ROW_BASE_CLASS, "pl-4 pr-14");
+/** Shows a dismiss button only while its row is hovered or focused, or on touch screens. */
+const REVEAL_ON_HOVER_CLASS =
+  "flex items-center opacity-0 transition-opacity duration-100 ease-out pointer-coarse:opacity-100";
+
+/** A submitted application locks its posting into findings. */
+function canDismiss(finding: Finding): boolean {
+  return finding.applicationStatus === null || !isApplicationReadOnly(finding.applicationStatus);
+}
 
 function RowTail({ badge, timestamp }: { badge: ReactNode; timestamp: string }) {
   return (
@@ -333,6 +346,8 @@ function FindingsCompanyGroup({
   findings,
   onOpen,
   openingPostingId,
+  onDismiss,
+  onDismissCompany,
 }: {
   company: string;
   companyLogoUrl: string | null;
@@ -340,6 +355,8 @@ function FindingsCompanyGroup({
   findings: readonly Finding[];
   onOpen: (postingId: string) => void;
   openingPostingId: string | null;
+  onDismiss: (finding: Finding) => void;
+  onDismissCompany: (company: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const best = findings[0]?.match.score ?? 0;
@@ -351,14 +368,33 @@ function FindingsCompanyGroup({
       open={open}
       onToggle={() => setOpen((prev) => !prev)}
       action={
-        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-          Best
-          <ScoreBadge score={best} />
-        </span>
+        <>
+          <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            Best
+            <ScoreBadge score={best} />
+          </span>
+          <span
+            className={cn(
+              REVEAL_ON_HOVER_CLASS,
+              "group-focus-within/company:opacity-100 group-hover/company:opacity-100",
+              !findings.some(canDismiss) && "invisible",
+            )}
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Dismiss company ${company}`}
+              title="Dismiss company"
+              onClick={() => onDismissCompany(company)}
+            >
+              <EyeOff aria-hidden="true" />
+            </Button>
+          </span>
+        </>
       }
     >
       {findings.map((finding) => (
-        <li key={finding.postingId}>
+        <li key={finding.postingId} className="group/finding relative">
           {finding.applicationId ? (
             <Link
               to="/apps/$id"
@@ -377,6 +413,24 @@ function FindingsCompanyGroup({
               <FindingRowBody finding={finding} />
             </button>
           )}
+          {canDismiss(finding) ? (
+            <span
+              className={cn(
+                REVEAL_ON_HOVER_CLASS,
+                "absolute inset-y-0 right-4 group-focus-within/finding:opacity-100 group-hover/finding:opacity-100",
+              )}
+            >
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Dismiss ${finding.title}`}
+                title="Dismiss"
+                onClick={() => onDismiss(finding)}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </span>
+          ) : null}
         </li>
       ))}
     </CompanyGroup>
@@ -387,11 +441,15 @@ export function RecentFindingsSection({
   findings,
   onOpen,
   openingPostingId,
+  onDismiss,
+  onDismissCompany,
 }: {
   /** Best match first. */
   findings: readonly Finding[];
   onOpen: (postingId: string) => void;
   openingPostingId: string | null;
+  onDismiss: (finding: Finding) => void;
+  onDismissCompany: (company: string) => void;
 }) {
   // Grouping keeps the server's order, so each company leads with its best match and the
   // companies arrive ordered by their best match too.
@@ -410,6 +468,8 @@ export function RecentFindingsSection({
           findings={group.items}
           onOpen={onOpen}
           openingPostingId={openingPostingId}
+          onDismiss={onDismiss}
+          onDismissCompany={onDismissCompany}
         />
       ))}
     </MissionSection>
