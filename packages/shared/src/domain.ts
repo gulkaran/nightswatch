@@ -36,8 +36,13 @@ export type SourceId = z.infer<typeof SourceIdSchema>;
 export const SourceKindSchema = z.enum(["ats", "company"]);
 export type SourceKind = z.infer<typeof SourceKindSchema>;
 
-export const ApplyCapabilitySchema = z.enum(["auto_apply", "extension_assist"]);
-export type ApplyCapability = z.infer<typeof ApplyCapabilitySchema>;
+/**
+ * How a board's applications get submitted. `automatic` boards may be submitted by the headless
+ * Submit Runner. `assisted` boards are submitted by the user with the browser extension. Never
+ * shown in the UI.
+ */
+export const SubmitModeSchema = z.enum(["automatic", "assisted"]);
+export type SubmitMode = z.infer<typeof SubmitModeSchema>;
 
 /**
  * Multi-tenant ATS sources need a per-employer board token. Single-company
@@ -45,7 +50,7 @@ export type ApplyCapability = z.infer<typeof ApplyCapabilitySchema>;
  */
 export type SourceDescriptor = {
   readonly label: string;
-  readonly applyCapability: ApplyCapability;
+  readonly submitMode: SubmitMode;
 } & (
   | { readonly id: AtsSourceId; readonly kind: "ats"; readonly boardless: false }
   | { readonly id: CompanySourceId; readonly kind: "company"; readonly boardless: true }
@@ -57,126 +62,126 @@ export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Obj
     label: "Greenhouse",
     kind: "ats",
     boardless: false,
-    applyCapability: "auto_apply",
+    submitMode: "automatic",
   },
   ashby: {
     id: "ashby",
     label: "Ashby",
     kind: "ats",
     boardless: false,
-    applyCapability: "auto_apply",
+    submitMode: "automatic",
   },
   lever: {
     id: "lever",
     label: "Lever",
     kind: "ats",
     boardless: false,
-    applyCapability: "auto_apply",
+    submitMode: "automatic",
   },
   workable: {
     id: "workable",
     label: "Workable",
     kind: "ats",
     boardless: false,
-    applyCapability: "auto_apply",
+    submitMode: "automatic",
   },
   rippling: {
     id: "rippling",
     label: "Rippling",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   gem: {
     id: "gem",
     label: "Gem",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   smartrecruiters: {
     id: "smartrecruiters",
     label: "SmartRecruiters",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   workday: {
     id: "workday",
     label: "Workday",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   oracle: {
     id: "oracle",
     label: "Oracle",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   icims: {
     id: "icims",
     label: "iCIMS",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   jobvite: {
     id: "jobvite",
     label: "Jobvite",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   jazzhr: {
     id: "jazzhr",
     label: "JazzHR",
     kind: "ats",
     boardless: false,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   amazon: {
     id: "amazon",
     label: "Amazon",
     kind: "company",
     boardless: true,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   google: {
     id: "google",
     label: "Google",
     kind: "company",
     boardless: true,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   apple: {
     id: "apple",
     label: "Apple",
     kind: "company",
     boardless: true,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   ibm: {
     id: "ibm",
     label: "IBM",
     kind: "company",
     boardless: true,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   uber: {
     id: "uber",
     label: "Uber",
     kind: "company",
     boardless: true,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
   meta: {
     id: "meta",
     label: "Meta",
     kind: "company",
     boardless: true,
-    applyCapability: "extension_assist",
+    submitMode: "assisted",
   },
 });
 

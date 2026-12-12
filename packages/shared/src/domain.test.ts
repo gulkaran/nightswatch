@@ -8,6 +8,8 @@ import {
   KeywordSpanSchema,
   MissionControlResponseSchema,
   ResumeValidationMetricsSchema,
+  SOURCE_REGISTRY,
+  SourceIdSchema,
   SseEventSchema,
   TailorResumeRequestSchema,
   TailorResumeResultSchema,
@@ -18,6 +20,15 @@ import {
 } from "./index.js";
 
 const NOW = "2026-12-05T03:00:00.000Z";
+
+describe("SOURCE_REGISTRY submit modes", () => {
+  it("submits automatically only on Greenhouse, Ashby, Lever, and Workable", () => {
+    const automatic = SourceIdSchema.options.filter(
+      (source) => SOURCE_REGISTRY[source].submitMode === "automatic",
+    );
+    expect(automatic).toEqual(["greenhouse", "ashby", "lever", "workable"]);
+  });
+});
 
 describe("getApplicationBucket", () => {
   it("maps every application status to its expected bucket", () => {

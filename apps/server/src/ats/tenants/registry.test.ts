@@ -1,4 +1,3 @@
-import { SOURCE_REGISTRY } from "@nightswatch/shared";
 import { expect, it } from "vitest";
 import { boardFromRequest } from "../../boards/manual.js";
 import { cdxUrlPattern } from "../harvest/commoncrawl.js";
@@ -41,9 +40,6 @@ it.each([
   "%s uses the same board for Common Crawl, manual add and paste on %s",
   (source, pattern, path, boardToken) => {
     const url = `https://${path}?ref=abc`;
-    expect(SOURCE_REGISTRY[source].applyCapability).toBe(
-      source === "workable" ? "auto_apply" : "extension_assist",
-    );
     expect(SOURCE_ADAPTERS[source].source).toBe(source);
     expect(BOARD_PROBERS[source].crawlPatterns.map(cdxUrlPattern)).toContain(pattern);
     expect(parseBoardUrl(url)).toEqual({ source, boardToken });
