@@ -1,0 +1,141 @@
+import { z } from "zod";
+import {
+  ApplicationStatusSchema,
+  CandidateProfileSchema,
+  NeedsInputReasonSchema,
+  PrepareJobStatusSchema,
+  SourceIdSchema,
+} from "./domain.js";
+import { ApplicationFieldSchema, FillReportSchema, FormFieldSchema } from "./form.js";
+
+const TimestampSchema = z.string().datetime({ offset: true });
+
+/** A one-time code the web app shows. The extension trades it for its own token. */
+export const ExtensionPairingCodeSchema = z.object({
+  /** Shown as `XXXX-XXXX`. Case and separators don't matter when it is typed back. */
+  code: z.string().min(1),
+  expiresAt: TimestampSchema,
+});
+export type ExtensionPairingCode = z.infer<typeof ExtensionPairingCodeSchema>;
+
+export const PairExtensionRequestSchema = z.object({
+  code: z.string().trim().min(1).max(32),
+  /** How Settings lists this browser, such as "Chrome on macOS". */
+  deviceName: z.string().trim().min(1).max(80),
+});
+export type PairExtensionRequest = z.infer<typeof PairExtensionRequestSchema>;
+
+/** A browser holding an extension token. The token itself is never shown again. */
+export const PairedExtensionSchema = z.object({
+  id: z.string().min(1),
+  deviceName: z.string().min(1),
+  pairedAt: TimestampSchema,
+  lastUsedAt: TimestampSchema.nullable(),
+});
+export type PairedExtension = z.infer<typeof PairedExtensionSchema>;
+
+export const PairExtensionResponseSchema = z.object({
+  /** Sent as `Authorization: Bearer <token>` on every other extension request. */
+  token: z.string().min(1),
+  extension: PairedExtensionSchema,
+});
+export type PairExtensionResponse = z.infer<typeof PairExtensionResponseSchema>;
+
+export const PairedExtensionsResponseSchema = z.object({
+  extensions: z.array(PairedExtensionSchema),
+});
+export type PairedExtensionsResponse = z.infer<typeof PairedExtensionsResponseSchema>;
+
+/** The browser tab to match: its top URL and the URL of every frame inside it. */
+export const MatchTabRequestSchema = z.object({
+  tabUrl: z.string().max(8192),
+  frameUrls: z.array(z.string().max(8192)).max(100).default([]),
+});
+export type MatchTabRequest = z.input<typeof MatchTabRequestSchema>;
+
+export const MatchedPostingSchema = z.object({
+  id: z.string().min(1),
+  source: SourceIdSchema,
+  company: z.string().min(1),
+  title: z.string().min(1),
+});
+export type MatchedPosting = z.infer<typeof MatchedPostingSchema>;
+
+/** A prepared application, as the extension fills it. */
+export const ExtensionApplicationSchema = z.object({
+  id: z.string().min(1),
+  status: ApplicationStatusSchema,
+  needsInputReason: NeedsInputReasonSchema.nullable(),
+  submittedAt: TimestampSchema.nullable(),
+  fields: z.array(ApplicationFieldSchema),
+  /** Engine path of the tailored resume PDF, null until one exists on disk. */
+  resumePath: z.string().min(1).nullable(),
+});
+export type ExtensionApplication = z.infer<typeof ExtensionApplicationSchema>;
+
+/** The contact details a form asks for beside its questions. */
+export const ExtensionProfileSchema = CandidateProfileSchema.pick({
+  fullName: true,
+  email: true,
+  phone: true,
+  location: true,
+  linkedin: true,
+  github: true,
+  website: true,
+});
+export type ExtensionProfile = z.infer<typeof ExtensionProfileSchema>;
+
+/**
+ * What Nightswatch knows about the posting in a tab. `prepared` covers an application waiting in
+ * Needs Your Input and one already submitted (read-only). `not_prepared` is a known posting whose
+ * application, if any, hasn't finished Prepare.
+ */
+export const MatchTabResponseSchema = z.discriminatedUnion("match", [
+  z.object({
+    match: z.literal("prepared"),
+    posting: MatchedPostingSchema,
+    application: ExtensionApplicationSchema,
+    profile: ExtensionProfileSchema.nullable(),
+  }),
+  z.object({
+    match: z.literal("not_prepared"),
+    posting: MatchedPostingSchema,
+    applicationId: z.string().min(1).nullable(),
+    prepareStatus: PrepareJobStatusSchema.nullable(),
+  }),
+  z.object({ match: z.literal("unknown") }),
+]);
+export type MatchTabResponse = z.infer<typeof MatchTabResponseSchema>;
+
+/** Fields the extension found on the page with no stored answer. */
+export const DraftPageFieldsRequestSchema = z.object({
+  fields: z
+    .array(
+      FormFieldSchema.refine((field) => field.source === "page", {
+        message: 'A field read off the page has source "page"',
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+export type DraftPageFieldsRequest = z.infer<typeof DraftPageFieldsRequestSchema>;
+
+/** The requested fields with their answers, in request order. */
+export const DraftPageFieldsResponseSchema = z.object({
+  fields: z.array(ApplicationFieldSchema),
+});
+export type DraftPageFieldsResponse = z.infer<typeof DraftPageFieldsResponseSchema>;
+
+/**
+ * The record of what was sent: the final fill report of every frame and form step. A field in
+ * more than one report takes its value from the last.
+ */
+export const MarkSubmittedRequestSchema = z.object({
+  reports: z.array(FillReportSchema).min(1).max(50),
+});
+export type MarkSubmittedRequest = z.infer<typeof MarkSubmittedRequestSchema>;
+
+export const MarkSubmittedResponseSchema = z.object({
+  application: ExtensionApplicationSchema,
+});
+export type MarkSubmittedResponse = z.infer<typeof MarkSubmittedResponseSchema>;
