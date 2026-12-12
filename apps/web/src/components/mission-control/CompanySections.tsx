@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { groupByCompany } from "@/lib/group-by-company";
+import { canPrepare, describePrepareStatus } from "@/lib/prepare";
 import { formatRelativeTime } from "@/lib/time";
 import {
   type ApplicationStatus,
@@ -13,7 +14,7 @@ import {
   isApplicationReadOnly,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, EyeOff, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, EyeOff, Sparkles, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
@@ -310,6 +311,21 @@ function describeBreakdown({ breakdown }: FindingMatch): string {
   ].join(" · ");
 }
 
+/** The Prepare job's state while it is unfinished, otherwise the application's status. */
+function FindingBadge({ finding }: { finding: Finding }) {
+  const prepare = describePrepareStatus(finding.prepareStatus);
+  if (prepare && finding.applicationStatus === "working") {
+    return (
+      <Badge variant={finding.prepareStatus === "failed" ? "missing" : "info"}>{prepare}</Badge>
+    );
+  }
+  return finding.applicationStatus ? (
+    <Badge variant={STATUS_VARIANTS[finding.applicationStatus]}>
+      {STATUS_LABELS[finding.applicationStatus]}
+    </Badge>
+  ) : null;
+}
+
 function FindingRowBody({ finding }: { finding: Finding }) {
   const skills = describeMatch(finding.match);
   return (
@@ -327,13 +343,7 @@ function FindingRowBody({ finding }: { finding: Finding }) {
         </div>
       </div>
       <RowTail
-        badge={
-          finding.applicationStatus ? (
-            <Badge variant={STATUS_VARIANTS[finding.applicationStatus]}>
-              {STATUS_LABELS[finding.applicationStatus]}
-            </Badge>
-          ) : null
-        }
+        badge={<FindingBadge finding={finding} />}
         timestamp={finding.publishedAt ?? finding.discoveredAt}
       />
     </>
@@ -346,6 +356,8 @@ function FindingsCompanyGroup({
   findings,
   onOpen,
   openingPostingId,
+  onPrepare,
+  preparingPostingId,
   onDismiss,
   onDismissCompany,
 }: {
@@ -355,6 +367,8 @@ function FindingsCompanyGroup({
   findings: readonly Finding[];
   onOpen: (postingId: string) => void;
   openingPostingId: string | null;
+  onPrepare: (finding: Finding) => void;
+  preparingPostingId: string | null;
   onDismiss: (finding: Finding) => void;
   onDismissCompany: (company: string) => void;
 }) {
@@ -417,9 +431,22 @@ function FindingsCompanyGroup({
             <span
               className={cn(
                 REVEAL_ON_HOVER_CLASS,
-                "absolute inset-y-0 right-4 group-focus-within/finding:opacity-100 group-hover/finding:opacity-100",
+                "absolute inset-y-0 right-4 gap-1 group-focus-within/finding:opacity-100 group-hover/finding:opacity-100",
               )}
             >
+              {canPrepare(finding) ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={`Prepare ${finding.title}`}
+                  title="Tailor the resume and draft every answer"
+                  disabled={preparingPostingId === finding.postingId}
+                  onClick={() => onPrepare(finding)}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  Prepare
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -441,6 +468,8 @@ export function RecentFindingsSection({
   findings,
   onOpen,
   openingPostingId,
+  onPrepare,
+  preparingPostingId,
   onDismiss,
   onDismissCompany,
 }: {
@@ -448,6 +477,8 @@ export function RecentFindingsSection({
   findings: readonly Finding[];
   onOpen: (postingId: string) => void;
   openingPostingId: string | null;
+  onPrepare: (finding: Finding) => void;
+  preparingPostingId: string | null;
   onDismiss: (finding: Finding) => void;
   onDismissCompany: (company: string) => void;
 }) {
@@ -468,6 +499,8 @@ export function RecentFindingsSection({
           findings={group.items}
           onOpen={onOpen}
           openingPostingId={openingPostingId}
+          onPrepare={onPrepare}
+          preparingPostingId={preparingPostingId}
           onDismiss={onDismiss}
           onDismissCompany={onDismissCompany}
         />
