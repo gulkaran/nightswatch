@@ -214,7 +214,7 @@ describe("captureFormSchema", () => {
       ["LinkedIn profile", "text", false],
       ["GitHub", "text", false],
       ["Website", "text", false],
-      ["Resume", "file", true],
+      ["Resume/CV", "file", true],
     ]);
   });
 });

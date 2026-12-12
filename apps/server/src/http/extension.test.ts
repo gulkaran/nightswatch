@@ -384,7 +384,7 @@ describe("extension engine API", () => {
     if (before.match !== "prepared") {
       throw new Error("expected a prepared match");
     }
-    expect(before.application.fields.map((entry) => entry.field.label)).toContain("Resume");
+    expect(before.application.fields.map((entry) => entry.field.label)).toContain("Resume/CV");
 
     writeResumePdf("app-acme-senior-swe");
     const after = await match(token, WORKDAY_APPLY_TAB);

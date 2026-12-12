@@ -100,8 +100,10 @@ export function standardProfileFields(): FormField[] {
     text("LinkedIn profile", false),
     text("GitHub", false),
     text("Website", false),
+    // Greenhouse, Lever, and Workday's resume section all say "Resume/CV", so the Form Driver
+    // pairs this field with the page's by label.
     hashedField({
-      label: "Resume",
+      label: "Resume/CV",
       kind: "file",
       required: true,
       source: "profile",

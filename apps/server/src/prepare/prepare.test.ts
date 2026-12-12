@@ -304,12 +304,12 @@ describe("Prepare", () => {
     expect(assistedDetail.application.needsInputReason).toBe("extension_required");
     // Only the standard profile fields, all answered from the profile with no model call.
     expect(assistedDetail.fields.every((row) => row.field.source === "profile")).toBe(true);
-    expect(assistedDetail.fields.find((row) => row.field.label === "Resume")?.answer.value).toEqual(
-      {
-        kind: "file",
-        asset: "tailored_resume",
-      },
-    );
+    expect(
+      assistedDetail.fields.find((row) => row.field.label === "Resume/CV")?.answer.value,
+    ).toEqual({
+      kind: "file",
+      asset: "tailored_resume",
+    });
     expect(assistedDetail.traceSteps.find((step) => step.stage === "draft_answers")).toMatchObject({
       status: "succeeded",
       provider: null,

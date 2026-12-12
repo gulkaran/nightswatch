@@ -102,7 +102,7 @@ const SEED_PROFILE_VALUES: Readonly<Record<string, AnswerValue>> = {
   "Last name": { kind: "text", text: "Rivera" },
   Email: { kind: "text", text: "alex.rivera@example.com" },
   Location: { kind: "text", text: "San Francisco, CA" },
-  Resume: { kind: "file", asset: "tailored_resume" },
+  "Resume/CV": { kind: "file", asset: "tailored_resume" },
 };
 
 /** One prepared form field. A submitted one records the answer as what the page held. */
