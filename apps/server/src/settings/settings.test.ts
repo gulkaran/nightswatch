@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { ConnectionSecretsResponseSchema, SettingsResponseSchema } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
@@ -177,6 +178,61 @@ describe("Settings HTTP API", () => {
         method: "DELETE",
       });
       expect(deleteStoryRes.status).toBe(200);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("stores connection secrets write-only and reports only whether each is saved", async () => {
+    const { app, handle } = createTestServer();
+    const key = "pk_test_write_only_value";
+    const putSecret = (body: unknown, id = "logo_dev") =>
+      app.request(`/api/connections/secrets/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const readSettings = async () => {
+      const res = await app.request("/api/settings");
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      return { text, settings: SettingsResponseSchema.parse(JSON.parse(text)) };
+    };
+    try {
+      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: false });
+
+      const saveRes = await putSecret({ value: `  ${key}  ` });
+      expect(saveRes.status).toBe(200);
+      const saveText = await saveRes.text();
+      expect(saveText).not.toContain(key);
+      expect(ConnectionSecretsResponseSchema.parse(JSON.parse(saveText))).toEqual({
+        connectionSecrets: { logo_dev: true },
+      });
+
+      const afterSave = await readSettings();
+      expect(afterSave.text).not.toContain(key);
+      expect(afterSave.settings.connectionSecrets).toEqual({ logo_dev: true });
+
+      const patchRes = await app.request("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectionSecrets: { logo_dev: false } }),
+      });
+      expect(patchRes.status).toBe(200);
+      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: true });
+
+      expect((await putSecret({ value: "   " })).status).toBe(400);
+      expect((await putSecret({ value: 42 })).status).toBe(400);
+      expect((await putSecret({})).status).toBe(400);
+      expect((await putSecret({ value: key }, "unknown_secret")).status).toBe(404);
+      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: true });
+
+      const clearRes = await putSecret({ value: null });
+      expect(clearRes.status).toBe(200);
+      expect(ConnectionSecretsResponseSchema.parse(await clearRes.json())).toEqual({
+        connectionSecrets: { logo_dev: false },
+      });
+      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: false });
     } finally {
       handle.close();
     }

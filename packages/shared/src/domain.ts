@@ -944,6 +944,15 @@ export const ConnectionsConfigSchema = z.object({
 });
 export type ConnectionsConfig = z.infer<typeof ConnectionsConfigSchema>;
 
+export const ConnectionSecretIdSchema = z.enum(["logo_dev"]);
+export type ConnectionSecretId = z.infer<typeof ConnectionSecretIdSchema>;
+
+/** Whether each write-only connection secret is saved. Secret values never leave the server. */
+export const ConnectionSecretsStatusSchema = z.object({
+  logo_dev: z.boolean(),
+}) satisfies z.ZodType<Record<ConnectionSecretId, boolean>>;
+export type ConnectionSecretsStatus = z.infer<typeof ConnectionSecretsStatusSchema>;
+
 export const ProviderUsageMetricSchema = z.object({
   provider: CliProviderSchema,
   runs: z.number().int().nonnegative().default(0),

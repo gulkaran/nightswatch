@@ -11,6 +11,8 @@ import {
   BoardResponseSchema,
   CliProviderSchema,
   CompleteOnboardingRequestSchema,
+  ConnectionSecretIdSchema,
+  ConnectionSecretsResponseSchema,
   CreateBoardRequestSchema,
   CreateKnowledgeStoryRequestSchema,
   DeleteKnowledgeDocResponseSchema,
@@ -25,6 +27,7 @@ import {
   RoutableStageParamSchema,
   RunAnywayResponseSchema,
   ScanNowResponseSchema,
+  SetConnectionSecretRequestSchema,
   SettingsResponseSchema,
   SourceIdSchema,
   type SseEvent,
@@ -133,6 +136,7 @@ import {
   upsertStageModelRoute,
   upsertStagePrompt,
 } from "../settings/index.js";
+import { getConnectionSecretsStatus, setConnectionSecret } from "../settings/secrets.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
@@ -1085,6 +1089,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
         providerUsage,
         modelRoutes,
         prompts,
+        connectionSecrets: getConnectionSecretsStatus(db),
       }),
       200,
     );
@@ -1157,6 +1162,29 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
     const entry = resetStagePrompt(db, stageParsed.data);
     return c.json(UpdateStagePromptResponseSchema.parse({ entry }), 200);
+  });
+
+  app.put("/api/connections/secrets/:id", async (c) => {
+    const idParsed = ConnectionSecretIdSchema.safeParse(c.req.param("id"));
+    if (!idParsed.success) {
+      return c.json({ error: "Unknown connection secret" }, 404);
+    }
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = SetConnectionSecretRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid connection secret payload", issues: parsed.error.issues },
+        400,
+      );
+    }
+    setConnectionSecret(db, idParsed.data, parsed.data.value);
+    return c.json(
+      ConnectionSecretsResponseSchema.parse({ connectionSecrets: getConnectionSecretsStatus(db) }),
+      200,
+    );
   });
 
   app.post("/api/settings/stories", async (c) => {
