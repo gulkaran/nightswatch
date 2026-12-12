@@ -1,6 +1,6 @@
 # Extension pairing and the engine API
 
-The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension can do four things. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
+The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension can do five things. It checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
 
 ## Sub-features
 
@@ -12,6 +12,7 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
   - An `OPTIONS` preflight from an extension gets HTTP `204` with the CORS headers.
   - A missing token gets HTTP `401` `Pair the extension first`. An unknown or revoked token gets HTTP `401` `This extension token isn't paired`.
   - A request without an `Origin` header, such as curl, passes the origin check and still needs the token.
+- `ext-status`: `GET /api/extension/status` returns `{extension: {id, deviceName, pairedAt, lastUsedAt}}` with HTTP `200` for a paired token and updates `lastUsedAt`. After Settings revokes the browser, it returns HTTP `401` `This extension token isn't paired`. The extension's options page polls it for its live connection status.
 - `ext-match`: `POST /api/extension/match` with `{"tabUrl","frameUrls"}` tries the tab URL first, then each frame, through the ATS URL parsers. It returns one of three results.
   - `prepared` returns the posting, the application (status, typed `fields` with answers, and `resumePath`), and the candidate `profile`. An application counts as prepared when it is `needs_input` or read-only.
   - `not_prepared` returns the posting, its `applicationId`, and its `prepareStatus`, which are null when the posting has no application yet.
@@ -25,7 +26,7 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
   - A read-only application returns HTTP `409`. An application with no profile also returns `409`.
   - A provider error returns `503` (not installed), `504` (timeout), or `502` (failed).
 - `ext-resume`: `GET /api/extension/applications/<id>/resume.pdf` serves the tailored PDF (`inline; filename="resume-<id>.pdf"`) with the token, or returns HTTP `404`.
-- `ext-submitted`: `POST /api/extension/applications/<id>/submitted` with `{"reports": FillReport[]}` stores each field's `observed` value as its `submittedValue`. A field that appears in several reports keeps the last report's value. A reported field the application doesn't store is added with `source: "page"` and no answer.
+- `ext-submitted`: `POST /api/extension/applications/<id>/submitted` with `{"reports": FillReport[]}` stores each field's `observed` value as its `submittedValue`. A field that appears in several reports keeps the value of the last report that renders it. A `missing` entry, a stored field that report's page doesn't render, never overwrites a value an earlier step sent. A reported field the application doesn't store is added with `source: "page"` and no answer.
   - The application moves to `submitted`, which locks its fields and resume, and `application.updated` is emitted.
   - A dismissed posting is restored, and `postings.dismissal_changed` is emitted with `dismissedAt: null`.
   - Repeating the call on a submitted application returns HTTP `200` and changes nothing.
@@ -35,7 +36,7 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
 ## How to get to it (user POV)
 
 - Open **Settings** from the sidebar dock and choose **Connections**. In **Browser extension**, click **Pair extension**. The code shows in `output` `Pairing code` with buttons **Copy pairing code** and **New code**. Each paired browser has a button named `Revoke <deviceName>`.
-- The extension itself is built in a later step. Until then, drive the engine routes with curl and an `Origin: chrome-extension://<32 letters a-p>` header.
+- The extension in `apps/extension` calls these routes. Its recipe is `./extension.md`. Drive the routes directly with curl and an `Origin: chrome-extension://<32 letters a-p>` header.
 
 ## Driving it with control-nightswatch
 
@@ -60,6 +61,7 @@ Steps:
   - The response is HTTP `201` with `token` (`nwx_...`) and an `access-control-allow-origin` header that echoes `$ORIGIN`.
   - Within 2 seconds, the open Settings page hides the code and shows a row with button `Revoke Chrome on verify`.
   - Sending the same code again returns HTTP `401`.
+- **Check the pairing.** Run `curl -sS -i -H "Origin: $ORIGIN" -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/extension/status"`. The response is HTTP `200` with `deviceName: "Chrome on verify"` and a non-null `lastUsedAt`. Without the header it is HTTP `401`.
 - **Match tabs.** POST each body to `/api/extension/match` with `-H "Authorization: Bearer $TOKEN"`.
   - `{"tabUrl":"https://ramp.com/careers/open-roles?gh_jid=6210"}` and `{"tabUrl":"https://ramp.com/careers","frameUrls":["https://job-boards.greenhouse.io/embed/job_app?for=ramp&token=6210"]}` both return `match: "prepared"` for `app-ramp-senior-fe`, with `resumePath` set and the seeded `profile`.
   - `{"tabUrl":"https://acme.wd5.myworkdayjobs.com/en-US/External_Careers/job/Canada-Toronto/Senior-Software-Engineer_JR2041/apply/applyManually"}` returns `prepared` for `app-acme-senior-swe`.
@@ -72,16 +74,16 @@ Steps:
   - Sending the same request again returns in milliseconds, and the trace step count stays the same.
   - With the provider CLIs on `PATH` this is a real model call (the default `draft_answers` route is codex). Label the evidence with the provider that ran it.
 - **Fetch the PDF.** Run `curl -sS -D - -H "Origin: $ORIGIN" -H "Authorization: Bearer $TOKEN" -o resume.pdf "$BASE_URL/api/extension/applications/app-acme-senior-swe/resume.pdf"`. The response is `application/pdf` and `file resume.pdf` reports a PDF.
-- **Mark submitted.** Under `sse-probe`, POST `{"reports":[...]}` to `/api/extension/applications/app-acme-senior-swe/submitted`. Build the reports from the application's `fields`, add a page-only field such as `wd-pronouns`, and give `wd-why-acme` a different `observed` in the last report.
+- **Mark submitted.** Under `sse-probe`, POST `{"reports":[...]}` to `/api/extension/applications/app-acme-senior-swe/submitted`. Build the reports from the application's `fields`, add a page-only field such as `wd-pronouns`, and give `wd-why-acme` a different `observed` in the last report. End with a review-step report that lists every field as `missing` with `observed: null`.
   - The probe captures `application.updated` with `status: "submitted"`.
-  - The re-read of `GET /api/applications/app-acme-senior-swe` shows `readOnly: true`, the last report's value for `wd-why-acme`, and `wd-pronouns` stored as a page field.
+  - The re-read of `GET /api/applications/app-acme-senior-swe` shows `readOnly: true`, the last rendered value for `wd-why-acme` despite the review step, and `wd-pronouns` stored as a page field.
   - `GET /api/mission-control` lists the app under `submitted`, and the sidebar drops it from Needs Your Input.
   - `PATCH .../fields/wd-why-acme` now returns HTTP `409`. Repeating the submit returns `200` with the same `submittedAt`.
 - **Show the guard.** Run each request and check the result.
   - `-H "Origin: https://careers.example.com"` with a valid token returns HTTP `403` with no `access-control-allow-origin`, on both `POST` and `OPTIONS`. `-H "Origin: $BASE_URL"` returns `403` too.
   - With no `Authorization` header, the response is HTTP `401` `Pair the extension first`, even though the instance runs in `local` auth mode.
   - In the browser, a page on `http://localhost:<port>` that calls `fetch("http://127.0.0.1:<port>/api/extension/match")` fails with `TypeError: Failed to fetch`.
-- **Revoke.** In Settings, click `Revoke Chrome on verify`. The row disappears, `GET /api/connections/extensions` returns `{"extensions":[]}`, and the old token gets HTTP `401` `This extension token isn't paired` on match and on the PDF.
+- **Revoke.** In Settings, click `Revoke Chrome on verify`. The row disappears, `GET /api/connections/extensions` returns `{"extensions":[]}`, and the old token gets HTTP `401` `This extension token isn't paired` on status, match, and the PDF.
 
 ## Gotchas
 

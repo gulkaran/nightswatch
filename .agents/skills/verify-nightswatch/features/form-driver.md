@@ -1,6 +1,6 @@
 # Form Driver
 
-The Form Driver (`packages/form-driver`) fills an application form in a real page through the DOM alone. It reads the frame's form into typed fields, pairs them with the schema Prepare stored, writes each answer through an `Actuator`, and reads every field back into a `FillReport`. The report gives each field a status of `verified`, `mismatch`, `missing`, or `unresolved`, plus the typed value the page holds. It never clicks submit. Nothing in the server or the web UI calls it yet. The extension and the Submit Runner will inject its browser bundle, `packages/form-driver/dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver`.
+The Form Driver (`packages/form-driver`) fills an application form in a real page through the DOM alone. It reads the frame's form into typed fields, pairs them with the schema Prepare stored, writes each answer through an `Actuator`, and reads every field back into a `FillReport`. The report gives each field a status of `verified`, `mismatch`, `missing`, or `unresolved`, plus the typed value the page holds. It never clicks submit. The extension imports it in its content script. The Submit Runner will inject its browser bundle, `packages/form-driver/dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver`.
 
 ## Sub-features
 
@@ -8,25 +8,32 @@ The Form Driver (`packages/form-driver`) fills an application form in a real pag
   - Each control is keyed by the attribute that `BOARD_LAYOUTS` records for the board.
   - A job-alert form, or a control owned by one through `form=`, is never read.
   - A frame without the form returns `null`.
+  - A lone text-like control is named by its own label before any group around it. Radios and checkboxes take their group's label.
+  - Workday's form root is the step on screen (`applyFlow*Page` other than `applyFlowPage`). Its sign-in step is not one, so its email and password are never read.
 - `fd-reconcile`: `reconcile(schema, pageFields)` pairs fields by key, then by a label that is unique on both sides.
   - A pair only forms when the page's widget can hold the stored kind.
   - A paired field is required when either side requires it.
   - A page-only field is a gap. A stored field the page doesn't render is absent.
-- `fd-widgets`: an adapter for each widget writes a typed value and reads one back. The widgets are native inputs, textareas, selects, radio and checkbox groups, react-select comboboxes, search typeaheads, intl-tel-input phones, dates, file uploads (including Greenhouse's uploader), and Ashby Yes and No buttons.
+- `fd-widgets`: an adapter for each widget writes a typed value and reads one back. The widgets are native inputs, textareas, selects, radio and checkbox groups, react-select comboboxes, search typeaheads, intl-tel-input phones, dates, file uploads (including Greenhouse's uploader), Ashby Yes and No buttons, Workday dropdowns that are a `button[aria-haspopup="listbox"]`, and Workday prompts that search on Enter and keep each pick as a `selectedItem` chip.
+  - An uploader's field counts only the file name the uploader shows. A file left on its input that the page never took reads as empty.
+  - A prompt counts only its chips. Text typed into its search box is not an answer.
+  - Pressed keys carry the legacy `keyCode` and `which`, because Workday's prompts act on Enter only when `keyCode` is 13.
 - `fd-verify`: values are compared as typed values, never as display text and never by containment.
   - A Canadian phone reads back as `{"region":"CA"}` even though the widget shows `+1`.
   - A school answer of `accept: ["McMaster"]` never takes "McMaster University".
 - `fd-typeahead`: the driver types the query and waits for the listbox to settle, with a timeout. It then takes an option whose normalized label is in `accept`, falls back to `fallbackOptionLabel`, and otherwise reports `unresolved`.
-- `fd-stable`: `fill()` repeats while writes reveal new fields, up to `maxPasses` (default 5). Gaps go to the `draft` hook. `passes` and `stable` are in the report.
+- `fd-stable`: `fill()` repeats while writes reveal new fields, up to `maxPasses` (default 5). Gaps go to the `draft` hook. `passes` and `stable` are in the report. A promise the `onStep` hook returns holds the walk until it settles, which is how the extension paces its visible walk.
+- `fd-check`: `check(plan)` reports the form against the plan without writing anything, with `passes: 0`. The extension's side panel reads pages with it.
 - `fd-confirm`: `isConfirmed(doc, layout)` checks the board's recorded confirmation markers.
   - Greenhouse uses the `/confirmation` route.
   - Lever uses `/thanks` and `[data-qa="msg-submit-success"]`.
   - Ashby uses `.ashby-application-form-success-container`.
   - Workable uses its success sentence.
+  - Workday has no recorded marker, so it never reads as confirmed.
 
 ## How to get to it (user POV)
 
-- No user entry point exists yet. The extension (assisted boards) and the Submit Runner (automatic boards) will call it in later steps.
+- The extension's **Autofill**, **Draft missing answers**, and **Attach resume** run it. See `./extension.md`. The Submit Runner (automatic boards) will call it in a later step.
 - Developers drive it with `scripts/form-driver-live.mjs` against a real posting. The script reads its plan from a launched instance's `GET /api/applications/<id>` or from a plan file.
 
 ## Driving it with control-nightswatch
@@ -66,4 +73,5 @@ Steps:
 - Greenhouse hides intl-tel-input's own country button. The driver picks the country in the board's `#country` picker by the option's flag, not by its `Canada +1` text.
 - The fixtures in `packages/form-driver/test/fixtures/` are real saved pages with their scripts removed. Their widget behavior is emulated in `test/widgets.ts`. The emulators for react-select, intl-tel-input, the Greenhouse uploader, and the Ashby buttons are synthetic, and so is the "Other" follow-up question.
 - Ashby and Workable confirmation markers come from their client bundles, not from real submissions.
+- The Workday layout comes from notes taken signed in on nvidia.wd5.myworkdayjobs.com (github.com/ShahaanK/workday-autopilot, `docs/WORKDAY_DOM.md`). `test/fixtures/workday-constructed-apply.html` is constructed from those notes with an inline script that plays Workday's part. It is not a saved page. `test/workday.test.ts` loads it with `runScripts: "dangerously"`.
 - `pnpm --filter @nightswatch/form-driver run test` takes about 20 seconds, because jsdom resolves styles slowly on Lever's 3,301-option select.

@@ -83,6 +83,13 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
 - `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then click `Save`, `Reset`, or `Mark reviewed`.
 
+### Browser extension
+
+`pnpm run build` writes the unpacked extension to `apps/extension/dist`. Drive it with `scripts/extension-live.mjs` (see `./features/extension.md`):
+
+- The options page (`chrome-extension://<id>/options.html`) has fields `Nightswatch address`, `Pairing code`, and `This browser's name`, buttons `Pair` and `Forget this pairing`, and status `#connection-status`.
+- The side panel (`sidepanel.html?tab=<tabId>`) has buttons `Autofill`, `Draft missing answers`, `Attach resume`, and `Mark as Submitted`, then `Yes, mark as submitted` and `Not yet`. Region `Required fields` lists the step's required fields.
+
 ### HTTP API and SSE stream
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
@@ -105,7 +112,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `PATCH $BASE_URL/api/settings` updates app settings, including `deleteClosedPostingsAfterDays` (1 to 365) and the `autoPrepare` and `autoSubmit` booleans.
 - `PUT $BASE_URL/api/connections/secrets/logo_dev` saves or clears (`{"value":null}`) the logo.dev key, empties the logo cache, and returns only `connectionSecrets` booleans. `GET $BASE_URL/api/settings` reports the same booleans.
 - `POST $BASE_URL/api/connections/extensions/pairing-code` issues a 10-minute one-time pairing code (HTTP `201`). `GET $BASE_URL/api/connections/extensions` lists paired browsers without their tokens, and `DELETE $BASE_URL/api/connections/extensions/<id>` revokes one.
-- `/api/extension/*` is the browser extension's engine API: `pair`, `match`, `applications/<id>/draft`, `applications/<id>/resume.pdf`, and `applications/<id>/submitted`. Every route but `pair` needs `Authorization: Bearer <extension token>` in every auth mode. Any `Origin` other than `chrome-extension://<id>` gets HTTP `403`. See `./features/extension-api.md`.
+- `/api/extension/*` is the browser extension's engine API: `pair`, `status`, `match`, `applications/<id>/draft`, `applications/<id>/resume.pdf`, and `applications/<id>/submitted`. Every route but `pair` needs `Authorization: Bearer <extension token>` in every auth mode. Any `Origin` other than `chrome-extension://<id>` gets HTTP `403`. See `./features/extension-api.md`.
 - `GET $BASE_URL/api/logos/<domain>` serves a company logo from logo.dev, Hunter, or the site favicon, returns HTTP `404` when none has one, and HTTP `400` for an unsafe domain.
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single posting URL from any source in `SOURCE_REGISTRY`, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
@@ -147,6 +154,10 @@ All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/script
 - `doctor --run-dir <dir>` checks PID liveness, `/api/health`, `/` HTML root mount, and `/api/events` initial `connected` frame.
 - `sse-probe --run-dir <dir> [--timeout-ms 4000] [--trigger-cmd "<cmd>"] [--max-events <n>]` subscribes to `/api/events`, runs `--trigger-cmd` after `connected` arrives (with `NIGHTSWATCH_BASE_URL` and `NIGHTSWATCH_RUN_DIR` exported), and prints all captured SSE frames as JSON.
 - `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.
+
+`.agents/skills/verify-nightswatch/scripts/extension-live.mjs` loads the unpacked `apps/extension/dist` into Chromium with a fresh profile, pairs it through **Settings** and the options page, opens the posting, and presses the side panel's buttons in order. It never submits. It aborts every request except GET, HEAD, and OPTIONS, reroutes Greenhouse's S3 resume upload to a loopback HTTPS sink, and cancels any `submit` event.
+
+- `--run-dir <dir> --url <page> --evidence-dir <dir> [--steps autofill,draft,attach,next,submit] [--click <name>,...] [--upload sink|block] [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>] [--playwright <dir>] [--executable <chromium>] [--headed]` writes numbered panel and page screenshots with ARIA snapshots, `fill-reports-after-<step>.json`, `summary.json` (timings, sink receipts, blocked requests, cancelled submits), and for `submit` the sent reports, the SSE frame, and the re-read application. `next` presses `Save and Continue` and runs only with `--fixture`. Branded Chrome 137 and later ignore `--load-extension`, so pass Playwright's cached Chromium as `--executable`. See `./features/extension.md`.
 
 `.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
 
