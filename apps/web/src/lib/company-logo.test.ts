@@ -16,13 +16,23 @@ describe("company-logo", () => {
     );
   });
 
-  it("builds Hunter logo API first and company favicon as fallback", () => {
+  it("tries the posting logo first, then the server logo route for the derived domain", () => {
     expect(
       buildCompanyLogoCandidates({
         company: "Stripe",
-        logoUrl: null,
+        logoUrl: " https://cdn.example.com/stripe.png ",
         postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
       }),
-    ).toEqual(["https://logos.hunter.io/stripe.com", "https://stripe.com/favicon.ico"]);
+    ).toEqual(["https://cdn.example.com/stripe.png", "/api/logos/stripe.com"]);
+  });
+
+  it("uses only the server logo route when the posting has no logo", () => {
+    expect(buildCompanyLogoCandidates({ company: "Linear", logoUrl: null })).toEqual([
+      "/api/logos/linear.app",
+    ]);
+  });
+
+  it("offers no image when no domain can be derived", () => {
+    expect(buildCompanyLogoCandidates({ company: "  " })).toEqual([]);
   });
 });

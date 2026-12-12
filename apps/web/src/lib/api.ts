@@ -117,6 +117,7 @@ export const API_ENDPOINTS = {
   settingsPrompt: (stage: RoutableStage) => `/api/settings/prompts/${encodeURIComponent(stage)}`,
   settingsStories: "/api/settings/stories",
   settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
+  companyLogo: (domain: string) => `/api/logos/${encodeURIComponent(domain)}`,
   scan: "/api/scan",
   boards: "/api/boards",
   board: (id: string) => `/api/boards/${encodeURIComponent(id)}`,
