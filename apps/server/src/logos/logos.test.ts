@@ -1,0 +1,320 @@
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ServerConfig } from "../config.js";
+import { type DatabaseHandle, openDatabase } from "../db/client.js";
+import { EventBus } from "../events/bus.js";
+import { createApp } from "../http/app.js";
+import { LogoDomainSchema, createLogoService } from "./index.js";
+
+const LOGO_DEV_PNG = Buffer.from("logo.dev png bytes");
+const HUNTER_AVIF = Buffer.from("hunter avif bytes");
+const FAVICON_ICO = Buffer.from("favicon ico bytes");
+
+function image(bytes: Buffer, contentType: string): Response {
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: { "content-type": contentType },
+  });
+}
+
+/** What logos.hunter.io answers for a domain it has no logo for. */
+function hunterMiss(): Response {
+  return new Response("Not Found", {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+}
+
+/** What img.logo.dev answers for an invalid token. */
+function logoDevBadToken(): Response {
+  return Response.json({ msg: "invalid api token" }, { status: 401 });
+}
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** Records every URL the server fetches and answers it with `route`. */
+function fakeWeb(route: (url: URL) => Response | Promise<Response>) {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    calls.push(url);
+    return route(new URL(url));
+  };
+  return { calls, fetchImpl };
+}
+
+const handles: DatabaseHandle[] = [];
+
+afterEach(() => {
+  for (const handle of handles.splice(0)) {
+    handle.close();
+  }
+});
+
+function createHarness(fetchImpl: typeof fetch) {
+  const handle = openDatabase(":memory:");
+  handles.push(handle);
+  const dataDir = path.join(os.tmpdir(), "nightswatch-logos-test");
+  const config: ServerConfig = {
+    host: "127.0.0.1",
+    port: 0,
+    dataDir,
+    checkpointsDir: path.join(dataDir, "checkpoints"),
+    dbPath: ":memory:",
+    webDistDir: path.join(os.tmpdir(), "nightswatch-web-dist-missing"),
+    auth: { mode: "local" },
+  };
+  const app = createApp({
+    db: handle.db,
+    sqlite: handle.sqlite,
+    config,
+    eventBus: new EventBus(),
+    fetchImpl,
+    providerWhichImpl: () => null,
+  });
+  const getLogo = (domain: string) => app.request(`/api/logos/${domain}`);
+  const saveLogoDevKey = async (value: string | null) => {
+    const res = await app.request("/api/connections/secrets/logo_dev", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    expect(res.status).toBe(200);
+  };
+  return { handle, getLogo, saveLogoDevKey };
+}
+
+async function expectImage(res: Response, bytes: Buffer, contentType: string) {
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe(contentType);
+  expect(res.headers.get("cache-control")).toBe("private, max-age=86400");
+  expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
+}
+
+describe("GET /api/logos/:domain", () => {
+  it("fetches logo.dev first with the saved key and serves its image", async () => {
+    const web = fakeWeb((url) =>
+      url.hostname === "img.logo.dev" ? image(LOGO_DEV_PNG, "image/png") : hunterMiss(),
+    );
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+    await saveLogoDevKey("  pk_live_key  ");
+
+    await expectImage(await getLogo("stripe.com"), LOGO_DEV_PNG, "image/png");
+
+    expect(web.calls).toHaveLength(1);
+    const requested = new URL(web.calls[0] ?? "");
+    expect(`${requested.origin}${requested.pathname}`).toBe("https://img.logo.dev/stripe.com");
+    expect(requested.searchParams.get("token")).toBe("pk_live_key");
+    expect(requested.searchParams.get("fallback")).toBe("404");
+  });
+
+  it("falls through to Hunter when logo.dev misses or rejects the key", async () => {
+    const web = fakeWeb((url) => {
+      if (url.hostname === "img.logo.dev") {
+        return url.pathname === "/stripe.com"
+          ? new Response("Not Found", { status: 404 })
+          : logoDevBadToken();
+      }
+      return url.hostname === "logos.hunter.io" ? image(HUNTER_AVIF, "image/avif") : hunterMiss();
+    });
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+    await saveLogoDevKey("pk_live_key");
+
+    await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
+    await expectImage(await getLogo("linear.app"), HUNTER_AVIF, "image/avif");
+
+    expect(web.calls.map((call) => new URL(call).host)).toEqual([
+      "img.logo.dev",
+      "logos.hunter.io",
+      "img.logo.dev",
+      "logos.hunter.io",
+    ]);
+  });
+
+  it("falls through to the site favicon when Hunter has no logo", async () => {
+    const web = fakeWeb((url) =>
+      url.hostname === "logos.hunter.io" ? hunterMiss() : image(FAVICON_ICO, "image/x-icon"),
+    );
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    await expectImage(await getLogo("acme.dev"), FAVICON_ICO, "image/x-icon");
+
+    expect(web.calls).toEqual(["https://logos.hunter.io/acme.dev", "https://acme.dev/favicon.ico"]);
+  });
+
+  it("rejects responses that are not usable raster images and remembers the miss", async () => {
+    const web = fakeWeb((url) => {
+      if (url.hostname === "logos.hunter.io") {
+        return url.pathname === "/html.com"
+          ? new Response("<html></html>", { headers: { "content-type": "text/html" } })
+          : image(Buffer.alloc(600 * 1024), "image/png");
+      }
+      return url.hostname === "html.com"
+        ? new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } })
+        : image(Buffer.alloc(0), "image/x-icon");
+    });
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    expect((await getLogo("html.com")).status).toBe(404);
+    expect((await getLogo("huge.com")).status).toBe(404);
+    expect(web.calls).toEqual([
+      "https://logos.hunter.io/html.com",
+      "https://html.com/favicon.ico",
+      "https://logos.hunter.io/huge.com",
+      "https://huge.com/favicon.ico",
+    ]);
+
+    expect((await getLogo("html.com")).status).toBe(404);
+    expect((await getLogo("huge.com")).status).toBe(404);
+    expect(web.calls).toHaveLength(4);
+  });
+
+  it("does not remember a miss when no provider could be reached", async () => {
+    let online = false;
+    const web = fakeWeb((url) => {
+      if (!online) {
+        throw new TypeError("fetch failed");
+      }
+      return url.hostname === "logos.hunter.io" ? image(HUNTER_AVIF, "image/avif") : hunterMiss();
+    });
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    expect((await getLogo("stripe.com")).status).toBe(404);
+    expect(web.calls).toHaveLength(2);
+
+    online = true;
+    await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
+    expect(web.calls).toHaveLength(3);
+  });
+
+  it("resolves concurrent requests for a domain once and serves later requests from the cache", async () => {
+    const hunter = deferred<Response>();
+    const web = fakeWeb(() => hunter.promise);
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    const pending = [getLogo("stripe.com"), getLogo("stripe.com"), getLogo("stripe.com")];
+    hunter.resolve(image(HUNTER_AVIF, "image/avif"));
+    for (const res of await Promise.all(pending)) {
+      await expectImage(res, HUNTER_AVIF, "image/avif");
+    }
+    await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
+
+    expect(web.calls).toEqual(["https://logos.hunter.io/stripe.com"]);
+  });
+
+  it("rejects domains that are not public hostnames before fetching anything", async () => {
+    const web = fakeWeb(() => image(HUNTER_AVIF, "image/avif"));
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    for (const domain of [
+      "localhost",
+      "127.0.0.1",
+      "stripe",
+      "STRIPE.COM",
+      "stripe.com%3A8080",
+      "stripe.com%2Ffavicon.ico",
+      "%5B%3A%3A1%5D",
+      "printer.local",
+      "router.lan",
+      "under_score.com",
+      "-stripe.com",
+      "stripe..com",
+      "stripe.com.",
+    ]) {
+      expect((await getLogo(domain)).status, domain).toBe(400);
+    }
+    expect((await getLogo("stripe.com/favicon.ico")).status).toBe(404);
+    expect(web.calls).toEqual([]);
+  });
+
+  it("walks the providers again after the logo.dev key is saved or cleared", async () => {
+    const web = fakeWeb((url) =>
+      url.hostname === "img.logo.dev"
+        ? image(LOGO_DEV_PNG, "image/png")
+        : image(HUNTER_AVIF, "image/avif"),
+    );
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+
+    await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
+    await saveLogoDevKey("pk_live_key");
+    await expectImage(await getLogo("stripe.com"), LOGO_DEV_PNG, "image/png");
+    await saveLogoDevKey(null);
+    await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
+
+    expect(web.calls.map((call) => new URL(call).host)).toEqual([
+      "logos.hunter.io",
+      "img.logo.dev",
+      "logos.hunter.io",
+    ]);
+  });
+
+  it("does not cache a resolution that started before the key changed", async () => {
+    const slowHunter = deferred<Response>();
+    const web = fakeWeb((url) =>
+      url.hostname === "img.logo.dev" ? image(LOGO_DEV_PNG, "image/png") : slowHunter.promise,
+    );
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+
+    const beforeKey = getLogo("stripe.com");
+    await saveLogoDevKey("pk_live_key");
+    slowHunter.resolve(image(HUNTER_AVIF, "image/avif"));
+    await expectImage(await beforeKey, HUNTER_AVIF, "image/avif");
+
+    await expectImage(await getLogo("stripe.com"), LOGO_DEV_PNG, "image/png");
+  });
+});
+
+describe("createLogoService cache lifetimes", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const stripe = LogoDomainSchema.parse("stripe.com");
+
+  function createService(route: (url: URL) => Response) {
+    const handle = openDatabase(":memory:");
+    handles.push(handle);
+    const web = fakeWeb(route);
+    let nowMs = Date.parse("2026-12-01T00:00:00.000Z");
+    const service = createLogoService({
+      db: handle.db,
+      fetchImpl: web.fetchImpl,
+      now: () => nowMs,
+    });
+    const advanceDays = (days: number) => {
+      nowMs += days * DAY_MS;
+    };
+    return { service, web, advanceDays };
+  }
+
+  it("keeps a found logo for 30 days", async () => {
+    const { service, web, advanceDays } = createService(() => image(HUNTER_AVIF, "image/avif"));
+
+    await service.get(stripe);
+    advanceDays(29);
+    expect(await service.get(stripe)).toEqual({ contentType: "image/avif", bytes: HUNTER_AVIF });
+    expect(web.calls).toHaveLength(1);
+
+    advanceDays(2);
+    await service.get(stripe);
+    expect(web.calls).toHaveLength(2);
+  });
+
+  it("keeps a miss for 7 days", async () => {
+    const { service, web, advanceDays } = createService(() => hunterMiss());
+
+    expect(await service.get(stripe)).toBeNull();
+    expect(web.calls).toHaveLength(2);
+    advanceDays(6);
+    expect(await service.get(stripe)).toBeNull();
+    expect(web.calls).toHaveLength(2);
+
+    advanceDays(2);
+    await service.get(stripe);
+    expect(web.calls).toHaveLength(4);
+  });
+});

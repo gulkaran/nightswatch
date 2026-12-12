@@ -1,17 +1,21 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { queryKeys, setConnectionSecret } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
   AppSettings,
   CandidateProfile,
+  ConnectionSecretsStatus,
   OperatingMode,
   ScheduleDay,
   ScheduleWindow,
+  SettingsResponse,
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
-import { Globe, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Globe, ImageIcon, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useState } from "react";
 import { JobBoardsSection } from "./JobBoardsSection";
 import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
 
@@ -212,13 +216,107 @@ export function SchedulesSettingsPage({
   );
 }
 
+function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState("");
+  const keyMutation = useMutation({
+    mutationFn: (value: string | null) => setConnectionSecret("logo_dev", value),
+    onSuccess: ({ connectionSecrets }) => {
+      setDraft("");
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev ? { ...prev, connectionSecrets } : prev,
+      );
+    },
+  });
+
+  const handleSave = (event: FormEvent) => {
+    event.preventDefault();
+    const value = draft.trim();
+    if (value.length > 0) {
+      keyMutation.mutate(value);
+    }
+  };
+
+  return (
+    <SettingsSection
+      title="Company logos"
+      description="Nightswatch fetches company logos on this server and caches them. Hunter needs no key. A logo.dev key finds logos for more companies."
+    >
+      <SettingsRow
+        label="Logo provider"
+        description={
+          logoDevKeySaved
+            ? "Tries logo.dev first, then Hunter, then the company site's favicon."
+            : "Tries Hunter first, then the company site's favicon."
+        }
+      >
+        <div className="flex items-center gap-2.5">
+          <ImageIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <Badge variant={logoDevKeySaved ? "matched" : "secondary"}>
+            {logoDevKeySaved ? "Using logo.dev" : "Using Hunter (free)"}
+          </Badge>
+        </div>
+      </SettingsRow>
+
+      <form className="space-y-2 px-4 py-3" onSubmit={handleSave}>
+        <label htmlFor="conn-logo-dev-key" className="text-xs font-medium text-foreground">
+          logo.dev publishable key
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="conn-logo-dev-key"
+            size="sm"
+            type="password"
+            autoComplete="off"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={logoDevKeySaved ? "Key saved. Paste a new key to replace it." : "pk_..."}
+            className="min-w-0 flex-1"
+          />
+          <Button size="sm" type="submit" disabled={keyMutation.isPending || draft.trim() === ""}>
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            Save
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={keyMutation.isPending || !logoDevKeySaved}
+            onClick={() => keyMutation.mutate(null)}
+          >
+            Clear
+          </Button>
+        </div>
+        <p className="text-2xs text-muted-foreground">
+          Create a publishable key on the{" "}
+          <a
+            href="https://www.logo.dev/dashboard/api-keys"
+            target="_blank"
+            rel="noreferrer"
+            className="text-foreground underline underline-offset-2"
+          >
+            logo.dev API keys page
+          </a>
+          . The key stays on this server and is never shown again.
+        </p>
+        {keyMutation.error ? (
+          <p className="text-xs text-error-foreground" role="alert">
+            {keyMutation.error.message}
+          </p>
+        ) : null}
+      </form>
+    </SettingsSection>
+  );
+}
+
 export function ConnectionsSettingsPage({
   settings,
+  connectionSecrets,
   profile,
   isSaving,
   onUpdateSettings,
 }: {
   settings: AppSettings;
+  connectionSecrets: ConnectionSecretsStatus;
   profile: CandidateProfile | null;
   isSaving: boolean;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
@@ -244,7 +342,8 @@ export function ConnectionsSettingsPage({
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          Connect recruiting email, iMessage alerts, job boards, and candidate portfolio sources.
+          Connect recruiting email, iMessage alerts, job boards, company logos, and candidate
+          portfolio sources.
         </p>
         <Button size="sm" disabled={isSaving} onClick={handleSaveConnections}>
           <Save className="h-3.5 w-3.5" aria-hidden="true" />
@@ -352,6 +451,8 @@ export function ConnectionsSettingsPage({
       </SettingsSection>
 
       <JobBoardsSection />
+
+      <CompanyLogosSection logoDevKeySaved={connectionSecrets.logo_dev} />
 
       <SettingsSection title="Portfolio sources">
         <SettingsRow

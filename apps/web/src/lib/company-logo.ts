@@ -1,3 +1,5 @@
+import { API_ENDPOINTS } from "@/lib/api";
+
 const KNOWN_COMPANY_DOMAINS: Readonly<Record<string, string>> = {
   linear: "linear.app",
   notion: "notion.so",
@@ -73,6 +75,7 @@ export function deriveCompanyDomain(company: string, postingUrl?: string | null)
   return `${slug}.com`;
 }
 
+/** Image URLs to try in order: the posting's own logo, then the server's logo route. */
 export function buildCompanyLogoCandidates(options: {
   company: string;
   logoUrl?: string | null;
@@ -80,15 +83,15 @@ export function buildCompanyLogoCandidates(options: {
 }): string[] {
   const candidates: string[] = [];
 
-  if (options.logoUrl && options.logoUrl.trim().length > 0) {
-    candidates.push(options.logoUrl.trim());
+  const logoUrl = options.logoUrl?.trim();
+  if (logoUrl) {
+    candidates.push(logoUrl);
   }
 
   const domain = deriveCompanyDomain(options.company, options.postingUrl);
   if (domain) {
-    candidates.push(`https://logos.hunter.io/${encodeURIComponent(domain)}`);
-    candidates.push(`https://${domain}/favicon.ico`);
+    candidates.push(API_ENDPOINTS.companyLogo(domain));
   }
 
-  return Array.from(new Set(candidates));
+  return candidates;
 }

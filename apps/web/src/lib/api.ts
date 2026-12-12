@@ -28,6 +28,9 @@ import {
   type CliProvider,
   type CompleteOnboardingInput,
   CompleteOnboardingRequestSchema,
+  type ConnectionSecretId,
+  type ConnectionSecretsResponse,
+  ConnectionSecretsResponseSchema,
   type CreateBoardRequest,
   CreateBoardRequestSchema,
   type CreateKnowledgeStoryRequest,
@@ -55,6 +58,7 @@ import {
   type RoutableStage,
   type ScanNowResponse,
   ScanNowResponseSchema,
+  SetConnectionSecretRequestSchema,
   type SettingsResponse,
   SettingsResponseSchema,
   type SourceId,
@@ -117,6 +121,9 @@ export const API_ENDPOINTS = {
   settingsPrompt: (stage: RoutableStage) => `/api/settings/prompts/${encodeURIComponent(stage)}`,
   settingsStories: "/api/settings/stories",
   settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
+  connectionSecret: (id: ConnectionSecretId) =>
+    `/api/connections/secrets/${encodeURIComponent(id)}`,
+  companyLogo: (domain: string) => `/api/logos/${encodeURIComponent(domain)}`,
   scan: "/api/scan",
   boards: "/api/boards",
   board: (id: string) => `/api/boards/${encodeURIComponent(id)}`,
@@ -584,6 +591,32 @@ export function updateAppSettings(
     method: "PATCH",
     body: validated.data,
     parse: (payload) => parseApiResponse(AppSettingsSchema, payload, "updated settings"),
+    fetchImpl,
+  });
+}
+
+/** Saves a write-only connection secret, or deletes it when `value` is null. */
+export function setConnectionSecret(
+  id: ConnectionSecretId,
+  value: string | null,
+  fetchImpl?: FetchLike,
+): Promise<ConnectionSecretsResponse> {
+  const validated = SetConnectionSecretRequestSchema.safeParse({ value });
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid connection secret: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.connectionSecret(id),
+    method: "PUT",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(ConnectionSecretsResponseSchema, payload, "connection secrets"),
     fetchImpl,
   });
 }

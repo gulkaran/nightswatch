@@ -11,6 +11,8 @@ import {
   BoardResponseSchema,
   CliProviderSchema,
   CompleteOnboardingRequestSchema,
+  ConnectionSecretIdSchema,
+  ConnectionSecretsResponseSchema,
   CreateBoardRequestSchema,
   CreateKnowledgeStoryRequestSchema,
   DeleteKnowledgeDocResponseSchema,
@@ -25,6 +27,7 @@ import {
   ProvidersHealthResponseSchema,
   RoutableStageParamSchema,
   ScanNowResponseSchema,
+  SetConnectionSecretRequestSchema,
   SettingsResponseSchema,
   SourceIdSchema,
   type SseEvent,
@@ -90,6 +93,7 @@ import {
   upsertProviderPreference,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
+import { LogoDomainSchema, createLogoService } from "../logos/index.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
 import {
   ensureApplicationForPosting,
@@ -133,6 +137,7 @@ import {
   upsertStageModelRoute,
   upsertStagePrompt,
 } from "../settings/index.js";
+import { getConnectionSecretsStatus, setConnectionSecret } from "../settings/secrets.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
@@ -286,6 +291,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     cachedProviders = { data: fresh, fetchedAt: Date.now() };
     return fresh;
   };
+  const logos = createLogoService({ db, fetchImpl: deps.fetchImpl });
   const onboardingAgents = createOnboardingAgentsManager({
     db,
     dataDir: config.dataDir,
@@ -1063,6 +1069,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
         providerUsage,
         modelRoutes,
         prompts,
+        connectionSecrets: getConnectionSecretsStatus(db),
       }),
       200,
     );
@@ -1135,6 +1142,51 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
     const entry = resetStagePrompt(db, stageParsed.data);
     return c.json(UpdateStagePromptResponseSchema.parse({ entry }), 200);
+  });
+
+  app.put("/api/connections/secrets/:id", async (c) => {
+    const idParsed = ConnectionSecretIdSchema.safeParse(c.req.param("id"));
+    if (!idParsed.success) {
+      return c.json({ error: "Unknown connection secret" }, 404);
+    }
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = SetConnectionSecretRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid connection secret payload", issues: parsed.error.issues },
+        400,
+      );
+    }
+    setConnectionSecret(db, idParsed.data, parsed.data.value);
+    if (idParsed.data === "logo_dev") {
+      logos.clearCache();
+    }
+    return c.json(
+      ConnectionSecretsResponseSchema.parse({ connectionSecrets: getConnectionSecretsStatus(db) }),
+      200,
+    );
+  });
+
+  app.get("/api/logos/:domain", async (c) => {
+    const domain = LogoDomainSchema.safeParse(c.req.param("domain"));
+    if (!domain.success) {
+      return c.json({ error: "Invalid logo domain" }, 400);
+    }
+    const image = await logos.get(domain.data);
+    if (!image) {
+      return c.json({ error: "Logo not found" }, 404);
+    }
+    return new Response(new Uint8Array(image.bytes), {
+      status: 200,
+      headers: {
+        "Content-Type": image.contentType,
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
   });
 
   app.post("/api/settings/stories", async (c) => {

@@ -1,5 +1,13 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  blob,
+  check,
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 export const runtimeState = sqliteTable("runtime_state", {
   id: integer("id").primaryKey(),
@@ -281,6 +289,30 @@ export const stagePrompts = sqliteTable("stage_prompts", {
   updatedAt: text("updated_at").notNull(),
 });
 
+export const connectionSecrets = sqliteTable("connection_secrets", {
+  id: text("id").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/** One row per domain. Null bytes remember that every logo provider missed. */
+export const companyLogos = sqliteTable(
+  "company_logos",
+  {
+    domain: text("domain").primaryKey(),
+    provider: text("provider"),
+    contentType: text("content_type"),
+    bytes: blob("bytes", { mode: "buffer" }),
+    fetchedAt: text("fetched_at").notNull(),
+  },
+  (table) => [
+    check(
+      "company_logos_image",
+      sql`(${table.provider} IS NULL) = (${table.bytes} IS NULL) AND (${table.contentType} IS NULL) = (${table.bytes} IS NULL)`,
+    ),
+  ],
+);
+
 export const schema = {
   runtimeState,
   candidateProfiles,
@@ -297,6 +329,8 @@ export const schema = {
   appSettings,
   stageModelRoutes,
   stagePrompts,
+  connectionSecrets,
+  companyLogos,
   applicationAnswers,
   traceSteps,
   chatMessages,

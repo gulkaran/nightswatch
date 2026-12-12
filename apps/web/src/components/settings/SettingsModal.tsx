@@ -744,6 +744,7 @@ export function SettingsModal({
                 {activeTab === "connections" ? (
                   <ConnectionsSettingsPage
                     settings={data.settings}
+                    connectionSecrets={data.connectionSecrets}
                     profile={data.profile}
                     isSaving={appSettingsMutation.isPending}
                     onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
