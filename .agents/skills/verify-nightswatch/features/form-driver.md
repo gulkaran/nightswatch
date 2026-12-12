@@ -1,0 +1,69 @@
+# Form Driver
+
+The Form Driver (`packages/form-driver`) fills an application form in a real page through the DOM alone. It reads the frame's form into typed fields, pairs them with the schema Prepare stored, writes each answer through an `Actuator`, and reads every field back into a `FillReport`. The report gives each field a status of `verified`, `mismatch`, `missing`, or `unresolved`, plus the typed value the page holds. It never clicks submit. Nothing in the server or the web UI calls it yet. The extension and the Submit Runner will inject its browser bundle, `packages/form-driver/dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver`.
+
+## Sub-features
+
+- `fd-extract`: `extract(doc, layout)` reads only the board's form root.
+  - Each control is keyed by the attribute that `BOARD_LAYOUTS` records for the board.
+  - A job-alert form, or a control owned by one through `form=`, is never read.
+  - A frame without the form returns `null`.
+- `fd-reconcile`: `reconcile(schema, pageFields)` pairs fields by key, then by a label that is unique on both sides.
+  - A pair only forms when the page's widget can hold the stored kind.
+  - A paired field is required when either side requires it.
+  - A page-only field is a gap. A stored field the page doesn't render is absent.
+- `fd-widgets`: an adapter for each widget writes a typed value and reads one back. The widgets are native inputs, textareas, selects, radio and checkbox groups, react-select comboboxes, search typeaheads, intl-tel-input phones, dates, file uploads (including Greenhouse's uploader), and Ashby Yes and No buttons.
+- `fd-verify`: values are compared as typed values, never as display text and never by containment.
+  - A Canadian phone reads back as `{"region":"CA"}` even though the widget shows `+1`.
+  - A school answer of `accept: ["McMaster"]` never takes "McMaster University".
+- `fd-typeahead`: the driver types the query and waits for the listbox to settle, with a timeout. It then takes an option whose normalized label is in `accept`, falls back to `fallbackOptionLabel`, and otherwise reports `unresolved`.
+- `fd-stable`: `fill()` repeats while writes reveal new fields, up to `maxPasses` (default 5). Gaps go to the `draft` hook. `passes` and `stable` are in the report.
+- `fd-confirm`: `isConfirmed(doc, layout)` checks the board's recorded confirmation markers.
+  - Greenhouse uses the `/confirmation` route.
+  - Lever uses `/thanks` and `[data-qa="msg-submit-success"]`.
+  - Ashby uses `.ashby-application-form-success-container`.
+  - Workable uses its success sentence.
+
+## How to get to it (user POV)
+
+- No user entry point exists yet. The extension (assisted boards) and the Submit Runner (automatic boards) will call it in later steps.
+- Developers drive it with `scripts/form-driver-live.mjs` against a real posting. The script reads its plan from a launched instance's `GET /api/applications/<id>` or from a plan file.
+
+## Driving it with control-nightswatch
+
+Preconditions:
+
+- Run `pnpm run build`. Check that `packages/form-driver/dist/form-driver.iife.js` exists.
+- Playwright and Google Chrome are installed. Playwright is not a workspace dependency. Pass its module directory with `--playwright <dir>` or `NIGHTSWATCH_PLAYWRIGHT`. For example, `npx -y playwright@latest --version` leaves it under `~/.npm/_npx/<hash>/node_modules/playwright`.
+- Launch an `onboarded` instance with a `PATH` that leaves out the provider CLIs, so Prepare spends no model usage: `PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs launch --scenario onboarded --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
+- `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0`, and `GET /api/providers` reports every provider with `installed: false`.
+
+Steps:
+
+- **Capture a real schema.** Ingest a live Greenhouse posting with `curl -fsS -X POST -H "Content-Type: application/json" -d '{"url":"https://job-boards.greenhouse.io/discord/jobs/8942144002"}' "$BASE_URL/api/jobs/ingest-url"`, then queue it with `curl -fsS -X POST "$BASE_URL/api/postings/<postingId>/prepare"`.
+  - Poll `GET /api/applications/<appId>` until `prepare.status` is `failed`.
+  - `capture_form` is `succeeded` and `extract_keywords` failed for lack of a CLI.
+  - `fields` holds the captured schema with every answer `unresolved`.
+- **Fill the live page.** Write an answers file such as `{"first_name":{"kind":"text","text":"Ada"},"phone":{"kind":"phone","e164":"+14165550134","region":"CA"},...}` keyed by the captured field keys. Then run `node .agents/skills/verify-nightswatch/scripts/form-driver-live.mjs --url <posting URL> --board greenhouse --run-dir "$RUN_DIR" --application <appId> --answers answers.json --resume <file.pdf> --evidence-dir "$EVIDENCE_DIR/live" --playwright <dir>`.
+  - `summary.json` shows `submitEventsCancelled: 0` and `confirmed: false`.
+  - `blockedRequests` lists only aborted non-GET requests, such as the resume's S3 upload.
+  - `fill-report.json` holds one entry for each field.
+  - `fill.png` shows the filled form.
+- **Check typed verification.** In `fill-report.json`, check these fields:
+  - `phone` is `verified` with `observed: {"kind":"phone","e164":"+14165550134","region":"CA"}`, while the screenshot shows the Canadian flag and `+1`.
+  - Choice fields are `verified` with the stored Greenhouse option ids.
+  - A `null` answer on a blank optional field is `verified` with `observed: null`.
+  - The API's text `location` is `missing`, because the page renders a `candidate-location` typeahead instead.
+- **Check the typeahead and fallback.** First run with `"f_9f9c02162a6ae191":{"kind":"search_choice","query":"McMaster","accept":["McMaster University"],"fallbackOptionLabel":"Other"}`. Then run again with an unlisted school.
+  - The first run observes `McMaster University`. The second run observes `Other`. Both are `verified`.
+  - A gap that the answers file covers, such as `candidate-location`, is answered through the `draft` hook and shows in `drafted`.
+- **Clean up.** Run `control-nightswatch.mjs stop --run-dir "$RUN_DIR"`.
+
+## Gotchas
+
+- Never let the page submit. The script aborts every request other than GET, HEAD, and OPTIONS, and it cancels any `submit` event. Keep both guards when you extend it.
+- The script blocks Greenhouse's S3 upload, so the resume reports `mismatch` with `The upload didn't finish within 6000 ms`. This is expected. The jsdom suite covers the landed upload with markup taken from Greenhouse's client bundle.
+- Greenhouse hides intl-tel-input's own country button. The driver picks the country in the board's `#country` picker by the option's flag, not by its `Canada +1` text.
+- The fixtures in `packages/form-driver/test/fixtures/` are real saved pages with their scripts removed. Their widget behavior is emulated in `test/widgets.ts`. The emulators for react-select, intl-tel-input, the Greenhouse uploader, and the Ashby buttons are synthetic, and so is the "Other" follow-up question.
+- Ashby and Workable confirmation markers come from their client bundles, not from real submissions.
+- `pnpm --filter @nightswatch/form-driver run test` takes about 20 seconds, because jsdom resolves styles slowly on Lever's 3,301-option select.

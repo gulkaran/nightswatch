@@ -144,3 +144,7 @@ All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/script
 - `doctor --run-dir <dir>` checks PID liveness, `/api/health`, `/` HTML root mount, and `/api/events` initial `connected` frame.
 - `sse-probe --run-dir <dir> [--timeout-ms 4000] [--trigger-cmd "<cmd>"] [--max-events <n>]` subscribes to `/api/events`, runs `--trigger-cmd` after `connected` arrives (with `NIGHTSWATCH_BASE_URL` and `NIGHTSWATCH_RUN_DIR` exported), and prints all captured SSE frames as JSON.
 - `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.
+
+`.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
+
+- `--url <page> --board <greenhouse|lever|ashby|workable> (--plan <plan.json> | --run-dir <dir> --application <id>) --evidence-dir <dir> [--answers <answers.json>] [--resume <file.pdf>] [--playwright <dir>] [--channel <chrome|chromium>]` injects `packages/form-driver/dist/form-driver.iife.js` and runs `extract` and `fill`. It writes `fill-report.json`, `extracted.json`, `plan.json`, `summary.json` (pass count, status counts, blocked requests, cancelled submits), and a full-page `fill.png`. Playwright comes from `--playwright` or `NIGHTSWATCH_PLAYWRIGHT`, because it is not a workspace dependency.
