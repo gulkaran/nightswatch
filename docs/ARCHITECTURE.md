@@ -28,6 +28,8 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `application_answers` stores filled form fields uniquely keyed by `(application_id, field_key)`.
 - `trace_steps` records per-stage execution history (`stage`, `status`, `provider`, `model`, `duration_ms`, `retries`, `error`, and timestamps).
 - `chat_messages` stores messages scoped by `(application_id, section)` across the three section threads (`job_posting`, `resume`, `answers`).
+- `connection_secrets` stores write-only credentials keyed by `ConnectionSecretIdSchema`, which today holds only `logo_dev`. Values are plaintext, because an encryption key would sit in the same data directory. No response returns a value.
+- `company_logos` caches one logo per domain in `provider`, `content_type`, and `bytes`. A remembered miss has all three null, which a `CHECK` constraint enforces.
 
 Candidate knowledge retrieval replaces embedding search (`@huggingface/transformers`, `sqlite-vec`, and `sharp`) with SQLite FTS5 and structured SQL reads. Migration `apps/server/drizzle/0001_fts5_knowledge.sql` defines the external-content virtual table `knowledge_docs_fts` backed by `knowledge_docs` (`content_rowid='rowid'`) over `title` and `content`. Three triggers keep the index synchronized automatically (`knowledge_docs_ai` on insert, `knowledge_docs_ad` on delete, and `knowledge_docs_au` on update).
 
@@ -121,6 +123,17 @@ Each application moves through six ordered stages defined by `PipelineStageSchem
 
 Every stage writes a `trace_steps` row with provider, model, duration, retry count, and any error string.
 
+## Company logos
+
+The server resolves company logos, so the browser never contacts a logo provider. The code lives in `apps/server/src/logos/`.
+
+- `CompanyAvatar` in `apps/web` tries the posting's `companyLogoUrl` first, then `GET /api/logos/<domain>`, then the company initial. `deriveCompanyDomain` in `apps/web/src/lib/company-logo.ts` takes the domain from the posting URL or the company name.
+- `LOGO_PROVIDERS` in `resolve.ts` lists the providers in order. logo.dev runs only when the `logo_dev` secret is saved. It requests `fallback=404`, so an unknown domain returns `404` instead of a generated monogram. Hunter (`logos.hunter.io`) needs no key and returns `404` for a domain it has no logo for. The last provider reads `https://<domain>/favicon.ico`.
+- A provider counts only when it answers `2xx` with a raster `image/*` type and a body of 1 byte to 512 KB within 5 seconds. SVG is refused because it can carry script.
+- `company_logos` keeps a found logo for 30 days and a miss for 7 days. A miss is stored only when at least one provider answered. When every request fails at the network level, nothing is stored and the next request tries again.
+- Concurrent requests for one domain share one resolution.
+- Saving or clearing the logo.dev key empties `company_logos` and drops resolutions already in flight, so the next request walks the new provider list. Browsers keep earlier responses for up to a day, because the route sends `Cache-Control: private, max-age=86400`.
+
 ## HTTP and SSE API
 
 `apps/server` exposes JSON endpoints under `/api/*` and a real-time SSE stream validated against `@nightswatch/shared`.
@@ -128,6 +141,8 @@ Every stage writes a `trace_steps` row with provider, model, duration, retry cou
 - Health and status checks run through `GET /api/health` (`HealthResponseSchema`), which reports `status`, `service`, `version`, `authMode`, `schemaVersion`, and `uptimeSeconds`.
 - `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). It accepts `q` (case-insensitive match on token or company), `status`, and `limit`, and reports `total` before `limit` applies. `GET /api/boards/summary` reports per-source counts of active, cooling down, paused, and retired boards, plus the latest harvest run (`BoardCatalogSummarySchema`). `POST /api/boards/harvest` starts a background harvest for `sources` (default all) and returns HTTP `202` with the run, or HTTP `409` while one is running. `POST /api/boards` adds a `manual` board from a source and token or from a `url` (`CreateBoardRequestSchema`). It returns HTTP `400` for an unsupported URL, `404` for a board that does not exist, and `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
 - `GET /api/applications` filters by `bucket`, `status`, `source`, `company`, and `q`.
+- `GET /api/logos/:domain` returns the cached or newly resolved logo bytes with their content type, or HTTP `404` when no provider has one. It returns HTTP `400` unless `:domain` is a lowercase hostname with an alphabetic TLD, so IP literals, ports, paths, `localhost`, and LAN TLDs such as `.local` never reach a provider.
+- `PUT /api/connections/secrets/:id` saves a trimmed secret or deletes it when `value` is `null` (`SetConnectionSecretRequestSchema`), and returns `connectionSecrets`. `GET /api/settings` reports `connectionSecrets`, a boolean per secret read from `connection_secrets` on each request. `PATCH /api/settings` cannot change it.
 - Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
 - The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, and `daemon.state_changed`).
 
