@@ -1,0 +1,24 @@
+{
+  "name": "@nightswatch/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nightswatch/form-driver": "workspace:*",
+    "@nightswatch/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.32",
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^22.14.0",
+    "esbuild": "^0.25.12",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

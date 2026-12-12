@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import type { AnswerValue, FieldAnswer, FormField } from "@nightswatch/shared";
+import { beforeEach, describe, expect, it } from "vitest";
+import { fillFrame, readFrame } from "../src/lib/frame.js";
+import type { FrameJob } from "../src/lib/messages.js";
+
+// A Greenhouse application form, reduced to the markup the board renders for these fields.
+const FORM = `
+  <form id="application-form">
+    <div class="field"><label for="first_name">First Name*</label>
+      <input id="first_name" name="first_name" type="text"></div>
+    <div class="field"><label for="email">Email*</label>
+      <input id="email" name="email" type="text"></div>
+    <div class="field"><label for="question_9">Why this team?*</label>
+      <input id="question_9" name="question_9" type="text"></div>
+    <button type="submit">Submit application</button>
+  </form>`;
+
+function textField(key: string, label: string): FormField {
+  return { key, label, required: true, source: "api", kind: "text", options: null };
+}
+
+const ready = (text: string): FieldAnswer => ({
+  status: "ready",
+  value: { kind: "text", text },
+  origin: "profile",
+});
+
+const JOB: FrameJob = {
+  applicationId: "app-1",
+  source: "greenhouse",
+  fields: [
+    { field: textField("first_name", "First Name"), answer: ready("Ada") },
+    { field: textField("email", "Email"), answer: ready("ada@example.com") },
+  ],
+  fileNames: {},
+};
+
+const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+const flagged = () =>
+  [...document.querySelectorAll("[data-nightswatch-flag]")].map((el) => el.id || el.className);
+
+function statuses(reply: ReturnType<typeof readFrame>) {
+  return Object.fromEntries(
+    (reply.report?.fields ?? []).map((entry) => [entry.field.key, entry.status]),
+  );
+}
+
+beforeEach(() => {
+  document.body.innerHTML = FORM;
+});
+
+describe("reading a frame", () => {
+  it("reports where the form stands against the plan and writes nothing", () => {
+    input("email").value = "ada@work.example";
+
+    const reply = readFrame(document, JOB);
+
+    expect(reply.supported).toBe(true);
+    expect(statuses(reply)).toEqual({
+      first_name: "mismatch",
+      email: "mismatch",
+      question_9: "unresolved",
+    });
+    expect(reply.report?.fields.find((entry) => entry.field.key === "email")?.observed).toEqual({
+      kind: "text",
+      text: "ada@work.example",
+    });
+    expect(input("first_name").value).toBe("");
+    expect(input("email").value).toBe("ada@work.example");
+  });
+
+  it("says plainly when the board has no form layout to read", () => {
+    expect(readFrame(document, { ...JOB, source: "icims" })).toEqual({
+      supported: false,
+      report: null,
+      confirmed: false,
+    });
+  });
+});
+
+describe("filling a frame", () => {
+  it("fills planned answers and outlines the question nobody answered, leaving it blank", async () => {
+    const reply = await fillFrame(document, JOB, {}, {});
+
+    expect(statuses(reply)).toEqual({
+      first_name: "verified",
+      email: "verified",
+      question_9: "unresolved",
+    });
+    expect(input("first_name").value).toBe("Ada");
+    expect(input("email").value).toBe("ada@example.com");
+    expect(input("question_9").value).toBe("");
+    expect(flagged()).toEqual(["question_9"]);
+  });
+
+  it("fills a drafted answer for a question Prepare never saw", async () => {
+    const asked: string[] = [];
+    const drafted: AnswerValue = { kind: "text", text: "The data platform is the product." };
+
+    const reply = await fillFrame(
+      document,
+      JOB,
+      {},
+      {
+        draft: async (gaps) => {
+          asked.push(...gaps.map((gap) => gap.key));
+          return gaps.map((gap) => ({
+            key: gap.key,
+            answer: { status: "needs_review", value: drafted, origin: "ai" },
+          }));
+        },
+      },
+    );
+
+    expect(asked).toEqual(["question_9"]);
+    expect(statuses(reply).question_9).toBe("verified");
+    expect(input("question_9").value).toBe("The data platform is the product.");
+    expect(flagged()).toEqual([]);
+  });
+
+  it("outlines the box a person sees, not a widget's tiny inner input", async () => {
+    const wrapper = input("question_9").parentElement as HTMLElement;
+    wrapper.getBoundingClientRect = () => DOMRect.fromRect({ width: 480, height: 64 });
+
+    await fillFrame(document, JOB, {}, {});
+
+    expect(flagged()).toEqual(["field"]);
+    expect(wrapper.style.outline).toContain("solid");
+  });
+
+  it("clears the last fill's outlines once the field is answered", async () => {
+    await fillFrame(document, JOB, {}, {});
+    input("question_9").value = "Typed by the person";
+
+    await fillFrame(
+      document,
+      {
+        ...JOB,
+        fields: [
+          ...JOB.fields,
+          {
+            field: textField("question_9", "Why this team?"),
+            answer: ready("Typed by the person"),
+          },
+        ],
+      },
+      {},
+      {},
+    );
+
+    expect(flagged()).toEqual([]);
+    expect(input("question_9").style.outline).toBe("");
+  });
+});

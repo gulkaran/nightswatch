@@ -1,0 +1,250 @@
+// The service worker owns every tab's frames. The side panel asks it to read, fill, or attach,
+// and it fans each request out to the frames, one task per tab at a time, so reads never race.
+// It relays what frames announce (a form that changed, a gap to draft, a submit) and is the only
+// writer of the session's fill reports. It holds nothing that must survive its own restart.
+import { loadConnection, pairedConnection } from "./lib/connection.js";
+import { saveToDisk, setFilesWithDebugger } from "./lib/debugger-attach.js";
+import { draftFields } from "./lib/engine.js";
+import {
+  ATTACH_MARKER,
+  type AttachResult,
+  type DraftedAnswer,
+  type FrameEvent,
+  type FrameJob,
+  type FrameReply,
+  type FrameRequest,
+  type FrameResponses,
+  type PanelRequest,
+  type PanelResponses,
+  type Reply,
+  type TabForms,
+  type WireFile,
+  type WireFiles,
+  type WorkerEvent,
+  respond,
+  unwrap,
+} from "./lib/messages.js";
+import { recordReports } from "./lib/report-store.js";
+import { type TabQueue, createTabQueue } from "./lib/tab-queue.js";
+
+/** A form announces changes in bursts while a step renders; tell the panel once it settles. */
+const CHANGE_SETTLE_MS = 300;
+
+const queues = new Map<number, TabQueue>();
+const changeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+function queueFor(tabId: number): TabQueue {
+  let queue = queues.get(tabId);
+  if (!queue) {
+    queue = createTabQueue();
+    queues.set(tabId, queue);
+  }
+  return queue;
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  queues.delete(tabId);
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
+});
+
+// Each tab gets its own panel, bound to that tab, so switching tabs never mixes applications.
+chrome.action.onClicked.addListener((tab) => {
+  if (tab.id === undefined) {
+    return;
+  }
+  // Both calls run inside the click's gesture, which open() requires.
+  void chrome.sidePanel.setOptions({
+    tabId: tab.id,
+    path: `sidepanel.html?tab=${tab.id}`,
+    enabled: true,
+  });
+  void chrome.sidePanel.open({ tabId: tab.id });
+});
+
+/** Every frame of the tab, the top document first. */
+async function framesOf(tabId: number): Promise<chrome.webNavigation.GetAllFrameResultDetails[]> {
+  const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
+  return frames.filter((frame) => /^https?:/.test(frame.url)).sort((a, b) => a.frameId - b.frameId);
+}
+
+/** One frame's answer, or null when the frame has no content script (yet, or ever). */
+async function askFrame<K extends FrameRequest["kind"]>(
+  tabId: number,
+  frameId: number,
+  request: Extract<FrameRequest, { kind: K }>,
+): Promise<FrameResponses[K] | null> {
+  let reply: Reply<FrameResponses[K]> | undefined;
+  try {
+    reply = await chrome.tabs.sendMessage(tabId, request, { frameId });
+  } catch {
+    return null;
+  }
+  return unwrap(reply);
+}
+
+function tabForms(replies: { frameId: number; reply: FrameReply | null }[]): TabForms {
+  return {
+    reached: replies.some((entry) => entry.reply !== null),
+    supported: replies.some((entry) => entry.reply?.supported),
+    forms: replies.flatMap(({ frameId, reply }) =>
+      reply?.report ? [{ frameId, report: reply.report }] : [],
+    ),
+    confirmed: replies.some((entry) => entry.reply?.confirmed),
+  };
+}
+
+async function record(job: FrameJob, forms: TabForms): Promise<TabForms> {
+  if (forms.forms.length > 0) {
+    await recordReports(
+      job.applicationId,
+      forms.forms.map((form) => form.report),
+    );
+  }
+  return forms;
+}
+
+async function readTab(tabId: number, job: FrameJob): Promise<TabForms> {
+  const frames = await framesOf(tabId);
+  const replies = await Promise.all(
+    frames.map(async (frame) => ({
+      frameId: frame.frameId,
+      reply: await askFrame(tabId, frame.frameId, { kind: "frame.read", job }),
+    })),
+  );
+  return record(job, tabForms(replies));
+}
+
+/** Fills frame by frame, so the walk the person watches moves through one form at a time. */
+async function fillTab(
+  tabId: number,
+  job: FrameJob,
+  files: WireFiles,
+  draft: boolean,
+): Promise<TabForms> {
+  const replies: { frameId: number; reply: FrameReply | null }[] = [];
+  for (const frame of await framesOf(tabId)) {
+    replies.push({
+      frameId: frame.frameId,
+      reply: await askFrame(tabId, frame.frameId, { kind: "frame.fill", job, files, draft }),
+    });
+  }
+  return record(job, tabForms(replies));
+}
+
+/**
+ * The resume through the DOM first, then through the debugger when the page ignores that, and
+ * otherwise handed to the person to attach.
+ */
+async function attachTab(tabId: number, job: FrameJob, file: WireFile): Promise<AttachResult> {
+  for (const frame of await framesOf(tabId)) {
+    const attempt = await askFrame(tabId, frame.frameId, { kind: "frame.attach", job, file });
+    if (!attempt || attempt.kind === "absent") {
+      continue;
+    }
+    if (attempt.kind === "verified") {
+      return { kind: "verified", via: "data_transfer" };
+    }
+    if (attempt.marker === null) {
+      return { kind: "download", reason: attempt.reason };
+    }
+    try {
+      const path = await saveToDisk(file, job.applicationId);
+      await setFilesWithDebugger(tabId, { attribute: ATTACH_MARKER, value: attempt.marker }, path);
+    } catch (error) {
+      return { kind: "download", reason: error instanceof Error ? error.message : String(error) };
+    }
+    const landed = await askFrame(tabId, frame.frameId, { kind: "frame.await_upload", job });
+    return landed
+      ? { kind: "verified", via: "debugger" }
+      : { kind: "download", reason: "The page didn't take the file from the debugger either" };
+  }
+  return { kind: "absent" };
+}
+
+async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelRequest["kind"]]> {
+  switch (request.kind) {
+    case "tab.urls": {
+      const tab = await chrome.tabs.get(request.tabId);
+      const frames = await framesOf(request.tabId);
+      return {
+        tabUrl: tab.url ?? "",
+        frameUrls: frames.filter((frame) => frame.frameId !== 0).map((frame) => frame.url),
+      };
+    }
+    case "tab.read":
+      return queueFor(request.tabId).read(() => readTab(request.tabId, request.job));
+    case "tab.fill":
+      return queueFor(request.tabId).run(() =>
+        fillTab(request.tabId, request.job, request.files, request.draft),
+      );
+    case "tab.attach":
+      return queueFor(request.tabId).run(() => attachTab(request.tabId, request.job, request.file));
+    default: {
+      const _exhaustive: never = request;
+      return _exhaustive;
+    }
+  }
+}
+
+function announceChange(tabId: number): void {
+  clearTimeout(changeTimers.get(tabId));
+  changeTimers.set(
+    tabId,
+    setTimeout(() => {
+      changeTimers.delete(tabId);
+      const event: WorkerEvent = { kind: "tab.changed", tabId };
+      // No panel open is fine: the next panel reads the tab when it opens.
+      chrome.runtime.sendMessage(event).catch(() => {});
+    }, CHANGE_SETTLE_MS),
+  );
+}
+
+async function draftForFrame(
+  applicationId: string,
+  fields: Extract<FrameEvent, { kind: "frame.draft" }>["fields"],
+): Promise<DraftedAnswer[]> {
+  const connection = pairedConnection(await loadConnection());
+  if (!connection) {
+    throw new Error("Pair the extension first");
+  }
+  const drafted = await draftFields(connection, applicationId, fields);
+  return drafted.map((entry) => ({ key: entry.field.key, answer: entry.answer }));
+}
+
+chrome.runtime.onMessage.addListener(
+  (message: PanelRequest | FrameEvent, sender, sendResponse: (reply: Reply<unknown>) => void) => {
+    if (sender.id !== chrome.runtime.id) {
+      return false;
+    }
+    if (message.kind.startsWith("tab.")) {
+      return respond(handlePanel(message as PanelRequest), sendResponse);
+    }
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) {
+      return false;
+    }
+    const event = message as FrameEvent;
+    switch (event.kind) {
+      case "frame.controls_changed":
+        announceChange(tabId);
+        return respond(Promise.resolve(null), sendResponse);
+      case "frame.submitting":
+        return respond(
+          recordReports(event.applicationId, [event.report]).then(() => null),
+          sendResponse,
+        );
+      case "frame.draft":
+        return respond(draftForFrame(event.applicationId, event.fields), sendResponse);
+      case "frame.step":
+        // For the panel, which shows the walk's progress.
+        return false;
+      default: {
+        const _exhaustive: never = event;
+        return _exhaustive;
+      }
+    }
+  },
+);

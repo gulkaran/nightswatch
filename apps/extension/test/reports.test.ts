@@ -1,0 +1,182 @@
+import type {
+  AnswerValue,
+  ApplicationField,
+  FieldFillReport,
+  FillReport,
+  FillStatus,
+  FormField,
+} from "@nightswatch/shared";
+import { describe, expect, it } from "vitest";
+import {
+  MAX_REPORTS,
+  checklist,
+  draftableGaps,
+  mergeReport,
+  unansweredInApp,
+} from "../src/lib/reports.js";
+
+function field(key: string, overrides: Partial<FormField> = {}): FormField {
+  return {
+    key,
+    label: key.replace(/_/g, " "),
+    required: true,
+    source: "api",
+    kind: "text",
+    options: null,
+    ...overrides,
+  } as FormField;
+}
+
+const TEXT = (text: string): AnswerValue => ({ kind: "text", text });
+
+function entry(
+  form: FormField,
+  status: FillStatus,
+  observed: AnswerValue | null = null,
+): FieldFillReport {
+  return { field: form, status, expected: TEXT("planned"), observed, detail: null };
+}
+
+function report(frameUrl: string, fields: FieldFillReport[]): FillReport {
+  return { frameUrl, passes: 1, stable: true, fields };
+}
+
+function stored(form: FormField, answer: ApplicationField["answer"]): ApplicationField {
+  return {
+    applicationId: "app-1",
+    field: form,
+    answer,
+    submittedValue: null,
+    updatedAt: "2026-12-12T00:00:00.000Z",
+  };
+}
+
+const PAGE = "https://boards.example/jobs/1";
+const NAME = field("first_name");
+const EMAIL = field("email");
+const SPONSOR = field("question_9", { source: "page", label: "Do you need sponsorship?" });
+
+describe("mergeReport", () => {
+  it("keeps one report per form step when the same step is filled again", () => {
+    const first = report(PAGE, [entry(NAME, "mismatch"), entry(EMAIL, "mismatch")]);
+    const refilled = report(PAGE, [entry(NAME, "verified"), entry(EMAIL, "verified")]);
+
+    expect(mergeReport(mergeReport([], first), refilled)).toEqual([refilled]);
+  });
+
+  it("replaces the step when a conditional question appears or goes away", () => {
+    const before = report(PAGE, [entry(NAME, "verified")]);
+    const revealed = report(PAGE, [entry(NAME, "verified"), entry(SPONSOR, "unresolved")]);
+    const hidden = report(PAGE, [entry(NAME, "verified")]);
+
+    expect(mergeReport([before], revealed)).toEqual([revealed]);
+    expect(mergeReport([revealed], hidden)).toEqual([hidden]);
+  });
+
+  it("keeps every step of a multi-step form and every frame, newest last", () => {
+    const stepOne = report(PAGE, [entry(NAME, "verified")]);
+    const stepTwo = report(PAGE, [entry(EMAIL, "verified")]);
+    const embedded = report("https://embed.example/form", [entry(NAME, "verified")]);
+
+    expect(mergeReport(mergeReport([stepOne], stepTwo), embedded)).toEqual([
+      stepOne,
+      stepTwo,
+      embedded,
+    ]);
+  });
+
+  it("keeps each step though every report also lists the stored fields it doesn't show", () => {
+    const stepOne = report(PAGE, [entry(NAME, "verified"), entry(EMAIL, "missing")]);
+    const stepTwo = report(PAGE, [entry(NAME, "missing"), entry(EMAIL, "verified")]);
+
+    expect(mergeReport([stepOne], stepTwo)).toEqual([stepOne, stepTwo]);
+  });
+
+  it("keeps the record when a review step shows no fields", () => {
+    const stepOne = report(PAGE, [entry(NAME, "verified"), entry(EMAIL, "missing")]);
+    const review = report(PAGE, [entry(NAME, "missing"), entry(EMAIL, "missing")]);
+
+    expect(mergeReport([stepOne], review)).toEqual([stepOne]);
+    expect(mergeReport([], review)).toEqual([review]);
+  });
+
+  it("keeps no more reports than the engine takes", () => {
+    let reports: FillReport[] = [];
+    for (let step = 0; step < MAX_REPORTS + 5; step += 1) {
+      reports = mergeReport(reports, report(PAGE, [entry(field(`step_${step}`), "verified")]));
+    }
+
+    expect(reports).toHaveLength(MAX_REPORTS);
+    expect(reports.at(-1)?.fields[0]?.field.key).toBe(`step_${MAX_REPORTS + 4}`);
+  });
+});
+
+describe("checklist", () => {
+  it("tells a blank field from one holding a different value", () => {
+    const location = field("location");
+    const optional = field("website", { required: false });
+    const items = checklist([
+      report(PAGE, [
+        entry(NAME, "verified", TEXT("planned")),
+        entry(EMAIL, "mismatch"),
+        entry(location, "mismatch", TEXT("Somewhere else")),
+        entry(SPONSOR, "unresolved"),
+        entry(field("pronouns"), "missing"),
+        entry(optional, "mismatch"),
+      ]),
+    ]);
+
+    expect(items).toEqual([
+      { key: "first_name", label: "first name", state: "filled" },
+      { key: "email", label: "email", state: "empty" },
+      { key: "location", label: "location", state: "different" },
+      { key: "question_9", label: "Do you need sponsorship?", state: "needs_you" },
+    ]);
+  });
+
+  it("shows each field where the newest report left it", () => {
+    const items = checklist([
+      report(PAGE, [entry(NAME, "mismatch")]),
+      report("https://embed.example/form", [entry(NAME, "verified", TEXT("planned"))]),
+    ]);
+
+    expect(items).toEqual([{ key: "first_name", label: "first name", state: "filled" }]);
+  });
+});
+
+describe("draftableGaps", () => {
+  it("sends only unanswered page fields Prepare never stored, and never a file", () => {
+    const upload = field("cover_letter", { source: "page", kind: "file" });
+    const answeredGap = field("question_7", { source: "page" });
+    const gaps = draftableGaps(
+      [
+        report(PAGE, [
+          entry(NAME, "unresolved"),
+          entry(SPONSOR, "unresolved"),
+          entry(upload, "unresolved"),
+          entry(answeredGap, "unresolved"),
+          entry(field("question_8", { source: "page" }), "verified"),
+        ]),
+      ],
+      [
+        stored(NAME, { status: "unresolved", value: null, origin: null }),
+        stored(answeredGap, { status: "needs_review", value: TEXT("Drafted"), origin: "ai" }),
+      ],
+    );
+
+    expect(gaps).toEqual([SPONSOR]);
+  });
+});
+
+describe("unansweredInApp", () => {
+  it("lists required stored fields still waiting on the person", () => {
+    const optional = field("website", { required: false });
+    const pending = unansweredInApp([
+      stored(NAME, { status: "ready", value: TEXT("Ada"), origin: "profile" }),
+      stored(SPONSOR, { status: "unresolved", value: null, origin: null }),
+      stored(optional, { status: "unresolved", value: null, origin: null }),
+    ]);
+
+    expect(pending).toEqual([SPONSOR]);
+  });
+});

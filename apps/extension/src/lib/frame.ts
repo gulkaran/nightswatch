@@ -1,0 +1,231 @@
+import {
+  BOARD_LAYOUTS,
+  type BoardLayout,
+  DEFAULT_TIMING,
+  type DraftGaps,
+  type FileRef,
+  type FillStep,
+  type ReconciledField,
+  adapterFor,
+  answersMatch,
+  check,
+  domActuator,
+  extract,
+  fill,
+  isConfirmed,
+  reconcile,
+  widgetAnchor,
+} from "@nightswatch/form-driver";
+import type { AnswerAsset, AnswerValue, FillReport } from "@nightswatch/shared";
+import {
+  ATTACH_MARKER,
+  type FrameAttach,
+  type FrameJob,
+  type FrameReply,
+  type WireFile,
+  type WireFiles,
+  bytesFromBase64,
+} from "./messages.js";
+import { clearFlags, needsAttention, outline, visibleTarget } from "./walk.js";
+
+const RESUME: AnswerValue = { kind: "file", asset: "tailored_resume" };
+/** How long a resume handed over by the debugger may take to upload. */
+const UPLOAD_WAIT_MS = 20_000;
+
+export function layoutFor(job: FrameJob): BoardLayout | null {
+  return BOARD_LAYOUTS[job.source] ?? null;
+}
+
+function fileRef(file: WireFile): FileRef {
+  return { name: file.name, type: file.type, bytes: bytesFromBase64(file.base64) };
+}
+
+/**
+ * The files the plan names. A read only needs each file's name to tell which asset an upload
+ * holds, so it gets names alone; a fill gets the bytes too.
+ */
+function filesFor(job: FrameJob, wire: WireFiles = {}): Partial<Record<AnswerAsset, FileRef>> {
+  const files: Partial<Record<AnswerAsset, FileRef>> = {};
+  for (const [asset, name] of Object.entries(job.fileNames) as [AnswerAsset, string][]) {
+    const bytes = wire[asset];
+    files[asset] = bytes
+      ? fileRef(bytes)
+      : { name, type: "application/pdf", bytes: new Uint8Array() };
+  }
+  return files;
+}
+
+/** The page's fields paired with the stored ones, or null when this frame renders no form. */
+function reconciled(doc: Document, layout: BoardLayout, job: FrameJob): ReconciledField[] | null {
+  const form = extract(doc, layout);
+  return form
+    ? reconcile(
+        job.fields.map((entry) => entry.field),
+        form.fields,
+      ).fields
+    : null;
+}
+
+/** Outlines every field the person must look at after a fill, and only those. */
+export function flagReport(
+  doc: Document,
+  layout: BoardLayout,
+  job: FrameJob,
+  report: FillReport,
+): void {
+  clearFlags(doc);
+  const attention = new Set(
+    report.fields.filter((entry) => needsAttention(entry.status)).map((entry) => entry.field.key),
+  );
+  for (const entry of reconciled(doc, layout, job) ?? []) {
+    if (attention.has(entry.field.key)) {
+      outline(visibleTarget(widgetAnchor(entry.page.widget)), "flagged");
+    }
+  }
+}
+
+/** The frame's form against the plan, writing nothing. */
+export function readFrame(doc: Document, job: FrameJob): FrameReply {
+  const layout = layoutFor(job);
+  if (!layout) {
+    return { supported: false, report: null, confirmed: false };
+  }
+  return {
+    supported: true,
+    report: check({ doc, layout, fields: job.fields, files: filesFor(job) }),
+    confirmed: isConfirmed(doc, layout),
+  };
+}
+
+/** Fills the frame's form with the plan's answers, walking it in view, then flags what's left. */
+export async function fillFrame(
+  doc: Document,
+  job: FrameJob,
+  files: WireFiles,
+  options: { draft?: DraftGaps; onStep?: (step: FillStep) => void | Promise<void> },
+): Promise<FrameReply> {
+  const layout = layoutFor(job);
+  if (!layout) {
+    return { supported: false, report: null, confirmed: false };
+  }
+  if (!extract(doc, layout)) {
+    return { supported: true, report: null, confirmed: isConfirmed(doc, layout) };
+  }
+  clearFlags(doc);
+  const report = await fill({
+    doc,
+    layout,
+    fields: job.fields,
+    actuator: domActuator(),
+    files: filesFor(job, files),
+    draft: options.draft,
+    onStep: options.onStep,
+  });
+  if (report) {
+    flagReport(doc, layout, job, report);
+  }
+  return { supported: true, report, confirmed: isConfirmed(doc, layout) };
+}
+
+/** The field the plan answers with the tailored resume, as this frame renders it. */
+function resumeField(doc: Document, job: FrameJob) {
+  const layout = layoutFor(job);
+  const wanted = new Set(
+    job.fields
+      .filter((entry) => entry.answer.value !== null && answersMatch(RESUME, entry.answer.value))
+      .map((entry) => entry.field.key),
+  );
+  const entry = layout
+    ? reconciled(doc, layout, job)?.find((candidate) => wanted.has(candidate.field.key))
+    : undefined;
+  return entry ? { entry, layout: layout as BoardLayout } : null;
+}
+
+function fileInput(entry: ReconciledField): HTMLInputElement | null {
+  const { widget } = entry.page;
+  if (widget.kind !== "file") {
+    return null;
+  }
+  return widget.uploader
+    ? widget.uploader.container.querySelector<HTMLInputElement>('input[type="file"]')
+    : widget.input;
+}
+
+/**
+ * Attaches the resume through the DOM, as the Actuator does: the file set on the input through
+ * a DataTransfer and announced with input and change events. When the page doesn't take it,
+ * the file input is tagged for the debugger to try instead.
+ */
+export async function attachInFrame(
+  doc: Document,
+  job: FrameJob,
+  file: WireFile,
+): Promise<FrameAttach> {
+  const found = resumeField(doc, job);
+  if (!found) {
+    return { kind: "absent" };
+  }
+  const { entry } = found;
+  const target = visibleTarget(widgetAnchor(entry.page.widget));
+  target.scrollIntoView({ block: "center", inline: "nearest" });
+  outline(target, "active");
+  const env = { files: { tailored_resume: fileRef(file) }, timing: DEFAULT_TIMING };
+  const adapter = adapterFor(entry.page.widget, entry.field, env);
+  let reason = "The page didn't take the file";
+  if (!answersMatch(RESUME, adapter.read())) {
+    try {
+      const result = await adapter.write(RESUME, domActuator());
+      if (!result.ok) {
+        outline(target, "flagged");
+        // The field holds a file someone chose, or offers no input: never replace it.
+        return { kind: "rejected", reason: result.reason, marker: null };
+      }
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
+    }
+  }
+  // Read again: an uploader re-renders while it uploads.
+  const after = resumeField(doc, job);
+  if (
+    after &&
+    answersMatch(RESUME, adapterFor(after.entry.page.widget, after.entry.field, env).read())
+  ) {
+    outline(target, "verified");
+    return { kind: "verified" };
+  }
+  outline(target, "flagged");
+  const input = after ? fileInput(after.entry) : null;
+  if (!input) {
+    return { kind: "rejected", reason, marker: null };
+  }
+  const marker = crypto.randomUUID();
+  input.setAttribute(ATTACH_MARKER, marker);
+  return { kind: "rejected", reason, marker };
+}
+
+/** Waits for the resume the debugger attached to land, true once the field reads back as it. */
+export async function awaitUpload(doc: Document, job: FrameJob): Promise<boolean> {
+  const name = job.fileNames.tailored_resume;
+  if (!name) {
+    return false;
+  }
+  const env = {
+    files: { tailored_resume: { name, type: "application/pdf", bytes: new Uint8Array() } },
+    timing: DEFAULT_TIMING,
+  };
+  const deadline = Date.now() + UPLOAD_WAIT_MS;
+  for (;;) {
+    const found = resumeField(doc, job);
+    if (
+      found &&
+      answersMatch(RESUME, adapterFor(found.entry.page.widget, found.entry.field, env).read())
+    ) {
+      outline(visibleTarget(widgetAnchor(found.entry.page.widget)), "verified");
+      return true;
+    }
+    if (Date.now() > deadline) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}

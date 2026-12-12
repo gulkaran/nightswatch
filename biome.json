@@ -111,6 +111,33 @@
           }
         }
       }
+    },
+    {
+      "include": ["apps/extension/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@nightswatch/server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../../server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../apps/server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../../apps/server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "better-sqlite3": "The extension keeps no database: the engine owns every stored record.",
+                  "drizzle-orm": "The extension keeps no database: the engine owns every stored record.",
+                  "drizzle-orm/better-sqlite3": "The extension keeps no database: the engine owns every stored record.",
+                  "@anthropic-ai/sdk": "The extension runs no AI: the engine drafts answers through the draft endpoint.",
+                  "openai": "The extension runs no AI: the engine drafts answers through the draft endpoint."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

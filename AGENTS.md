@@ -8,11 +8,11 @@ This file holds workspace commands, monorepo boundaries, persistence rules, and 
 
 Run all commands from the repository root using `pnpm` 12.26.0 on Node 24.
 
-- `pnpm run typecheck` builds `@nightswatch/shared` and typechecks every workspace package.
+- `pnpm run typecheck` builds `@nightswatch/shared` and `@nightswatch/form-driver`, then typechecks every workspace package.
 - `pnpm run lint` runs Biome linting and formatting checks across the repository.
 - `pnpm run lint:fix` applies automatic Biome lint and format fixes.
-- `pnpm run test` builds `@nightswatch/shared` and runs Vitest suites across all workspace packages.
-- `pnpm run build` compiles `@nightswatch/shared`, `@nightswatch/form-driver` (with its browser bundle), `@nightswatch/web`, and `@nightswatch/server` in dependency order.
+- `pnpm run test` builds `@nightswatch/shared` and `@nightswatch/form-driver`, then runs Vitest suites across all workspace packages.
+- `pnpm run build` compiles `@nightswatch/shared`, `@nightswatch/form-driver` (with its browser bundle), `@nightswatch/web`, `@nightswatch/server`, and `@nightswatch/extension` in dependency order. The unpacked Chrome extension lands in `apps/extension/dist`.
 - `pnpm run dev` starts the Hono backend and Vite frontend in parallel for local development.
 - `pnpm run boards:harvest -- [greenhouse|ashby|lever ...] [--apply] [--limit <n>]` discovers boards on Common Crawl and probes each new one. Without `--apply` it is a dry run that writes no boards.
 - `pnpm run db:migrate` applies Drizzle SQL migrations in `apps/server/drizzle`.
@@ -27,6 +27,7 @@ Keep the backend and frontend strictly separated across workspace packages.
 
 - Put every shared Zod schema, API payload, SSE event type, and domain helper in `packages/shared`.
 - Never import from `apps/server` or `@nightswatch/server` inside `apps/web`. Biome enforces this rule with `noRestrictedImports` in `biome.json`.
+- Keep `apps/extension` a thin client. It never imports `apps/server`, a database driver, or an AI SDK, and talks to the engine only over `/api/extension/*`. Biome enforces this with `noRestrictedImports`.
 - Keep `packages/form-driver` DOM-only. Its source never imports Playwright, an extension API, Node built-ins, or `apps/server`. Biome enforces this with `noRestrictedImports`, and its tsconfig loads no Node types.
 - Communicate between `apps/web` and `apps/server` only over HTTP endpoints and the SSE stream.
 
