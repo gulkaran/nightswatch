@@ -3,6 +3,7 @@ import {
   type FetchLike,
   completeOnboarding,
   createBoard,
+  createExtensionPairingCode,
   dismissCompany,
   dismissPosting,
   fetchApplicationDetail,
@@ -10,6 +11,7 @@ import {
   fetchBoards,
   fetchHealth,
   fetchMissionControl,
+  fetchPairedExtensions,
   ingestJobUrl,
   loginWithToken,
   markMissionControlVisited,
@@ -17,6 +19,7 @@ import {
   parseSseEvent,
   preparePosting,
   restorePostings,
+  revokePairedExtension,
   triggerBoardScan,
   updateApplicationField,
   updateDaemonState,
@@ -689,5 +692,39 @@ describe("board catalog client", () => {
     await expect(createBoard({ url: "https://jobs.ashbyhq.com/nope" }, fetchImpl)).rejects.toThrow(
       'No Ashby board named "nope"',
     );
+  });
+});
+
+describe("extension pairing client", () => {
+  it("issues a pairing code, lists paired browsers, and revokes one", async () => {
+    const requests: Array<{ url: string; method?: string }> = [];
+    const record = (url: string, init?: RequestInit) =>
+      requests.push({ url, method: init?.method });
+    const extension = {
+      id: "ext-1",
+      deviceName: "Chrome on MacBook",
+      pairedAt: "2026-12-12T07:00:00.000Z",
+      lastUsedAt: null,
+    };
+
+    const code = await createExtensionPairingCode(
+      createJsonFetch(201, { code: "ABCD-EFGH", expiresAt: "2026-12-12T07:10:00.000Z" }, record),
+    );
+    expect(code.code).toBe("ABCD-EFGH");
+    const listed = await fetchPairedExtensions(
+      createJsonFetch(200, { extensions: [extension] }, record),
+    );
+    expect(listed.extensions).toEqual([extension]);
+    const afterRevoke = await revokePairedExtension(
+      "ext/1",
+      createJsonFetch(200, { extensions: [] }, record),
+    );
+    expect(afterRevoke.extensions).toEqual([]);
+
+    expect(requests).toEqual([
+      { url: "/api/connections/extensions/pairing-code", method: "POST" },
+      { url: "/api/connections/extensions", method: "GET" },
+      { url: "/api/connections/extensions/ext%2F1", method: "DELETE" },
+    ]);
   });
 });

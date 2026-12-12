@@ -15,6 +15,7 @@ import type {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Globe, ImageIcon, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import { ExtensionPairingSection } from "./ExtensionPairingSection";
 import { JobBoardsSection } from "./JobBoardsSection";
 import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
@@ -326,8 +327,8 @@ export function ConnectionsSettingsPage({
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          Connect recruiting email, iMessage alerts, job boards, company logos, and candidate
-          portfolio sources.
+          Connect recruiting email, iMessage alerts, the browser extension, job boards, company
+          logos, and candidate portfolio sources.
         </p>
         <Button size="sm" disabled={isSaving} onClick={handleSaveConnections}>
           <Save className="h-3.5 w-3.5" aria-hidden="true" />
@@ -433,6 +434,8 @@ export function ConnectionsSettingsPage({
           </div>
         </div>
       </SettingsSection>
+
+      <ExtensionPairingSection />
 
       <JobBoardsSection />
 

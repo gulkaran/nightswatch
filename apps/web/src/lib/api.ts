@@ -39,6 +39,8 @@ import {
   type DeleteKnowledgeDocResponse,
   DeleteKnowledgeDocResponseSchema,
   DismissCompanyRequestSchema,
+  type ExtensionPairingCode,
+  ExtensionPairingCodeSchema,
   type HealthResponse,
   HealthResponseSchema,
   type IngestJobUrlResponse,
@@ -53,6 +55,8 @@ import {
   OnboardingStateResponseSchema,
   type OpenFindingResponse,
   OpenFindingResponseSchema,
+  type PairedExtensionsResponse,
+  PairedExtensionsResponseSchema,
   type PostingDismissal,
   PostingDismissalSchema,
   type PreparePostingResponse,
@@ -131,6 +135,9 @@ export const API_ENDPOINTS = {
   settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
   connectionSecret: (id: ConnectionSecretId) =>
     `/api/connections/secrets/${encodeURIComponent(id)}`,
+  pairedExtensions: "/api/connections/extensions",
+  pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
+  extensionPairingCode: "/api/connections/extensions/pairing-code",
   companyLogo: (domain: string) => `/api/logos/${encodeURIComponent(domain)}`,
   scan: "/api/scan",
   boards: "/api/boards",
@@ -161,6 +168,7 @@ export const queryKeys = {
   onboarding: ["onboarding"] as const,
   providers: ["providers"] as const,
   settings: ["settings"] as const,
+  pairedExtensions: ["paired-extensions"] as const,
   boardsSummary: ["boards-summary"] as const,
   boards: (filters: { q: string; status?: BoardStatus }) => ["boards", filters] as const,
   applications: (filters?: {
@@ -675,6 +683,38 @@ export function setConnectionSecret(
     body: validated.data,
     parse: (payload) =>
       parseApiResponse(ConnectionSecretsResponseSchema, payload, "connection secrets"),
+    fetchImpl,
+  });
+}
+
+export function fetchPairedExtensions(fetchImpl?: FetchLike): Promise<PairedExtensionsResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.pairedExtensions,
+    parse: (payload) =>
+      parseApiResponse(PairedExtensionsResponseSchema, payload, "paired extensions"),
+    fetchImpl,
+  });
+}
+
+/** Issues a one-time code the extension trades for its token. A new code replaces the last. */
+export function createExtensionPairingCode(fetchImpl?: FetchLike): Promise<ExtensionPairingCode> {
+  return requestJson({
+    url: API_ENDPOINTS.extensionPairingCode,
+    method: "POST",
+    parse: (payload) => parseApiResponse(ExtensionPairingCodeSchema, payload, "pairing code"),
+    fetchImpl,
+  });
+}
+
+export function revokePairedExtension(
+  id: string,
+  fetchImpl?: FetchLike,
+): Promise<PairedExtensionsResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.pairedExtension(id),
+    method: "DELETE",
+    parse: (payload) =>
+      parseApiResponse(PairedExtensionsResponseSchema, payload, "paired extensions"),
     fetchImpl,
   });
 }
