@@ -1,4 +1,5 @@
 import {
+  type AnswerValue,
   type AppSettings,
   type ApplicationField,
   ApplicationFieldSchema,
@@ -23,17 +24,21 @@ import {
   type KnowledgeDoc,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
+  SOURCE_REGISTRY,
   type SeedScenario,
   SeedScenarioSchema,
+  type SourceId,
   type TailoredResume,
   TailoredResumeSchema,
   type TraceStep,
   TraceStepSchema,
   UNRESOLVED_ANSWER,
+  preparedNeedsInputReason,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { boardIdFor } from "../../boards/repo.js";
 import { STARTER_BOARDS } from "../../boards/starter.js";
+import { standardProfileFields } from "../../prepare/capture-form.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
@@ -89,6 +94,15 @@ const YES_NO_OPTIONS: FieldOptions = {
     { id: "1", label: "Yes" },
     { id: "0", label: "No" },
   ],
+};
+
+/** The seeded candidate's answers to the standard profile fields, by label. */
+const SEED_PROFILE_VALUES: Readonly<Record<string, AnswerValue>> = {
+  "First name": { kind: "text", text: "Alex" },
+  "Last name": { kind: "text", text: "Rivera" },
+  Email: { kind: "text", text: "alex.rivera@example.com" },
+  Location: { kind: "text", text: "San Francisco, CA" },
+  Resume: { kind: "file", asset: "tailored_resume" },
 };
 
 /** One prepared form field. A submitted one records the answer as what the page held. */
@@ -1174,12 +1188,15 @@ function buildExpiredFilteredFigmaBundle(): {
   return { posting, application, steps };
 }
 
+/** A prepared application waiting in Needs Your Input with the reason its board calls for. */
 function buildManualApprovalBundle(options: {
   idSuffix: string;
   company: string;
-  source: "ashby" | "greenhouse";
+  source: SourceId;
   title: string;
+  /** A real posting URL shape, so the extension's tab matching finds `externalId` from it. */
   url: string;
+  externalId: string;
   boardId: string | null;
   description: string;
   matchedTerm: string;
@@ -1187,6 +1204,8 @@ function buildManualApprovalBundle(options: {
   updatedAt: string;
   /** Leaves a required salary question unresolved, as the sensitive gate does. */
   unresolvedSalary?: boolean;
+  /** The form Prepare captured. Defaults to two API questions. */
+  form?: readonly { field: FormField; answer: FieldAnswer }[];
 }): {
   posting: JobPosting;
   application: ApplicationSeed;
@@ -1199,7 +1218,7 @@ function buildManualApprovalBundle(options: {
     id: `job-${options.idSuffix}`,
     source: options.source,
     boardId: options.boardId,
-    externalId: `${options.source}-${options.idSuffix}`,
+    externalId: options.externalId,
     company: options.company,
     companyLogoUrl: null,
     title: options.title,
@@ -1230,19 +1249,11 @@ function buildManualApprovalBundle(options: {
     dismissedAt: null,
   });
 
-  const application = ApplicationSeedSchema.parse({
-    id: `app-${options.idSuffix}`,
-    jobPostingId: posting.id,
-    status: "needs_input",
-    needsInputReason: options.unresolvedSalary ? "unresolved_fields" : "review_before_submit",
-    submittedAt: null,
-    createdAt: "2026-04-15T18:16:00.000Z",
-    updatedAt: options.updatedAt,
-  });
+  const applicationId = `app-${options.idSuffix}`;
 
   const resume = TailoredResumeSchema.parse({
     id: `res-${options.idSuffix}`,
-    applicationId: application.id,
+    applicationId,
     latexSource: [
       "\\documentclass[11pt]{article}",
       "\\begin{document}",
@@ -1266,8 +1277,8 @@ function buildManualApprovalBundle(options: {
     updatedAt: options.updatedAt,
   });
 
-  const fields = [
-    seedField(application.id, options.updatedAt, {
+  const form = options.form ?? [
+    {
       field: {
         key: `${options.idSuffix}-why`,
         label: `Why are you excited to join ${options.company}?`,
@@ -1284,8 +1295,8 @@ function buildManualApprovalBundle(options: {
         },
         origin: "ai",
       },
-    }),
-    seedField(application.id, options.updatedAt, {
+    },
+    {
       field: {
         key: `${options.idSuffix}-start`,
         label: "What is your earliest available start date?",
@@ -1299,10 +1310,10 @@ function buildManualApprovalBundle(options: {
         value: { kind: "text", text: "30 days from offer acceptance" },
         origin: "ai",
       },
-    }),
+    },
     ...(options.unresolvedSalary
       ? [
-          seedField(application.id, options.updatedAt, {
+          {
             field: {
               key: `${options.idSuffix}-salary`,
               label: "What are your salary expectations?",
@@ -1310,12 +1321,23 @@ function buildManualApprovalBundle(options: {
               required: true,
               source: "api",
               options: null,
-            },
+            } satisfies FormField,
             answer: UNRESOLVED_ANSWER,
-          }),
+          },
         ]
       : []),
   ];
+  const fields = form.map((entry) => seedField(applicationId, options.updatedAt, entry));
+
+  const application = ApplicationSeedSchema.parse({
+    id: applicationId,
+    jobPostingId: posting.id,
+    status: "needs_input",
+    needsInputReason: preparedNeedsInputReason(SOURCE_REGISTRY[options.source].submitMode, fields),
+    submittedAt: null,
+    createdAt: "2026-04-15T18:16:00.000Z",
+    updatedAt: options.updatedAt,
+  });
 
   const steps = [
     TraceStepSchema.parse({
@@ -1373,7 +1395,7 @@ function buildNotionFinding(options: {
     id: `job-notion-${options.idSuffix}`,
     source: "ashby",
     boardId: "board-ashby-notion",
-    externalId: `ashby-notion-${options.idSuffix}`,
+    externalId: String(options.jobNumber),
     company: "Notion",
     companyLogoUrl: null,
     title: options.title,
@@ -1558,6 +1580,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         source: "ashby",
         title: "Staff Product Engineer",
         url: "https://jobs.ashbyhq.com/notion/8821",
+        externalId: "8821",
         boardId: "board-ashby-notion",
         description:
           "Notion is hiring a Staff Product Engineer to push the boundaries of collaborative document editors, TypeScript state engines, and offline-capable workspace views.",
@@ -1571,6 +1594,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         source: "greenhouse",
         title: "Senior Frontend Engineer",
         url: "https://boards.greenhouse.io/ramp/jobs/6210",
+        externalId: "6210",
         boardId: null,
         description:
           "Ramp is hiring a Senior Frontend Engineer to build fast React financial workflows, real-time expense tables, and accessible design systems.",
@@ -1578,6 +1602,30 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         stretchTerm: "real-time expense tables",
         updatedAt: "2026-04-15T18:35:00.000Z",
         unresolvedSalary: true,
+      });
+      // An assisted board: Prepare captured only the standard profile fields, and the
+      // extension finishes the form in the browser.
+      const acme = buildManualApprovalBundle({
+        idSuffix: "acme-senior-swe",
+        company: "Acme Robotics",
+        source: "workday",
+        title: "Senior Software Engineer, Fleet Platform",
+        url: "https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041",
+        externalId: "/job/San-Francisco-CA/Senior-Software-Engineer_JR2041",
+        boardId: null,
+        description:
+          "Acme Robotics is hiring a Senior Software Engineer to build the TypeScript and React consoles that run its warehouse robot fleet.",
+        matchedTerm: "TypeScript",
+        stretchTerm: "robot fleet",
+        updatedAt: "2026-04-15T18:40:00.000Z",
+        form: standardProfileFields().map((field) => ({
+          field,
+          answer: {
+            status: "ready",
+            value: SEED_PROFILE_VALUES[field.label] ?? null,
+            origin: "profile",
+          },
+        })),
       });
       const vercel = buildVercelBundle();
       // Notion findings beside its prepared application, one of them already dismissed, so
@@ -1620,12 +1668,18 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
-        jobPostings: [notion.posting, ramp.posting, vercel.posting, ...notionFindings],
-        applications: [notion.application, ramp.application, vercel.application],
-        tailoredResumes: [notion.resume, ramp.resume, vercel.resume],
-        fields: [...notion.fields, ...ramp.fields, ...vercel.fields],
-        traceSteps: [...notion.steps, ...ramp.steps, ...vercel.steps],
-        chatMessages: [...notion.chats, ...ramp.chats, ...vercel.chats],
+        jobPostings: [
+          notion.posting,
+          ramp.posting,
+          acme.posting,
+          vercel.posting,
+          ...notionFindings,
+        ],
+        applications: [notion.application, ramp.application, acme.application, vercel.application],
+        tailoredResumes: [notion.resume, ramp.resume, acme.resume, vercel.resume],
+        fields: [...notion.fields, ...ramp.fields, ...acme.fields, ...vercel.fields],
+        traceSteps: [...notion.steps, ...ramp.steps, ...acme.steps, ...vercel.steps],
+        chatMessages: [...notion.chats, ...ramp.chats, ...acme.chats, ...vercel.chats],
       };
     }
 

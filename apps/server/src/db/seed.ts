@@ -1,9 +1,33 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SeedScenarioSchema } from "@nightswatch/shared";
+import { isNotNull } from "drizzle-orm";
 import { loadConfig } from "../config.js";
-import { openDatabase } from "./client.js";
+import { buildTestPdf } from "../resume/test-pdf.js";
+import { type AppDatabase, openDatabase } from "./client.js";
 import { seedScenario } from "./fixtures/scenarios.js";
+import { tailoredResumes } from "./schema.js";
+
+/** Writes a one-page PDF wherever a seeded tailored resume points, so its PDF routes serve it. */
+function writeSeededResumePdfs(db: AppDatabase, dataDir: string): number {
+  const resumes = db
+    .select({ applicationId: tailoredResumes.applicationId, pdfPath: tailoredResumes.pdfPath })
+    .from(tailoredResumes)
+    .where(isNotNull(tailoredResumes.pdfPath))
+    .all();
+  for (const { applicationId, pdfPath } of resumes) {
+    const file = path.resolve(dataDir, pdfPath ?? "");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      buildTestPdf([
+        [{ x: 72, y: 720, text: `Alex Rivera, tailored resume for ${applicationId}` }],
+      ]),
+    );
+  }
+  return resumes.length;
+}
 
 function parseScenarioArg(argv: string[]): string {
   const cleaned = argv.filter((arg) => arg !== "--");
@@ -30,7 +54,10 @@ if (isDirectExecution()) {
   const handle = openDatabase(config.dbPath);
   try {
     const result = seedScenario(handle.db, handle.sqlite, scenario);
-    process.stdout.write(`${JSON.stringify({ status: "ok", dbPath: config.dbPath, ...result })}\n`);
+    const resumePdfs = writeSeededResumePdfs(handle.db, config.dataDir);
+    process.stdout.write(
+      `${JSON.stringify({ status: "ok", dbPath: config.dbPath, ...result, resumePdfs })}\n`,
+    );
   } finally {
     handle.close();
   }

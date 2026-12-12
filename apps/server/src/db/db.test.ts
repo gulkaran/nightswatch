@@ -173,6 +173,7 @@ describe("Seed scenarios", () => {
       expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: true, autoSubmit: false });
       expect(manualControl.needsInput.length).toBeGreaterThanOrEqual(1);
       expect(manualControl.needsInput.map((item) => item.needsInputReason).sort()).toEqual([
+        "extension_required",
         "review_before_submit",
         "unresolved_fields",
       ]);

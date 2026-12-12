@@ -1013,7 +1013,10 @@ describe("HTTP API & SSE", () => {
 
         const control = await readControl(app);
         expect(control.findings.filter((finding) => finding.company === "Notion")).toEqual([]);
-        expect(control.needsInput.map((item) => item.id)).toEqual(["app-ramp-senior-fe"]);
+        expect(control.needsInput.map((item) => item.id).sort()).toEqual([
+          "app-acme-senior-swe",
+          "app-ramp-senior-fe",
+        ]);
 
         const restore = await post(app, "/api/postings/restore", {
           postingIds: dismissal.postingIds,

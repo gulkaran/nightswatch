@@ -248,10 +248,10 @@ describe("retention", () => {
 
       // The expired postings with no application go whether or not they were dismissed.
       expect(deleteExpiredPostings(handle.db, 7, new Date())).toBe(2);
-      expect(posting(handle.db, "ashby-notion-editor-swe")).toBeUndefined();
-      expect(posting(handle.db, "ashby-notion-ai-pe")).toBeUndefined();
+      expect(posting(handle.db, "8822")).toBeUndefined();
+      expect(posting(handle.db, "8823")).toBeUndefined();
       // An open dismissed posting waits for its own closure, like any open posting.
-      expect(posting(handle.db, "ashby-notion-design-eng")?.dismissedAt).not.toBeNull();
+      expect(posting(handle.db, "8824")?.dismissedAt).not.toBeNull();
 
       // The application row keeps its dismissed posting, with its fields and tailored resume.
       const kept = getApplicationDetail(handle.db, "app-notion-staff-pe");
