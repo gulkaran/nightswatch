@@ -55,8 +55,8 @@ describe("Settings HTTP API", () => {
       expect(initial.settings.font).toBe("sf-pro");
       expect(initial.settings.glassOpacity).toBe(75);
       expect(initial.settings.pollingIntervalMinutes).toBe(15);
-      expect(initial.modelRoutes.length).toBe(6);
-      expect(initial.prompts.length).toBe(6);
+      expect(initial.modelRoutes.length).toBe(5);
+      expect(initial.prompts.length).toBe(5);
       expect(initial.prompts.every((p) => !p.isCustom)).toBe(true);
       expect(initial.providerUsage.length).toBe(3);
 

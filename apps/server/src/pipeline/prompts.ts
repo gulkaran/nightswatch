@@ -1,4 +1,4 @@
-import { KeywordImportanceSchema, type KeywordSpan, type PipelineStage } from "@nightswatch/shared";
+import type { PipelineStage } from "@nightswatch/shared";
 
 export const DEFAULT_EXTRACT_KEYWORDS_PROMPT = `You extract resume-relevant keywords from a job posting. You run headless in a backend pipeline with no human operator, so never ask questions. If the input is messy (raw HTML, nav menus, footers), ignore the noise and extract from the posting itself.
 
@@ -46,63 +46,6 @@ Output:
     { "keyword": "Python", "category": "technology", "importance": "preferred" }
   ]
 }`;
-
-export const DEFAULT_RANK_FINDINGS_PROMPT = `You rank one company's open job postings by how well each fits one candidate, so the candidate can apply to the best few. You run headless in a backend pipeline with no human operator, so never ask questions.
-
-Return ONLY valid JSON matching this exact shape (no markdown fences, commentary, or extra keys):
-{
-  "ranking": [
-    { "postingId": "...", "rationale": "..." }
-  ]
-}
-
-Rules:
-- Order the postings from best fit to worst. Include every postingId you were given exactly once, copied verbatim.
-- Judge fit from the candidate context and each posting's keywords only. Never use outside knowledge of the company.
-- Weigh, in order: required keywords the candidate's resume shows, seniority and years of experience, the candidate's target roles, domain overlap, then preferred keywords.
-- Rank a posting lower when it requires a qualification, clearance, or level the candidate clearly lacks.
-- rationale: one sentence of at most 25 words naming the specific overlap or gap that decides its place. Contrast it with the company's other postings when that is what separates them.`;
-
-export interface RankFindingsUserPromptInput {
-  company: string;
-  candidateSummary: string;
-  postings: readonly {
-    postingId: string;
-    title: string;
-    location: string;
-    keywords: readonly KeywordSpan[];
-  }[];
-}
-
-export function buildRankFindingsUserPrompt(input: RankFindingsUserPromptInput): string {
-  const postingBlocks = input.postings.map((posting) => {
-    const lines = [
-      `[${posting.postingId}] ${posting.title} (${posting.location || "location unknown"})`,
-    ];
-    for (const importance of KeywordImportanceSchema.options) {
-      const terms = [
-        ...new Set(
-          posting.keywords
-            .filter((span) => span.importance === importance)
-            .map((span) => span.text.toLowerCase()),
-        ),
-      ];
-      if (terms.length > 0) {
-        lines.push(`  ${importance}: ${terms.join(", ")}`);
-      }
-    }
-    return lines.join("\n");
-  });
-  return [
-    `Company: ${input.company}`,
-    "",
-    "Candidate:",
-    input.candidateSummary.trim() || "(no candidate profile on file)",
-    "",
-    `Postings (${input.postings.length}):`,
-    postingBlocks.join("\n\n"),
-  ].join("\n");
-}
 
 export const DEFAULT_STAGE_PROMPTS = {
   extract_keywords: DEFAULT_EXTRACT_KEYWORDS_PROMPT,

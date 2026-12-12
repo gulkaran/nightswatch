@@ -13,7 +13,6 @@ import {
   markMissionControlVisited,
   openFinding,
   parseSseEvent,
-  rankCompanyFindings,
   triggerBoardScan,
   updateApplicationAnswer,
   updateOperatingMode,
@@ -238,7 +237,6 @@ describe("API boundary validation", () => {
       working: [],
       submitted: [],
       findings: [],
-      rankRuns: [],
     };
 
     const result = await fetchMissionControl(createJsonFetch(200, payload));
@@ -332,7 +330,6 @@ describe("API boundary validation", () => {
       working: [],
       submitted: [],
       findings: [],
-      rankRuns: [],
     };
     const result = await updateOperatingMode(
       { operatingMode: "full_autopilot", daemonState: "paused" },
@@ -446,7 +443,6 @@ describe("API boundary validation", () => {
         working: [],
         submitted: [],
         findings: [],
-        rankRuns: [],
       }),
     );
     expect(visitResult.sinceLastVisited.submitted).toBe(0);
@@ -478,20 +474,6 @@ describe("API boundary validation", () => {
       ),
     ).rejects.toThrow("Posting not found");
     expect(openUrl).toBe("/api/postings/job-missing/application");
-
-    let rankBody = "";
-    const ranking = await rankCompanyFindings(
-      "Acme",
-      createJsonFetch(
-        202,
-        { run: { status: "running", company: "Acme", total: 3, extracted: 1 } },
-        (_url, init) => {
-          rankBody = typeof init?.body === "string" ? init.body : "";
-        },
-      ),
-    );
-    expect(JSON.parse(rankBody)).toEqual({ company: "Acme" });
-    expect(ranking.run.status).toBe("running");
 
     await expect(
       completeOnboarding({

@@ -31,6 +31,7 @@ import type { EventBus } from "../events/bus.js";
 import {
   closeUnseenPostings,
   deleteExpiredPostings,
+  fillPublishedAt,
   markPostingsListed,
   pollProvesCoverage,
   touchUnreadablePostings,
@@ -42,6 +43,8 @@ import {
 } from "../providers/index.js";
 import { type FinalResumeValidator, tailorResumeForApplication } from "../resume/index.js";
 import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
+import { tagPostingSkills } from "../skills/match.js";
+import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
 import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
 import { evaluatePostingFilter } from "./filter.js";
 
@@ -291,13 +294,23 @@ export async function ingestNormalizedPosting(input: {
     .get();
 
   if (existingPosting) {
-    // Fill gaps only: a re-hydrated body for an empty one, and a board for an unlinked row.
+    // Fill gaps only: a re-hydrated body for an empty one, a board for an unlinked row, and a
+    // publish date the row was ingested without.
     const patch: Partial<typeof jobPostings.$inferInsert> = {};
     if (existingPosting.description === "" && input.posting.description !== "") {
       patch.description = input.posting.description;
+      if (existingPosting.filterVerdict === "passed") {
+        patch.skillTagsJson = JSON.stringify(
+          tagPostingSkills({ title: existingPosting.title, description: patch.description }),
+        );
+        patch.skillTagsVersion = SKILL_TAGGER_VERSION;
+      }
     }
     if (existingPosting.boardId === null && input.boardId !== null) {
       patch.boardId = input.boardId;
+    }
+    if (existingPosting.publishedAt === null && input.posting.publishedAt !== null) {
+      patch.publishedAt = input.posting.publishedAt;
     }
     if (Object.keys(patch).length > 0) {
       input.db.update(jobPostings).set(patch).where(eq(jobPostings.id, existingPosting.id)).run();
@@ -346,6 +359,14 @@ export async function ingestNormalizedPosting(input: {
       filterVerdict: filterResult.verdict,
       filterReason: filterResult.reason,
       keywordSpansJson: "[]",
+      // Passed postings are tagged now, so every finding is scorable the moment it lands.
+      ...(filterResult.verdict === "passed"
+        ? {
+            skillTagsJson: JSON.stringify(tagPostingSkills(input.posting)),
+            skillTagsVersion: SKILL_TAGGER_VERSION,
+          }
+        : {}),
+      publishedAt: input.posting.publishedAt,
       discoveredAt,
       lastSeenAt: discoveredAt,
     })
@@ -497,6 +518,7 @@ export async function runBoardPoll(input: {
       [...outcome.postings.map((posting) => posting.externalId), ...outcome.seenExternalIds],
       listedAt,
     );
+    fillPublishedAt(input.db, board.source, outcome.seenPublishedAt);
     touchUnreadablePostings(input.db, board.source, outcome.unreadableExternalIds, listedAt);
     if (pollProvesCoverage(outcome)) {
       closedCount += closeUnseenPostings(input.db, board.id, listedAt);

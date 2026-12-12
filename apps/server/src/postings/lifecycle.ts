@@ -100,6 +100,39 @@ export function markPostingsListed(
 }
 
 /**
+ * Stores the publish date of each stored posting that has none, from a listing's dates.
+ * Reads first, so a poll whose postings already carry dates writes nothing.
+ */
+export function fillPublishedAt(
+  db: AppDatabase,
+  source: SourceId,
+  publishedAt: ReadonlyMap<string, string>,
+): number {
+  let filled = 0;
+  forEachChunk([...publishedAt.keys()], (chunk) => {
+    const missing = db
+      .select({ id: jobPostings.id, externalId: jobPostings.externalId })
+      .from(jobPostings)
+      .where(
+        and(
+          eq(jobPostings.source, source),
+          inArray(jobPostings.externalId, chunk),
+          isNull(jobPostings.publishedAt),
+        ),
+      )
+      .all();
+    for (const row of missing) {
+      db.update(jobPostings)
+        .set({ publishedAt: publishedAt.get(row.externalId) })
+        .where(eq(jobPostings.id, row.id))
+        .run();
+      filled += 1;
+    }
+  });
+  return filled;
+}
+
+/**
  * Listed postings whose detail could not be read. A transient read failure must not age an
  * open posting out, but it is not enough to reopen a closed one.
  */

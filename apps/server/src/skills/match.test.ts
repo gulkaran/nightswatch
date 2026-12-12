@@ -1,0 +1,189 @@
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { openDatabase } from "../db/client.js";
+import { candidateProfiles, jobPostings } from "../db/schema.js";
+import {
+  type CandidateSignals,
+  readCandidateSignals,
+  readRelevancePercentiles,
+  scoreFinding,
+  tagPendingPostings,
+  titleExactness,
+} from "./match.js";
+import { SKILL_TAGGER_VERSION } from "./tagger.js";
+
+const NOW = Date.parse("2026-12-11T12:00:00.000Z");
+
+function candidate(skills: string[]): CandidateSignals {
+  return { skills: new Set(skills), targetRoles: ["Software Engineer"], relevanceQuery: null };
+}
+
+function insertPosting(
+  handle: ReturnType<typeof openDatabase>,
+  values: { id: string; title: string; description: string; verdict?: "passed" | "skipped" },
+) {
+  handle.db
+    .insert(jobPostings)
+    .values({
+      id: values.id,
+      source: "greenhouse",
+      externalId: values.id,
+      company: "Acme",
+      title: values.title,
+      location: "Remote",
+      remotePolicy: "remote",
+      url: `https://example.com/${values.id}`,
+      description: values.description,
+      filterVerdict: values.verdict ?? "passed",
+      keywordSpansJson: "[]",
+      discoveredAt: "2026-12-11T00:00:00.000Z",
+      lastSeenAt: "2026-12-11T00:00:00.000Z",
+    })
+    .run();
+}
+
+describe("scoreFinding", () => {
+  const base = {
+    company: "Acme",
+    title: "Software Engineer, Payments",
+    relevancePercentile: 1,
+    publishedAt: "2026-12-11T12:00:00.000Z",
+    discoveredAt: "2026-12-11T12:00:00.000Z",
+    nowMs: NOW,
+  };
+
+  it("adds up to 100 for a perfect, fresh, exact match", () => {
+    const skillTags = ["go", "kubernetes", "postgresql", "python", "typescript"];
+    const match = scoreFinding({ ...base, skillTags, candidate: candidate(skillTags) });
+    expect(match.score).toBe(100);
+    expect(match.breakdown).toEqual({ skills: 40, relevance: 25, title: 20, freshness: 15 });
+    expect(match.missingSkills).toEqual([]);
+  });
+
+  it("discounts skill credit when a posting names fewer than five skills", () => {
+    const match = scoreFinding({
+      ...base,
+      skillTags: ["go", "rust"],
+      candidate: candidate(["go", "rust"]),
+    });
+    expect(match.breakdown.skills).toBe(16);
+  });
+
+  it("lists missing skills without vendors or the company's own name", () => {
+    const match = scoreFinding({
+      ...base,
+      company: "Stripe",
+      skillTags: ["go", "openai", "rust", "stripe"],
+      candidate: candidate(["go"]),
+    });
+    expect(match.matchedSkills.map((skill) => skill.slug)).toEqual(["go"]);
+    expect(match.missingSkills).toEqual([{ slug: "rust", label: "Rust" }]);
+  });
+
+  it("halves freshness every seven days from the publish date", () => {
+    const week = scoreFinding({
+      ...base,
+      skillTags: [],
+      publishedAt: "2026-12-04T12:00:00.000Z",
+      candidate: candidate([]),
+    });
+    expect(week.breakdown.freshness).toBe(7.5);
+    const unpublished = scoreFinding({
+      ...base,
+      skillTags: [],
+      publishedAt: null,
+      discoveredAt: "2026-11-27T12:00:00.000Z",
+      candidate: candidate([]),
+    });
+    expect(unpublished.breakdown.freshness).toBe(3.8);
+  });
+});
+
+describe("titleExactness", () => {
+  it("is 1 for a contained role and partial for shared words", () => {
+    expect(titleExactness("Senior Software Engineer, Backend", ["Software Engineer"])).toBe(1);
+    expect(titleExactness("Full Stack Engineer", ["Full-Stack Engineer"])).toBe(1);
+    expect(titleExactness("Machine Learning Engineer", ["Software Engineer"])).toBe(0.5);
+  });
+});
+
+describe("tagging and relevance", () => {
+  it("tags pending passed postings once and skips skipped ones", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      insertPosting(handle, {
+        id: "job-a",
+        title: "Engineer",
+        description: "Golang and Kubernetes",
+      });
+      insertPosting(handle, {
+        id: "job-b",
+        title: "Engineer",
+        description: "Go and Kubernetes",
+        verdict: "skipped",
+      });
+      expect(tagPendingPostings(handle.db)).toBe(1);
+      expect(tagPendingPostings(handle.db)).toBe(0);
+      const rows = handle.db.select().from(jobPostings).all();
+      const tagged = rows.find((row) => row.id === "job-a");
+      expect(tagged?.skillTagsVersion).toBe(SKILL_TAGGER_VERSION);
+      expect(JSON.parse(tagged?.skillTagsJson ?? "[]")).toEqual(["go", "kubernetes"]);
+      expect(rows.find((row) => row.id === "job-b")?.skillTagsJson).toBeNull();
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("ranks the posting that shares the candidate's words highest, title first", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      insertPosting(handle, {
+        id: "job-title",
+        title: "Payments Engineer",
+        description: "Ledgers",
+      });
+      insertPosting(handle, { id: "job-body", title: "Engineer", description: "payments work" });
+      insertPosting(handle, { id: "job-none", title: "Designer", description: "Figma" });
+      const relevance = readRelevancePercentiles(handle.db, '"payments" OR "ledgers"');
+      expect(relevance.get("job-title")).toBe(1);
+      expect(relevance.get("job-body")).toBe(0);
+      expect(relevance.has("job-none")).toBe(false);
+
+      // Editing the posting re-indexes it through the update trigger.
+      handle.db
+        .update(jobPostings)
+        .set({ description: "Figma and payments" })
+        .where(eq(jobPostings.id, "job-none"))
+        .run();
+      expect(readRelevancePercentiles(handle.db, '"payments"').has("job-none")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("reads the candidate's listed skills, résumé terms and target roles", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      handle.db
+        .insert(candidateProfiles)
+        .values({
+          id: "profile-1",
+          fullName: "Test Candidate",
+          email: "test@example.com",
+          location: "Remote",
+          summary: "",
+          workAuthorization: "US",
+          targetRolesJson: JSON.stringify(["Software Engineer"]),
+          detailsJson: JSON.stringify({ skills: ["Go", "Apache Kafka"] }),
+          updatedAt: "2026-12-11T00:00:00.000Z",
+        })
+        .run();
+      const signals = readCandidateSignals(handle.db);
+      expect([...signals.skills].sort()).toEqual(["go", "kafka"]);
+      expect(signals.targetRoles).toEqual(["Software Engineer"]);
+      expect(signals.relevanceQuery).toContain('"kafka"');
+    } finally {
+      handle.close();
+    }
+  });
+});

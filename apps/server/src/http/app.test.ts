@@ -123,7 +123,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(14);
+      expect(health.schemaVersion).toBe(15);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -141,7 +141,6 @@ describe("HTTP API & SSE", () => {
       expect(activeControl.working.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.submitted.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.findings.length).toBeGreaterThanOrEqual(1);
-      expect(activeControl.rankRuns).toEqual([]);
     } finally {
       handle.close();
     }
@@ -821,26 +820,24 @@ describe("HTTP API & SSE", () => {
     }
   });
 
-  it("rejects ranking a company with no open findings", async () => {
+  it("scores every finding locally and lists the best match first", async () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {
-      const res = await app.request("/api/findings/rank", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ company: "Nobody Inc" }),
-      });
-      expect(res.status).toBe(404);
-
-      const bad = await app.request("/api/findings/rank", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      expect(bad.status).toBe(400);
+      const res = await app.request("/api/mission-control");
+      expect(res.status).toBe(200);
+      const body = MissionControlResponseSchema.parse(await res.json());
+      const scores = body.findings.map((finding) => finding.match.score);
+      expect(scores.length).toBeGreaterThan(1);
+      expect(scores).toEqual([...scores].sort((a, b) => b - a));
+      const matched = body.findings.flatMap((finding) =>
+        finding.match.matchedSkills.map((skill) => skill.slug),
+      );
+      expect(matched).toContain("typescript");
     } finally {
       handle.close();
     }
   });
+
   it("updates lastVisitedAt checkpoint via POST /api/runtime/visit", async () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {

@@ -1,13 +1,17 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { describeApplicationStatus } from "@/components/sidebar/ApplicationRow";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { groupByCompany } from "@/lib/group-by-company";
 import { formatRelativeTime } from "@/lib/time";
-import type { ApplicationStatus, ApplicationSummary, Finding, RankRun } from "@nightswatch/shared";
+import type {
+  ApplicationStatus,
+  ApplicationSummary,
+  Finding,
+  FindingMatch,
+} from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, Loader2, Sparkles } from "lucide-react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
@@ -131,7 +135,6 @@ function CompanyGroup({
   open,
   onToggle,
   action,
-  notice,
   children,
 }: {
   company: string;
@@ -140,7 +143,6 @@ function CompanyGroup({
   open: boolean;
   onToggle: () => void;
   action?: ReactNode;
-  notice?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -157,7 +159,6 @@ function CompanyGroup({
         </Disclosure>
         {action}
       </div>
-      {notice}
       <Collapse open={open}>
         <ul className="divide-y divide-border/50 border-t border-border/50 bg-background/30">
           {children}
@@ -245,23 +246,65 @@ export function NeedsActionSection({ items }: { items: readonly ApplicationSumma
   );
 }
 
+const MATCHED_SKILLS_SHOWN = 3;
+const MISSING_SKILLS_SHOWN = 2;
+
+function scoreVariant(score: number): "matched" | "info" | "secondary" {
+  if (score >= 75) return "matched";
+  if (score >= 55) return "info";
+  return "secondary";
+}
+
+function ScoreBadge({ score, title }: { score: number; title?: string }) {
+  return (
+    <Badge
+      variant={scoreVariant(score)}
+      className="min-w-8 shrink-0 justify-center tabular-nums"
+      aria-label={`Match score ${score}`}
+      title={title}
+    >
+      {score}
+    </Badge>
+  );
+}
+
+function listSkills(skills: FindingMatch["matchedSkills"], shown: number): string {
+  const names = skills.slice(0, shown).map((skill) => skill.label);
+  const rest = skills.length - names.length;
+  return rest > 0 ? `${names.join(", ")} +${rest}` : names.join(", ");
+}
+
+/** One line naming the skills behind the score, such as "Has Go, React +4 · Missing Rust". */
+function describeMatch(match: FindingMatch): string {
+  const parts: string[] = [];
+  if (match.matchedSkills.length > 0) {
+    parts.push(`Has ${listSkills(match.matchedSkills, MATCHED_SKILLS_SHOWN)}`);
+  }
+  if (match.missingSkills.length > 0) {
+    parts.push(`Missing ${listSkills(match.missingSkills, MISSING_SKILLS_SHOWN)}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "No dictionary skills found";
+}
+
+function describeBreakdown({ breakdown }: FindingMatch): string {
+  return [
+    `Skills ${breakdown.skills}/40`,
+    `Relevance ${breakdown.relevance}/25`,
+    `Title ${breakdown.title}/20`,
+    `Freshness ${breakdown.freshness}/15`,
+  ].join(" · ");
+}
+
 function FindingRowBody({ finding }: { finding: Finding }) {
-  const detail = finding.rank?.rationale || finding.location;
+  const skills = describeMatch(finding.match);
   return (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        {finding.rank ? (
-          <span
-            className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md bg-accent px-1 text-[11px] font-semibold tabular-nums text-foreground"
-            aria-label={`Rank ${finding.rank.position}`}
-          >
-            {finding.rank.position}
-          </span>
-        ) : null}
+        <ScoreBadge score={finding.match.score} title={describeBreakdown(finding.match)} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-foreground">{finding.title}</div>
-          <div className="truncate text-xs text-muted-foreground" title={detail}>
-            {detail}
+          <div className="truncate text-xs text-muted-foreground" title={skills}>
+            {finding.location ? `${finding.location} · ${skills}` : skills}
           </div>
         </div>
       </div>
@@ -273,44 +316,9 @@ function FindingRowBody({ finding }: { finding: Finding }) {
             </Badge>
           ) : null
         }
-        timestamp={finding.discoveredAt}
+        timestamp={finding.publishedAt ?? finding.discoveredAt}
       />
     </>
-  );
-}
-
-function RankButton({
-  company,
-  run,
-  ranked,
-  onRank,
-}: {
-  company: string;
-  run: RankRun | undefined;
-  ranked: boolean;
-  onRank: () => void;
-}) {
-  if (run?.status === "running") {
-    return (
-      <Button variant="outline" size="sm" disabled aria-label={`Ranking ${company}`}>
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-        <span className="tabular-nums">
-          {run.extracted < run.total ? `Reading ${run.extracted}/${run.total}` : "Ranking"}
-        </span>
-      </Button>
-    );
-  }
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      aria-label={`${ranked ? "Re-rank" : "Rank"} ${company}`}
-      title="Extract keywords from each role and rank them against your profile"
-      onClick={onRank}
-    >
-      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-      {ranked ? "Re-rank" : "Rank"}
-    </Button>
   );
 }
 
@@ -318,20 +326,18 @@ function FindingsCompanyGroup({
   company,
   companyLogoUrl,
   findings,
-  run,
-  onRank,
   onOpen,
   openingPostingId,
 }: {
   company: string;
   companyLogoUrl: string | null;
+  /** Best match first, as the server sends them. */
   findings: readonly Finding[];
-  run: RankRun | undefined;
-  onRank: (company: string) => void;
   onOpen: (postingId: string) => void;
   openingPostingId: string | null;
 }) {
   const [open, setOpen] = useState(false);
+  const best = findings[0]?.match.score ?? 0;
   return (
     <CompanyGroup
       company={company}
@@ -340,22 +346,10 @@ function FindingsCompanyGroup({
       open={open}
       onToggle={() => setOpen((prev) => !prev)}
       action={
-        <RankButton
-          company={company}
-          run={run}
-          ranked={findings.some((finding) => finding.rank !== null)}
-          onRank={() => {
-            setOpen(true);
-            onRank(company);
-          }}
-        />
-      }
-      notice={
-        run?.status === "failed" ? (
-          <div role="alert" className="px-4 pb-2.5 pl-12 text-xs text-error-foreground">
-            Rank failed: {run.error}
-          </div>
-        ) : null
+        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+          Best
+          <ScoreBadge score={best} />
+        </span>
       }
     >
       {findings.map((finding) => (
@@ -382,27 +376,17 @@ function FindingsCompanyGroup({
 
 export function RecentFindingsSection({
   findings,
-  rankRuns,
-  onRank,
   onOpen,
   openingPostingId,
 }: {
+  /** Best match first. */
   findings: readonly Finding[];
-  rankRuns: readonly RankRun[];
-  onRank: (company: string) => void;
   onOpen: (postingId: string) => void;
   openingPostingId: string | null;
 }) {
-  const runsByCompany = new Map(rankRuns.map((run) => [run.company, run]));
-  const latestDiscovery = (group: { items: readonly Finding[] }) =>
-    group.items.reduce(
-      (latest, item) => (item.discoveredAt > latest ? item.discoveredAt : latest),
-      "",
-    );
-  // Companies with the newest finding first. Inside a company the server order holds.
-  const groups = groupByCompany(findings).sort((a, b) =>
-    latestDiscovery(b).localeCompare(latestDiscovery(a)),
-  );
+  // Grouping keeps the server's order, so each company leads with its best match and the
+  // companies arrive ordered by their best match too.
+  const groups = groupByCompany(findings);
   return (
     <MissionSection
       title="Recent Findings"
@@ -415,8 +399,6 @@ export function RecentFindingsSection({
           company={group.company}
           companyLogoUrl={group.companyLogoUrl}
           findings={group.items}
-          run={runsByCompany.get(group.company)}
-          onRank={onRank}
           onOpen={onOpen}
           openingPostingId={openingPostingId}
         />

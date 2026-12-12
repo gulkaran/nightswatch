@@ -52,13 +52,6 @@ export const SseOnboardingAgentUpdatedEventSchema = z.object({
 });
 export type SseOnboardingAgentUpdatedEvent = z.infer<typeof SseOnboardingAgentUpdatedEventSchema>;
 
-/** A company's Rank run progressed, finished, or failed. */
-export const SseFindingsRankUpdatedEventSchema = z.object({
-  type: z.literal("findings.rank_updated"),
-  company: z.string().min(1),
-});
-export type SseFindingsRankUpdatedEvent = z.infer<typeof SseFindingsRankUpdatedEventSchema>;
-
 export const SseEventSchema = z.discriminatedUnion("type", [
   SseConnectedEventSchema,
   SseHeartbeatEventSchema,
@@ -66,6 +59,5 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseDaemonStateChangedEventSchema,
   SseTailorTraceUpdatedEventSchema,
   SseOnboardingAgentUpdatedEventSchema,
-  SseFindingsRankUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

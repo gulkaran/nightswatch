@@ -8,6 +8,7 @@
       "data/**",
       ".nightswatch/**",
       "apps/server/drizzle/**",
+      "apps/server/src/skills/freehire-dictionary.ts",
       "artifacts/**"
     ]
   },

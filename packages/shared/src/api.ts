@@ -131,30 +131,34 @@ export const MissionControlMonthlyStatsSchema = z.object({
 });
 export type MissionControlMonthlyStats = z.infer<typeof MissionControlMonthlyStatsSchema>;
 
-/** Where a company's Rank run stands. A finished run leaves no entry; its ranks are persisted. */
-export const RankRunSchema = z.discriminatedUnion("status", [
-  z.object({
-    status: z.literal("running"),
-    company: z.string().min(1),
-    total: z.number().int().nonnegative(),
-    extracted: z.number().int().nonnegative(),
-  }),
-  z.object({
-    status: z.literal("failed"),
-    company: z.string().min(1),
-    error: z.string().min(1),
-    finishedAt: z.string().datetime({ offset: true }),
-  }),
-]);
-export type RankRun = z.infer<typeof RankRunSchema>;
-
-export const FindingRankSchema = z.object({
-  /** 1 is the best fit among the company's findings when it was ranked. */
-  position: z.number().int().positive(),
-  rationale: z.string(),
-  rankedAt: z.string().datetime({ offset: true }),
+/** A canonical skill from the Freehire dictionary. */
+export const SkillTagSchema = z.object({
+  slug: z.string().min(1),
+  label: z.string().min(1),
 });
-export type FindingRank = z.infer<typeof FindingRankSchema>;
+export type SkillTag = z.infer<typeof SkillTagSchema>;
+
+/** Points each signal contributed to a match score. They sum to the score before rounding. */
+export const MatchBreakdownSchema = z.object({
+  /** Up to 40. Share of the posting's skills the candidate has, discounted below 5 skills. */
+  skills: z.number().nonnegative(),
+  /** Up to 25. The posting's BM25 percentile against the candidate's résumé, skills and roles. */
+  relevance: z.number().nonnegative(),
+  /** Up to 20. How fully the title contains a target role. */
+  title: z.number().nonnegative(),
+  /** Up to 15. Halves every 7 days since the posting was published. */
+  freshness: z.number().nonnegative(),
+});
+export type MatchBreakdown = z.infer<typeof MatchBreakdownSchema>;
+
+/** How well a finding fits the candidate, computed locally from the profile at read time. */
+export const FindingMatchSchema = z.object({
+  score: z.number().int().min(0).max(100),
+  breakdown: MatchBreakdownSchema,
+  matchedSkills: z.array(SkillTagSchema),
+  missingSkills: z.array(SkillTagSchema),
+});
+export type FindingMatch = z.infer<typeof FindingMatchSchema>;
 
 /** An open posting that passed the filter. It has an application only once someone opens it. */
 export const FindingSchema = z.object({
@@ -168,7 +172,9 @@ export const FindingSchema = z.object({
   remotePolicy: z.string(),
   source: SourceIdSchema,
   discoveredAt: z.string().datetime({ offset: true }),
-  rank: FindingRankSchema.nullable(),
+  /** When the ATS says the posting went live. Null when the board does not report it. */
+  publishedAt: z.string().datetime({ offset: true }).nullable(),
+  match: FindingMatchSchema,
 });
 export type Finding = z.infer<typeof FindingSchema>;
 
@@ -184,9 +190,8 @@ export const MissionControlResponseSchema = z.object({
   needsInput: z.array(ApplicationSummarySchema),
   working: z.array(ApplicationSummarySchema),
   submitted: z.array(ApplicationSummarySchema),
-  /** Ranked findings first by position, then the newest. */
+  /** Highest match score first. */
   findings: z.array(FindingSchema),
-  rankRuns: z.array(RankRunSchema),
 });
 export type MissionControlResponse = z.infer<typeof MissionControlResponseSchema>;
 
@@ -211,16 +216,6 @@ export const IngestJobUrlResponseSchema = z.object({
   detail: ApplicationDetailSchema,
 });
 export type IngestJobUrlResponse = z.infer<typeof IngestJobUrlResponseSchema>;
-
-export const RankFindingsRequestSchema = z.object({
-  company: z.string().min(1),
-});
-export type RankFindingsRequest = z.infer<typeof RankFindingsRequestSchema>;
-
-export const RankFindingsResponseSchema = z.object({
-  run: RankRunSchema,
-});
-export type RankFindingsResponse = z.infer<typeof RankFindingsResponseSchema>;
 
 export const OpenFindingResponseSchema = z.object({
   applicationId: z.string().min(1),

@@ -13,7 +13,6 @@ import {
   ingestJobUrl,
   openFinding,
   queryKeys,
-  rankCompanyFindings,
   triggerBoardScan,
   updateOperatingMode,
 } from "@/lib/api";
@@ -70,13 +69,6 @@ export function MissionControlPage() {
     onSuccess: ({ applicationId }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
       void navigate({ to: "/apps/$id", params: { id: applicationId } });
-    },
-  });
-
-  const rankMutation = useMutation({
-    mutationFn: (company: string) => rankCompanyFindings(company),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
     },
   });
 
@@ -216,24 +208,17 @@ export function MissionControlPage() {
         <ThisMonthCard thisMonth={data.thisMonth} className="md:col-span-1 lg:col-span-3" />
       </div>
 
-      {openFindingMutation.isError || rankMutation.isError ? (
+      {openFindingMutation.isError ? (
         <div
           role="alert"
           className="flex items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
         >
-          <span>
-            {openFindingMutation.isError
-              ? `Unable to open posting: ${openFindingMutation.error.message}`
-              : `Unable to start ranking: ${rankMutation.error?.message}`}
-          </span>
+          <span>Unable to open posting: {openFindingMutation.error.message}</span>
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label="Dismiss error"
-            onClick={() => {
-              openFindingMutation.reset();
-              rankMutation.reset();
-            }}
+            onClick={() => openFindingMutation.reset()}
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
@@ -244,8 +229,6 @@ export function MissionControlPage() {
         <NeedsActionSection items={data.needsInput} />
         <RecentFindingsSection
           findings={data.findings}
-          rankRuns={data.rankRuns}
-          onRank={(company) => rankMutation.mutate(company)}
           onOpen={(postingId) => openFindingMutation.mutate(postingId)}
           openingPostingId={openFindingMutation.isPending ? openFindingMutation.variables : null}
         />

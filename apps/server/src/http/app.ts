@@ -23,8 +23,6 @@ import {
   OpenFindingResponseSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
-  RankFindingsRequestSchema,
-  RankFindingsResponseSchema,
   RoutableStageParamSchema,
   ScanNowResponseSchema,
   SettingsResponseSchema,
@@ -100,7 +98,6 @@ import {
   runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
-import { type RankRuns, startRankRun } from "../pipeline/rank.js";
 import {
   type AgenticProviderRunner,
   type CliExecutor,
@@ -251,8 +248,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
 
   const app = new Hono();
   let scanInFlight = false;
-  const rankRuns: RankRuns = new Map();
-  const missionControl = () => getMissionControl(db, [...rankRuns.values()]);
   let harvestInFlight: Promise<unknown> | null = null;
   failInterruptedHarvestRuns(db, "settings");
   const PROVIDER_CACHE_TTL_MS = 60_000;
@@ -321,7 +316,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.get("/api/mission-control", (c) => {
-    return c.json(missionControl(), 200);
+    return c.json(getMissionControl(db), 200);
   });
 
   app.patch("/api/runtime", async (c) => {
@@ -343,7 +338,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       updatedAt: updated.updatedAt,
     });
 
-    return c.json(missionControl(), 200);
+    return c.json(getMissionControl(db), 200);
   });
 
   app.post("/api/runtime/visit", (c) => {
@@ -354,7 +349,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       operatingMode: updated.operatingMode,
       updatedAt: updated.updatedAt,
     });
-    return c.json(missionControl(), 200);
+    return c.json(getMissionControl(db), 200);
   });
 
   const TextDocInputSchema = z.object({
@@ -790,37 +785,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
       OpenFindingResponseSchema.parse({ applicationId: ensured.applicationId }),
       ensured.created ? 201 : 200,
     );
-  });
-
-  app.post("/api/findings/rank", async (c) => {
-    const bodyResult = await readJsonBody(c);
-    if (!bodyResult.ok) {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-    const parsed = RankFindingsRequestSchema.safeParse(bodyResult.data);
-    if (!parsed.success) {
-      return c.json({ error: "Invalid rank request payload", issues: parsed.error.issues }, 400);
-    }
-    const result = startRankRun({
-      db,
-      sqlite,
-      eventBus,
-      runs: rankRuns,
-      company: parsed.data.company,
-      runner: deps.structuredRunner,
-    });
-    switch (result.kind) {
-      case "no_findings":
-        return c.json({ error: `No open findings for ${parsed.data.company}` }, 404);
-      case "already_running":
-        return c.json(RankFindingsResponseSchema.parse({ run: result.run }), 409);
-      case "started":
-        return c.json(RankFindingsResponseSchema.parse({ run: result.run }), 202);
-      default: {
-        const _exhaustive: never = result;
-        return _exhaustive;
-      }
-    }
   });
 
   app.get("/api/applications/:id/tailor/trace", (c) => {

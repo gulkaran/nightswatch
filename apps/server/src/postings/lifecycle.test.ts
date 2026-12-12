@@ -113,6 +113,7 @@ describe("unseen sweep", () => {
     const listing = (listed: number, unreadable: number, completedCleanly = true) => ({
       postings: [],
       seenExternalIds: Array.from({ length: listed - unreadable }, (_, i) => `s${i}`),
+      seenPublishedAt: new Map<string, string>(),
       unreadableExternalIds: Array.from({ length: unreadable }, (_, i) => `u${i}`),
       completedCleanly,
     });
@@ -293,4 +294,23 @@ it("requires readable details to reopen a previously closed tenant job", async (
   } finally {
     handle.close();
   }
+});
+
+describe("publish dates", () => {
+  it("fills a stored posting's missing publish date from the next listing", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([101]);
+      handle.db
+        .update(jobPostings)
+        .set({ publishedAt: null })
+        .where(eq(jobPostings.externalId, "101"))
+        .run();
+
+      await poll([101]);
+      expect(posting(handle.db, "101")?.publishedAt).toBe("2026-04-15T18:00:00.000Z");
+    } finally {
+      handle.close();
+    }
+  });
 });

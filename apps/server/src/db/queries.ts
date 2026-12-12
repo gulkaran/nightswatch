@@ -34,7 +34,6 @@ import {
   OnboardingAgentsStateSchema,
   type OperatingMode,
   OperatingModeSchema,
-  type RankRun,
   ResumeDiffHunkSchema,
   type SourceId,
   type TailorTraceSnapshot,
@@ -48,6 +47,12 @@ import {
 } from "@nightswatch/shared";
 import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import {
+  parseSkillTagsJson,
+  readCandidateSignals,
+  readRelevancePercentiles,
+  scoreFinding,
+} from "../skills/match.js";
 import type { AppDatabase } from "./client.js";
 import {
   appSettings,
@@ -59,7 +64,6 @@ import {
   knowledgeDocs,
   onboardingAgentRuns,
   onboardingResumeSources,
-  postingRanks,
   providerPreferences,
   runtimeState,
   tailorTraces,
@@ -285,8 +289,8 @@ function toUtcMonthIndex(iso: string | null): number | null {
   return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
 
-/** Open postings that passed the filter, ranked ones first by position, then the newest. */
-function listFindings(db: AppDatabase): Finding[] {
+/** Open postings that passed the filter, best match first. Scored now, so profile edits apply. */
+function listFindings(db: AppDatabase, nowMs: number): Finding[] {
   const rows = db
     .select({
       postingId: jobPostings.id,
@@ -299,36 +303,38 @@ function listFindings(db: AppDatabase): Finding[] {
       remotePolicy: jobPostings.remotePolicy,
       source: jobPostings.source,
       discoveredAt: jobPostings.discoveredAt,
-      rankPosition: postingRanks.position,
-      rankRationale: postingRanks.rationale,
-      rankedAt: postingRanks.rankedAt,
+      publishedAt: jobPostings.publishedAt,
+      skillTagsJson: jobPostings.skillTagsJson,
     })
     .from(jobPostings)
     .leftJoin(applications, eq(applications.jobPostingId, jobPostings.id))
-    .leftJoin(postingRanks, eq(postingRanks.jobPostingId, jobPostings.id))
     .where(and(isNull(jobPostings.closedAt), eq(jobPostings.filterVerdict, "passed")))
-    .orderBy(
-      sql`${postingRanks.position} IS NULL`,
-      asc(postingRanks.position),
-      desc(jobPostings.discoveredAt),
-    )
     .all();
+  if (rows.length === 0) return [];
 
-  return rows.map(({ rankPosition, rankRationale, rankedAt, ...row }) =>
+  const candidate = readCandidateSignals(db);
+  const relevance = readRelevancePercentiles(db, candidate.relevanceQuery);
+  const findings = rows.map(({ skillTagsJson, ...row }) =>
     FindingSchema.parse({
       ...row,
-      rank:
-        rankPosition !== null && rankRationale !== null && rankedAt !== null
-          ? { position: rankPosition, rationale: rankRationale, rankedAt }
-          : null,
+      match: scoreFinding({
+        company: row.company,
+        title: row.title,
+        skillTags: parseSkillTagsJson(skillTagsJson),
+        relevancePercentile: relevance.get(row.postingId) ?? 0,
+        publishedAt: row.publishedAt,
+        discoveredAt: row.discoveredAt,
+        candidate,
+        nowMs,
+      }),
     }),
+  );
+  return findings.sort(
+    (a, b) => b.match.score - a.match.score || b.discoveredAt.localeCompare(a.discoveredAt),
   );
 }
 
-export function getMissionControl(
-  db: AppDatabase,
-  rankRuns: readonly RankRun[] = [],
-): MissionControlResponse {
+export function getMissionControl(db: AppDatabase): MissionControlResponse {
   const runtime = getRuntimeState(db);
   const allApps = listApplications(db);
   const inBucket = (bucket: ApplicationBucket) =>
@@ -454,8 +460,7 @@ export function getMissionControl(
     needsInput,
     working,
     submitted,
-    findings: listFindings(db),
-    rankRuns,
+    findings: listFindings(db, now.getTime()),
   });
 }
 

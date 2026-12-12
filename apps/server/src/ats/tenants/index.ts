@@ -47,6 +47,9 @@ export function tenantSource(adapter: TenantAdapter): SourceAdapter {
       return {
         postings: outcome.postings.map((posting) => scoped(board.boardToken, posting)),
         seenExternalIds: outcome.seenExternalIds.map(qualify),
+        seenPublishedAt: new Map(
+          [...outcome.seenPublishedAt].map(([id, publishedAt]) => [qualify(id), publishedAt]),
+        ),
         unreadableExternalIds: outcome.unreadableExternalIds.map(qualify),
         completedCleanly: outcome.completedCleanly,
       };

@@ -158,13 +158,23 @@ describe("Phase 1A pipeline orchestrator", () => {
         throw new Error("Expected Senior Product Engineer application to be created");
       }
 
-      // Ingest runs only the deterministic filter. Keywords wait for Rank or Tailor.
+      // Ingest runs only deterministic work. LLM keywords wait for Tailor.
       const detail = getApplicationDetail(handle.db, passedApp.id);
       expect(detail?.jobPosting.keywordSpans).toEqual([]);
       expect(detail?.traceSteps.map((s) => `${s.stage}:${s.status}`)).toEqual([
         "discover:succeeded",
         "filter:succeeded",
       ]);
+
+      // A passed posting is skill-tagged at ingest. A skipped one is not.
+      const postingRows = handle.db.select().from(jobPostings).all();
+      const passedRow = postingRows.find((row) => row.title === "Senior Product Engineer");
+      const skippedRow = postingRows.find((row) => row.title === "Embedded Kernel Intern");
+      expect(JSON.parse(passedRow?.skillTagsJson ?? "[]")).toEqual(
+        expect.arrayContaining(["graphql", "react", "typescript"]),
+      );
+      expect(passedRow?.publishedAt).toBe("2026-04-15T19:00:00.000Z");
+      expect(skippedRow?.skillTagsJson).toBeNull();
     } finally {
       handle.close();
     }

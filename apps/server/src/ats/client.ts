@@ -27,6 +27,8 @@ export interface BoardPollOutcome {
   readonly postings: NormalizedAtsPosting[];
   /** Stored postings confirmed still listed. Only their timestamps need refreshing. */
   readonly seenExternalIds: string[];
+  /** Publish dates the listing reports for seen postings, keyed by external ID. */
+  readonly seenPublishedAt: ReadonlyMap<string, string>;
   /** Listed postings whose detail fetch failed transiently (timeout, 429, 5xx, empty 200). */
   readonly unreadableExternalIds: string[];
   /** False when the listing aborted part way, so absence from it proves nothing. */
@@ -71,14 +73,23 @@ export function outcomeFromListing(
 ): BoardPollOutcome {
   const postings: NormalizedAtsPosting[] = [];
   const seen: string[] = [];
+  const seenPublishedAt = new Map<string, string>();
   for (const posting of listed) {
     if (seenExternalIds.has(posting.externalId)) {
       seen.push(posting.externalId);
+      if (posting.publishedAt !== null)
+        seenPublishedAt.set(posting.externalId, posting.publishedAt);
     } else {
       postings.push(posting);
     }
   }
-  return { postings, seenExternalIds: seen, unreadableExternalIds: [], completedCleanly: true };
+  return {
+    postings,
+    seenExternalIds: seen,
+    seenPublishedAt,
+    unreadableExternalIds: [],
+    completedCleanly: true,
+  };
 }
 
 export class AtsJobNotFoundError extends Error {

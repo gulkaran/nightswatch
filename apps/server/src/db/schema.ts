@@ -107,6 +107,11 @@ export const jobPostings = sqliteTable(
     filterVerdict: text("filter_verdict").notNull(),
     filterReason: text("filter_reason"),
     keywordSpansJson: text("keyword_spans_json").notNull(),
+    /** Canonical skill slugs, written when the posting passes the filter. */
+    skillTagsJson: text("skill_tags_json"),
+    /** The `SKILL_TAGGER_VERSION` that wrote `skillTagsJson`. */
+    skillTagsVersion: text("skill_tags_version"),
+    publishedAt: text("published_at"),
     discoveredAt: text("discovered_at").notNull(),
     lastSeenAt: text("last_seen_at").notNull(),
     closedAt: text("closed_at"),
@@ -122,20 +127,6 @@ export const jobPostings = sqliteTable(
       sql`(${table.closedAt} IS NULL) = (${table.closedReason} IS NULL)`,
     ),
   ],
-);
-
-/** A posting's place in its company's latest Rank run. The row is absent until one ranks it. */
-export const postingRanks = sqliteTable(
-  "posting_ranks",
-  {
-    jobPostingId: text("job_posting_id")
-      .primaryKey()
-      .references(() => jobPostings.id, { onDelete: "cascade" }),
-    position: integer("position").notNull(),
-    rationale: text("rationale").notNull(),
-    rankedAt: text("ranked_at").notNull(),
-  },
-  (table) => [check("posting_ranks_position", sql`${table.position} >= 1`)],
 );
 
 export const applications = sqliteTable(
@@ -306,7 +297,6 @@ export const schema = {
   appSettings,
   stageModelRoutes,
   stagePrompts,
-  postingRanks,
   applicationAnswers,
   traceSteps,
   chatMessages,

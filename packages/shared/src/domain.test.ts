@@ -256,7 +256,7 @@ describe("API schemas", () => {
     ).toBe(false);
   });
 
-  it("parses MissionControlResponse findings and rank runs", () => {
+  it("parses MissionControlResponse findings and their match scores", () => {
     const valid = MissionControlResponseSchema.parse({
       onboarded: true,
       operatingMode: "approve_before_submit",
@@ -295,18 +295,23 @@ describe("API schemas", () => {
           remotePolicy: "remote",
           source: "greenhouse",
           discoveredAt: NOW,
-          rank: { position: 1, rationale: "Matches the payments work.", rankedAt: NOW },
+          publishedAt: null,
+          match: {
+            score: 72,
+            breakdown: { skills: 30, relevance: 20, title: 20, freshness: 2 },
+            matchedSkills: [{ slug: "typescript", label: "Typescript" }],
+            missingSkills: [],
+          },
         },
       ],
-      rankRuns: [{ status: "running", company: "Ramp", total: 4, extracted: 1 }],
     });
-    expect(valid.findings[0]?.rank?.position).toBe(1);
+    expect(valid.findings[0]?.match.score).toBe(72);
 
-    const failedWithoutError = MissionControlResponseSchema.safeParse({
+    const overScored = MissionControlResponseSchema.safeParse({
       ...valid,
-      rankRuns: [{ status: "failed", company: "Ramp", finishedAt: NOW }],
+      findings: [{ ...valid.findings[0], match: { ...valid.findings[0]?.match, score: 101 } }],
     });
-    expect(failedWithoutError.success).toBe(false);
+    expect(overScored.success).toBe(false);
   });
 
   it("validates mutation request payloads", () => {

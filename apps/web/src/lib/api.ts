@@ -52,8 +52,6 @@ import {
   ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
   ProvidersHealthResponseSchema,
-  type RankFindingsResponse,
-  RankFindingsResponseSchema,
   type RoutableStage,
   type ScanNowResponse,
   ScanNowResponseSchema,
@@ -129,7 +127,6 @@ export const API_ENDPOINTS = {
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
   postingApplication: (postingId: string) =>
     `/api/postings/${encodeURIComponent(postingId)}/application`,
-  findingsRank: "/api/findings/rank",
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
@@ -498,19 +495,6 @@ export function openFinding(
     url: API_ENDPOINTS.postingApplication(postingId),
     method: "POST",
     parse: (payload) => parseApiResponse(OpenFindingResponseSchema, payload, "open finding"),
-    fetchImpl,
-  });
-}
-
-export function rankCompanyFindings(
-  company: string,
-  fetchImpl?: FetchLike,
-): Promise<RankFindingsResponse> {
-  return requestJson({
-    url: API_ENDPOINTS.findingsRank,
-    method: "POST",
-    body: { company },
-    parse: (payload) => parseApiResponse(RankFindingsResponseSchema, payload, "rank findings"),
     fetchImpl,
   });
 }
@@ -957,7 +941,6 @@ const SSE_EVENT_NAMES = [
   "daemon.state_changed",
   "tailor.trace_updated",
   "onboarding.agent_updated",
-  "findings.rank_updated",
 ] as const;
 
 export function useNightswatchEvents(): SseConnectionStatus {
@@ -1006,10 +989,6 @@ export function useNightswatchEvents(): SseConnectionStatus {
             queryKeys.tailorTrace(parsed.applicationId),
             { trace: parsed.trace },
           );
-          break;
-        case "findings.rank_updated":
-          setStatus("connected");
-          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
           break;
         case "onboarding.agent_updated":
           setStatus("connected");

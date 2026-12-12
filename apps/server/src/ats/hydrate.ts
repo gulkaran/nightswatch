@@ -60,6 +60,8 @@ export async function hydrateListing<TRef extends { readonly externalId: string 
   return {
     postings,
     seenExternalIds: seen,
+    // A hydrating listing carries only references, so it reports no dates for seen postings.
+    seenPublishedAt: new Map(),
     unreadableExternalIds: unreadable,
     completedCleanly: !throttled && params.signal?.aborted !== true,
   };

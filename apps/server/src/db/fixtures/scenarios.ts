@@ -31,6 +31,7 @@ import {
 import { z } from "zod";
 import { boardIdFor } from "../../boards/repo.js";
 import { STARTER_BOARDS } from "../../boards/starter.js";
+import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import {
   appSettings,
@@ -1640,6 +1641,8 @@ export function seedScenario(
   });
 
   runTransaction();
+  // Seeds land through the same sweep that tags existing rows at startup.
+  tagPendingPostings(db);
 
   return {
     scenario,

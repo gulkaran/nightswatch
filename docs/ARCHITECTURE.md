@@ -22,8 +22,8 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
 - `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, `last_error`, `last_failure_kind`, `gone_failures`, and `gone_since`.
 - `board_harvest_runs` records each Common Crawl harvest: `trigger` (`cli` or `settings`), `sources_json`, `dry_run`, `status` (`running`, `succeeded`, or `failed`), per-source `reports_json`, `error`, `started_at`, and `finished_at`.
-- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, and serialized `keyword_spans_json`. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them. `last_seen_at` records the last poll or direct fetch that showed the posting. `closed_at` and `closed_reason` are null together while the posting is open, which a `CHECK` constraint enforces.
-- `posting_ranks` holds a posting's `position`, `rationale`, and `ranked_at` from its company's latest Rank run. A row exists only for a ranked posting, and it is deleted with its posting.
+- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, serialized `keyword_spans_json`, and the ATS `published_at` when the board reports one. A passed posting also stores its Freehire skill slugs in `skill_tags_json` and the tagger version that wrote them in `skill_tags_version`. Both stay null for skipped postings. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them. `last_seen_at` records the last poll or direct fetch that showed the posting. `closed_at` and `closed_reason` are null together while the posting is open, which a `CHECK` constraint enforces.
+- `job_postings_fts` is an FTS5 index of `posting_id`, `title`, and `description` for passed postings only. Insert, update, and delete triggers on `job_postings` keep it in step. It keys on `posting_id` because `VACUUM` may renumber the implicit rowid of a table with a text primary key.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp. `job_posting_id` uses `ON DELETE RESTRICT`, so a posting that still has an application cannot be deleted.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
 - `application_answers` stores filled form fields uniquely keyed by `(application_id, field_key)`.
@@ -115,24 +115,48 @@ Each application moves through six ordered stages defined by `PipelineStageSchem
 
 1. `discover` polls the due boards in the SQLite `boards` catalog on the configured interval (default 15 minutes) or ingests a single pasted board URL. The first sync indexes postings without queueing them. Only new postings run through the later stages, so a re-poll of an unchanged board runs no filter.
 2. `filter` evaluates deterministic rules against the candidate profile and discovery settings, assigning a `passed` or `skipped` verdict with an exact reason and no LLM call.
-3. `extract_keywords` runs a configured fast AI model to produce exact character-offset `KeywordSpan` entries on the posting description and caches them in `keyword_spans_json`. Ingest never runs it. It runs when you tailor a posting with no cached keywords, which records an `extract_keywords` trace step, and during a Rank run.
+3. `extract_keywords` runs a configured fast AI model to produce exact character-offset `KeywordSpan` entries on the posting description and caches them in `keyword_spans_json`. Ingest never runs it. It runs when you tailor a posting with no cached keywords, which records an `extract_keywords` trace step.
 4. `tailor_resume` runs an agentic tool-calling loop over candidate knowledge docs and `template.tex`. It compiles the tailored LaTeX into a PDF with Tectonic (XeTeX) and saves structured `ResumeDiffHunk` records.
 5. `autofill` drives the ATS form in Playwright Chromium, saves every filled `ApplicationAnswer`, and resolves email verification codes through Gmail IMAP when required. It pauses in `needs_input` on unresolvable blockers or in `approve_before_submit` mode.
 6. `submit` submits the completed form, sets the application status to `submitted`, and locks resume and answer edits via `isApplicationReadOnly`.
 
 Every stage writes a `trace_steps` row with provider, model, duration, retry count, and any error string.
 
-## Findings and Rank
+## Findings and match scores
 
 A finding is an open posting with a `passed` verdict. It has an application only after you open it. `POST /api/postings/<id>/application` returns the posting's application and creates it, with `discover` and `filter` trace steps, the first time.
 
-`startRankRun` in `apps/server/src/pipeline/rank.ts` ranks one company's findings in the background.
+Every finding carries a match score from 0 to 100. Scoring makes no model call.
 
-1. It extracts keywords for each finding whose `keyword_spans_json` is empty, one `extract_keywords` route call per posting and at most 4 at a time.
-2. It sends every finding's title, location, and keywords, grouped by importance, plus the candidate profile and base resume, to one `rank_findings` route call.
-3. It replaces the company's `posting_ranks` rows with the returned order in one transaction. Unknown and repeated posting IDs are dropped, and a posting the ranker leaves out stays unranked.
+### Skill tags
 
-Rank runs live in memory, keyed by company. A running run blocks a second run for the same company. Any failed extraction fails the run before the ranker call. Extractions that succeeded stay cached, so the next run retries only the failed postings. A server restart drops run state but keeps cached keywords and ranks.
+`apps/server/src/skills/tagger.ts` ports the `Parse` function of Freehire's `skilltag` package. Freehire is MIT licensed, and its notice is in `apps/server/src/skills/LICENSE.freehire`. `pnpm run skills:import` regenerates `freehire-dictionary.ts` from a pinned Freehire commit. The dictionary holds about 840 word aliases and 1,900 phrase aliases, such as `k8s` to `kubernetes` and `postgres` to `postgresql`.
+
+The port keeps these rules:
+
+- An uppercase acronym such as `ML` matches by case. Its lowercase form does not.
+- A multi-word phrase treats hyphens, underscores, and spaces alike. A leading `.` or `-` is not a word start, so `objective-c` never tags `c`.
+- An ambiguous English word such as `react` counts only beside a strong technical match. A proper-noun word must also appear capitalized somewhere in the text.
+- Discipline phrases tag on their own but never corroborate an ambiguous word.
+
+The port skips Freehire's guards for non-engineering postings: currency amounts, per-canonical phrase gates, category-scoped acronyms, cased context phrases, language-work titles, and the industrial API mask.
+
+Ingest tags a posting when it passes the filter. `openDatabase` also calls `tagPendingPostings`, which tags every passed posting whose `skill_tags_version` differs from `SKILL_TAGGER_VERSION`. Raising that version retags every finding on the next start. Tagging costs about 0.4 ms per posting.
+
+### Score
+
+`listFindings` scores every finding each time Mission Control loads, so a profile edit applies on the next load. The candidate side reads the profile's skill list, the target roles, and the `base_resume` and `story` knowledge docs. Each profile skill resolves through `canonicalizeSkill`, so `Go` resolves even though prose `go` never tags.
+
+| Signal | Points | Rule |
+| --- | --- | --- |
+| Skills | 40 | Matched share of the posting's skills, times `min(1, skills / 5)`. Vendors such as `openai` and the posting company's own name are excluded. |
+| Relevance | 25 | Percentile rank of `bm25(job_postings_fts)` for one OR query of the candidate's distinct terms. Title matches weigh 3 times description matches. |
+| Title | 20 | 1 when the title contains a target role, otherwise the best share of a role's words found in the title. |
+| Freshness | 15 | Halves every 7 days since `published_at`, or since `discovered_at` when the board reports no date. |
+
+Each poll also fills `published_at` on stored postings that lack it, from the dates a listing reports for postings it already knows. Hydrating sources such as Uber list only IDs, so their postings stored before migration 0014 keep falling back to `discovered_at`.
+
+On a database with 813 findings, one Mission Control load spends about 30 ms on scoring. The BM25 query takes most of it.
 
 ## HTTP and SSE API
 
@@ -141,9 +165,9 @@ Rank runs live in memory, keyed by company. A running run blocks a second run fo
 - Health and status checks run through `GET /api/health` (`HealthResponseSchema`), which reports `status`, `service`, `version`, `authMode`, `schemaVersion`, and `uptimeSeconds`.
 - `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). It accepts `q` (case-insensitive match on token or company), `status`, and `limit`, and reports `total` before `limit` applies. `GET /api/boards/summary` reports per-source counts of active, cooling down, paused, and retired boards, plus the latest harvest run (`BoardCatalogSummarySchema`). `POST /api/boards/harvest` starts a background harvest for `sources` (default all) and returns HTTP `202` with the run, or HTTP `409` while one is running. `POST /api/boards` adds a `manual` board from a source and token or from a `url` (`CreateBoardRequestSchema`). It returns HTTP `400` for an unsupported URL, `404` for a board that does not exist, and `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
 - `GET /api/applications` filters by `bucket`, `status`, `source`, `company`, and `q`.
-- `POST /api/findings/rank` starts a Rank run for `{ company }` and returns HTTP `202` with the run, HTTP `409` while that company is running, or HTTP `404` when the company has no open findings. `POST /api/postings/<id>/application` returns `{ applicationId }` with HTTP `201` when it creates the application and HTTP `200` when it exists.
-- Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), which carry `findings` and in-progress or failed `rankRuns`, application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
-- The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, `daemon.state_changed`, and `findings.rank_updated` on each Rank run step).
+- `POST /api/postings/<id>/application` returns `{ applicationId }` with HTTP `201` when it creates the application and HTTP `200` when it exists.
+- Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), which carry `findings` with their match scores, best first, application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
+- The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, `daemon.state_changed`, `tailor.trace_updated`, and `onboarding.agent_updated`).
 
 Authentication is controlled by `NIGHTSWATCH_AUTH_MODE` in `apps/server/src/config.ts`.
 

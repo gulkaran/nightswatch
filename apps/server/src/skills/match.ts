@@ -1,0 +1,229 @@
+/**
+ * Deterministic match scoring for findings. No model call: skills come from the Freehire
+ * dictionary, relevance from SQLite FTS5 BM25, and the rest from the posting's own fields.
+ */
+import type { FindingMatch, SkillTag } from "@nightswatch/shared";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { AppDatabase } from "../db/client.js";
+import { candidateProfiles, jobPostings, knowledgeDocs } from "../db/schema.js";
+import {
+  SKILL_TAGGER_VERSION,
+  canonicalizeSkill,
+  isCompetency,
+  parseSkills,
+  skillLabel,
+} from "./tagger.js";
+
+/** The most points each signal can add. They sum to 100. */
+export const MATCH_WEIGHTS = { skills: 40, relevance: 25, title: 20, freshness: 15 } as const;
+/** A posting naming fewer skills than this earns proportionally less skill credit. */
+const FULL_EVIDENCE_SKILLS = 5;
+const FRESHNESS_HALF_LIFE_DAYS = 7;
+/** Title matches count three times a description match in BM25. `posting_id` is unindexed. */
+const BM25_COLUMN_WEIGHTS = "0.0, 3.0, 1.0";
+const DAY_MS = 86_400_000;
+const CANDIDATE_DOC_KINDS = ["base_resume", "story"] as const;
+
+const STOPWORDS = new Set(
+  (
+    "a an and are as at be been but by can for from has have he her his i if in into is it its " +
+    "me my no not of on or our over per she so such than that the their them then they this " +
+    "to use used using via was we were will with you your"
+  ).split(" "),
+);
+
+const SkillTagsJsonSchema = z.array(z.string());
+
+/** What the candidate brings, read once per scoring pass. */
+export interface CandidateSignals {
+  skills: ReadonlySet<string>;
+  targetRoles: readonly string[];
+  /** An FTS5 OR query over the candidate's distinct terms, or null with nothing to search. */
+  relevanceQuery: string | null;
+}
+
+/** Tags a posting's title and body against the dictionary. */
+export function tagPostingSkills(posting: { title: string; description: string }): string[] {
+  return parseSkills(`${posting.title}\n${posting.description}`);
+}
+
+export function parseSkillTagsJson(value: string | null): string[] {
+  return value === null ? [] : SkillTagsJsonSchema.parse(JSON.parse(value));
+}
+
+/**
+ * Tags every passed posting whose tags are missing or came from another tagger version.
+ * Safe to call on every start: a fully tagged database does one indexed read and no writes.
+ */
+export function tagPendingPostings(db: AppDatabase): number {
+  const pending = db
+    .select({
+      id: jobPostings.id,
+      title: jobPostings.title,
+      description: jobPostings.description,
+    })
+    .from(jobPostings)
+    .where(
+      and(
+        eq(jobPostings.filterVerdict, "passed"),
+        or(
+          isNull(jobPostings.skillTagsVersion),
+          ne(jobPostings.skillTagsVersion, SKILL_TAGGER_VERSION),
+        ),
+      ),
+    )
+    .all();
+  if (pending.length === 0) return 0;
+  db.transaction((tx) => {
+    for (const posting of pending) {
+      tx.update(jobPostings)
+        .set({
+          skillTagsJson: JSON.stringify(tagPostingSkills(posting)),
+          skillTagsVersion: SKILL_TAGGER_VERSION,
+        })
+        .where(eq(jobPostings.id, posting.id))
+        .run();
+    }
+  });
+  return pending.length;
+}
+
+const ProfileDetailsSkillsSchema = z.object({ skills: z.array(z.string()).default([]) });
+
+function relevanceQuery(texts: readonly string[]): string | null {
+  const terms = new Set<string>();
+  for (const text of texts) {
+    for (const token of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+      if (token.length > 1 && !STOPWORDS.has(token) && !/^\d+$/.test(token)) terms.add(token);
+    }
+  }
+  if (terms.size === 0) return null;
+  return [...terms].map((term) => `"${term}"`).join(" OR ");
+}
+
+/** Reads the profile skills, target roles, base résumé, and stories that scoring compares to. */
+export function readCandidateSignals(db: AppDatabase): CandidateSignals {
+  const profile = db
+    .select({
+      targetRolesJson: candidateProfiles.targetRolesJson,
+      detailsJson: candidateProfiles.detailsJson,
+    })
+    .from(candidateProfiles)
+    .get();
+  const targetRoles = profile ? z.array(z.string()).parse(JSON.parse(profile.targetRolesJson)) : [];
+  const listed = profile
+    ? ProfileDetailsSkillsSchema.parse(JSON.parse(profile.detailsJson)).skills
+    : [];
+  const docs = db
+    .select({ content: knowledgeDocs.content })
+    .from(knowledgeDocs)
+    .where(inArray(knowledgeDocs.kind, [...CANDIDATE_DOC_KINDS]))
+    .all()
+    .map((doc) => doc.content);
+
+  const skills = new Set<string>();
+  for (const entry of listed) {
+    const canonical = canonicalizeSkill(entry);
+    if (canonical !== null) skills.add(canonical);
+    for (const tag of parseSkills(entry, { skillList: true, resumeAcronyms: true }))
+      skills.add(tag);
+  }
+  for (const doc of docs) {
+    for (const tag of parseSkills(doc, { resumeAcronyms: true })) skills.add(tag);
+  }
+
+  return {
+    skills,
+    targetRoles,
+    relevanceQuery: relevanceQuery([...listed, ...targetRoles, ...docs]),
+  };
+}
+
+/**
+ * Each passed posting's relevance percentile against the candidate query, from 0 to 1.
+ * The best BM25 hit is 1. A posting the query misses is absent and counts as 0.
+ */
+export function readRelevancePercentiles(
+  db: AppDatabase,
+  query: string | null,
+): Map<string, number> {
+  const percentiles = new Map<string, number>();
+  if (query === null) return percentiles;
+  const rows = db.all<{ postingId: string; score: number }>(
+    sql`SELECT posting_id AS postingId, bm25(job_postings_fts, ${sql.raw(BM25_COLUMN_WEIGHTS)}) AS score
+        FROM job_postings_fts WHERE job_postings_fts MATCH ${query} ORDER BY score ASC`,
+  );
+  rows.forEach((row, index) => {
+    percentiles.set(row.postingId, rows.length === 1 ? 1 : 1 - index / (rows.length - 1));
+  });
+  return percentiles;
+}
+
+function normalizeTitle(value: string): string[] {
+  return value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/** 1 when the title contains a target role verbatim, else the best share of a role's words. */
+export function titleExactness(title: string, targetRoles: readonly string[]): number {
+  const titleWords = normalizeTitle(title);
+  const padded = ` ${titleWords.join(" ")} `;
+  const titleSet = new Set(titleWords);
+  let best = 0;
+  for (const role of targetRoles) {
+    const roleWords = normalizeTitle(role);
+    if (roleWords.length === 0) continue;
+    if (padded.includes(` ${roleWords.join(" ")} `)) return 1;
+    best = Math.max(best, roleWords.filter((word) => titleSet.has(word)).length / roleWords.length);
+  }
+  return best;
+}
+
+function toSkillTags(slugs: readonly string[]): SkillTag[] {
+  return slugs.map((slug) => ({ slug, label: skillLabel(slug) }));
+}
+
+function companySlug(company: string): string {
+  return (company.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join("-");
+}
+
+const roundPoints = (value: number) => Math.round(value * 10) / 10;
+
+/** Scores one finding from 0 to 100 against the candidate. */
+export function scoreFinding(input: {
+  company: string;
+  title: string;
+  skillTags: readonly string[];
+  relevancePercentile: number;
+  publishedAt: string | null;
+  discoveredAt: string;
+  candidate: CandidateSignals;
+  nowMs: number;
+}): FindingMatch {
+  // A company naming its own product, such as Stripe at Stripe, is not asking for a skill.
+  const ownName = companySlug(input.company);
+  const required = input.skillTags.filter((slug) => isCompetency(slug) && slug !== ownName);
+  const matched = required.filter((slug) => input.candidate.skills.has(slug));
+  const missing = required.filter((slug) => !input.candidate.skills.has(slug));
+  const coverage = required.length === 0 ? 0 : matched.length / required.length;
+  const evidence = Math.min(1, required.length / FULL_EVIDENCE_SKILLS);
+
+  const liveSinceMs = Date.parse(input.publishedAt ?? input.discoveredAt);
+  const ageDays = Math.max(0, (input.nowMs - liveSinceMs) / DAY_MS);
+
+  const breakdown = {
+    skills: roundPoints(MATCH_WEIGHTS.skills * coverage * evidence),
+    relevance: roundPoints(MATCH_WEIGHTS.relevance * input.relevancePercentile),
+    title: roundPoints(
+      MATCH_WEIGHTS.title * titleExactness(input.title, input.candidate.targetRoles),
+    ),
+    freshness: roundPoints(MATCH_WEIGHTS.freshness * 0.5 ** (ageDays / FRESHNESS_HALF_LIFE_DAYS)),
+  };
+  const total = breakdown.skills + breakdown.relevance + breakdown.title + breakdown.freshness;
+  return {
+    score: Math.min(100, Math.max(0, Math.round(total))),
+    breakdown,
+    matchedSkills: toSkillTags(matched),
+    missingSkills: toSkillTags(missing),
+  };
+}
