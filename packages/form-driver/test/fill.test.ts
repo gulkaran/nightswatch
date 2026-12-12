@@ -13,6 +13,7 @@ import {
   type FillPlan,
   type FillStep,
   type PlannedField,
+  check,
   domActuator,
   extract,
   fill,
@@ -565,6 +566,40 @@ describe("fill reports every field of the stored plan", () => {
   it("returns null for a frame without the board's form", async () => {
     const dom = new JSDOM("<!doctype html><p>Careers</p>", { url: "https://example.com/careers" });
     expect(await run(dom, "greenhouse", { fields: [] })).toBeNull();
+  });
+});
+
+describe("check", () => {
+  it("reports what the page holds against the plan and writes nothing", async () => {
+    const dom = loadPage("lever");
+    const fields = plan(pageSchema(dom, "lever"), {
+      name: { kind: "text", text: "Ada Lovelace" },
+      email: { kind: "text", text: "ada@example.com" },
+      [AUTHORIZED]: { kind: "choice", optionIds: ["Yes"] },
+    });
+    const name = query<HTMLInputElement>(dom, 'input[name="name"]');
+    const email = query<HTMLInputElement>(dom, 'input[name="email"]');
+    name.value = "Ada Lovelace";
+    email.value = "someone-else@example.com";
+
+    const report = check({ doc: dom.window.document, layout: layout("lever"), fields });
+
+    expect(FillReportSchema.parse(report)).toEqual(report);
+    expect(report).toMatchObject({ passes: 0, stable: true });
+    expect(reported(report, "name")).toMatchObject({ status: "verified", detail: null });
+    // A person's edit is reported as the page's value, not overwritten.
+    expect(reported(report, "email")).toMatchObject({
+      status: "mismatch",
+      observed: { kind: "text", text: "someone-else@example.com" },
+    });
+    expect(email.value).toBe("someone-else@example.com");
+    expect(reported(report, AUTHORIZED)).toMatchObject({ status: "mismatch", observed: null });
+    expect(reported(report, "location")).toMatchObject({ status: "unresolved" });
+  });
+
+  it("returns null for a frame without the board's form", () => {
+    const dom = new JSDOM("<!doctype html><p>Careers</p>", { url: "https://example.com/careers" });
+    expect(check({ doc: dom.window.document, layout: layout("lever"), fields: [] })).toBeNull();
   });
 });
 

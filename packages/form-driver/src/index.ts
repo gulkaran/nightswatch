@@ -16,10 +16,12 @@ export {
   widgetAnchor,
 } from "./extract.js";
 export {
+  type CheckPlan,
   type DraftGaps,
   type FillPlan,
   type FillStep,
   type PlannedField,
+  check,
   fill,
 } from "./fill.js";
 export { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";

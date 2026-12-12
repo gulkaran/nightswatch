@@ -10,7 +10,7 @@ import {
 import type { Actuator, FileRef } from "./actuator.js";
 import type { BoardLayout } from "./boards.js";
 import { type PageForm, extract, widgetAnchor } from "./extract.js";
-import { type ReconciledField, reconcile } from "./reconcile.js";
+import { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";
 import { answersMatch } from "./values.js";
 import { type AdapterEnv, DEFAULT_TIMING, type Timing, adapterFor } from "./widgets.js";
 
@@ -218,11 +218,27 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
 
   // The confirming read: a later write can reset an earlier field, or hide a conditional one.
   const final = reconcile(schema, form.fields);
+  return {
+    frameUrl,
+    passes,
+    stable: final.fields.every((entry) => outcomes.has(entry.field.key)),
+    fields: reportFields(final, answers, (key) => outcomes.get(key), env, notes),
+  };
+}
+
+/** Every field the page renders, read back, then each answered field the page doesn't render. */
+function reportFields(
+  final: Reconciliation,
+  answers: ReadonlyMap<string, FieldAnswer>,
+  outcomeOf: (key: string) => WriteOutcome | undefined,
+  env: AdapterEnv,
+  notes: ReadonlyMap<string, string>,
+): FieldFillReport[] {
   const fields = final.fields.map((entry) =>
     report(
       entry,
       answers.get(entry.field.key),
-      outcomes.get(entry.field.key),
+      outcomeOf(entry.field.key),
       env,
       notes.get(entry.field.key) ?? null,
     ),
@@ -239,10 +255,34 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       });
     }
   }
+  return fields;
+}
+
+/** What `check` reads a field against: the plan without the hands or the walk. */
+export type CheckPlan = Pick<FillPlan, "doc" | "layout" | "fields" | "files">;
+
+/**
+ * Reads every field this frame renders and reports it against the plan's answers, writing
+ * nothing: the form's state before a fill, after a person edits it, or as it is submitted. Null
+ * when this frame doesn't render the board's form.
+ */
+export function check(plan: CheckPlan): FillReport | null {
+  const form = extract(plan.doc, plan.layout);
+  if (!form) {
+    return null;
+  }
+  const env: AdapterEnv = { files: plan.files ?? {}, timing: DEFAULT_TIMING };
+  const answers = new Map(plan.fields.map((entry) => [entry.field.key, entry.answer]));
+  const final = reconcile(
+    plan.fields.map((entry) => entry.field),
+    form.fields,
+  );
+  // Nothing is written, so a field holding another value holds the page's own.
+  const unwritten: WriteOutcome = { kind: "skipped" };
   return {
-    frameUrl,
-    passes,
-    stable: final.fields.every((entry) => outcomes.has(entry.field.key)),
-    fields,
+    frameUrl: form.frameUrl,
+    passes: 0,
+    stable: true,
+    fields: reportFields(final, answers, () => unwritten, env, new Map()),
   };
 }
