@@ -14,9 +14,14 @@ import { runPool } from "./pool.js";
  * gone, so it is dropped; any other failure leaves the posting unreadable. Refs still queued
  * when `signal` aborts count as unreadable too, since the listing did show them.
  *
+ * A ref may carry the publish date its listing row shows. Seen postings report it, so a
+ * stored posting without a date gets one without a detail request.
+ *
  * `fetchDetail` must return a posting whose `externalId` equals the ref's.
  */
-export async function hydrateListing<TRef extends { readonly externalId: string }>(params: {
+export async function hydrateListing<
+  TRef extends { readonly externalId: string; readonly publishedAt?: string | null },
+>(params: {
   listed: readonly TRef[];
   seenExternalIds: PollBoardContext["seenExternalIds"];
   concurrency: number;
@@ -25,6 +30,7 @@ export async function hydrateListing<TRef extends { readonly externalId: string 
 }): Promise<BoardPollOutcome> {
   const listedIds = new Set<string>();
   const seen: string[] = [];
+  const seenPublishedAt = new Map<string, string>();
   const toFetch: TRef[] = [];
   for (const ref of params.listed) {
     if (listedIds.has(ref.externalId)) {
@@ -33,6 +39,9 @@ export async function hydrateListing<TRef extends { readonly externalId: string 
     listedIds.add(ref.externalId);
     if (params.seenExternalIds.has(ref.externalId)) {
       seen.push(ref.externalId);
+      if (ref.publishedAt) {
+        seenPublishedAt.set(ref.externalId, ref.publishedAt);
+      }
     } else {
       toFetch.push(ref);
     }
@@ -60,8 +69,7 @@ export async function hydrateListing<TRef extends { readonly externalId: string 
   return {
     postings,
     seenExternalIds: seen,
-    // A hydrating listing carries only references, so it reports no dates for seen postings.
-    seenPublishedAt: new Map(),
+    seenPublishedAt,
     unreadableExternalIds: unreadable,
     completedCleanly: !throttled && params.signal?.aborted !== true,
   };

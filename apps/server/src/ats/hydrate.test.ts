@@ -5,6 +5,7 @@ import { hydrateListing } from "./hydrate.js";
 
 interface Ref {
   readonly externalId: string;
+  readonly publishedAt?: string | null;
 }
 
 function posting(externalId: string): NormalizedAtsPosting {
@@ -28,6 +29,21 @@ function refs(...ids: string[]): Ref[] {
 }
 
 describe("hydrateListing", () => {
+  it("reports the listing's publish dates for seen postings", async () => {
+    const outcome = await hydrateListing({
+      listed: [
+        { externalId: "dated", publishedAt: "2026-12-09T00:00:00.000Z" },
+        { externalId: "undated", publishedAt: null },
+        { externalId: "new", publishedAt: "2026-12-11T00:00:00.000Z" },
+      ],
+      seenExternalIds: new Set(["dated", "undated"]),
+      concurrency: 1,
+      fetchDetail: async (ref) => posting(ref.externalId),
+    });
+
+    expect([...outcome.seenPublishedAt]).toEqual([["dated", "2026-12-09T00:00:00.000Z"]]);
+  });
+
   it("fetches only unseen postings, each once, and reports seen ones without a request", async () => {
     const fetched: string[] = [];
     const outcome = await hydrateListing({

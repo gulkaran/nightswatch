@@ -152,9 +152,9 @@ Ingest tags a posting when it passes the filter. `openDatabase` also calls `tagP
 | Skills | 40 | Matched share of the posting's skills, times `min(1, skills / 5)`. Vendors such as `openai` and the posting company's own name are excluded. |
 | Relevance | 25 | Percentile rank of `bm25(job_postings_fts)` for one OR query of the candidate's distinct terms. Title matches weigh 3 times description matches. |
 | Title | 20 | 1 when the title contains a target role, otherwise the best share of a role's words found in the title. |
-| Freshness | 15 | Halves every 7 days since `published_at`, or since `discovered_at` when the board reports no date. |
+| Freshness | 15 | Full for the first 3 days since `published_at`, then halves every day, so day 4 earns 7.5 and day 10 earns about 0.1. Ages from `discovered_at` when the board reports no date. |
 
-Each poll also fills `published_at` on stored postings that lack it, from the dates a listing reports for postings it already knows. Hydrating sources such as Uber list only IDs, so their postings stored before migration 0014 keep falling back to `discovered_at`.
+Each poll also fills `published_at` on stored postings that lack it, from the dates a listing reports for postings it already knows. Hydrating sources pass the listing row's date when it has one, as Uber and Oracle do with `PostedDate`. Sources whose listing rows carry no date keep aging older postings from `discovered_at`.
 
 On a database with 813 findings, one Mission Control load spends about 30 ms on scoring. The BM25 query takes most of it.
 

@@ -129,13 +129,15 @@ describe("uber adapter", () => {
     expect(engineer?.description).not.toMatch(/<[a-z]/i);
   });
 
-  it("refreshes stored postings without any detail request", async () => {
+  it("refreshes stored postings and their listed dates without any detail request", async () => {
     const requested: string[] = [];
     const outcome = await poll(mockFetch(liveSiteRoutes(), requested), new Set(NORTH_AMERICA_IDS));
 
     expect(requested).toEqual([listingUrl(0), listingUrl(200)]);
     expect(outcome.postings).toEqual([]);
     expect(outcome.seenExternalIds).toEqual(NORTH_AMERICA_IDS);
+    expect(outcome.seenPublishedAt.get("301984")).toBe("2026-09-09T00:00:00.000Z");
+    expect(outcome.seenPublishedAt.get("305639")).toBe("2026-12-10T00:00:00.000Z");
     expect(outcome.unreadableExternalIds).toEqual([]);
     expect(outcome.completedCleanly).toBe(true);
   });

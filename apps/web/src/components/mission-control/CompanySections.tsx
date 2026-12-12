@@ -168,8 +168,12 @@ function CompanyGroup({
   );
 }
 
-const ROW_CLASS =
-  "group flex w-full min-w-0 items-center justify-between gap-4 py-2.5 pr-4 pl-12 text-left transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const ROW_BASE_CLASS =
+  "group flex w-full min-w-0 items-center justify-between gap-4 py-2.5 pr-4 text-left transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+/** Indents a row's title under the company name. */
+const ROW_CLASS = cn(ROW_BASE_CLASS, "pl-12");
+/** Starts a finding row at the chevron, so its score badge leads the row. */
+const FINDING_ROW_CLASS = cn(ROW_BASE_CLASS, "pl-4");
 
 function RowTail({ badge, timestamp }: { badge: ReactNode; timestamp: string }) {
   return (
@@ -299,8 +303,11 @@ function FindingRowBody({ finding }: { finding: Finding }) {
   const skills = describeMatch(finding.match);
   return (
     <>
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <ScoreBadge score={finding.match.score} title={describeBreakdown(finding.match)} />
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {/* Spans the chevron, gap, and avatar, so the title lines up with the company name. */}
+        <div className="flex w-12 shrink-0">
+          <ScoreBadge score={finding.match.score} title={describeBreakdown(finding.match)} />
+        </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-foreground">{finding.title}</div>
           <div className="truncate text-xs text-muted-foreground" title={skills}>
@@ -355,13 +362,17 @@ function FindingsCompanyGroup({
       {findings.map((finding) => (
         <li key={finding.postingId}>
           {finding.applicationId ? (
-            <Link to="/apps/$id" params={{ id: finding.applicationId }} className={ROW_CLASS}>
+            <Link
+              to="/apps/$id"
+              params={{ id: finding.applicationId }}
+              className={FINDING_ROW_CLASS}
+            >
               <FindingRowBody finding={finding} />
             </Link>
           ) : (
             <button
               type="button"
-              className={cn(ROW_CLASS, "cursor-pointer")}
+              className={cn(FINDING_ROW_CLASS, "cursor-pointer")}
               disabled={openingPostingId === finding.postingId}
               onClick={() => onOpen(finding.postingId)}
             >

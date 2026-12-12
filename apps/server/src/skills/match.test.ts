@@ -80,22 +80,26 @@ describe("scoreFinding", () => {
     expect(match.missingSkills).toEqual([{ slug: "rust", label: "Rust" }]);
   });
 
-  it("halves freshness every seven days from the publish date", () => {
-    const week = scoreFinding({
-      ...base,
-      skillTags: [],
-      publishedAt: "2026-12-04T12:00:00.000Z",
-      candidate: candidate([]),
-    });
-    expect(week.breakdown.freshness).toBe(7.5);
+  it("keeps full freshness for three days, then halves it every day", () => {
+    const freshness = (publishedAt: string) =>
+      scoreFinding({ ...base, skillTags: [], publishedAt, candidate: candidate([]) }).breakdown
+        .freshness;
+    expect(freshness("2026-12-11T09:00:00.000Z")).toBe(15);
+    expect(freshness("2026-12-08T13:00:00.000Z")).toBe(15);
+    expect(freshness("2026-12-07T12:00:00.000Z")).toBe(7.5);
+    expect(freshness("2026-12-06T12:00:00.000Z")).toBe(3.8);
+    expect(freshness("2026-11-27T12:00:00.000Z")).toBe(0);
+  });
+
+  it("ages a posting from discovery when the board reports no publish date", () => {
     const unpublished = scoreFinding({
       ...base,
       skillTags: [],
       publishedAt: null,
-      discoveredAt: "2026-11-27T12:00:00.000Z",
+      discoveredAt: "2026-12-07T12:00:00.000Z",
       candidate: candidate([]),
     });
-    expect(unpublished.breakdown.freshness).toBe(3.8);
+    expect(unpublished.breakdown.freshness).toBe(7.5);
   });
 });
 

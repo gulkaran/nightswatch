@@ -57,7 +57,7 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 - Group the rows of both sections by company. Each company is a collapsible row with its logo, name, and role count. **Needs Your Action** companies start expanded and **Recent Findings** companies start collapsed.
 - Order **Recent Findings** companies by their best match score. Inside a company, order roles by score.
 - Show each company's best score at the right of its row.
-- Lead each finding row with its score badge. Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
+- Lead each finding row with its score badge, starting under the company chevron, and line the title up with the company name. Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
 - Under the title, show the location, then up to 3 skills you have and up to 2 you lack, such as `Has Go, React +4 · Missing Rust`.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
 

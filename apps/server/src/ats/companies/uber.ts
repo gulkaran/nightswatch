@@ -40,6 +40,7 @@ const LEGACY_CAREERS_PATH = /^\/[a-z-]+\/[a-z-]+\/careers\/list\/(\d+)\/?$/i;
 
 const ListedRequisitionSchema = z.object({
   Id: z.string().min(1),
+  PostedDate: z.string().nullish(),
   PrimaryLocationCountry: z.string().nullish(),
   secondaryLocations: z.array(z.object({ CountryCode: z.string().nullish() })).nullish(),
 });
@@ -214,9 +215,10 @@ async function pollUberBoard(
   }
 
   return hydrateListing({
-    listed: listed
-      .filter(isNorthAmericaRequisition)
-      .map((requisition) => ({ externalId: requisition.Id })),
+    listed: listed.filter(isNorthAmericaRequisition).map((requisition) => ({
+      externalId: requisition.Id,
+      publishedAt: normalizeIsoTimestamp(requisition.PostedDate),
+    })),
     seenExternalIds: context.seenExternalIds,
     concurrency: DETAIL_CONCURRENCY,
     signal: context.signal,

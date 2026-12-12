@@ -229,7 +229,10 @@ export const oracleAdapter: TenantAdapter = {
   async pollBoard(board, context) {
     const { jobs, complete } = await listRequisitions(oracleSite(board.boardToken), context);
     const result = await hydrateListing({
-      listed: [...jobs.keys()].map((externalId) => ({ externalId })),
+      listed: [...jobs].map(([externalId, job]) => ({
+        externalId,
+        publishedAt: normalizeIsoTimestamp(job.PostedDate),
+      })),
       seenExternalIds: context.seenExternalIds,
       concurrency: 3,
       signal: context.signal,

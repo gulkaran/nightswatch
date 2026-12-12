@@ -19,7 +19,9 @@ import {
 export const MATCH_WEIGHTS = { skills: 40, relevance: 25, title: 20, freshness: 15 } as const;
 /** A posting naming fewer skills than this earns proportionally less skill credit. */
 const FULL_EVIDENCE_SKILLS = 5;
-const FRESHNESS_HALF_LIFE_DAYS = 7;
+/** A posting keeps full freshness for its first three days live, then halves every day. */
+const FRESHNESS_GRACE_DAYS = 3;
+const FRESHNESS_HALF_LIFE_DAYS = 1;
 /** Title matches count three times a description match in BM25. `posting_id` is unindexed. */
 const BM25_COLUMN_WEIGHTS = "0.0, 3.0, 1.0";
 const DAY_MS = 86_400_000;
@@ -189,6 +191,12 @@ function companySlug(company: string): string {
 
 const roundPoints = (value: number) => Math.round(value * 10) / 10;
 
+/** 1 through the grace window, then halving every half-life: day 4 earns 0.5, day 5 earns 0.25. */
+export function freshnessShare(ageDays: number): number {
+  const staleDays = Math.max(0, ageDays - FRESHNESS_GRACE_DAYS);
+  return 0.5 ** (staleDays / FRESHNESS_HALF_LIFE_DAYS);
+}
+
 /** Scores one finding from 0 to 100 against the candidate. */
 export function scoreFinding(input: {
   company: string;
@@ -217,7 +225,7 @@ export function scoreFinding(input: {
     title: roundPoints(
       MATCH_WEIGHTS.title * titleExactness(input.title, input.candidate.targetRoles),
     ),
-    freshness: roundPoints(MATCH_WEIGHTS.freshness * 0.5 ** (ageDays / FRESHNESS_HALF_LIFE_DAYS)),
+    freshness: roundPoints(MATCH_WEIGHTS.freshness * freshnessShare(ageDays)),
   };
   const total = breakdown.skills + breakdown.relevance + breakdown.title + breakdown.freshness;
   return {
