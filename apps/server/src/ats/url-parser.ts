@@ -100,6 +100,15 @@ function parseGreenhouseUrl(parsed: URL, segments: string[], rawUrl: string): Pa
     }
   }
 
+  // The iframe a company careers page embeds: /embed/job_app?for=<board>&token=<job id>.
+  if (segments.length === 2 && segments[0] === "embed" && segments[1] === "job_app") {
+    const boardToken = parsed.searchParams.get("for")?.trim();
+    const externalId = parsed.searchParams.get("token")?.trim();
+    if (boardToken && externalId) {
+      return { source: "greenhouse", boardToken, externalId };
+    }
+  }
+
   throw new UnsupportedJobUrlError(rawUrl, "unrecognized Greenhouse job URL format");
 }
 
@@ -191,4 +200,34 @@ export function parseJobUrl(rawUrl: string, lookupKnownBoard?: KnownBoardLookup)
   }
 
   throw new UnsupportedJobUrlError(rawUrl, `unsupported ATS host "${host}"`);
+}
+
+/**
+ * The posting a page URL shows. A careers page that embeds Greenhouse names only the job
+ * (`?gh_jid=`), which is enough on its own because Greenhouse job ids are unique across boards.
+ */
+export type PostingRef =
+  | ParsedJobUrl
+  | { readonly source: "greenhouse"; readonly boardToken: null; readonly externalId: string };
+
+/** Reads the posting a tab or frame URL shows, or null when it shows none. */
+export function parsePostingRef(rawUrl: string): PostingRef | null {
+  try {
+    return parseJobUrl(rawUrl);
+  } catch (error) {
+    if (!(error instanceof UnsupportedJobUrlError)) {
+      throw error;
+    }
+  }
+  const ghJid = URL.parse(rawUrl.trim())?.searchParams.get("gh_jid")?.trim() ?? "";
+  return /^\d+$/.test(ghJid) ? { source: "greenhouse", boardToken: null, externalId: ghJid } : null;
+}
+
+/**
+ * The part of a Workday external id that names the job. Workday serves one job under every
+ * location segment (`/job/<location>/<title>_<req>` and `/job/<other>/<title>_<req>` read the same
+ * posting), and a tab can arrive through any of them.
+ */
+export function workdayJobKey(externalId: string): string {
+  return externalId.slice(externalId.lastIndexOf("/") + 1);
 }

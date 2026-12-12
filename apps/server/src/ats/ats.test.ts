@@ -13,6 +13,7 @@ import {
   parseJobUrl,
   pollBoards,
 } from "./index.js";
+import { parsePostingRef, workdayJobKey } from "./url-parser.js";
 
 async function pollBoard(board: BoardTarget, options: AtsFetchOptions) {
   const outcome = await SOURCE_ADAPTERS[board.source].pollBoard(board, {
@@ -234,6 +235,19 @@ describe("parseJobUrl", () => {
     );
   });
 
+  it("parses the Greenhouse job_app iframe a careers page embeds", () => {
+    for (const host of ["boards.greenhouse.io", "job-boards.greenhouse.io"]) {
+      expect(
+        parseJobUrl(
+          `https://${host}/embed/job_app?for=discord&token=8137426002&b=https%3A%2F%2Fdiscord.com`,
+        ),
+      ).toEqual({ source: "greenhouse", boardToken: "discord", externalId: "8137426002" });
+    }
+    expect(() => parseJobUrl("https://boards.greenhouse.io/embed/job_app?for=discord")).toThrow(
+      UnsupportedJobUrlError,
+    );
+  });
+
   it("throws UnsupportedJobUrlError for unsupported ATS hosts and malformed URLs", () => {
     const invalidUrls = [
       "",
@@ -256,6 +270,48 @@ describe("parseJobUrl", () => {
     for (const url of invalidUrls) {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
+  });
+});
+
+describe("parsePostingRef", () => {
+  it("names a Greenhouse job from a careers page that carries only gh_jid", () => {
+    expect(parsePostingRef("https://careers.example.com/open-roles?gh_jid=7954688")).toEqual({
+      source: "greenhouse",
+      boardToken: null,
+      externalId: "7954688",
+    });
+    expect(parsePostingRef("https://boards.greenhouse.io/stripe/jobs/6123456")).toEqual({
+      source: "greenhouse",
+      boardToken: "stripe",
+      externalId: "6123456",
+    });
+  });
+
+  it("returns null for pages that show no posting", () => {
+    for (const url of [
+      "about:blank",
+      "chrome://newtab/",
+      "https://careers.example.com/open-roles?gh_jid=",
+      "https://careers.example.com/open-roles?gh_jid=not-a-job",
+      "https://www.linkedin.com/jobs/view/123456",
+      "not a url",
+    ]) {
+      expect(parsePostingRef(url)).toBeNull();
+    }
+  });
+
+  it("reads a Workday apply step as its posting, whatever its locale and location segment", () => {
+    const ref = parsePostingRef(
+      "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers/job/Canada-Toronto/Senior-Software-Engineer_JR2041/apply/applyManually?source=LinkedIn",
+    );
+    expect(ref).toEqual({
+      source: "workday",
+      boardToken: "acme.wd5.myworkdayjobs.com/External_Careers",
+      externalId: "/job/Canada-Toronto/Senior-Software-Engineer_JR2041",
+    });
+    expect(workdayJobKey(ref?.externalId ?? "")).toBe(
+      workdayJobKey("/job/San-Francisco-CA/Senior-Software-Engineer_JR2041"),
+    );
   });
 });
 
