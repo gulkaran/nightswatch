@@ -39,6 +39,8 @@ import {
   boards,
   candidateProfiles,
   chatMessages,
+  companyLogos,
+  connectionSecrets,
   jobPostings,
   knowledgeDocs,
   onboardingAgentRuns,
@@ -1467,6 +1469,8 @@ export function seedScenario(
     db.delete(appSettings).run();
     db.delete(stageModelRoutes).run();
     db.delete(stagePrompts).run();
+    db.delete(connectionSecrets).run();
+    db.delete(companyLogos).run();
 
     db.insert(runtimeState)
       .values({

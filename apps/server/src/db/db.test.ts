@@ -40,10 +40,10 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(13);
+      expect(getSchemaVersion(handle.sqlite)).toBe(14);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(13);
+      expect(getSchemaVersion(handle.sqlite)).toBe(14);
 
       const tables = handle.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -71,6 +71,8 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
           "application_answers",
           "trace_steps",
           "chat_messages",
+          "connection_secrets",
+          "company_logos",
         ]),
       );
     } finally {

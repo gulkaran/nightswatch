@@ -92,6 +92,13 @@
       "when": 1740000012000,
       "tag": "0012_job_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1740000013000,
+      "tag": "0013_connection_secrets_company_logos",
+      "breakpoints": true
     }
   ]
 }
