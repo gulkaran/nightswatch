@@ -1,0 +1,108 @@
+import type { FormField } from "@nightswatch/shared";
+import { describe, expect, it } from "vitest";
+import { BOARD_LAYOUTS, type PageField, extract, reconcile } from "../src/index.js";
+import { type FixtureName, fieldByKey, loadPage, storedSchema } from "./page.js";
+
+function pageFields(name: FixtureName, edit?: (doc: Document) => void): PageField[] {
+  const doc = loadPage(name).window.document;
+  edit?.(doc);
+  const layout = BOARD_LAYOUTS[name];
+  const form = layout ? extract(doc, layout) : null;
+  if (!form) {
+    throw new Error(`${name} rendered no form`);
+  }
+  return form.fields;
+}
+
+function withRequired(schema: FormField[], key: string, required: boolean): FormField[] {
+  return schema.map((field) => (field.key === key ? { ...field, required } : field));
+}
+
+describe("reconcile against the schema Prepare stored from the ATS API", () => {
+  it("lets the Greenhouse page decide which fields exist", () => {
+    const stored = storedSchema("greenhouse");
+    const result = reconcile(stored, pageFields("greenhouse"));
+    const school = fieldByKey(stored, stored.find((field) => field.label === "School")?.key ?? "");
+    const degree = fieldByKey(stored, stored.find((field) => field.label === "Degree")?.key ?? "");
+
+    // Paired by platform key, then by label where the API has no key (education).
+    const paired = result.fields.filter((entry) => !entry.gap);
+    expect(paired.map((entry) => entry.field.key)).toEqual(
+      expect.arrayContaining([
+        "first_name",
+        "phone",
+        "question_39233361002",
+        school.key,
+        degree.key,
+      ]),
+    );
+    const degreeEntry = result.fields.find((entry) => entry.field.key === degree.key);
+    expect(degreeEntry?.page.field.key).toBe("degree--0");
+    // The stored options carry the platform's ids; the closed combobox showed none.
+    expect(degreeEntry?.field.options).toEqual(degree.options);
+
+    // The page's typeahead Location replaces the API's text Location, which isn't rendered.
+    expect(result.fields.filter((entry) => entry.gap).map((entry) => entry.field.key)).toEqual([
+      "candidate-location",
+      "gdpr_demographic_data_consent_given",
+    ]);
+    expect(result.absent.map((field) => field.key)).toEqual([
+      "resume_text",
+      "cover_letter_text",
+      "location",
+    ]);
+  });
+
+  it("requires a field when either the API or the page does", () => {
+    const stored = withRequired(
+      withRequired(storedSchema("greenhouse"), "first_name", false),
+      "question_39233358002",
+      true,
+    );
+    const result = reconcile(stored, pageFields("greenhouse"));
+    const required = (key: string) =>
+      result.fields.find((entry) => entry.field.key === key)?.field.required;
+    // The page marks First Name required; the API marks LinkedIn required.
+    expect(required("first_name")).toBe(true);
+    expect(required("question_39233358002")).toBe(true);
+    expect(required("question_39233359002")).toBe(false);
+  });
+
+  it("turns a stored field the page renders with an incompatible widget into a gap", () => {
+    // Ashby's API types the phone a Phone; the page renders a plain text box under that key.
+    const result = reconcile(storedSchema("ashby"), pageFields("ashby"));
+    const phone = result.fields.find((entry) => entry.field.key === "phone");
+    expect(phone?.gap).toBe(true);
+    expect(phone?.field).toMatchObject({ kind: "text", source: "page" });
+    expect(result.absent.some((field) => field.key === "phone")).toBe(false);
+  });
+
+  it("pairs Workable's boolean questions with the YES and NO radios that render them", () => {
+    const result = reconcile(storedSchema("workable"), pageFields("workable"));
+    const eligible = result.fields.find((entry) => entry.field.key === "CA_10628");
+    expect(eligible?.gap).toBe(false);
+    expect(eligible?.field.kind).toBe("boolean");
+    expect(eligible?.page.widget.kind).toBe("radio_group");
+    expect(result.fields.filter((entry) => entry.gap)).toEqual([]);
+  });
+
+  it("pairs by label only when the label is unique on both sides", () => {
+    const page = pageFields("greenhouse", (doc) => {
+      // A second education row, as "Add another" renders it.
+      const row = doc.getElementById("school--0")?.closest(".select");
+      const copy = row?.cloneNode(true) as Element;
+      copy.querySelector("input")?.setAttribute("id", "school--1");
+      copy.querySelector("label")?.setAttribute("for", "school--1");
+      copy.querySelector("label")?.setAttribute("id", "school--1-label");
+      copy.querySelector("input")?.setAttribute("aria-labelledby", "school--1-label");
+      row?.after(copy);
+    });
+    const result = reconcile(storedSchema("greenhouse"), page);
+    const schools = result.fields.filter((entry) => entry.page.field.label === "School");
+    expect(schools.map((entry) => [entry.field.key, entry.gap])).toEqual([
+      ["school--0", true],
+      ["school--1", true],
+    ]);
+    expect(result.absent.map((field) => field.label)).toContain("School");
+  });
+});

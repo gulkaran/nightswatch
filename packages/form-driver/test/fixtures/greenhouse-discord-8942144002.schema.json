@@ -1,0 +1,752 @@
+[
+  {
+    "key": "first_name",
+    "label": "First Name",
+    "kind": "text",
+    "required": true,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "last_name",
+    "label": "Last Name",
+    "kind": "text",
+    "required": true,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "email",
+    "label": "Email",
+    "kind": "text",
+    "required": true,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "phone",
+    "label": "Phone",
+    "kind": "phone",
+    "required": true,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "resume",
+    "label": "Resume/CV",
+    "kind": "file",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "resume_text",
+    "label": "Resume/CV",
+    "kind": "textarea",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "cover_letter",
+    "label": "Cover Letter",
+    "kind": "file",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "cover_letter_text",
+    "label": "Cover Letter",
+    "kind": "textarea",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "question_39233357002",
+    "label": "Why do you want to work at Discord?",
+    "kind": "textarea",
+    "required": true,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "question_39233358002",
+    "label": "LinkedIn Profile",
+    "kind": "text",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "question_39233359002",
+    "label": "Website",
+    "kind": "text",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "question_39233360002",
+    "label": "How did you hear about this job?",
+    "kind": "text",
+    "required": false,
+    "source": "api",
+    "options": null
+  },
+  {
+    "key": "question_39233361002",
+    "label": "Are you legally authorized to work in the United States for our Company?",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "1",
+          "label": "Yes"
+        },
+        {
+          "id": "0",
+          "label": "No"
+        }
+      ]
+    }
+  },
+  {
+    "key": "question_39233362002",
+    "label": "Are you currently located in the US?",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "1",
+          "label": "Yes"
+        },
+        {
+          "id": "0",
+          "label": "No"
+        }
+      ]
+    }
+  },
+  {
+    "key": "question_39233363002",
+    "label": "Are you currently based in or willing to relocate to the Bay Area for this position?",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "1",
+          "label": "Yes"
+        },
+        {
+          "id": "0",
+          "label": "No"
+        }
+      ]
+    }
+  },
+  {
+    "key": "location",
+    "label": "Location",
+    "kind": "text",
+    "required": true,
+    "source": "api",
+    "options": null
+  },
+  {
+    "label": "School",
+    "kind": "single_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "search"
+    },
+    "key": "f_9f9c02162a6ae191"
+  },
+  {
+    "label": "Degree",
+    "kind": "single_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4331006002",
+          "label": "Associate's Degree"
+        },
+        {
+          "id": "4331007002",
+          "label": "Bachelor's Degree"
+        },
+        {
+          "id": "4331011002",
+          "label": "Doctor of Medicine (M.D.)"
+        },
+        {
+          "id": "4331012002",
+          "label": "Doctor of Philosophy (Ph.D.)"
+        },
+        {
+          "id": "4331013002",
+          "label": "Engineer's Degree"
+        },
+        {
+          "id": "4331005002",
+          "label": "High School"
+        },
+        {
+          "id": "4331010002",
+          "label": "Juris Doctor (J.D.)"
+        },
+        {
+          "id": "4331009002",
+          "label": "Master of Business Administration (M.B.A.)"
+        },
+        {
+          "id": "4331008002",
+          "label": "Master's Degree"
+        },
+        {
+          "id": "4331014002",
+          "label": "Other"
+        }
+      ]
+    },
+    "key": "f_43161bec90ea9393"
+  },
+  {
+    "label": "Discipline",
+    "kind": "single_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4331015002",
+          "label": "Accounting"
+        },
+        {
+          "id": "4331016002",
+          "label": "African Studies"
+        },
+        {
+          "id": "4331017002",
+          "label": "Agriculture"
+        },
+        {
+          "id": "4331018002",
+          "label": "Anthropology"
+        },
+        {
+          "id": "4331019002",
+          "label": "Applied Health Services"
+        },
+        {
+          "id": "4331020002",
+          "label": "Architecture"
+        },
+        {
+          "id": "4331021002",
+          "label": "Art"
+        },
+        {
+          "id": "4331022002",
+          "label": "Asian Studies"
+        },
+        {
+          "id": "4331023002",
+          "label": "Biology"
+        },
+        {
+          "id": "4331024002",
+          "label": "Business"
+        },
+        {
+          "id": "4331025002",
+          "label": "Business Administration"
+        },
+        {
+          "id": "4331026002",
+          "label": "Chemistry"
+        },
+        {
+          "id": "4331027002",
+          "label": "Classical Languages"
+        },
+        {
+          "id": "4331028002",
+          "label": "Communications & Film"
+        },
+        {
+          "id": "4331029002",
+          "label": "Computer Science"
+        },
+        {
+          "id": "4331030002",
+          "label": "Dentistry"
+        },
+        {
+          "id": "4331031002",
+          "label": "Developing Nations"
+        },
+        {
+          "id": "4331032002",
+          "label": "Discipline Unknown"
+        },
+        {
+          "id": "4331033002",
+          "label": "Earth Sciences"
+        },
+        {
+          "id": "4331034002",
+          "label": "Economics"
+        },
+        {
+          "id": "4331035002",
+          "label": "Education"
+        },
+        {
+          "id": "4331036002",
+          "label": "Electronics"
+        },
+        {
+          "id": "4331037002",
+          "label": "Engineering"
+        },
+        {
+          "id": "4331038002",
+          "label": "English Studies"
+        },
+        {
+          "id": "4331039002",
+          "label": "Environmental Studies"
+        },
+        {
+          "id": "4331040002",
+          "label": "European Studies"
+        },
+        {
+          "id": "4331041002",
+          "label": "Fashion"
+        },
+        {
+          "id": "4331042002",
+          "label": "Finance"
+        },
+        {
+          "id": "4331043002",
+          "label": "Fine Arts"
+        },
+        {
+          "id": "4331044002",
+          "label": "General Studies"
+        },
+        {
+          "id": "4331045002",
+          "label": "Health Services"
+        },
+        {
+          "id": "4331046002",
+          "label": "History"
+        },
+        {
+          "id": "4331048002",
+          "label": "Humanities"
+        },
+        {
+          "id": "4331047002",
+          "label": "Human Resources Management"
+        },
+        {
+          "id": "4331049002",
+          "label": "Industrial Arts & Carpentry"
+        },
+        {
+          "id": "4331050002",
+          "label": "Information Systems"
+        },
+        {
+          "id": "4331051002",
+          "label": "International Relations"
+        },
+        {
+          "id": "4331052002",
+          "label": "Journalism"
+        },
+        {
+          "id": "4331053002",
+          "label": "Languages"
+        },
+        {
+          "id": "4331054002",
+          "label": "Latin American Studies"
+        },
+        {
+          "id": "4331055002",
+          "label": "Law"
+        },
+        {
+          "id": "4331056002",
+          "label": "Linguistics"
+        },
+        {
+          "id": "4331057002",
+          "label": "Manufacturing & Mechanics"
+        },
+        {
+          "id": "4331058002",
+          "label": "Mathematics"
+        },
+        {
+          "id": "4331059002",
+          "label": "Medicine"
+        },
+        {
+          "id": "4331060002",
+          "label": "Middle Eastern Studies"
+        },
+        {
+          "id": "4331061002",
+          "label": "Naval Science"
+        },
+        {
+          "id": "4331062002",
+          "label": "North American Studies"
+        },
+        {
+          "id": "4331063002",
+          "label": "Nuclear Technics"
+        },
+        {
+          "id": "4331064002",
+          "label": "Operations Research & Strategy"
+        },
+        {
+          "id": "4331065002",
+          "label": "Organizational Theory"
+        },
+        {
+          "id": "16771253002",
+          "label": "Other"
+        },
+        {
+          "id": "4331066002",
+          "label": "Philosophy"
+        },
+        {
+          "id": "4331067002",
+          "label": "Physical Education"
+        },
+        {
+          "id": "4331068002",
+          "label": "Physical Sciences"
+        },
+        {
+          "id": "4331069002",
+          "label": "Physics"
+        },
+        {
+          "id": "4331070002",
+          "label": "Political Science"
+        },
+        {
+          "id": "4331071002",
+          "label": "Psychology"
+        },
+        {
+          "id": "4331072002",
+          "label": "Public Policy"
+        },
+        {
+          "id": "4331073002",
+          "label": "Public Service"
+        },
+        {
+          "id": "4331074002",
+          "label": "Religious Studies"
+        },
+        {
+          "id": "4331075002",
+          "label": "Russian & Soviet Studies"
+        },
+        {
+          "id": "4331076002",
+          "label": "Scandinavian Studies"
+        },
+        {
+          "id": "4331077002",
+          "label": "Science"
+        },
+        {
+          "id": "4331078002",
+          "label": "Slavic Studies"
+        },
+        {
+          "id": "4331079002",
+          "label": "Social Science"
+        },
+        {
+          "id": "4331080002",
+          "label": "Social Sciences"
+        },
+        {
+          "id": "4331081002",
+          "label": "Sociology"
+        },
+        {
+          "id": "4331082002",
+          "label": "Speech"
+        },
+        {
+          "id": "4331083002",
+          "label": "Statistics & Decision Theory"
+        },
+        {
+          "id": "4331084002",
+          "label": "Urban Studies"
+        },
+        {
+          "id": "4331085002",
+          "label": "Veterinary Medicine"
+        }
+      ]
+    },
+    "key": "f_4d8ecb9872068e39"
+  },
+  {
+    "key": "4033064002",
+    "label": "Gender",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196776002",
+          "label": "Male"
+        },
+        {
+          "id": "4196777002",
+          "label": "Female"
+        },
+        {
+          "id": "4196778002",
+          "label": "I don't wish to answer"
+        }
+      ]
+    }
+  },
+  {
+    "key": "4033065002",
+    "label": "Race and Ethnicity",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196779002",
+          "label": "American Indian or Alaska Native"
+        },
+        {
+          "id": "4196780002",
+          "label": "I don't wish to answer"
+        },
+        {
+          "id": "4196781002",
+          "label": "Asian"
+        },
+        {
+          "id": "4196782002",
+          "label": "Black or African American"
+        },
+        {
+          "id": "4196783002",
+          "label": "Hispanic or Latino"
+        },
+        {
+          "id": "4196784002",
+          "label": "Native Hawaiian or Other Pacific Islander"
+        },
+        {
+          "id": "4196785002",
+          "label": "Two or More Races"
+        },
+        {
+          "id": "4196786002",
+          "label": "White"
+        }
+      ]
+    }
+  },
+  {
+    "key": "4033066002",
+    "label": "Veteran Status",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196787002",
+          "label": "I am not a protected veteran"
+        },
+        {
+          "id": "4196788002",
+          "label": "I identify as one or more of the classifications of a protected veteran"
+        },
+        {
+          "id": "4196789002",
+          "label": "I don't wish to answer"
+        }
+      ]
+    }
+  },
+  {
+    "key": "4033067002",
+    "label": "Disability Status",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196790002",
+          "label": "Yes, I have a disability, or have had one in the past"
+        },
+        {
+          "id": "4196791002",
+          "label": "No, I do not have a disability and have not had one in the past"
+        },
+        {
+          "id": "4196792002",
+          "label": "I don't wish to answer"
+        }
+      ]
+    }
+  },
+  {
+    "key": "4033068002",
+    "label": "Gender Identity (optional)",
+    "kind": "single_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196793002",
+          "label": "Man"
+        },
+        {
+          "id": "4196794002",
+          "label": "Woman"
+        },
+        {
+          "id": "4196795002",
+          "label": "Non-binary or third gender"
+        },
+        {
+          "id": "4196796002",
+          "label": "Genderqueer"
+        },
+        {
+          "id": "4196797002",
+          "label": "I don't wish to answer"
+        }
+      ]
+    }
+  },
+  {
+    "key": "4033069002",
+    "label": "Race or Ethnicity (optional)",
+    "kind": "multi_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196798002",
+          "label": "Black or of African descent"
+        },
+        {
+          "id": "4196799002",
+          "label": "East Asian"
+        },
+        {
+          "id": "4196800002",
+          "label": "Hispanic, Latine or of Spanish Origin"
+        },
+        {
+          "id": "4196801002",
+          "label": "Indigenous, American Indian or Alaska Native"
+        },
+        {
+          "id": "4196802002",
+          "label": "Middle Eastern or North African Native"
+        },
+        {
+          "id": "4196803002",
+          "label": "Hawaiian or Pacific Islander"
+        },
+        {
+          "id": "4196804002",
+          "label": "South Asian"
+        },
+        {
+          "id": "4196805002",
+          "label": "Southeast Asian"
+        },
+        {
+          "id": "4196806002",
+          "label": "White or European"
+        },
+        {
+          "id": "4196807002",
+          "label": "I don't wish to answer"
+        }
+      ]
+    }
+  },
+  {
+    "key": "4033070002",
+    "label": "I consider myself a member of the LGBTQ+ community. (optional)",
+    "kind": "single_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "4196808002",
+          "label": "Yes"
+        },
+        {
+          "id": "4196809002",
+          "label": "No"
+        },
+        {
+          "id": "4196810002",
+          "label": "I don't wish to answer"
+        }
+      ]
+    }
+  }
+]

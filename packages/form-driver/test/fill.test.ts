@@ -1,0 +1,595 @@
+import {
+  type AnswerValue,
+  type FieldAnswer,
+  FillReportSchema,
+  type FormField,
+} from "@nightswatch/shared";
+import { JSDOM } from "jsdom";
+import { describe, expect, it } from "vitest";
+import {
+  type Actuator,
+  BOARD_LAYOUTS,
+  type BoardLayout,
+  type FillPlan,
+  type FillStep,
+  type PlannedField,
+  domActuator,
+  extract,
+  fill,
+  isConfirmed,
+} from "../src/index.js";
+import {
+  FAST,
+  type FixtureName,
+  loadHtml,
+  loadPage,
+  ready,
+  reported,
+  storedSchema,
+} from "./page.js";
+import {
+  type SelectOption,
+  emulateAshbyYesNo,
+  emulateGreenhousePhone,
+  emulateGreenhouseUpload,
+  emulateIntlTelInput,
+  emulateReactSelect,
+  filtered,
+  selectItiCountry,
+} from "./widgets.js";
+
+const UNRESOLVED: FieldAnswer = { status: "unresolved", value: null, origin: null };
+const CANADIAN_PHONE: AnswerValue = { kind: "phone", e164: "+14165550134", region: "CA" };
+
+function layout(name: FixtureName): BoardLayout {
+  const found = BOARD_LAYOUTS[name];
+  if (!found) {
+    throw new Error(`No layout for ${name}`);
+  }
+  return found;
+}
+
+/** Every field of a schema, answered where `values` has an entry and unresolved otherwise. */
+function plan(
+  schema: readonly FormField[],
+  values: Record<string, AnswerValue | null>,
+): PlannedField[] {
+  return schema.map((field) => ({
+    field,
+    answer: field.key in values ? ready(values[field.key] ?? null) : UNRESOLVED,
+  }));
+}
+
+function run(
+  dom: JSDOM,
+  name: FixtureName,
+  rest: Omit<FillPlan, "doc" | "layout" | "actuator"> & {
+    actuator?: Actuator;
+  },
+) {
+  return fill({
+    doc: dom.window.document,
+    layout: layout(name),
+    actuator: domActuator(),
+    timing: FAST,
+    ...rest,
+  });
+}
+
+/** The fields the page renders, as `extract` hands them to Prepare for an assisted board. */
+function pageSchema(dom: JSDOM, name: FixtureName): FormField[] {
+  return extract(dom.window.document, layout(name))?.fields.map((entry) => entry.field) ?? [];
+}
+
+function query<T extends Element>(dom: JSDOM, selector: string): T {
+  const el = dom.window.document.querySelector<T>(selector);
+  if (!el) {
+    throw new Error(`No ${selector}`);
+  }
+  return el;
+}
+
+const RESUME = {
+  name: "ada-lovelace.pdf",
+  type: "application/pdf",
+  bytes: new Uint8Array([37, 80, 68, 70]),
+};
+
+/** jsdom has no DataTransfer, so this actuator hands a file input its file list directly. */
+function fileActuator(dom: JSDOM): Actuator {
+  return {
+    ...domActuator(),
+    async setFiles(el, file) {
+      const win = dom.window;
+      const files = [new win.File([file.bytes], file.name, { type: file.type })];
+      Object.defineProperty(el, "files", { configurable: true, get: () => files });
+      el.dispatchEvent(new win.Event("change", { bubbles: true }));
+    },
+  };
+}
+
+const LANGUAGES = "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field0]";
+const AUTHORIZED = "cards[1c719ca9-5069-4afe-9e82-39ca420e0edb][field0]";
+const UNIVERSITY = "cards[3da58b41-acf5-40a1-945e-c7f047ef8050][field0]";
+const HEARD = "cards[a6197d84-549e-4a91-8bb0-6af972510013][field0]";
+
+describe("fill on Lever's native controls", () => {
+  it("writes each control and reads the typed values back", async () => {
+    const dom = loadPage("lever");
+    const report = await run(dom, "lever", {
+      fields: plan(pageSchema(dom, "lever"), {
+        name: { kind: "text", text: "Ada Lovelace" },
+        email: { kind: "text", text: "ada@example.com" },
+        phone: { kind: "text", text: "+1 416 555 0134" },
+        org: null,
+        [LANGUAGES]: { kind: "choice", optionIds: ["English (ENG)", "French (FRA)"] },
+        [AUTHORIZED]: { kind: "choice", optionIds: ["Yes"] },
+        [UNIVERSITY]: { kind: "choice", optionIds: ["McMaster University"] },
+        [HEARD]: { kind: "choice", optionIds: ["Glassdoor"] },
+        comments: { kind: "text", text: "Line one.\nLine two." },
+      }),
+    });
+
+    // The report is the shared contract the extension and the Submit Runner send to the engine.
+    expect(FillReportSchema.parse(report)).toEqual(report);
+    expect(report).toMatchObject({ frameUrl: dom.window.location.href, passes: 1, stable: true });
+    for (const key of [
+      "name",
+      "email",
+      "phone",
+      LANGUAGES,
+      AUTHORIZED,
+      UNIVERSITY,
+      HEARD,
+      "comments",
+    ]) {
+      expect(reported(report, key)).toMatchObject({ status: "verified", detail: null });
+    }
+    expect(reported(report, LANGUAGES).observed).toEqual({
+      kind: "choice",
+      optionIds: ["English (ENG)", "French (FRA)"],
+    });
+    expect(query<HTMLSelectElement>(dom, `select[name="${UNIVERSITY}"]`).value).toBe(
+      "McMaster University",
+    );
+    // An optional field left blank on purpose holds nothing, which is what was asked.
+    expect(reported(report, "org")).toMatchObject({ status: "verified", observed: null });
+    // A field the plan never answered isn't guessed at.
+    expect(reported(report, "location")).toMatchObject({
+      status: "unresolved",
+      observed: null,
+      detail: "The field has no answer yet",
+    });
+  });
+
+  it("chooses nothing when the page lacks the stored option", async () => {
+    const dom = loadPage("lever");
+    // The stored schema still lists a school the posting has since dropped.
+    const schema = pageSchema(dom, "lever").map((field) =>
+      field.key === UNIVERSITY && field.kind === "single_choice" && field.options.mode === "static"
+        ? {
+            ...field,
+            options: {
+              mode: "static" as const,
+              options: [...field.options.options, { id: "closed-u", label: "Closed University" }],
+            },
+          }
+        : field,
+    );
+    const report = await run(dom, "lever", {
+      fields: plan(schema, { [UNIVERSITY]: { kind: "choice", optionIds: ["closed-u"] } }),
+    });
+    expect(reported(report, UNIVERSITY)).toMatchObject({
+      status: "unresolved",
+      observed: null,
+      detail: 'The page offers no option "Closed University"',
+    });
+  });
+
+  it("reports one field that fails to fill and still fills the rest", async () => {
+    const dom = loadPage("lever");
+    const base = domActuator();
+    const actuator: Actuator = {
+      ...base,
+      async setValue(el, text) {
+        if (el.getAttribute("name") === "email") {
+          throw new Error("The page swallowed the write");
+        }
+        await base.setValue(el, text);
+      },
+    };
+    const report = await run(dom, "lever", {
+      actuator,
+      fields: plan(pageSchema(dom, "lever"), {
+        name: { kind: "text", text: "Ada Lovelace" },
+        email: { kind: "text", text: "ada@example.com" },
+        [AUTHORIZED]: { kind: "choice", optionIds: ["No"] },
+      }),
+    });
+    expect(reported(report, "email")).toMatchObject({
+      status: "mismatch",
+      observed: null,
+      detail: "Filling the field failed: The page swallowed the write",
+    });
+    expect(reported(report, "name").status).toBe("verified");
+    expect(reported(report, AUTHORIZED)).toMatchObject({
+      status: "verified",
+      observed: { kind: "choice", optionIds: ["No"] },
+    });
+  });
+});
+
+describe("fill reads the typed value a widget holds, not what it displays", () => {
+  it("fills a Canadian phone into intl-tel-input that shows +1", async () => {
+    const dom = loadPage("workable");
+    const iti = query(dom, `form[data-ui="application-form"] .iti`);
+    // The saved page opened on Canada; start from the United States, which shares +1.
+    selectItiCountry(iti, "us", "1", "United States");
+    emulateIntlTelInput(dom, iti);
+    const steps: FillStep[] = [];
+
+    const report = await run(dom, "workable", {
+      fields: plan(storedSchema("workable"), { phone: CANADIAN_PHONE }),
+      onStep: (step) => steps.push(step),
+    });
+
+    expect(reported(report, "phone")).toMatchObject({
+      status: "verified",
+      expected: CANADIAN_PHONE,
+      observed: { kind: "phone", e164: "+14165550134", region: "CA" },
+    });
+    expect(query(dom, ".iti__selected-dial-code").textContent).toBe("+1");
+    expect(query<HTMLInputElement>(dom, 'input[name="phone"]').value).toBe("(416) 555-0134");
+    expect(
+      steps
+        .filter((step) => step.field.key === "phone")
+        .map((step) => (step.phase === "done" ? step.report.status : step.phase)),
+    ).toEqual(["start", "verified"]);
+  });
+
+  it("fills a United States number when the widget already shows +1 for Canada", async () => {
+    const dom = loadPage("workable");
+    emulateIntlTelInput(dom, query(dom, `form[data-ui="application-form"] .iti`));
+    const us: AnswerValue = { kind: "phone", e164: "+14155550134", region: "US" };
+    const report = await run(dom, "workable", {
+      fields: plan(storedSchema("workable"), { phone: us }),
+    });
+    expect(reported(report, "phone")).toMatchObject({ status: "verified", observed: us });
+  });
+
+  it("chooses Canada in Greenhouse's country picker, which shows only the flag and +1", async () => {
+    const dom = loadPage("greenhouse");
+    emulateGreenhousePhone(dom);
+    const report = await run(dom, "greenhouse", {
+      fields: plan(storedSchema("greenhouse"), { phone: CANADIAN_PHONE }),
+    });
+    expect(reported(report, "phone")).toMatchObject({
+      status: "verified",
+      observed: { kind: "phone", e164: "+14165550134", region: "CA" },
+    });
+    expect(query(dom, ".phone-input__country .select__single-value").textContent).toBe("+1");
+  });
+});
+
+/** A school list far longer than the ten options the typeahead shows for any one query. */
+const SCHOOLS: SelectOption[] = [
+  ...[
+    "Aalborg University",
+    "Aalto University",
+    "Aarhus University",
+    "Abertay University",
+    "Aberystwyth University",
+    "Abilene Christian University",
+    "Acadia University",
+    "Adelphi University",
+    "Agnes Scott College",
+    "Albion College",
+    "Alfred University",
+    "Algoma University",
+    "Christian Brothers University",
+    "McGill University",
+    "McMaster Divinity College",
+    "McMaster University",
+    "McMurry University",
+    "Other",
+  ].map((label) => ({ label })),
+];
+
+/** Greenhouse's school field: each query is a network request answered with at most ten schools. */
+function emulateSchoolSearch(dom: JSDOM, onSelect?: (option: SelectOption) => void) {
+  const queries: string[] = [];
+  emulateReactSelect(dom, "school--0", {
+    load: (text) => {
+      queries.push(text);
+      return new Promise((resolve) =>
+        dom.window.setTimeout(() => resolve(filtered(SCHOOLS, text).slice(0, 10)), 15),
+      );
+    },
+    onSelect,
+  });
+  return queries;
+}
+
+const SCHOOL = "f_9f9c02162a6ae191";
+const FOLLOW_UP = "question_70000001";
+
+/**
+ * A follow-up question the board renders once "Other" is chosen. Synthetic: Discord's posting has
+ * none, so this clones the page's own text question markup under a new id.
+ */
+function revealFollowUp(dom: JSDOM) {
+  const template = query(dom, "#question_39233360002").closest(".field-wrapper");
+  const copy = template?.cloneNode(true) as HTMLElement;
+  const label = copy.querySelector("label") as HTMLLabelElement;
+  const input = copy.querySelector("input") as HTMLInputElement;
+  label.id = `${FOLLOW_UP}-label`;
+  label.htmlFor = FOLLOW_UP;
+  label.textContent = "If your school isn't listed, enter its name";
+  input.id = FOLLOW_UP;
+  input.setAttribute("aria-label", label.textContent);
+  query(dom, "#school--0").closest(".education--container")?.after(copy);
+}
+
+describe("fill on a search typeahead", () => {
+  it("finds McMaster University after typing though only ten schools show", async () => {
+    const dom = loadPage("greenhouse");
+    const queries = emulateSchoolSearch(dom);
+    const answer: AnswerValue = {
+      kind: "search_choice",
+      query: "McMaster",
+      accept: ["McMaster University"],
+      fallbackOptionLabel: "Other",
+    };
+    const report = await run(dom, "greenhouse", {
+      fields: plan(storedSchema("greenhouse"), { [SCHOOL]: answer }),
+    });
+
+    expect(
+      filtered(SCHOOLS, "")
+        .slice(0, 10)
+        .map((school) => school.label),
+    ).not.toContain("McMaster University");
+    expect(queries.at(-1)).toBe("McMaster");
+    expect(reported(report, SCHOOL)).toMatchObject({
+      status: "verified",
+      observed: {
+        kind: "search_choice",
+        query: "McMaster University",
+        accept: ["McMaster University"],
+      },
+    });
+    expect(
+      query(dom, "#school--0").closest(".select")?.querySelector(".select__single-value")
+        ?.textContent,
+    ).toBe("McMaster University");
+  });
+
+  it("never takes an option that only contains the accepted label", async () => {
+    const dom = loadPage("greenhouse");
+    emulateSchoolSearch(dom);
+    const report = await run(dom, "greenhouse", {
+      fields: plan(storedSchema("greenhouse"), {
+        [SCHOOL]: { kind: "search_choice", query: "McMaster", accept: ["McMaster"] },
+      }),
+    });
+    expect(reported(report, SCHOOL)).toMatchObject({ status: "unresolved", observed: null });
+    expect(query<HTMLInputElement>(dom, "#school--0").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("picks Other for an unlisted school and fills the follow-up it reveals", async () => {
+    const dom = loadPage("greenhouse");
+    emulateSchoolSearch(dom, (option) => {
+      if (option.label === "Other") {
+        revealFollowUp(dom);
+      }
+    });
+    const drafted: string[][] = [];
+    const report = await run(dom, "greenhouse", {
+      fields: plan(storedSchema("greenhouse"), {
+        [SCHOOL]: {
+          kind: "search_choice",
+          query: "Wilfrid Polytechnic",
+          accept: ["Wilfrid Polytechnic"],
+          fallbackOptionLabel: "Other",
+        },
+      }),
+      draft: async (gaps) => {
+        drafted.push(gaps.map((gap) => gap.key));
+        return gaps
+          .filter((gap) => gap.key === FOLLOW_UP)
+          .map((gap) => ({
+            key: gap.key,
+            answer: {
+              status: "needs_review",
+              value: { kind: "text", text: "Wilfrid Polytechnic" },
+              origin: "ai",
+            },
+          }));
+      },
+    });
+
+    expect(report).toMatchObject({ passes: 2, stable: true });
+    expect(reported(report, SCHOOL)).toMatchObject({
+      status: "verified",
+      observed: { kind: "search_choice", query: "Other", accept: ["Other"] },
+    });
+    expect(drafted).toEqual([
+      ["candidate-location", "gdpr_demographic_data_consent_given"],
+      [FOLLOW_UP],
+    ]);
+    expect(reported(report, FOLLOW_UP)).toMatchObject({
+      status: "verified",
+      field: { kind: "text", source: "page", label: "If your school isn't listed, enter its name" },
+      observed: { kind: "text", text: "Wilfrid Polytechnic" },
+    });
+  });
+
+  it("stops at the pass cap and says which fields came after it", async () => {
+    const dom = loadPage("greenhouse");
+    emulateSchoolSearch(dom, (option) => {
+      if (option.label === "Other") {
+        revealFollowUp(dom);
+      }
+    });
+    const report = await run(dom, "greenhouse", {
+      maxPasses: 1,
+      fields: plan(storedSchema("greenhouse"), {
+        [SCHOOL]: {
+          kind: "search_choice",
+          query: "Nowhere",
+          accept: ["Nowhere"],
+          fallbackOptionLabel: "Other",
+        },
+      }),
+      draft: async () => [],
+    });
+    expect(report).toMatchObject({ passes: 1, stable: false });
+    expect(reported(report, FOLLOW_UP)).toMatchObject({
+      status: "unresolved",
+      detail: "Prepare never saw this field",
+    });
+  });
+});
+
+describe("fill reports every field of the stored plan", () => {
+  it("marks an answered field the page doesn't render as missing", async () => {
+    const dom = loadPage("greenhouse");
+    const report = await run(dom, "greenhouse", {
+      fields: plan(storedSchema("greenhouse"), {
+        first_name: { kind: "text", text: "Ada" },
+        location: { kind: "text", text: "Toronto, ON" },
+        resume_text: null,
+        question_39233359002: null,
+      }),
+    });
+    expect(reported(report, "first_name").status).toBe("verified");
+    expect(reported(report, "location")).toMatchObject({
+      status: "missing",
+      expected: { kind: "text", text: "Toronto, ON" },
+      observed: null,
+    });
+    // Not rendered and not answered: nothing to report.
+    expect(report?.fields.some((entry) => entry.field.key === "resume_text")).toBe(false);
+    expect(reported(report, "question_39233359002")).toMatchObject({
+      status: "verified",
+      observed: null,
+    });
+    expect(reported(report, "gdpr_demographic_data_consent_given")).toMatchObject({
+      status: "unresolved",
+      detail: "Prepare never saw this field",
+    });
+  });
+
+  it("attaches the tailored resume to a native file input", async () => {
+    const dom = loadPage("lever");
+    const report = await run(dom, "lever", {
+      actuator: fileActuator(dom),
+      files: { tailored_resume: RESUME },
+      fields: plan(pageSchema(dom, "lever"), {
+        resume: { kind: "file", asset: "tailored_resume" },
+      }),
+    });
+    expect(reported(report, "resume")).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+  });
+
+  it("waits for Greenhouse's uploader to show the uploaded file", async () => {
+    const dom = loadPage("greenhouse");
+    emulateGreenhouseUpload(dom, "resume", (finish) => dom.window.setTimeout(finish, 100));
+    const report = await run(dom, "greenhouse", {
+      actuator: fileActuator(dom),
+      files: { tailored_resume: RESUME },
+      fields: plan(storedSchema("greenhouse"), {
+        resume: { kind: "file", asset: "tailored_resume" },
+        cover_letter: { kind: "file", asset: "cover_letter" },
+      }),
+    });
+    expect(reported(report, "resume")).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+    expect(query(dom, ".file-upload__filename").textContent).toContain(RESUME.name);
+    expect(reported(report, "cover_letter")).toMatchObject({
+      status: "unresolved",
+      detail: "No cover_letter file was supplied",
+    });
+  });
+
+  it("reports an upload that never lands", async () => {
+    const dom = loadPage("greenhouse");
+    emulateGreenhouseUpload(dom, "resume", () => {});
+    const report = await run(dom, "greenhouse", {
+      actuator: fileActuator(dom),
+      files: { tailored_resume: RESUME },
+      fields: plan(storedSchema("greenhouse"), {
+        resume: { kind: "file", asset: "tailored_resume" },
+      }),
+    });
+    expect(reported(report, "resume")).toMatchObject({
+      status: "mismatch",
+      observed: null,
+      detail: `Filling the field failed: The upload didn't finish within ${FAST.timeoutMs} ms`,
+    });
+  });
+
+  it("presses Ashby's Yes and No buttons and maps its radios to stored option ids", async () => {
+    const dom = loadPage("ashby");
+    emulateAshbyYesNo(dom, query(dom, ".ashby-application-form-input-yesno"));
+    const report = await run(dom, "ashby", {
+      fields: plan(storedSchema("ashby"), {
+        _systemfield_name: { kind: "text", text: "Ada Lovelace" },
+        question_10174615004: { kind: "choice", optionIds: ["32770958004"] },
+        question_10174619004: { kind: "boolean", value: false },
+        "question_10174616004[]": { kind: "choice", optionIds: ["32770980004", "32770981004"] },
+      }),
+    });
+    expect(reported(report, "question_10174619004")).toMatchObject({
+      status: "verified",
+      observed: { kind: "boolean", value: false },
+    });
+    expect(query(dom, 'button[data-option="no"]').getAttribute("aria-pressed")).toBe("true");
+    expect(reported(report, "question_10174615004")).toMatchObject({
+      status: "verified",
+      observed: { kind: "choice", optionIds: ["32770958004"] },
+    });
+    expect(reported(report, "question_10174616004[]").status).toBe("verified");
+    // Ashby renders its phone as a plain text box, so the stored phone field is a page gap.
+    expect(reported(report, "phone")).toMatchObject({
+      status: "unresolved",
+      field: { kind: "text", source: "page" },
+    });
+  });
+
+  it("returns null for a frame without the board's form", async () => {
+    const dom = new JSDOM("<!doctype html><p>Careers</p>", { url: "https://example.com/careers" });
+    expect(await run(dom, "greenhouse", { fields: [] })).toBeNull();
+  });
+});
+
+describe("isConfirmed", () => {
+  it("recognizes Lever's thanks page", () => {
+    const thanks = loadHtml(
+      "lever-palantir-6ed76ce8-thanks.html",
+      "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/thanks",
+    );
+    expect(isConfirmed(thanks.window.document, layout("lever"))).toBe(true);
+    expect(isConfirmed(loadPage("lever").window.document, layout("lever"))).toBe(false);
+  });
+
+  it("recognizes Greenhouse's confirmation route, on the board and embedded", () => {
+    const at = (url: string) =>
+      isConfirmed(
+        new JSDOM("<!doctype html><h1>Thank you</h1>", { url }).window.document,
+        layout("greenhouse"),
+      );
+    expect(at("https://job-boards.greenhouse.io/discord/jobs/8942144002/confirmation")).toBe(true);
+    expect(
+      at(
+        "https://job-boards.greenhouse.io/embed/job_app/confirmation?for=discord&token=8942144002",
+      ),
+    ).toBe(true);
+    expect(at("https://job-boards.greenhouse.io/discord/jobs/8942144002")).toBe(false);
+  });
+});

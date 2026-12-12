@@ -53,6 +53,64 @@
           }
         }
       }
+    },
+    {
+      "include": ["packages/form-driver/src/**"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "playwright": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "playwright-core": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "@playwright/test": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "puppeteer": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "puppeteer-core": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "chrome-remote-interface": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "webextension-polyfill": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "wxt": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "wxt/browser": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "jsdom": "Form Driver code runs inside the page: act only through the DOM and the Actuator, never a browser driver.",
+                  "@nightswatch/server": "Form Driver code must not import from apps/server; share types through @nightswatch/shared.",
+                  "../server": "Form Driver code must not import from apps/server; share types through @nightswatch/shared.",
+                  "../../apps/server": "Form Driver code must not import from apps/server; share types through @nightswatch/shared.",
+                  "../../../apps/server": "Form Driver code must not import from apps/server; share types through @nightswatch/shared.",
+                  "fs": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:fs": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "fs/promises": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:fs/promises": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "path": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:path": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "os": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:os": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "child_process": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:child_process": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "crypto": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:crypto": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "url": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:url": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "process": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:process": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "buffer": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:buffer": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "stream": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:stream": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "http": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:http": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "https": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:https": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "net": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:net": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "worker_threads": "Form Driver code is bundled into the page and must not use Node built-ins.",
+                  "node:worker_threads": "Form Driver code is bundled into the page and must not use Node built-ins."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

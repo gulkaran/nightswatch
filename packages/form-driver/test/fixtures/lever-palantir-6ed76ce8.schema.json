@@ -1,0 +1,74 @@
+[
+  {
+    "label": "First name",
+    "kind": "text",
+    "required": true,
+    "source": "profile",
+    "options": null,
+    "key": "f_6e93dbe9fb4ebe9d"
+  },
+  {
+    "label": "Last name",
+    "kind": "text",
+    "required": true,
+    "source": "profile",
+    "options": null,
+    "key": "f_1b57014d01cef295"
+  },
+  {
+    "label": "Email",
+    "kind": "text",
+    "required": true,
+    "source": "profile",
+    "options": null,
+    "key": "f_2814350ad4c8645a"
+  },
+  {
+    "label": "Phone",
+    "kind": "phone",
+    "required": false,
+    "source": "profile",
+    "options": null,
+    "key": "f_c544e706d288d905"
+  },
+  {
+    "label": "Location",
+    "kind": "text",
+    "required": false,
+    "source": "profile",
+    "options": null,
+    "key": "f_fa2c1c32184b021b"
+  },
+  {
+    "label": "LinkedIn profile",
+    "kind": "text",
+    "required": false,
+    "source": "profile",
+    "options": null,
+    "key": "f_9fd37c209e2a886b"
+  },
+  {
+    "label": "GitHub",
+    "kind": "text",
+    "required": false,
+    "source": "profile",
+    "options": null,
+    "key": "f_143d1010331e44ff"
+  },
+  {
+    "label": "Website",
+    "kind": "text",
+    "required": false,
+    "source": "profile",
+    "options": null,
+    "key": "f_d5037749bfe87887"
+  },
+  {
+    "label": "Resume",
+    "kind": "file",
+    "required": true,
+    "source": "profile",
+    "options": null,
+    "key": "f_7bc95dc717403cc8"
+  }
+]

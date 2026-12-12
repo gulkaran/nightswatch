@@ -1,0 +1,342 @@
+[
+  {
+    "key": "_systemfield_name",
+    "label": "Name",
+    "required": true,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "_systemfield_email",
+    "label": "Email",
+    "required": true,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "_systemfield_resume",
+    "label": "Resume",
+    "required": true,
+    "source": "api",
+    "kind": "file",
+    "options": null
+  },
+  {
+    "key": "phone",
+    "label": "Phone",
+    "required": false,
+    "source": "api",
+    "kind": "phone",
+    "options": null
+  },
+  {
+    "key": "cover_letter",
+    "label": "Cover Letter",
+    "required": false,
+    "source": "api",
+    "kind": "file",
+    "options": null
+  },
+  {
+    "key": "question_10174608004",
+    "label": "LinkedIn Profile",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174609004",
+    "label": "Website",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174610004",
+    "label": "What is your most significant technical achievement?",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174611004",
+    "label": "Please provide an example or evidence of your exceptional ability.",
+    "required": true,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174612004",
+    "label": "Where can we find samples of your code?",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174613004",
+    "label": "Where can we find your publications, papers or research?",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174614004",
+    "label": "Are there areas of research you are particularly interested in? If so, please let us know which areas.",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174615004",
+    "label": "How many years of relevant experience do you have outside internships/academia?",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "32770960004",
+          "label": "7+"
+        },
+        {
+          "id": "32770959004",
+          "label": "5-7"
+        },
+        {
+          "id": "32770958004",
+          "label": "2-4"
+        },
+        {
+          "id": "32770957004",
+          "label": "0-1"
+        }
+      ]
+    }
+  },
+  {
+    "key": "question_10174616004[]",
+    "label": "How did you hear about OpenAI?",
+    "kind": "multi_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "32770983004",
+          "label": "Other source (indicate in Additional Information)"
+        },
+        {
+          "id": "32770982004",
+          "label": "Wonder Women Tech"
+        },
+        {
+          "id": "32770981004",
+          "label": "Underdog"
+        },
+        {
+          "id": "32770980004",
+          "label": "Twitter"
+        },
+        {
+          "id": "32770979004",
+          "label": "The Plug - TP Insights"
+        },
+        {
+          "id": "32770978004",
+          "label": "Techqueria"
+        },
+        {
+          "id": "32770977004",
+          "label": "OpenAI Employee"
+        },
+        {
+          "id": "32770976004",
+          "label": "OpenAI Blog"
+        },
+        {
+          "id": "32770975004",
+          "label": "LinkedIn"
+        },
+        {
+          "id": "32770974004",
+          "label": "Jopwell"
+        },
+        {
+          "id": "32770973004",
+          "label": "Hacker News"
+        },
+        {
+          "id": "32770972004",
+          "label": "Glassdoor"
+        },
+        {
+          "id": "32770971004",
+          "label": "GirlGeekX"
+        },
+        {
+          "id": "32770970004",
+          "label": "DiversityX"
+        },
+        {
+          "id": "32770969004",
+          "label": "Conference - other"
+        },
+        {
+          "id": "32770968004",
+          "label": "Conference - Scale Transform 2021"
+        },
+        {
+          "id": "32770967004",
+          "label": "Conference - NeurIPS"
+        },
+        {
+          "id": "32770966004",
+          "label": "Conference - ICPR"
+        },
+        {
+          "id": "32770965004",
+          "label": "Conference - ICML"
+        },
+        {
+          "id": "32770964004",
+          "label": "Conference - ICLR"
+        },
+        {
+          "id": "32770963004",
+          "label": "Conference - AI for Good"
+        },
+        {
+          "id": "32770962004",
+          "label": "Breakout List"
+        },
+        {
+          "id": "32770961004",
+          "label": "80,000 Hours"
+        }
+      ]
+    }
+  },
+  {
+    "key": "question_10174617004",
+    "label": "Are you authorized to work lawfully in the US?",
+    "kind": "single_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "32770986004",
+          "label": "Other"
+        },
+        {
+          "id": "32770985004",
+          "label": "No"
+        },
+        {
+          "id": "32770984004",
+          "label": "Yes"
+        }
+      ]
+    }
+  },
+  {
+    "key": "question_10174618004",
+    "label": "When can you start a new role?",
+    "required": true,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174619004",
+    "label": "Are you able to work from our San Francisco HQ 3 days per week?",
+    "required": true,
+    "source": "api",
+    "kind": "boolean",
+    "options": null
+  },
+  {
+    "key": "question_10174620004",
+    "label": "Where can we learn more about you?",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "question_10174621004",
+    "label": "Additional Information",
+    "required": false,
+    "source": "api",
+    "kind": "text",
+    "options": null
+  },
+  {
+    "key": "a90e16d2-baaf-4c31-b3e5-70b53f261040",
+    "label": "Applicant Arbitration Agreement Acknowledgement",
+    "kind": "multi_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "I acknowledge that I have opened, read, and understood the Arbitration Agreement. I understand that by submitting my application, I am agreeing to be bound by the terms of the Arbitration Agreement.",
+          "label": "I acknowledge that I have opened, read, and understood the Arbitration Agreement. I understand that by submitting my application, I am agreeing to be bound by the terms of the Arbitration Agreement."
+        }
+      ]
+    }
+  },
+  {
+    "key": "7fe82de7-a1d7-4d8a-95a5-e5cc9adc84ea",
+    "label": "I hereby certify that I have not knowingly withheld any information that might adversely affect my chances for employment and that the answers given by me are true and correct to the best of my knowledge. I further certify that I, the undersigned applicant, have personally completed this application. I understand that, to the extent permitted by applicable law, any omission or misstatement of material fact on this application or on any document used to secure employment shall be grounds for rejection of this application or for immediate discharge if I am employed, regardless of the time elapsed before discovery.",
+    "kind": "multi_choice",
+    "required": true,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "I confirm I have read the above.",
+          "label": "I confirm I have read the above."
+        }
+      ]
+    }
+  },
+  {
+    "key": "e12ab27d-8b91-4297-9f6b-1de415c76ba7",
+    "label": "Veteran Status",
+    "kind": "single_choice",
+    "required": false,
+    "source": "api",
+    "options": {
+      "mode": "static",
+      "options": [
+        {
+          "id": "I identify as one or more of the classifications of protected veteran listed above",
+          "label": "I identify as one or more of the classifications of protected veteran listed above"
+        },
+        {
+          "id": "I am not a protected veteran",
+          "label": "I am not a protected veteran"
+        },
+        {
+          "id": "I decline to self-identify",
+          "label": "I decline to self-identify"
+        }
+      ]
+    }
+  }
+]

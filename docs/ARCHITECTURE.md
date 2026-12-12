@@ -7,6 +7,7 @@ Nightswatch splits runtime responsibilities into two parts. The Engine (`apps/se
 The workspace uses `pnpm` workspaces, TypeScript 5.8, and Biome 1.9.
 
 - `packages/shared` (`@nightswatch/shared`) exports Zod schemas, TypeScript domain types (`src/domain.ts`), HTTP request and response contracts (`src/api.ts`), and SSE event contracts (`src/events.ts`). Both server and client validate payloads against this package.
+- `packages/form-driver` (`@nightswatch/form-driver`) fills application forms through the DOM alone. `extract()` reads a frame's form into `FormField`s, `reconcile()` pairs them with the stored schema, and `fill()` writes typed answers through an `Actuator` and reads them back into a `FillReport`. Per-board layout knowledge lives in `BOARD_LAYOUTS`, recorded from real postings. The build also emits `dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver` for the extension and the Submit Runner to inject.
 - `apps/server` (`@nightswatch/server`) runs as a single Node 24 process built with Hono, `better-sqlite3`, Drizzle ORM, Playwright Chromium, and Tectonic. In production and Docker, it serves the built static `apps/web/dist` bundle on the same port as `/api/*`.
 - `apps/web` (`@nightswatch/web`) is a Vite single-page app built with React 19, TanStack Router, TanStack Query, Tailwind CSS v4, and shadcn/ui. Biome blocks imports from `@nightswatch/server` or `apps/server` via `noRestrictedImports`.
 - `apps/desktop` (planned in Phase 6) wraps `apps/web` in a thin macOS Electron shell without duplicating application logic.

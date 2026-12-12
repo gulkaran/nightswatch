@@ -1,0 +1,248 @@
+import {
+  type AnswerAsset,
+  type AnswerValue,
+  type FieldAnswer,
+  type FieldFillReport,
+  type FillReport,
+  type FormField,
+  describeAnswerMismatch,
+} from "@nightswatch/shared";
+import type { Actuator, FileRef } from "./actuator.js";
+import type { BoardLayout } from "./boards.js";
+import { type PageForm, extract, widgetAnchor } from "./extract.js";
+import { type ReconciledField, reconcile } from "./reconcile.js";
+import { answersMatch } from "./values.js";
+import { type AdapterEnv, DEFAULT_TIMING, type Timing, adapterFor } from "./widgets.js";
+
+/** One stored field of the application and its answer, as Prepare left it. */
+export interface PlannedField {
+  field: FormField;
+  answer: FieldAnswer;
+}
+
+/** Drafts answers for fields the page shows that the plan has no entry for. */
+export type DraftGaps = (
+  gaps: FormField[],
+) => Promise<readonly { key: string; answer: FieldAnswer }[]>;
+
+/** The fill walk, for a caller that shows it: each field before it fills and once it is read back. */
+export type FillStep =
+  | { phase: "start"; field: FormField; anchor: HTMLElement }
+  | { phase: "done"; field: FormField; anchor: HTMLElement; report: FieldFillReport };
+
+export interface FillPlan {
+  /** The frame's document that renders the application form. */
+  doc: Document;
+  layout: BoardLayout;
+  fields: readonly PlannedField[];
+  actuator: Actuator;
+  files?: Partial<Record<AnswerAsset, FileRef>>;
+  /** The draft endpoint (extension) or the server drafter (Submit Runner). */
+  draft?: DraftGaps;
+  /** The most fill rounds to run while new fields keep appearing. Defaults to 5. */
+  maxPasses?: number;
+  timing?: Partial<Timing>;
+  onStep?: (step: FillStep) => void;
+}
+
+const DEFAULT_MAX_PASSES = 5;
+
+/** What writing one field did. A refusal means the page offered nothing that answers the value. */
+type WriteOutcome =
+  | { kind: "skipped" }
+  | { kind: "written" }
+  | { kind: "refused"; reason: string }
+  | { kind: "failed"; reason: string };
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function write(
+  entry: ReconciledField,
+  answer: FieldAnswer | undefined,
+  env: AdapterEnv,
+  actuator: Actuator,
+): Promise<WriteOutcome> {
+  if (!answer || answer.value === null) {
+    return { kind: "skipped" };
+  }
+  const problem = describeAnswerMismatch(entry.field, answer.value);
+  if (problem) {
+    return { kind: "refused", reason: problem };
+  }
+  try {
+    const result = await adapterFor(entry.page.widget, entry.field, env).write(
+      answer.value,
+      actuator,
+    );
+    return result.ok ? { kind: "written" } : { kind: "refused", reason: result.reason };
+  } catch (error) {
+    return { kind: "failed", reason: message(error) };
+  }
+}
+
+function report(
+  entry: ReconciledField,
+  answer: FieldAnswer | undefined,
+  outcome: WriteOutcome | undefined,
+  env: AdapterEnv,
+  note: string | null,
+): FieldFillReport {
+  let observed: AnswerValue | null = null;
+  let readError: string | null = null;
+  try {
+    observed = adapterFor(entry.page.widget, entry.field, env).read();
+  } catch (error) {
+    readError = `Reading the field failed: ${message(error)}`;
+  }
+  const expected = answer?.value ?? null;
+  const base = { field: entry.field, expected, observed };
+
+  if (!answer || answer.status === "unresolved") {
+    return {
+      ...base,
+      status: "unresolved",
+      detail: note ?? (entry.gap ? "Prepare never saw this field" : "The field has no answer yet"),
+    };
+  }
+  if (outcome?.kind === "refused") {
+    return { ...base, status: "unresolved", detail: outcome.reason };
+  }
+  if (expected === null) {
+    // An unticked lone checkbox is blank: it submits nothing.
+    const blank =
+      observed === null ||
+      (entry.page.widget.kind === "checkbox_group" &&
+        observed.kind === "boolean" &&
+        !observed.value);
+    return blank
+      ? { ...base, status: "verified", detail: null }
+      : { ...base, status: "mismatch", detail: "The page holds a value nobody chose" };
+  }
+  if (answersMatch(expected, observed)) {
+    return { ...base, status: "verified", detail: null };
+  }
+  const detail =
+    outcome === undefined
+      ? "The field appeared after the last fill round"
+      : outcome.kind === "failed"
+        ? `Filling the field failed: ${outcome.reason}`
+        : readError;
+  return { ...base, status: "mismatch", detail };
+}
+
+/**
+ * Fills one frame's application form until it is stable: fill every field, re-read the page, and
+ * fill the fields the writes revealed (an "If your school isn't listed" box after "Other"), up to
+ * the pass cap. Gaps are drafted through `plan.draft`. Every field the page renders ends with a
+ * status from a final read; one field failing never stops the rest. Null when this frame doesn't
+ * render the board's form.
+ */
+export async function fill(plan: FillPlan): Promise<FillReport | null> {
+  const env: AdapterEnv = {
+    files: plan.files ?? {},
+    timing: { ...DEFAULT_TIMING, ...plan.timing },
+  };
+  const maxPasses = Math.max(1, plan.maxPasses ?? DEFAULT_MAX_PASSES);
+  const schema = plan.fields.map((entry) => entry.field);
+  const answers = new Map(plan.fields.map((entry) => [entry.field.key, entry.answer]));
+  const outcomes = new Map<string, WriteOutcome>();
+  const drafted = new Set<string>();
+  const notes = new Map<string, string>();
+
+  const draftGaps = async (pending: readonly ReconciledField[]) => {
+    const gaps = pending
+      .filter(
+        (entry) => entry.gap && !answers.has(entry.field.key) && !drafted.has(entry.field.key),
+      )
+      .map((entry) => entry.field);
+    if (!plan.draft || gaps.length === 0) {
+      return;
+    }
+    const keys = new Set(gaps.map((field) => field.key));
+    for (const key of keys) {
+      drafted.add(key);
+    }
+    try {
+      for (const { key, answer } of await plan.draft(gaps)) {
+        if (keys.has(key)) {
+          answers.set(key, answer);
+        }
+      }
+    } catch (error) {
+      for (const key of keys) {
+        notes.set(key, `Drafting the field failed: ${message(error)}`);
+      }
+    }
+  };
+
+  const step = (event: FillStep) => {
+    try {
+      plan.onStep?.(event);
+    } catch {
+      // The walk is a view of the fill; a failing view never stops it.
+    }
+  };
+
+  let form: PageForm | null = extract(plan.doc, plan.layout);
+  if (!form) {
+    return null;
+  }
+  const frameUrl = form.frameUrl;
+  let passes = 0;
+  for (;;) {
+    const pending = reconcile(schema, form.fields).fields.filter(
+      (entry) => !outcomes.has(entry.field.key),
+    );
+    if (pending.length === 0 || passes === maxPasses) {
+      break;
+    }
+    passes += 1;
+    await draftGaps(pending);
+    for (const entry of pending) {
+      const key = entry.field.key;
+      const anchor = widgetAnchor(entry.page.widget);
+      step({ phase: "start", field: entry.field, anchor });
+      const outcome = await write(entry, answers.get(key), env, plan.actuator);
+      outcomes.set(key, outcome);
+      step({
+        phase: "done",
+        field: entry.field,
+        anchor,
+        report: report(entry, answers.get(key), outcome, env, notes.get(key) ?? null),
+      });
+    }
+    form = extract(plan.doc, plan.layout) ?? { frameUrl, fields: [] };
+  }
+
+  // The confirming read: a later write can reset an earlier field, or hide a conditional one.
+  const final = reconcile(schema, form.fields);
+  const fields = final.fields.map((entry) =>
+    report(
+      entry,
+      answers.get(entry.field.key),
+      outcomes.get(entry.field.key),
+      env,
+      notes.get(entry.field.key) ?? null,
+    ),
+  );
+  for (const field of final.absent) {
+    const expected = answers.get(field.key)?.value ?? null;
+    if (expected !== null) {
+      fields.push({
+        field,
+        status: "missing",
+        expected,
+        observed: null,
+        detail: "The page doesn't render this field",
+      });
+    }
+  }
+  return {
+    frameUrl,
+    passes,
+    stable: final.fields.every((entry) => outcomes.has(entry.field.key)),
+    fields,
+  };
+}
