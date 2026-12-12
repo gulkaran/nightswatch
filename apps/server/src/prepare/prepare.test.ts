@@ -194,6 +194,7 @@ function createHarness(options: HarnessOptions = {}) {
     checkpointsDir: path.join(dataDir, "checkpoints"),
     auth: { mode: "local" },
     webDistDir: "/tmp/nightswatch-nonexistent-web-dist",
+    extensionId: null,
   };
   const app = createApp({
     db: handle.db,

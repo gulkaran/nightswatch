@@ -331,6 +331,31 @@ export const connectionSecrets = sqliteTable("connection_secrets", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/** The one pairing code Settings last showed. A new code replaces it; pairing consumes it. */
+export const extensionPairingCodes = sqliteTable(
+  "extension_pairing_codes",
+  {
+    id: integer("id").primaryKey(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [check("extension_pairing_codes_single", sql`${table.id} = 1`)],
+);
+
+/** One row per paired browser. Only the SHA-256 of its token is stored; revoking deletes it. */
+export const extensionTokens = sqliteTable(
+  "extension_tokens",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull(),
+    deviceName: text("device_name").notNull(),
+    pairedAt: text("paired_at").notNull(),
+    lastUsedAt: text("last_used_at"),
+  },
+  (table) => [uniqueIndex("idx_extension_tokens_token_hash").on(table.tokenHash)],
+);
+
 /** One row per domain. Null bytes remember that every logo provider missed. */
 export const companyLogos = sqliteTable(
   "company_logos",
@@ -366,6 +391,8 @@ export const schema = {
   stageModelRoutes,
   stagePrompts,
   connectionSecrets,
+  extensionPairingCodes,
+  extensionTokens,
   companyLogos,
   applicationFields,
   prepareJobs,

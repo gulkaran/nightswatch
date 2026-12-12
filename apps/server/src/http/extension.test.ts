@@ -1,0 +1,607 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  ApplicationDetailSchema,
+  DraftPageFieldsResponseSchema,
+  ExtensionPairingCodeSchema,
+  type FillReport,
+  type FormField,
+  MarkSubmittedResponseSchema,
+  MatchTabResponseSchema,
+  PairExtensionResponseSchema,
+  PairedExtensionsResponseSchema,
+  type SseEvent,
+  fieldKeyForShape,
+} from "@nightswatch/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ServerConfig } from "../config.js";
+import { openDatabase } from "../db/client.js";
+import { seedScenario } from "../db/fixtures/scenarios.js";
+import { EventBus } from "../events/bus.js";
+import { createPairingCode, pairExtension } from "../extension/pairing.js";
+import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
+import { buildTestPdf } from "../resume/test-pdf.js";
+import { createApp } from "./app.js";
+
+const EXTENSION_ORIGIN = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+const OTHER_EXTENSION_ORIGIN = "chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba";
+const PAGE_ORIGIN = "https://careers.example.com";
+
+const GREENHOUSE_EMBED_TAB = "https://ramp.com/careers/open-roles?gh_jid=6210";
+const WORKDAY_APPLY_TAB =
+  "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers/job/Canada-Toronto/Senior-Software-Engineer_JR2041/apply/applyManually";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    cleanup();
+  }
+});
+
+function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: string } = {}) {
+  const handle = openDatabase(":memory:");
+  seedScenario(handle.db, handle.sqlite, "manual-review");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nightswatch-extension-test-"));
+  cleanups.push(() => {
+    handle.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const draftPrompts: string[] = [];
+  const structuredRunner: StructuredProviderRunner = {
+    async runStructured<T>(request: ProviderRunRequest<T>) {
+      draftPrompts.push(request.userPrompt);
+      const keys = [
+        ...request.userPrompt.matchAll(/^- key ("(?:[^"\\]|\\.)*"):[^\n]*\n {2}TO DRAFT/gm),
+      ].map((match) => JSON.parse(match[1] as string) as string);
+      const reply = {
+        answers: keys.map((key) => ({
+          key,
+          answer: "value",
+          kind: "text",
+          text: "A friend on the fleet team",
+        })),
+      };
+      return {
+        data: request.schema.parse(reply),
+        provider: request.provider,
+        model: request.model ?? null,
+        durationMs: 2,
+        retries: 0,
+        rawOutput: "",
+      };
+    },
+  };
+  const eventBus = new EventBus();
+  const config: ServerConfig = {
+    host: "127.0.0.1",
+    port: 3000,
+    dataDir,
+    dbPath: ":memory:",
+    checkpointsDir: path.join(dataDir, "checkpoints"),
+    auth: options.auth ?? { mode: "local" },
+    webDistDir: "/tmp/nightswatch-nonexistent-web-dist",
+    extensionId: options.extensionId ?? null,
+  };
+  const app = createApp({
+    db: handle.db,
+    sqlite: handle.sqlite,
+    config,
+    eventBus,
+    heartbeatIntervalMs: 60_000,
+    structuredRunner,
+    providerWhichImpl: () => null,
+  });
+  const events: SseEvent[] = [];
+  eventBus.subscribe((event) => events.push(event));
+
+  const writeResumePdf = (applicationId: string) => {
+    const file = path.join(dataDir, "artifacts", "resumes", `${applicationId}.pdf`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, buildTestPdf([[{ x: 72, y: 720, text: "Alex Rivera" }]]));
+  };
+
+  /** Pairs the way a person does: a code from Settings, typed into the extension. */
+  const pair = async () => {
+    const issued = await app.request("/api/connections/extensions/pairing-code", {
+      method: "POST",
+    });
+    expect(issued.status).toBe(201);
+    const { code } = ExtensionPairingCodeSchema.parse(await issued.json());
+    const res = await extensionRequest("/api/extension/pair", {
+      body: { code, deviceName: "Chrome on macOS" },
+    });
+    expect(res.status).toBe(201);
+    return PairExtensionResponseSchema.parse(await res.json());
+  };
+
+  const extensionRequest = (
+    route: string,
+    init: { token?: string; origin?: string | null; body?: unknown; method?: string } = {},
+  ) => {
+    const headers: Record<string, string> = {};
+    if (init.origin !== null) {
+      headers.Origin = init.origin ?? EXTENSION_ORIGIN;
+    }
+    if (init.token) {
+      headers.Authorization = `Bearer ${init.token}`;
+    }
+    if (init.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    return app.request(route, {
+      method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  };
+
+  const match = async (token: string, tabUrl: string, frameUrls: string[] = []) => {
+    const res = await extensionRequest("/api/extension/match", {
+      token,
+      body: { tabUrl, frameUrls },
+    });
+    expect(res.status).toBe(200);
+    return MatchTabResponseSchema.parse(await res.json());
+  };
+
+  return {
+    app,
+    handle,
+    events,
+    draftPrompts,
+    pair,
+    extensionRequest,
+    match,
+    writeResumePdf,
+  };
+}
+
+function textField(label: string, required: boolean): FormField {
+  const shape = { label, kind: "text", options: null } as const;
+  return { ...shape, key: fieldKeyForShape(shape), required, source: "page" };
+}
+
+describe("extension pairing and origin guard", () => {
+  it("pairs from a Settings code once, and the token works until Settings revokes it", async () => {
+    const { app, pair, extensionRequest, match } = createHarness();
+    const { token, extension } = await pair();
+    expect(token).toMatch(/^nwx_/);
+    expect(extension).toMatchObject({ deviceName: "Chrome on macOS", lastUsedAt: null });
+
+    expect((await match(token, "https://example.com/")).match).toBe("unknown");
+    const listed = PairedExtensionsResponseSchema.parse(
+      await (await app.request("/api/connections/extensions")).json(),
+    );
+    expect(listed.extensions).toHaveLength(1);
+    expect(listed.extensions[0]?.lastUsedAt).not.toBeNull();
+    // The listing never carries the token.
+    expect(JSON.stringify(listed)).not.toContain(token);
+
+    const revoked = await app.request(`/api/connections/extensions/${extension.id}`, {
+      method: "DELETE",
+    });
+    expect(revoked.status).toBe(200);
+    expect(PairedExtensionsResponseSchema.parse(await revoked.json()).extensions).toEqual([]);
+    const after = await extensionRequest("/api/extension/match", {
+      token,
+      body: { tabUrl: "https://example.com/" },
+    });
+    expect(after.status).toBe(401);
+    expect(after.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
+  });
+
+  it("accepts a pairing code once, in any case, and never after it expires", async () => {
+    const { app, handle, extensionRequest } = createHarness();
+    const issued = ExtensionPairingCodeSchema.parse(
+      await (
+        await app.request("/api/connections/extensions/pairing-code", { method: "POST" })
+      ).json(),
+    );
+    expect(issued.code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+
+    const wrong = await extensionRequest("/api/extension/pair", {
+      body: { code: "AAAA-AAAA", deviceName: "Chrome" },
+    });
+    expect(wrong.status).toBe(401);
+    const typed = issued.code.toLowerCase().replace("-", " ");
+    const first = await extensionRequest("/api/extension/pair", {
+      body: { code: typed, deviceName: "Chrome" },
+    });
+    expect(first.status).toBe(201);
+    const again = await extensionRequest("/api/extension/pair", {
+      body: { code: issued.code, deviceName: "Chrome" },
+    });
+    expect(again.status).toBe(401);
+
+    const stale = createPairingCode(handle.db, new Date(Date.now() - 11 * 60_000));
+    expect(pairExtension(handle.db, { code: stale.code, deviceName: "Chrome" })).toBeNull();
+    // A new code replaces the one shown before it.
+    const replaced = createPairingCode(handle.db);
+    createPairingCode(handle.db);
+    expect(pairExtension(handle.db, { code: replaced.code, deviceName: "Chrome" })).toBeNull();
+  });
+
+  it("refuses a web page's origin on every extension route, before any handler runs", async () => {
+    const { app, pair, extensionRequest } = createHarness();
+    const { token } = await pair();
+    const issued = ExtensionPairingCodeSchema.parse(
+      await (
+        await app.request("/api/connections/extensions/pairing-code", { method: "POST" })
+      ).json(),
+    );
+
+    for (const origin of [PAGE_ORIGIN, "http://127.0.0.1:3000", "null"]) {
+      const pairing = await extensionRequest("/api/extension/pair", {
+        origin,
+        body: { code: issued.code, deviceName: "Evil page" },
+      });
+      expect(pairing.status).toBe(403);
+      expect(pairing.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      const matched = await extensionRequest("/api/extension/match", {
+        origin,
+        token,
+        body: { tabUrl: GREENHOUSE_EMBED_TAB },
+      });
+      expect(matched.status).toBe(403);
+      const resume = await extensionRequest(
+        "/api/extension/applications/app-ramp-senior-fe/resume.pdf",
+        { origin, token },
+      );
+      expect(resume.status).toBe(403);
+      const preflight = await extensionRequest("/api/extension/match", {
+        origin,
+        method: "OPTIONS",
+      });
+      expect(preflight.status).toBe(403);
+      expect(preflight.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    }
+    // The refused page didn't consume the code.
+    const paired = await extensionRequest("/api/extension/pair", {
+      body: { code: issued.code, deviceName: "Chrome" },
+    });
+    expect(paired.status).toBe(201);
+  });
+
+  it("answers an extension's preflight with CORS headers for its own origin only", async () => {
+    const { extensionRequest } = createHarness();
+    const preflight = await extensionRequest("/api/extension/match", { method: "OPTIONS" });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
+    expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain("Authorization");
+  });
+
+  it("requires an extension token even in local mode, and only the pinned extension when one is set", async () => {
+    const local = createHarness();
+    const missing = await local.extensionRequest("/api/extension/match", {
+      body: { tabUrl: GREENHOUSE_EMBED_TAB },
+    });
+    expect(missing.status).toBe(401);
+    expect(await missing.json()).toEqual({ error: "Pair the extension first" });
+    const bogus = await local.extensionRequest("/api/extension/match", {
+      token: "nwx_not-a-token",
+      body: { tabUrl: GREENHOUSE_EMBED_TAB },
+    });
+    expect(bogus.status).toBe(401);
+
+    const pinned = createHarness({ extensionId: "abcdefghijklmnopabcdefghijklmnop" });
+    const { token } = await pinned.pair();
+    const other = await pinned.extensionRequest("/api/extension/match", {
+      origin: OTHER_EXTENSION_ORIGIN,
+      token,
+      body: { tabUrl: GREENHOUSE_EMBED_TAB },
+    });
+    expect(other.status).toBe(403);
+  });
+
+  it("keeps the instance token and the extension token apart in token mode", async () => {
+    const { app, extensionRequest } = createHarness({
+      auth: { mode: "token", token: "instance-secret" },
+    });
+    // Settings, behind the instance token, issues the code.
+    expect(
+      (await app.request("/api/connections/extensions/pairing-code", { method: "POST" })).status,
+    ).toBe(401);
+    const issued = await app.request("/api/connections/extensions/pairing-code", {
+      method: "POST",
+      headers: { Authorization: "Bearer instance-secret" },
+    });
+    const { code } = ExtensionPairingCodeSchema.parse(await issued.json());
+    const paired = await extensionRequest("/api/extension/pair", {
+      body: { code, deviceName: "Chrome" },
+    });
+    const { token } = PairExtensionResponseSchema.parse(await paired.json());
+
+    const withInstanceToken = await extensionRequest("/api/extension/match", {
+      token: "instance-secret",
+      body: { tabUrl: GREENHOUSE_EMBED_TAB },
+    });
+    expect(withInstanceToken.status).toBe(401);
+    const withExtensionToken = await extensionRequest("/api/extension/match", {
+      token,
+      body: { tabUrl: GREENHOUSE_EMBED_TAB },
+    });
+    expect(withExtensionToken.status).toBe(200);
+    const webRoute = await app.request("/api/mission-control", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(webRoute.status).toBe(401);
+  });
+});
+
+describe("extension engine API", () => {
+  it("matches a careers page embedding Greenhouse by gh_jid, and its job_app iframe", async () => {
+    const { pair, match } = createHarness();
+    const { token } = await pair();
+
+    const byTab = await match(token, GREENHOUSE_EMBED_TAB);
+    expect(byTab).toMatchObject({
+      match: "prepared",
+      posting: { id: "job-ramp-senior-fe", source: "greenhouse", company: "Ramp" },
+      application: { id: "app-ramp-senior-fe", needsInputReason: "unresolved_fields" },
+      profile: { fullName: "Alex Rivera", email: "alex.rivera@example.com" },
+    });
+    const byFrame = await match(token, "https://ramp.com/careers", [
+      "about:blank",
+      "https://job-boards.greenhouse.io/embed/job_app?for=ramp&token=6210",
+    ]);
+    expect(byFrame).toEqual(byTab);
+    // A different board's job with the same id is not this posting.
+    expect((await match(token, "https://job-boards.greenhouse.io/other/jobs/6210")).match).toBe(
+      "unknown",
+    );
+  });
+
+  it("matches a Workday apply step under any locale and location segment, with a resume path once the PDF exists", async () => {
+    const { pair, match, writeResumePdf } = createHarness();
+    const { token } = await pair();
+
+    const before = await match(token, WORKDAY_APPLY_TAB);
+    expect(before).toMatchObject({
+      match: "prepared",
+      posting: { id: "job-acme-senior-swe", source: "workday" },
+      application: { needsInputReason: "extension_required", resumePath: null },
+    });
+    if (before.match !== "prepared") {
+      throw new Error("expected a prepared match");
+    }
+    expect(before.application.fields.map((entry) => entry.field.label)).toContain("Resume");
+
+    writeResumePdf("app-acme-senior-swe");
+    const after = await match(token, WORKDAY_APPLY_TAB);
+    expect(after.match === "prepared" && after.application.resumePath).toBe(
+      "/api/extension/applications/app-acme-senior-swe/resume.pdf",
+    );
+    // Another tenant's job with the same requisition is not this posting.
+    expect(
+      (
+        await match(
+          token,
+          "https://globex.wd1.myworkdayjobs.com/en-US/External_Careers/job/Toronto/Senior-Software-Engineer_JR2041/apply",
+        )
+      ).match,
+    ).toBe("unknown");
+  });
+
+  it("reports a known posting that hasn't been prepared, and unknown for anything else", async () => {
+    const { pair, match } = createHarness();
+    const { token } = await pair();
+    expect(await match(token, "https://jobs.ashbyhq.com/notion/8822/application")).toEqual({
+      match: "not_prepared",
+      posting: {
+        id: "job-notion-editor-swe",
+        source: "ashby",
+        company: "Notion",
+        title: "Senior Software Engineer, Editor",
+      },
+      applicationId: null,
+      prepareStatus: null,
+    });
+    expect(await match(token, "https://jobs.ashbyhq.com/notion/9999")).toEqual({
+      match: "unknown",
+    });
+  });
+
+  it("serves the tailored resume PDF to a paired extension only", async () => {
+    const { pair, extensionRequest, writeResumePdf } = createHarness();
+    const { token } = await pair();
+    const route = "/api/extension/applications/app-acme-senior-swe/resume.pdf";
+    expect((await extensionRequest(route, { token })).status).toBe(404);
+
+    writeResumePdf("app-acme-senior-swe");
+    const res = await extensionRequest(route, { token });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/pdf");
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
+    expect(
+      Buffer.from(await res.arrayBuffer())
+        .subarray(0, 5)
+        .toString(),
+    ).toBe("%PDF-");
+    expect((await extensionRequest(route)).status).toBe(401);
+  });
+
+  it("stores page fields, drafts the unanswered ones once, and keeps existing answers", async () => {
+    const { pair, extensionRequest, draftPrompts, events, app } = createHarness();
+    const { token } = await pair();
+    const preferred = textField("Preferred first name", true);
+    const heard = textField("How did you hear about Acme Robotics?", true);
+    const route = "/api/extension/applications/app-acme-senior-swe/draft";
+
+    const res = await extensionRequest(route, { token, body: { fields: [heard, preferred] } });
+    expect(res.status).toBe(200);
+    const drafted = DraftPageFieldsResponseSchema.parse(await res.json()).fields;
+    expect(drafted.map((entry) => [entry.field.key, entry.field.source, entry.answer])).toEqual([
+      [
+        heard.key,
+        "page",
+        {
+          status: "ready",
+          value: { kind: "text", text: "A friend on the fleet team" },
+          origin: "ai",
+        },
+      ],
+      [
+        preferred.key,
+        "page",
+        { status: "ready", value: { kind: "text", text: "Alex" }, origin: "profile" },
+      ],
+    ]);
+    // Only the custom question reached the model; the profile answered the name.
+    expect(draftPrompts).toHaveLength(1);
+    expect(draftPrompts[0]).toContain("How did you hear about Acme Robotics?");
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "application.updated",
+        applicationId: "app-acme-senior-swe",
+      }),
+    );
+
+    const repeat = await extensionRequest(route, { token, body: { fields: [heard] } });
+    expect(repeat.status).toBe(200);
+    expect(draftPrompts).toHaveLength(1);
+
+    const detail = ApplicationDetailSchema.parse(
+      await (await app.request("/api/applications/app-acme-senior-swe")).json(),
+    );
+    expect(detail.fields.find((entry) => entry.field.key === heard.key)?.answer.origin).toBe("ai");
+    expect(detail.traceSteps.map((step) => step.stage)).toContain("draft_answers");
+
+    const notPage = await extensionRequest(route, {
+      token,
+      body: { fields: [{ ...heard, source: "api" }] },
+    });
+    expect(notPage.status).toBe(400);
+  });
+
+  it("marks a prepared application submitted from its fill reports, once", async () => {
+    const { pair, extensionRequest, events, app } = createHarness();
+    const { token } = await pair();
+    const detail = ApplicationDetailSchema.parse(
+      await (await app.request("/api/applications/app-acme-senior-swe")).json(),
+    );
+    const first = detail.fields.find((entry) => entry.field.label === "First name");
+    if (!first) {
+      throw new Error("seeded First name field missing");
+    }
+    const unseen = textField("Pronouns", false);
+    const reports: FillReport[] = [
+      {
+        frameUrl: WORKDAY_APPLY_TAB,
+        passes: 1,
+        stable: true,
+        fields: [
+          {
+            field: first.field,
+            status: "verified",
+            expected: { kind: "text", text: "Alex" },
+            observed: { kind: "text", text: "Alexander" },
+            detail: null,
+          },
+        ],
+      },
+      {
+        frameUrl: `${WORKDAY_APPLY_TAB}#step-2`,
+        passes: 1,
+        stable: true,
+        fields: [
+          {
+            field: first.field,
+            status: "verified",
+            expected: { kind: "text", text: "Alex" },
+            observed: { kind: "text", text: "Alex" },
+            detail: null,
+          },
+          {
+            field: unseen,
+            status: "unresolved",
+            expected: null,
+            observed: { kind: "text", text: "they/them" },
+            detail: null,
+          },
+        ],
+      },
+    ];
+    const route = "/api/extension/applications/app-acme-senior-swe/submitted";
+    const res = await extensionRequest(route, { token, body: { reports } });
+    expect(res.status).toBe(200);
+    const { application } = MarkSubmittedResponseSchema.parse(await res.json());
+    expect(application).toMatchObject({ status: "submitted", needsInputReason: null });
+    expect(application.submittedAt).not.toBeNull();
+    const byKey = new Map(application.fields.map((entry) => [entry.field.key, entry]));
+    // The last report wins, and a field nobody stored is kept as the page showed it.
+    expect(byKey.get(first.field.key)?.submittedValue).toEqual({ kind: "text", text: "Alex" });
+    expect(byKey.get(unseen.key)).toMatchObject({
+      field: { label: "Pronouns", source: "page" },
+      answer: { status: "unresolved" },
+      submittedValue: { kind: "text", text: "they/them" },
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "application.updated",
+        applicationId: "app-acme-senior-swe",
+        status: "submitted",
+      }),
+    );
+
+    // Submitted locks the fields, and Mission Control lists it as submitted.
+    const locked = await app.request(
+      `/api/applications/app-acme-senior-swe/fields/${encodeURIComponent(first.field.key)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: { kind: "text", text: "Al" } }),
+      },
+    );
+    expect(locked.status).toBe(409);
+    const control = await (await app.request("/api/mission-control")).json();
+    expect(control.submitted.map((item: { id: string }) => item.id)).toContain(
+      "app-acme-senior-swe",
+    );
+
+    // Sending it again changes nothing.
+    const eventCount = events.length;
+    const again = await extensionRequest(route, { token, body: { reports: [reports[0]] } });
+    expect(again.status).toBe(200);
+    expect(MarkSubmittedResponseSchema.parse(await again.json()).application).toEqual(application);
+    expect(events).toHaveLength(eventCount);
+  });
+
+  it("restores a dismissed posting it submits, and refuses an application Prepare hasn't finished", async () => {
+    const { pair, extensionRequest, events, app } = createHarness();
+    const { token } = await pair();
+    await app.request("/api/postings/job-ramp-senior-fe/dismiss", { method: "POST" });
+    const report: FillReport = {
+      frameUrl: GREENHOUSE_EMBED_TAB,
+      passes: 1,
+      stable: true,
+      fields: [],
+    };
+
+    const res = await extensionRequest("/api/extension/applications/app-ramp-senior-fe/submitted", {
+      token,
+      body: { reports: [report] },
+    });
+    expect(res.status).toBe(200);
+    expect(events).toContainEqual({
+      type: "postings.dismissal_changed",
+      postingIds: ["job-ramp-senior-fe"],
+      dismissedAt: null,
+    });
+
+    const opened = await app.request("/api/postings/job-notion-editor-swe/application", {
+      method: "POST",
+    });
+    const { applicationId } = await opened.json();
+    const early = await extensionRequest(`/api/extension/applications/${applicationId}/submitted`, {
+      token,
+      body: { reports: [report] },
+    });
+    expect(early.status).toBe(409);
+    const missing = await extensionRequest("/api/extension/applications/app-nope/submitted", {
+      token,
+      body: { reports: [report] },
+    });
+    expect(missing.status).toBe(404);
+  });
+});

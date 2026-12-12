@@ -23,6 +23,7 @@ function createTestServer(scenario: SeedScenario = "manual-review") {
     checkpointsDir: path.join(os.tmpdir(), "nightswatch-settings-test", "checkpoints"),
     dbPath: ":memory:",
     webDistDir: path.join(os.tmpdir(), "nightswatch-web-dist-missing"),
+    extensionId: null,
     auth: { mode: "local" },
   };
   const app = createApp({

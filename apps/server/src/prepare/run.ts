@@ -145,7 +145,16 @@ async function tailorResume(deps: PrepareDependencies, applicationId: string): P
   });
 }
 
-async function draft(deps: PrepareDependencies, applicationId: string): Promise<void> {
+/**
+ * The `draft_answers` stage: drafts the given fields, or every field nobody has answered, and
+ * records a trace step. Prepare runs it on the whole form; the extension runs it on the fields it
+ * found on the page.
+ */
+export async function draftApplicationAnswers(
+  deps: PrepareDependencies,
+  applicationId: string,
+  fieldKeys?: readonly string[],
+): Promise<void> {
   const target = resolveStageTarget(deps.db, "draft_answers");
   const step = startTraceStep(deps.db, {
     applicationId,
@@ -157,6 +166,7 @@ async function draft(deps: PrepareDependencies, applicationId: string): Promise<
     const result = await draftAnswers({
       db: deps.db,
       applicationId,
+      ...(fieldKeys ? { fieldKeys } : {}),
       runner: deps.structuredRunner ?? createCliProviderRunner(),
       target,
       promptOverride: getCustomStagePrompt(deps.db, "draft_answers"),
@@ -202,7 +212,7 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
   }
 
   await tailorResume(deps, applicationId);
-  await draft(deps, applicationId);
+  await draftApplicationAnswers(deps, applicationId);
 
   const row = loadPreparable(deps.db, applicationId);
   if (row.status !== "working") {

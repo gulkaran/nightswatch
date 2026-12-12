@@ -18,6 +18,7 @@ import {
   CreateKnowledgeStoryRequestSchema,
   DeleteKnowledgeDocResponseSchema,
   DismissCompanyRequestSchema,
+  ExtensionPairingCodeSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
@@ -25,6 +26,7 @@ import {
   OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
+  PairedExtensionsResponseSchema,
   PostingDismissalSchema,
   PreparePostingResponseSchema,
   ProviderStatusResponseSchema,
@@ -99,6 +101,7 @@ import {
   upsertProviderPreference,
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
+import { createPairingCode, listPairedExtensions, revokeExtension } from "../extension/pairing.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
 import {
@@ -153,6 +156,9 @@ import {
 } from "../settings/index.js";
 import { getConnectionSecretsStatus, setConnectionSecret } from "../settings/secrets.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
+import { mountExtensionApi } from "./extension.js";
+import { type JsonParseResult, readJsonBody } from "./json-body.js";
+import { tailoredResumePdfResponse } from "./resume-pdf.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -197,16 +203,6 @@ export interface CreateAppDependencies {
   harvestOptions?: Pick<HarvestOptions, "probeIntervalMs" | "probeLimit" | "crawl" | "log">;
   /** Prepare jobs run at once. */
   prepareConcurrency?: number;
-}
-
-type JsonParseResult = { ok: true; data: unknown } | { ok: false };
-
-async function readJsonBody(c: Context): Promise<JsonParseResult> {
-  try {
-    return { ok: true, data: await c.req.json() };
-  } catch {
-    return { ok: false };
-  }
 }
 
 async function readOptionalJsonBody(c: Context): Promise<JsonParseResult> {
@@ -341,6 +337,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.use("/api/*", createAuthMiddleware(config.auth));
+  mountExtensionApi(app, { db, config, eventBus, prepareDeps });
 
   app.post("/api/auth/login", (c) => handleAuthLogin(c, config.auth));
 
@@ -1017,31 +1014,10 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.get("/api/applications/:id/resume.pdf", (c) => {
-    const applicationId = c.req.param("id");
-    const detail = getApplicationDetail(db, applicationId);
-    if (!detail || !detail.tailoredResume?.pdfPath) {
-      return c.json({ error: "Tailored resume PDF not found" }, 404);
-    }
-
-    const storedPath = detail.tailoredResume.pdfPath;
-    const resolvedPdfPath = path.isAbsolute(storedPath)
-      ? storedPath
-      : path.resolve(config.dataDir, storedPath);
-
-    if (!fs.existsSync(resolvedPdfPath)) {
-      return c.json({ error: "Tailored resume PDF file not found on disk" }, 404);
-    }
-
-    const pdfBytes = fs.readFileSync(resolvedPdfPath);
-    const safeFilename = applicationId.replace(/[^a-zA-Z0-9._-]/g, "_");
-    return new Response(pdfBytes, {
-      status: 200,
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `inline; filename="resume-${safeFilename}.pdf"`,
-        "Cache-Control": "no-store",
-      },
-    });
+    return (
+      tailoredResumePdfResponse(db, config.dataDir, c.req.param("id")) ??
+      c.json({ error: "Tailored resume PDF not found" }, 404)
+    );
   });
 
   app.patch("/api/applications/:id/fields/:fieldKey", async (c) => {
@@ -1285,6 +1261,27 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
     return c.json(
       ConnectionSecretsResponseSchema.parse({ connectionSecrets: getConnectionSecretsStatus(db) }),
+      200,
+    );
+  });
+
+  app.get("/api/connections/extensions", (c) => {
+    return c.json(
+      PairedExtensionsResponseSchema.parse({ extensions: listPairedExtensions(db) }),
+      200,
+    );
+  });
+
+  app.post("/api/connections/extensions/pairing-code", (c) => {
+    return c.json(ExtensionPairingCodeSchema.parse(createPairingCode(db)), 201);
+  });
+
+  app.delete("/api/connections/extensions/:id", (c) => {
+    if (!revokeExtension(db, c.req.param("id"))) {
+      return c.json({ error: "Paired extension not found" }, 404);
+    }
+    return c.json(
+      PairedExtensionsResponseSchema.parse({ extensions: listPairedExtensions(db) }),
       200,
     );
   });

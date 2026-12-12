@@ -643,6 +643,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         checkpointsDir: path.join(dataDir, "checkpoints"),
         auth: { mode: "local" },
         webDistDir: "/tmp/nonexistent",
+        extensionId: null,
       };
 
       const app = createApp({

@@ -12,6 +12,9 @@ const LoginRequestSchema = z.object({
 
 const PUBLIC_API_PATHS = new Set<string>(["/api/health", "/api/auth/login"]);
 
+/** Routes the browser extension calls. They take an extension token instead, in every mode. */
+export const EXTENSION_API_PREFIX = "/api/extension/";
+
 export function tokensEqual(provided: string, expected: string): boolean {
   const providedDigest = crypto.createHash("sha256").update(provided, "utf8").digest();
   const expectedDigest = crypto.createHash("sha256").update(expected, "utf8").digest();
@@ -28,7 +31,7 @@ function extractBearerToken(authorizationHeader: string | undefined): string | n
 
 export function createAuthMiddleware(auth: ServerAuthConfig): MiddlewareHandler {
   return async (c, next) => {
-    if (PUBLIC_API_PATHS.has(c.req.path)) {
+    if (PUBLIC_API_PATHS.has(c.req.path) || c.req.path.startsWith(EXTENSION_API_PREFIX)) {
       await next();
       return;
     }

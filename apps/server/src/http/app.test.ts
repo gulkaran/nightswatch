@@ -89,6 +89,7 @@ function createTestHarness(
     checkpointsDir: path.join(dataDir, "checkpoints"),
     auth: options.auth ?? { mode: "local" },
     webDistDir: options.webDistDir ?? "/tmp/nightswatch-nonexistent-web-dist",
+    extensionId: null,
   };
   const app = createApp({
     db: handle.db,
@@ -126,7 +127,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(19);
+      expect(health.schemaVersion).toBe(20);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);

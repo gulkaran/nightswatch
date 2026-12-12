@@ -172,6 +172,57 @@ export function writeFieldAnswers(
   });
 }
 
+/**
+ * Records what the page held at submit time, by field key. A field the application doesn't store
+ * yet (one the page showed that nobody drafted) is added from the page with no answer.
+ */
+export function recordSubmittedValues(
+  db: AppDatabase,
+  applicationId: string,
+  submitted: ReadonlyMap<string, { field: FormField; observed: AnswerValue | null }>,
+  now: string,
+): void {
+  db.transaction((tx) => {
+    const stored = tx
+      .select({ fieldKey: applicationFields.fieldKey, position: applicationFields.position })
+      .from(applicationFields)
+      .where(eq(applicationFields.applicationId, applicationId))
+      .all();
+    const storedKeys = new Set(stored.map((row) => row.fieldKey));
+    let nextPosition = Math.max(-1, ...stored.map((row) => row.position)) + 1;
+    for (const [fieldKey, { field, observed }] of submitted) {
+      const submittedValueJson = observed === null ? null : JSON.stringify(observed);
+      if (storedKeys.has(fieldKey)) {
+        tx.update(applicationFields)
+          .set({ submittedValueJson, updatedAt: now })
+          .where(
+            and(
+              eq(applicationFields.applicationId, applicationId),
+              eq(applicationFields.fieldKey, fieldKey),
+            ),
+          )
+          .run();
+        continue;
+      }
+      tx.insert(applicationFields)
+        .values({
+          applicationId,
+          fieldKey,
+          position: nextPosition++,
+          label: field.label,
+          kind: field.kind,
+          required: field.required,
+          optionsJson: field.options === null ? null : JSON.stringify(field.options),
+          schemaSource: "page",
+          ...answerColumns(UNRESOLVED_ANSWER),
+          submittedValueJson,
+          updatedAt: now,
+        })
+        .run();
+    }
+  });
+}
+
 export type UpdateFieldAnswerResult =
   | { kind: "not_found" }
   | { kind: "read_only"; status: ApplicationStatus }

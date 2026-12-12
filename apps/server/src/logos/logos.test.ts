@@ -69,6 +69,7 @@ function createHarness(fetchImpl: typeof fetch) {
     checkpointsDir: path.join(dataDir, "checkpoints"),
     dbPath: ":memory:",
     webDistDir: path.join(os.tmpdir(), "nightswatch-web-dist-missing"),
+    extensionId: null,
     auth: { mode: "local" },
   };
   const app = createApp({

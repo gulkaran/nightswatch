@@ -12,6 +12,11 @@ const EnvSchema = z.object({
   NIGHTSWATCH_AUTH_MODE: z.enum(["local", "token"]).default("local"),
   NIGHTSWATCH_TOKEN: z.string().min(1).optional(),
   NIGHTSWATCH_WEB_DIST: z.string().min(1).optional(),
+  /** Pins the extension API to one Chrome extension. Any extension origin is allowed without it. */
+  NIGHTSWATCH_EXTENSION_ID: z
+    .string()
+    .regex(/^[a-p]{32}$/, "A Chrome extension id is 32 letters from a to p")
+    .optional(),
 });
 
 export type ServerAuthConfig = { mode: "local" } | { mode: "token"; token: string };
@@ -24,6 +29,8 @@ export interface ServerConfig {
   checkpointsDir: string;
   auth: ServerAuthConfig;
   webDistDir: string;
+  /** The only Chrome extension the extension API answers, or null to answer any extension. */
+  extensionId: string | null;
 }
 
 export function resolveDefaultWebDistDir(): string {
@@ -54,6 +61,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     NIGHTSWATCH_AUTH_MODE: env.NIGHTSWATCH_AUTH_MODE || undefined,
     NIGHTSWATCH_TOKEN: env.NIGHTSWATCH_TOKEN || undefined,
     NIGHTSWATCH_WEB_DIST: env.NIGHTSWATCH_WEB_DIST || undefined,
+    NIGHTSWATCH_EXTENSION_ID: env.NIGHTSWATCH_EXTENSION_ID || undefined,
   });
 
   const dataDir = path.resolve(parsed.NIGHTSWATCH_DATA_DIR ?? path.resolve(process.cwd(), "data"));
@@ -80,5 +88,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     checkpointsDir,
     auth,
     webDistDir,
+    extensionId: parsed.NIGHTSWATCH_EXTENSION_ID ?? null,
   };
 }
