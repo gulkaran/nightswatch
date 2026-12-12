@@ -38,7 +38,8 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Mission Control](./mission-control.md) covers operating mode switches, daemon pause and resume, live SSE updates, sidebar filtering, and onboarding state.
+- [Mission Control](./mission-control.md) covers daemon pause and resume, live SSE updates, sidebar filtering, and onboarding state.
+- [Auto Prepare and Auto Submit](./auto-prepare-submit.md) covers the **Settings > General** **Applications** switches, the Auto Prepare warning dialog, `PATCH /api/settings` persistence, and the poll gate.
 - [Application canvas](./application-canvas.md) covers breadcrumb navigation, section switching across Job Posting, Resume, and Answers, keyword highlights, and the pipeline trace panel.
 - [Answer editing](./answer-editing.md) covers saving edited answers on editable applications, SSE `application.updated` emission, persistence checks, and HTTP `409` read-only enforcement.
 - [Database scenarios and search](./database-scenarios.md) covers all four typed seed scenarios, SQLite checkpoint save and restore, and FTS5 knowledge search.

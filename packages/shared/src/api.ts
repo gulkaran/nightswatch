@@ -22,7 +22,6 @@ import {
   NeedsInputReasonSchema,
   OnboardingAgentKindSchema,
   OnboardingAgentsStateSchema,
-  OperatingModeSchema,
   PipelineStageSchema,
   ProviderUsageMetricSchema,
   RoutableStageSchema,
@@ -181,7 +180,6 @@ export type Finding = z.infer<typeof FindingSchema>;
 
 export const MissionControlResponseSchema = z.object({
   onboarded: z.boolean(),
-  operatingMode: OperatingModeSchema,
   daemonState: DaemonStateSchema,
   lastVisitedAt: z.string().datetime({ offset: true }).nullable(),
   sinceLastVisited: SinceLastVisitedSchema,
@@ -196,11 +194,10 @@ export const MissionControlResponseSchema = z.object({
 });
 export type MissionControlResponse = z.infer<typeof MissionControlResponseSchema>;
 
-export const UpdateOperatingModeRequestSchema = z.object({
-  operatingMode: OperatingModeSchema.optional(),
-  daemonState: DaemonStateSchema.optional(),
+export const UpdateDaemonStateRequestSchema = z.object({
+  daemonState: DaemonStateSchema,
 });
-export type UpdateOperatingModeRequest = z.infer<typeof UpdateOperatingModeRequestSchema>;
+export type UpdateDaemonStateRequest = z.infer<typeof UpdateDaemonStateRequestSchema>;
 
 export const UpdateAnswerRequestSchema = z.object({
   answer: z.string(),
@@ -440,7 +437,6 @@ export const CompleteOnboardingRequestSchema = z.object({
       content: z.string().trim().min(1),
     })
     .optional(),
-  operatingMode: OperatingModeSchema.optional(),
   daemonState: DaemonStateSchema.optional(),
 });
 export type CompleteOnboardingInput = z.input<typeof CompleteOnboardingRequestSchema>;
@@ -459,7 +455,6 @@ export type AuthLoginResponse = z.infer<typeof AuthLoginResponseSchema>;
 
 export const SettingsResponseSchema = z.object({
   settings: AppSettingsSchema,
-  operatingMode: OperatingModeSchema,
   daemonState: DaemonStateSchema,
   profile: CandidateProfileSchema.nullable(),
   baseResume: KnowledgeDocSchema.nullable(),
@@ -482,6 +477,8 @@ export const UpdateAppSettingsRequestSchema = z.object({
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().optional(),
   deleteClosedPostingsAfterDays: z.number().int().min(1).max(365).optional(),
   notificationsLinqNeedsInput: z.boolean().optional(),
+  autoPrepare: z.boolean().optional(),
+  autoSubmit: z.boolean().optional(),
   schedulesEnabled: z.boolean().optional(),
   schedules: z.array(ScheduleWindowSchema).optional(),
   connections: ConnectionsConfigSchema.optional(),

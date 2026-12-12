@@ -4,7 +4,6 @@ import {
   DaemonStateSchema,
   OnboardingAgentKindSchema,
   OnboardingAgentRunSchema,
-  OperatingModeSchema,
   TailorTraceSnapshotSchema,
 } from "./domain.js";
 
@@ -12,7 +11,6 @@ export const SseConnectedEventSchema = z.object({
   type: z.literal("connected"),
   timestamp: z.string().datetime({ offset: true }),
   daemonState: DaemonStateSchema,
-  operatingMode: OperatingModeSchema,
 });
 export type SseConnectedEvent = z.infer<typeof SseConnectedEventSchema>;
 
@@ -33,7 +31,6 @@ export type SseApplicationUpdatedEvent = z.infer<typeof SseApplicationUpdatedEve
 export const SseDaemonStateChangedEventSchema = z.object({
   type: z.literal("daemon.state_changed"),
   daemonState: DaemonStateSchema,
-  operatingMode: OperatingModeSchema,
   updatedAt: z.string().datetime({ offset: true }),
 });
 export type SseDaemonStateChangedEvent = z.infer<typeof SseDaemonStateChangedEventSchema>;

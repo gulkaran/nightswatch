@@ -77,8 +77,8 @@ import {
   UpdateAnswerRequestSchema,
   type UpdateAppSettingsRequest,
   UpdateAppSettingsRequestSchema,
-  type UpdateOperatingModeRequest,
-  UpdateOperatingModeRequestSchema,
+  type UpdateDaemonStateRequest,
+  UpdateDaemonStateRequestSchema,
   type UpdateProfileSettingsInput,
   UpdateProfileSettingsRequestSchema,
   type UpdateProviderPreferenceRequest,
@@ -330,15 +330,15 @@ export function tailorApplicationResume(
   });
 }
 
-export function updateOperatingMode(
-  input: UpdateOperatingModeRequest,
+export function updateDaemonState(
+  input: UpdateDaemonStateRequest,
   fetchImpl?: FetchLike,
 ): Promise<MissionControlResponse> {
-  const validated = UpdateOperatingModeRequestSchema.safeParse(input);
+  const validated = UpdateDaemonStateRequestSchema.safeParse(input);
   if (!validated.success) {
     return Promise.reject(
       new ApiError({
-        message: `Invalid operating mode request: ${validated.error.message}`,
+        message: `Invalid daemon state request: ${validated.error.message}`,
         status: 400,
         code: "INVALID_REQUEST",
       }),

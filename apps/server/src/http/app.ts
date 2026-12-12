@@ -39,7 +39,7 @@ import {
   UpdateAnswerRequestSchema,
   UpdateAppSettingsRequestSchema,
   UpdateBoardRequestSchema,
-  UpdateOperatingModeRequestSchema,
+  UpdateDaemonStateRequestSchema,
   UpdateProfileSettingsRequestSchema,
   UpdateProviderPreferenceRequestSchema,
   UpdateStageModelRouteRequestSchema,
@@ -331,7 +331,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    const parsed = UpdateOperatingModeRequestSchema.safeParse(bodyResult.data);
+    const parsed = UpdateDaemonStateRequestSchema.safeParse(bodyResult.data);
     if (!parsed.success) {
       return c.json({ error: "Invalid runtime update payload", issues: parsed.error.issues }, 400);
     }
@@ -340,7 +340,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
     eventBus.publish({
       type: "daemon.state_changed",
       daemonState: updated.daemonState,
-      operatingMode: updated.operatingMode,
       updatedAt: updated.updatedAt,
     });
 
@@ -352,7 +351,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
     eventBus.publish({
       type: "daemon.state_changed",
       daemonState: updated.daemonState,
-      operatingMode: updated.operatingMode,
       updatedAt: updated.updatedAt,
     });
     return c.json(getMissionControl(db), 200);
@@ -589,7 +587,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
     eventBus.publish({
       type: "daemon.state_changed",
       daemonState: runtime.daemonState,
-      operatingMode: runtime.operatingMode,
       updatedAt: runtime.updatedAt,
     });
     return c.json(missionControl, 200);
@@ -1060,7 +1057,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
     return c.json(
       SettingsResponseSchema.parse({
         settings,
-        operatingMode: runtime.operatingMode,
         daemonState: runtime.daemonState,
         profile,
         baseResume,
@@ -1282,7 +1278,6 @@ export function createApp(deps: CreateAppDependencies): Hono {
         type: "connected",
         timestamp: new Date().toISOString(),
         daemonState: runtime.daemonState,
-        operatingMode: runtime.operatingMode,
       });
 
       const unsubscribe = eventBus.subscribe((event) => {

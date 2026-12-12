@@ -13,7 +13,6 @@ export const runtimeState = sqliteTable("runtime_state", {
   id: integer("id").primaryKey(),
   onboarded: integer("onboarded", { mode: "boolean" }).notNull().default(false),
   firstSyncCompleted: integer("first_sync_completed", { mode: "boolean" }).notNull().default(false),
-  operatingMode: text("operating_mode").notNull(),
   daemonState: text("daemon_state").notNull(),
   lastVisitedAt: text("last_visited_at"),
   updatedAt: text("updated_at").notNull(),
@@ -269,6 +268,8 @@ export const appSettings = sqliteTable("app_settings", {
   notificationsLinqNeedsInput: integer("notifications_linq_needs_input", { mode: "boolean" })
     .notNull()
     .default(true),
+  autoPrepare: integer("auto_prepare", { mode: "boolean" }).notNull().default(false),
+  autoSubmit: integer("auto_submit", { mode: "boolean" }).notNull().default(false),
   schedulesEnabled: integer("schedules_enabled", { mode: "boolean" }).notNull().default(false),
   schedulesJson: text("schedules_json").notNull().default("[]"),
   connectionsJson: text("connections_json").notNull().default("{}"),

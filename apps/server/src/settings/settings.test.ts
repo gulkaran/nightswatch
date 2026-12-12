@@ -1,6 +1,11 @@
 import os from "node:os";
 import path from "node:path";
-import { ConnectionSecretsResponseSchema, SettingsResponseSchema } from "@nightswatch/shared";
+import {
+  AppSettingsSchema,
+  ConnectionSecretsResponseSchema,
+  type SeedScenario,
+  SettingsResponseSchema,
+} from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
@@ -8,9 +13,9 @@ import { seedScenario } from "../db/fixtures/scenarios.js";
 import { EventBus } from "../events/bus.js";
 import { createApp } from "../http/app.js";
 
-function createTestServer() {
+function createTestServer(scenario: SeedScenario = "manual-review") {
   const handle = openDatabase(":memory:");
-  seedScenario(handle.db, handle.sqlite, "manual-review");
+  seedScenario(handle.db, handle.sqlite, scenario);
   const config: ServerConfig = {
     host: "127.0.0.1",
     port: 0,
@@ -178,6 +183,42 @@ describe("Settings HTTP API", () => {
         method: "DELETE",
       });
       expect(deleteStoryRes.status).toBe(200);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("defaults Auto Prepare and Auto Submit off and persists each one independently", async () => {
+    const { app, handle } = createTestServer("onboarded");
+    const patch = (body: unknown) =>
+      app.request("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const readFlags = async () => {
+      const { settings } = SettingsResponseSchema.parse(
+        await (await app.request("/api/settings")).json(),
+      );
+      return { autoPrepare: settings.autoPrepare, autoSubmit: settings.autoSubmit };
+    };
+    try {
+      expect(await readFlags()).toEqual({ autoPrepare: false, autoSubmit: false });
+
+      const submitRes = await patch({ autoSubmit: true });
+      expect(submitRes.status).toBe(200);
+      expect(AppSettingsSchema.parse(await submitRes.json())).toMatchObject({
+        autoPrepare: false,
+        autoSubmit: true,
+      });
+      expect(await readFlags()).toEqual({ autoPrepare: false, autoSubmit: true });
+
+      expect((await patch({ autoPrepare: true })).status).toBe(200);
+      expect(await readFlags()).toEqual({ autoPrepare: true, autoSubmit: true });
+
+      expect((await patch({ autoPrepare: "yes" })).status).toBe(400);
+      expect((await patch({ autoSubmit: false })).status).toBe(200);
+      expect(await readFlags()).toEqual({ autoPrepare: true, autoSubmit: false });
     } finally {
       handle.close();
     }

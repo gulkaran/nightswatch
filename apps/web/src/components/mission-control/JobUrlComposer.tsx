@@ -1,60 +1,8 @@
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { cn } from "@/lib/cn";
-import type { DaemonState, OperatingMode } from "@nightswatch/shared";
-import {
-  ArrowUp,
-  Compass,
-  Link2,
-  Loader2,
-  Pause,
-  Play,
-  Radar,
-  ShieldCheck,
-  Zap,
-} from "lucide-react";
+import type { DaemonState } from "@nightswatch/shared";
+import { ArrowUp, Link2, Loader2, Pause, Play, Radar } from "lucide-react";
 import type { FormEvent } from "react";
-
-interface ModeOption {
-  value: OperatingMode;
-  label: string;
-}
-
-const OPERATING_MODES: readonly ModeOption[] = [
-  {
-    value: "full_autopilot",
-    label: "Full Autopilot",
-  },
-  {
-    value: "approve_before_submit",
-    label: "Approve Before Submit",
-  },
-  {
-    value: "discover",
-    label: "Discover",
-  },
-];
-
-function ModeIcon({ mode }: { mode: OperatingMode }) {
-  switch (mode) {
-    case "full_autopilot":
-      return <Zap className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />;
-    case "approve_before_submit":
-      return <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />;
-    case "discover":
-      return <Compass className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />;
-    default: {
-      const _exhaustive: never = mode;
-      return _exhaustive;
-    }
-  }
-}
 
 export function JobUrlComposer({
   jobUrlInput,
@@ -62,11 +10,9 @@ export function JobUrlComposer({
   onSubmit,
   isIngesting,
   ingestError,
-  operatingMode,
   daemonState,
-  isUpdatingMode,
-  modeError,
-  onModeChange,
+  isUpdatingDaemon,
+  daemonError,
   onToggleDaemon,
   onScanNow,
   isScanning,
@@ -76,11 +22,9 @@ export function JobUrlComposer({
   onSubmit: (event: FormEvent) => void;
   isIngesting: boolean;
   ingestError: string | null;
-  operatingMode: OperatingMode;
   daemonState: DaemonState;
-  isUpdatingMode: boolean;
-  modeError: string | null;
-  onModeChange: (mode: OperatingMode) => void;
+  isUpdatingDaemon: boolean;
+  daemonError: string | null;
   onToggleDaemon: () => void;
   onScanNow: () => void;
   isScanning: boolean;
@@ -104,29 +48,7 @@ export function JobUrlComposer({
             />
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="-ml-2.5">
-              <Select
-                value={operatingMode}
-                disabled={isUpdatingMode}
-                onValueChange={(value) => onModeChange(value as OperatingMode)}
-              >
-                <SelectTrigger variant="ghost" size="sm" aria-label="Operating mode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {OPERATING_MODES.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      <span className="inline-flex items-center gap-2">
-                        <ModeIcon mode={option.value} />
-                        <span>{option.label}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
             <div className="flex items-center gap-1.5">
               <Button
                 variant="ghost"
@@ -146,7 +68,7 @@ export function JobUrlComposer({
                 variant={isPaused ? "secondary" : "ghost"}
                 size="sm"
                 aria-label={isPaused ? "Resume daemon" : "Pause daemon"}
-                disabled={isUpdatingMode}
+                disabled={isUpdatingDaemon}
                 onClick={onToggleDaemon}
               >
                 {isPaused ? (
@@ -189,9 +111,9 @@ export function JobUrlComposer({
           {ingestError}
         </p>
       ) : null}
-      {modeError ? (
+      {daemonError ? (
         <p role="alert" className="mt-2 px-1 text-xs text-error-foreground">
-          {modeError}
+          {daemonError}
         </p>
       ) : null}
     </section>

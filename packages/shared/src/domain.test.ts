@@ -14,7 +14,7 @@ import {
   TailorResumeRequestSchema,
   TailorResumeResultSchema,
   UpdateAnswerRequestSchema,
-  UpdateOperatingModeRequestSchema,
+  UpdateDaemonStateRequestSchema,
   getApplicationBucket,
   isApplicationReadOnly,
 } from "./index.js";
@@ -270,7 +270,6 @@ describe("API schemas", () => {
   it("parses MissionControlResponse findings and their match scores", () => {
     const valid = MissionControlResponseSchema.parse({
       onboarded: true,
-      operatingMode: "approve_before_submit",
       daemonState: "running",
       lastVisitedAt: NOW,
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
@@ -326,13 +325,11 @@ describe("API schemas", () => {
   });
 
   it("validates mutation request payloads", () => {
-    expect(UpdateOperatingModeRequestSchema.parse({ operatingMode: "full_autopilot" })).toEqual({
-      operatingMode: "full_autopilot",
-    });
-    expect(UpdateOperatingModeRequestSchema.parse({ daemonState: "paused" })).toEqual({
+    expect(UpdateDaemonStateRequestSchema.parse({ daemonState: "paused" })).toEqual({
       daemonState: "paused",
     });
-    expect(UpdateOperatingModeRequestSchema.safeParse({ operatingMode: "invalid" }).success).toBe(
+    expect(UpdateDaemonStateRequestSchema.safeParse({}).success).toBe(false);
+    expect(UpdateDaemonStateRequestSchema.safeParse({ daemonState: "invalid" }).success).toBe(
       false,
     );
 
@@ -416,7 +413,6 @@ describe("SseEventSchema", () => {
         type: "connected",
         timestamp: NOW,
         daemonState: "running",
-        operatingMode: "full_autopilot",
       },
       {
         type: "heartbeat",
@@ -431,7 +427,6 @@ describe("SseEventSchema", () => {
       {
         type: "daemon.state_changed",
         daemonState: "paused",
-        operatingMode: "discover",
         updatedAt: NOW,
       },
     ];

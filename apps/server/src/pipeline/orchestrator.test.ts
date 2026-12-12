@@ -13,7 +13,7 @@ import {
 import { boards, jobPostings } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
-import { resetStagePrompt, upsertStagePrompt } from "../settings/index.js";
+import { resetStagePrompt, updateAppSettings, upsertStagePrompt } from "../settings/index.js";
 import {
   ingestJobByUrl,
   runBoardPoll,
@@ -66,7 +66,7 @@ function createStubRunner(keywords: ExtractedKeyword[]): StructuredProviderRunne
 }
 
 describe("Phase 1A pipeline orchestrator", () => {
-  it("indexes without queueing on first sync, then queues passed & skipped postings on subsequent polls", async () => {
+  it("indexes without queueing on first sync, then queues passed & skipped postings with Auto Prepare on", async () => {
     const handle = openDatabase(":memory:");
     const eventBus = new EventBus();
     try {
@@ -103,6 +103,7 @@ describe("Phase 1A pipeline orchestrator", () => {
       expect(listApplications(handle.db)).toHaveLength(0);
       expect(getRuntimeState(handle.db).firstSyncCompleted).toBe(true);
 
+      updateAppSettings(handle.db, { autoPrepare: true });
       const secondPollFetch = createMockFetch({
         "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": {
           jobs: [
@@ -550,7 +551,8 @@ describe("board catalog polling", () => {
     try {
       seedScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
-      updateRuntimeState(handle.db, { firstSyncCompleted: true, operatingMode: "full_autopilot" });
+      updateRuntimeState(handle.db, { firstSyncCompleted: true });
+      updateAppSettings(handle.db, { autoPrepare: true });
       const payloads: Record<string, unknown> = {
         [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },
       };
@@ -565,6 +567,34 @@ describe("board catalog polling", () => {
       const second = await poll();
       expect(second.discoveredCount).toBe(1);
       expect(second.createdApplicationIds).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("keeps new postings as findings until Auto Prepare is on", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateRuntimeState(handle.db, { firstSyncCompleted: true });
+      handle.db.update(boards).set({ lastSuccessAt: "2026-04-15T18:00:00.000Z" }).run();
+      const payloads: Record<string, unknown> = {
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] },
+      };
+      const { fetchImpl } = createCountingFetch(payloads);
+      const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+
+      const off = await poll();
+      expect(off.discoveredCount).toBe(1);
+      expect(off.createdApplicationIds).toEqual([]);
+      expect(listApplications(handle.db)).toEqual([]);
+
+      updateAppSettings(handle.db, { autoPrepare: true });
+      payloads[STRIPE_LISTING_URL] = { jobs: [stripeJob(1), stripeJob(2)] };
+      const on = await poll();
+      expect(on.discoveredCount).toBe(1);
+      expect(on.createdApplicationIds).toHaveLength(1);
     } finally {
       handle.close();
     }

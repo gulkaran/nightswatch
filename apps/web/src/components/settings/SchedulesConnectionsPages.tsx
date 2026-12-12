@@ -7,7 +7,6 @@ import type {
   AppSettings,
   CandidateProfile,
   ConnectionSecretsStatus,
-  OperatingMode,
   ScheduleDay,
   ScheduleWindow,
   SettingsResponse,
@@ -17,7 +16,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Globe, ImageIcon, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { JobBoardsSection } from "./JobBoardsSection";
-import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
+import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
 const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
   { value: "mon", label: "M" },
@@ -27,12 +26,6 @@ const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
   { value: "fri", label: "F" },
   { value: "sat", label: "S" },
   { value: "sun", label: "S" },
-];
-
-const MODE_OPTIONS: readonly { value: OperatingMode; label: string }[] = [
-  { value: "full_autopilot", label: "Full Autopilot" },
-  { value: "approve_before_submit", label: "Approve Before Submit" },
-  { value: "discover", label: "Discover" },
 ];
 
 export function SchedulesSettingsPage({
@@ -53,14 +46,13 @@ export function SchedulesSettingsPage({
   const addWindow = () => {
     const next: ScheduleWindow = {
       id: `sched-${Date.now()}`,
-      name: "Night Autopilot",
+      name: "Night Mode",
       kind: "recurring",
       days: ["mon", "tue", "wed", "thu", "fri"],
       date: null,
       startTime: "22:00",
       endTime: "07:00",
       timezone: settings.timezone,
-      operatingMode: "full_autopilot",
       enabled: true,
     };
     const updated = [...windows, next];
@@ -96,7 +88,7 @@ export function SchedulesSettingsPage({
       <SettingsSection title="Schedules & Night Mode">
         <SettingsRow
           label="Enable schedules"
-          description="When enabled, active time windows override your manual operating mode. Global Pause still acts as a kill-switch."
+          description="When enabled, Nightswatch polls boards only inside active time windows. Global Pause still acts as a kill-switch."
         >
           <SettingsToggle
             checked={settings.schedulesEnabled}
@@ -109,7 +101,7 @@ export function SchedulesSettingsPage({
 
       <SettingsSection
         title="Work windows"
-        description="Configure recurring windows or one-time sessions with explicit operating modes."
+        description="Configure recurring windows or one-time sessions for polling."
         action={
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={addWindow}>
@@ -143,14 +135,6 @@ export function SchedulesSettingsPage({
                   className="w-48"
                 />
                 <div className="flex items-center gap-2">
-                  <SettingsSelect
-                    ariaLabel="Schedule mode"
-                    value={win.operatingMode}
-                    options={MODE_OPTIONS}
-                    onChange={(value) =>
-                      updateWindow(win.id, { operatingMode: value as OperatingMode })
-                    }
-                  />
                   <SettingsToggle
                     checked={win.enabled}
                     ariaLabel={`Enable ${win.name}`}

@@ -75,8 +75,9 @@ Drive Nightswatch through its real user routes and API endpoints. Do not call in
 Open `$BASE_URL` in a browser or preview session and target stable ARIA roles and labels:
 
 - The **Settings** button in the sidebar dock opens Settings. **Connections** holds the **Job boards** section with searchbox `Search boards`, field `Add a board`, button `Harvest boards`, and row buttons named `<Action> <Company>`.
+- **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
-- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, buttons `Full Autopilot`, `Approve Before Submit`, `Discover`, and button `Pause daemon` or `Resume daemon`.
+- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), and button `Trace`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
 - `/apps/<id>/answers` opens the Application Answers form. Target each field by its `aria-label` matching the question text, then click `Save` or `Reset`.
@@ -85,9 +86,9 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
 
-- `GET $BASE_URL/api/mission-control` returns operating mode, daemon state, the `needsInput`, `working`, and `submitted` application lists, and every open filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
+- `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists, and every open filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
 - `POST $BASE_URL/api/postings/<id>/application` returns the posting's application ID and creates it on first call (HTTP `201`, then `200`).
-- `PATCH $BASE_URL/api/runtime` updates `operatingMode` or `daemonState` and emits a `daemon.state_changed` SSE event.
+- `PATCH $BASE_URL/api/runtime` updates `daemonState` and emits a `daemon.state_changed` SSE event.
 - `GET $BASE_URL/api/applications?bucket=<bucket>&q=<query>` lists filtered applications.
 - `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, answers, trace steps, and `readOnly` flag.
 - `POST $BASE_URL/api/applications/<id>/tailor` runs agentic Tectonic resume tailoring, persists `tailored_resumes` and `trace_steps`, emits `application.updated`, and returns HTTP `409` on read-only applications.
@@ -98,7 +99,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `GET $BASE_URL/api/boards?q=<text>&status=<status>&limit=<n>` lists the SQLite board catalog with health and a `total` match count. `POST $BASE_URL/api/boards` adds a board from a source and token or from a `url`, and `PATCH $BASE_URL/api/boards/<id>` sets `status` to `active`, `paused`, or `retired`.
 - `GET $BASE_URL/api/boards/summary` reports per-source board counts and the latest harvest run. `POST $BASE_URL/api/boards/harvest` starts a background Common Crawl harvest (HTTP `202`, or `409` while one runs).
 - `POST $BASE_URL/api/scan` polls active boards that are not cooling down and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and `boardErrors`. It then closes, reopens, and deletes postings and reports `closedCount`, `reopenedCount`, and `deletedCount`.
-- `PATCH $BASE_URL/api/settings` updates app settings, including `deleteClosedPostingsAfterDays` (1 to 365).
+- `PATCH $BASE_URL/api/settings` updates app settings, including `deleteClosedPostingsAfterDays` (1 to 365) and the `autoPrepare` and `autoSubmit` booleans.
 - `PUT $BASE_URL/api/connections/secrets/logo_dev` saves or clears (`{"value":null}`) the logo.dev key, empties the logo cache, and returns only `connectionSecrets` booleans. `GET $BASE_URL/api/settings` reports the same booleans.
 - `GET $BASE_URL/api/logos/<domain>` serves a company logo from logo.dev, Hunter, or the site favicon, returns HTTP `404` when none has one, and HTTP `400` for an unsafe domain.
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single posting URL from any source in `SOURCE_REGISTRY`, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.

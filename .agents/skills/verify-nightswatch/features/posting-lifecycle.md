@@ -44,7 +44,7 @@ The `active-autopilot` seed carries three lifecycle states. `app-airbnb-staff-in
 
 ## Gotchas
 
-- `POST /api/scan` makes live requests. The Stripe board lists hundreds of postings, and in `full_autopilot` each new posting gets an application, so the first scan creates hundreds of `filtered` applications.
+- `POST /api/scan` makes live requests. The Stripe board lists hundreds of postings, and the `active-autopilot` seed turns Auto Prepare on, so each new posting gets an application and the first scan creates hundreds of `filtered` applications.
 - No current adapter reports unreadable postings or an incomplete listing, so the 5% unreadable rule can't be forced live. `apps/server/src/postings/lifecycle.test.ts` covers it through `pollProvesCoverage`.
 - The 48-hour grace window and the 7-day and 30-day safety net windows can't elapse during a live run. `lifecycle.test.ts` covers the grace window and every safety net. Report the live time-based checks as not driven, with that reason.
 - The retention pass compares against the real clock. The seeded April closures are past any retention setting up to the number of days since April 2026.

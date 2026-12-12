@@ -1,9 +1,4 @@
-import type {
-  OperatingMode,
-  RemotePolicyKind,
-  SalaryCurrency,
-  YesNoUnknown,
-} from "@nightswatch/shared";
+import type { RemotePolicyKind, SalaryCurrency, YesNoUnknown } from "@nightswatch/shared";
 
 export interface ProfileFormState {
   fullName: string;
@@ -29,5 +24,4 @@ export interface ProfileFormState {
   sponsorshipLater: YesNoUnknown;
   willingToRelocate: YesNoUnknown;
   noticePeriod: string;
-  operatingMode: OperatingMode;
 }

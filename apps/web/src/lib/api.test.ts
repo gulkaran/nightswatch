@@ -15,7 +15,7 @@ import {
   parseSseEvent,
   triggerBoardScan,
   updateApplicationAnswer,
-  updateOperatingMode,
+  updateDaemonState,
 } from "@/lib/api";
 import { buildHighlightSegments } from "@/lib/highlight";
 import type {
@@ -212,7 +212,6 @@ describe("API boundary validation", () => {
   it("parses valid mission control payload", async () => {
     const payload: MissionControlResponse = {
       onboarded: true,
-      operatingMode: "approve_before_submit",
       daemonState: "running",
       lastVisitedAt: "2026-12-04T20:00:00Z",
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
@@ -240,7 +239,7 @@ describe("API boundary validation", () => {
     };
 
     const result = await fetchMissionControl(createJsonFetch(200, payload));
-    expect(result.operatingMode).toBe("approve_before_submit");
+    expect(result.daemonState).toBe("running");
     expect(result.sinceLastVisited.matched).toBe(5);
   });
 
@@ -299,13 +298,12 @@ describe("API boundary validation", () => {
     expect(result.application.company).toBe("Linear");
   });
 
-  it("sends PATCH /api/runtime for operating mode updates and validates MissionControlResponse", async () => {
+  it("sends PATCH /api/runtime for daemon state updates and validates MissionControlResponse", async () => {
     let seenUrl = "";
     let seenMethod = "";
     let seenBody = "";
     const responsePayload: MissionControlResponse = {
       onboarded: true,
-      operatingMode: "full_autopilot",
       daemonState: "paused",
       lastVisitedAt: "2026-12-04T20:00:00Z",
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
@@ -331,8 +329,8 @@ describe("API boundary validation", () => {
       submitted: [],
       findings: [],
     };
-    const result = await updateOperatingMode(
-      { operatingMode: "full_autopilot", daemonState: "paused" },
+    const result = await updateDaemonState(
+      { daemonState: "paused" },
       createJsonFetch(200, responsePayload, (url, init) => {
         seenUrl = url;
         seenMethod = init?.method ?? "";
@@ -342,11 +340,7 @@ describe("API boundary validation", () => {
 
     expect(seenUrl).toBe("/api/runtime");
     expect(seenMethod).toBe("PATCH");
-    expect(JSON.parse(seenBody)).toEqual({
-      operatingMode: "full_autopilot",
-      daemonState: "paused",
-    });
-    expect(result.operatingMode).toBe("full_autopilot");
+    expect(JSON.parse(seenBody)).toEqual({ daemonState: "paused" });
     expect(result.daemonState).toBe("paused");
   });
 
@@ -418,7 +412,6 @@ describe("API boundary validation", () => {
     const visitResult = await markMissionControlVisited(
       createJsonFetch(200, {
         onboarded: true,
-        operatingMode: "approve_before_submit",
         daemonState: "running",
         lastVisitedAt: "2026-12-07T15:00:00.000Z",
         sinceLastVisited: { submitted: 0, needsInput: 0, matched: 0 },

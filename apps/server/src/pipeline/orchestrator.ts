@@ -438,9 +438,9 @@ export async function runBoardPoll(input: {
   eventBus?: EventBus;
   fetchImpl?: typeof fetch;
 }): Promise<PollRunResult> {
-  const runtime = getRuntimeState(input.db);
-  const isFirstSync = !runtime.firstSyncCompleted;
-  const indexOnly = isFirstSync || runtime.operatingMode === "discover";
+  const isFirstSync = !getRuntimeState(input.db).firstSyncCompleted;
+  // With Auto Prepare off, new postings wait as findings until the user acts on them.
+  const indexOnly = isFirstSync || !getAppSettings(input.db).autoPrepare;
   const startedAt = new Date();
   const dueBoards = listDueBoards(input.db, startedAt).filter((board) =>
     isPollDue(board, startedAt),

@@ -6,6 +6,7 @@ Nightswatch polls the ATS boards and company career sites in `SOURCE_REGISTRY`. 
 
 - `pipe-providers` checks `PATH` for `codex`, `claude`, and `agy` via `GET /api/providers` and `pnpm run pipe:providers`.
 - `pipe-first-sync` polls the active boards in the SQLite catalog with `pnpm run pipe:poll`, indexes postings and deterministic filter verdicts without creating applications on first sync, and sets `first_sync_completed = true`.
+- `pipe-auto-prepare-gate` creates applications on polls after first sync only while `settings.autoPrepare` is on. See [Auto Prepare and Auto Submit](./auto-prepare-submit.md).
 - `pipe-company-poll` polls the six company boards (`board-amazon-amazon`, `board-google-google`, `board-apple-apple`, `board-ibm-ibm`, `board-uber-uber`, `board-meta-meta`), which the server seeds on boot, and polls each one at most every 2 hours.
 - `pipe-ingest-url` fetches a single supported posting URL via `POST /api/jobs/ingest-url`, runs deterministic filtering, persists the posting, application, and `discover` / `filter` trace steps, and emits `application.updated` over `/api/events`.
 - `pipe-ingest-reject` rejects unsupported or malformed job URLs with HTTP `400`.

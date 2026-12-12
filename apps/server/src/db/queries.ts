@@ -32,15 +32,12 @@ import {
   OnboardingAgentRunSchema,
   type OnboardingAgentsState,
   OnboardingAgentsStateSchema,
-  type OperatingMode,
-  OperatingModeSchema,
   ResumeDiffHunkSchema,
   type SourceId,
   type TailorTraceSnapshot,
   TailorTraceSnapshotSchema,
   TailoredResumeSchema,
   TraceStepSchema,
-  type UpdateOperatingModeRequest,
   type UpdateProviderPreferenceRequest,
   getApplicationBucket,
   isApplicationReadOnly,
@@ -74,7 +71,6 @@ import {
 export interface RuntimeStateRecord {
   onboarded: boolean;
   firstSyncCompleted: boolean;
-  operatingMode: OperatingMode;
   daemonState: DaemonState;
   lastVisitedAt: string | null;
   updatedAt: string;
@@ -83,7 +79,6 @@ export interface RuntimeStateRecord {
 const RuntimeStateParsedSchema = z.object({
   onboarded: z.boolean(),
   firstSyncCompleted: z.boolean(),
-  operatingMode: OperatingModeSchema,
   daemonState: DaemonStateSchema,
   lastVisitedAt: z.string().datetime({ offset: true }).nullable(),
   updatedAt: z.string().datetime({ offset: true }),
@@ -99,7 +94,6 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
     return RuntimeStateParsedSchema.parse({
       onboarded: existing.onboarded,
       firstSyncCompleted: existing.firstSyncCompleted,
-      operatingMode: existing.operatingMode,
       daemonState: existing.daemonState,
       lastVisitedAt: existing.lastVisitedAt,
       updatedAt: existing.updatedAt,
@@ -110,7 +104,6 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
   const defaults: RuntimeStateRecord = {
     onboarded: false,
     firstSyncCompleted: false,
-    operatingMode: "discover",
     daemonState: "paused",
     lastVisitedAt: null,
     updatedAt: now,
@@ -121,7 +114,6 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
       id: 1,
       onboarded: defaults.onboarded,
       firstSyncCompleted: defaults.firstSyncCompleted,
-      operatingMode: defaults.operatingMode,
       daemonState: defaults.daemonState,
       lastVisitedAt: defaults.lastVisitedAt,
       updatedAt: defaults.updatedAt,
@@ -134,7 +126,8 @@ export function getRuntimeState(db: AppDatabase): RuntimeStateRecord {
 
 export function updateRuntimeState(
   db: AppDatabase,
-  patch: UpdateOperatingModeRequest & {
+  patch: {
+    daemonState?: DaemonState;
     onboarded?: boolean;
     firstSyncCompleted?: boolean;
     lastVisitedAt?: string | null;
@@ -145,7 +138,6 @@ export function updateRuntimeState(
   const next: RuntimeStateRecord = {
     onboarded: patch.onboarded ?? current.onboarded,
     firstSyncCompleted: patch.firstSyncCompleted ?? current.firstSyncCompleted,
-    operatingMode: patch.operatingMode ?? current.operatingMode,
     daemonState: patch.daemonState ?? current.daemonState,
     lastVisitedAt: patch.lastVisitedAt !== undefined ? patch.lastVisitedAt : current.lastVisitedAt,
     updatedAt: now,
@@ -155,7 +147,6 @@ export function updateRuntimeState(
     .set({
       onboarded: next.onboarded,
       firstSyncCompleted: next.firstSyncCompleted,
-      operatingMode: next.operatingMode,
       daemonState: next.daemonState,
       lastVisitedAt: next.lastVisitedAt,
       updatedAt: next.updatedAt,
@@ -450,7 +441,6 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
 
   return MissionControlResponseSchema.parse({
     onboarded: runtime.onboarded,
-    operatingMode: runtime.operatingMode,
     daemonState: runtime.daemonState,
     lastVisitedAt: runtime.lastVisitedAt,
     sinceLastVisited,
@@ -993,7 +983,6 @@ export function completeOnboarding(
 
   const runtime = updateRuntimeState(db, {
     onboarded: true,
-    operatingMode: input.operatingMode,
     daemonState: input.daemonState,
   });
 

@@ -33,6 +33,7 @@ Preconditions:
 ## Gotchas
 
 - Always pass `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data"` when running `db:seed` or `db:checkpoint` manually. Omitting it targets `<repo>/data/nightswatch.sqlite`.
+- `active-autopilot` seeds Auto Prepare and Auto Submit on, `manual-review` seeds only Auto Prepare on, and `fresh` and `onboarded` leave both off.
 - `fresh` seeds zero `knowledge_docs`, so `/api/knowledge/search?q=TypeScript` returns `{"results":[]}`. Use `onboarded`, `active-autopilot`, or `manual-review` to verify FTS5 search hits.
 - `restoreCheckpoint` deletes `-wal` and `-shm` sidecar files before replacing `nightswatch.sqlite`. Do not restore a checkpoint while a Nightswatch server holds that database open.
 - `GET /api/applications?bucket=<invalid>` returns HTTP `400`. Valid buckets are `needs_input`, `working`, `submitted`, `active`, `filtered`, and `closed`.

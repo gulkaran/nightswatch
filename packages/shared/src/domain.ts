@@ -1,8 +1,5 @@
 import { z } from "zod";
 
-export const OperatingModeSchema = z.enum(["full_autopilot", "approve_before_submit", "discover"]);
-export type OperatingMode = z.infer<typeof OperatingModeSchema>;
-
 export const DaemonStateSchema = z.enum(["running", "paused"]);
 export type DaemonState = z.infer<typeof DaemonStateSchema>;
 
@@ -912,7 +909,6 @@ export const ScheduleWindowSchema = z.object({
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
   endTime: z.string().regex(/^\d{2}:\d{2}$/),
   timezone: z.string().min(1).default("UTC"),
-  operatingMode: OperatingModeSchema.default("full_autopilot"),
   enabled: z.boolean().default(true),
 });
 export type ScheduleWindow = z.infer<typeof ScheduleWindowSchema>;
@@ -977,6 +973,8 @@ export const AppSettingsSchema = z.object({
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().default(null),
   deleteClosedPostingsAfterDays: z.number().int().min(1).max(365).default(7),
   notificationsLinqNeedsInput: z.boolean().default(true),
+  autoPrepare: z.boolean().default(false),
+  autoSubmit: z.boolean().default(false),
   schedulesEnabled: z.boolean().default(false),
   schedules: z.array(ScheduleWindowSchema).default([]),
   connections: ConnectionsConfigSchema.default({}),

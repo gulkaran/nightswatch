@@ -88,7 +88,6 @@ const DEFAULT_PROFILE_FORM: ProfileFormState = {
   sponsorshipLater: "no",
   willingToRelocate: "unknown",
   noticePeriod: "",
-  operatingMode: "approve_before_submit",
 };
 
 function parseNonNegativeNumber(value: string, fallback = 0): number {
@@ -501,7 +500,6 @@ export function OnboardingFlow({
             minSalaryUsd,
           },
         },
-        operatingMode: profileForm.operatingMode,
         daemonState: "running",
       });
     },

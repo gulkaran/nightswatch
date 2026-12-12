@@ -10,7 +10,7 @@ import {
   queryKeys,
   resetStagePrompt,
   updateAppSettings,
-  updateOperatingMode,
+  updateDaemonState,
   updateProfileSettings,
   updateProviderPreference,
   updateStageModelRoute,
@@ -21,6 +21,7 @@ import { applyGlassOpacity, applyThemePreference } from "@/lib/appearance";
 import { cn } from "@/lib/cn";
 import type {
   CliProvider,
+  DaemonState,
   ProvidersHealthResponse,
   RoutableStage,
   SettingsResponse,
@@ -83,7 +84,7 @@ const NAV_ITEMS: readonly NavItem[] = [
     id: "general",
     label: "General",
     icon: SlidersHorizontal,
-    keywords: "pause resume daemon mode timezone language",
+    keywords: "pause resume daemon auto prepare auto submit timezone language",
   },
   {
     id: "appearance",
@@ -138,7 +139,7 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Schedules & Night Mode",
     group: "Automation",
     icon: Moon,
-    keywords: "night mode windows recurring schedule autopilot",
+    keywords: "night mode windows recurring schedule polling",
   },
   {
     id: "connections",
@@ -252,18 +253,12 @@ export function SettingsModal({
     },
   });
 
-  const runtimeMutation = useMutation({
-    mutationFn: (patch: Parameters<typeof updateOperatingMode>[0]) => updateOperatingMode(patch),
+  const daemonMutation = useMutation({
+    mutationFn: (daemonState: DaemonState) => updateDaemonState({ daemonState }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.missionControl, updated);
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-        prev
-          ? {
-              ...prev,
-              operatingMode: updated.operatingMode,
-              daemonState: updated.daemonState,
-            }
-          : prev,
+        prev ? { ...prev, daemonState: updated.daemonState } : prev,
       );
       flashSaved();
     },
@@ -642,10 +637,9 @@ export function SettingsModal({
                   <GeneralSettingsPage
                     settings={data.settings}
                     daemonState={data.daemonState}
-                    operatingMode={data.operatingMode}
-                    isSaving={appSettingsMutation.isPending || runtimeMutation.isPending}
+                    isSaving={appSettingsMutation.isPending || daemonMutation.isPending}
                     onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
-                    onUpdateRuntime={(patch) => runtimeMutation.mutate(patch)}
+                    onUpdateDaemonState={(daemonState) => daemonMutation.mutate(daemonState)}
                   />
                 ) : null}
 

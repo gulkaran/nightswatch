@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { getAppSettings } from "../settings/index.js";
 import { listCheckpoints, restoreCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { getSchemaVersion, openDatabase } from "./client.js";
 import { seedScenario } from "./fixtures/scenarios.js";
@@ -41,10 +42,10 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(16);
+      expect(getSchemaVersion(handle.sqlite)).toBe(17);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(16);
+      expect(getSchemaVersion(handle.sqlite)).toBe(17);
 
       const tables = handle.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -130,7 +131,7 @@ describe("Seed scenarios", () => {
       expect(freshResult.counts.applications).toBe(0);
       const freshControl = getMissionControl(handle.db);
       expect(freshControl.onboarded).toBe(false);
-      expect(freshControl.operatingMode).toBe("discover");
+      expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: false, autoSubmit: false });
       expect(freshControl.daemonState).toBe("paused");
       expect(freshControl.needsInput).toHaveLength(0);
       expect(freshControl.findings).toHaveLength(0);
@@ -147,7 +148,7 @@ describe("Seed scenarios", () => {
 
       const autopilotControl = getMissionControl(handle.db);
       expect(autopilotControl.onboarded).toBe(true);
-      expect(autopilotControl.operatingMode).toBe("full_autopilot");
+      expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: true, autoSubmit: true });
       expect(autopilotControl.needsInput.length).toBeGreaterThanOrEqual(1);
       expect(autopilotControl.working.length).toBeGreaterThanOrEqual(1);
       expect(autopilotControl.submitted.length).toBeGreaterThanOrEqual(1);
@@ -168,7 +169,7 @@ describe("Seed scenarios", () => {
 
       seedScenario(handle.db, handle.sqlite, "manual-review");
       const manualControl = getMissionControl(handle.db);
-      expect(manualControl.operatingMode).toBe("approve_before_submit");
+      expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: true, autoSubmit: false });
       expect(manualControl.needsInput.length).toBeGreaterThanOrEqual(1);
       expect(
         manualControl.needsInput.every((item) => item.needsInputReason === "approval_required"),
@@ -274,7 +275,7 @@ describe("SQLite checkpoints", () => {
     try {
       const control = getMissionControl(restoredHandle.db);
       expect(control.onboarded).toBe(true);
-      expect(control.operatingMode).toBe("full_autopilot");
+      expect(getAppSettings(restoredHandle.db).autoPrepare).toBe(true);
       const stripe = getApplicationDetail(restoredHandle.db, "app-stripe-staff-fe");
       expect(stripe?.answers.find((a) => a.id === "ans-stripe-1")?.answer).toContain(
         "checkout latency",

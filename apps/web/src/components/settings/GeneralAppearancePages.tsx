@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import {
   DEFAULT_GLASS_OPACITY,
   MAX_GLASS_OPACITY,
@@ -9,11 +10,11 @@ import { cn } from "@/lib/cn";
 import type {
   AppSettings,
   DaemonState,
-  OperatingMode,
   ThemePreference,
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
 
 const TIMEZONE_OPTIONS = [
@@ -35,27 +36,83 @@ const LANGUAGE_OPTIONS = [
   { value: "en-CA", label: "English (Canada)" },
 ] as const;
 
-const OPERATING_MODE_OPTIONS: readonly { value: OperatingMode; label: string }[] = [
-  { value: "full_autopilot", label: "Full Autopilot" },
-  { value: "approve_before_submit", label: "Approve Before Submit" },
-  { value: "discover", label: "Discover" },
-];
+function AutoPrepareWarningDialog({
+  onConfirm,
+  onCancel,
+}: {
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    cancelRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    // Capture Escape before the Settings modal's window listener closes Settings.
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onCancel();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
+  }, [onCancel]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onCancel();
+        }
+      }}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="auto-prepare-warning-title"
+        aria-describedby="auto-prepare-warning-body"
+        className="dialog-glass w-full max-w-sm space-y-3 rounded-2xl border p-5 text-foreground"
+      >
+        <h2 id="auto-prepare-warning-title" className="text-[14px] font-medium">
+          Turn on Auto Prepare?
+        </h2>
+        <p id="auto-prepare-warning-body" className="text-xs leading-relaxed text-muted-foreground">
+          Nightswatch will prepare every new finding that passes your filter without asking. Each
+          preparation tailors a resume and drafts answers with your model providers, so it spends
+          LLM usage on every one.
+        </p>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button ref={cancelRef} variant="outline" size="sm" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={onConfirm}>
+            Turn on Auto Prepare
+          </Button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 export function GeneralSettingsPage({
   settings,
   daemonState,
-  operatingMode,
   isSaving,
   onUpdateSettings,
-  onUpdateRuntime,
+  onUpdateDaemonState,
 }: {
   settings: AppSettings;
   daemonState: DaemonState;
-  operatingMode: OperatingMode;
   isSaving: boolean;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
-  onUpdateRuntime: (patch: { daemonState?: DaemonState; operatingMode?: OperatingMode }) => void;
+  onUpdateDaemonState: (daemonState: DaemonState) => void;
 }) {
+  const [confirmingAutoPrepare, setConfirmingAutoPrepare] = useState(false);
   const timezoneOptions = TIMEZONE_OPTIONS.some((opt) => opt.value === settings.timezone)
     ? TIMEZONE_OPTIONS
     : [{ value: settings.timezone, label: settings.timezone }, ...TIMEZONE_OPTIONS];
@@ -71,23 +128,50 @@ export function GeneralSettingsPage({
             checked={daemonState === "running"}
             disabled={isSaving}
             ariaLabel="Run background work"
-            onChange={(running) => onUpdateRuntime({ daemonState: running ? "running" : "paused" })}
+            onChange={(running) => onUpdateDaemonState(running ? "running" : "paused")}
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="Applications">
+        <SettingsRow
+          label="Auto Prepare"
+          description="Automatically tailor resumes and fill out new applications."
+        >
+          <SettingsToggle
+            checked={settings.autoPrepare}
+            disabled={isSaving}
+            ariaLabel="Auto Prepare"
+            onChange={(autoPrepare) =>
+              autoPrepare
+                ? setConfirmingAutoPrepare(true)
+                : onUpdateSettings({ autoPrepare: false })
+            }
           />
         </SettingsRow>
 
         <SettingsRow
-          label="Operating mode"
-          description="Controls how far Nightswatch advances each matched posting when schedules are off."
+          label="Auto Submit"
+          description="Automatically submit completed applications on supported boards. Other boards need your action (use the browser extension to submit answers)."
         >
-          <SettingsSelect
-            ariaLabel="Operating mode"
-            value={operatingMode}
+          <SettingsToggle
+            checked={settings.autoSubmit}
             disabled={isSaving}
-            options={OPERATING_MODE_OPTIONS}
-            onChange={(value) => onUpdateRuntime({ operatingMode: value as OperatingMode })}
+            ariaLabel="Auto Submit"
+            onChange={(autoSubmit) => onUpdateSettings({ autoSubmit })}
           />
         </SettingsRow>
       </SettingsSection>
+
+      {confirmingAutoPrepare ? (
+        <AutoPrepareWarningDialog
+          onConfirm={() => {
+            setConfirmingAutoPrepare(false);
+            onUpdateSettings({ autoPrepare: true });
+          }}
+          onCancel={() => setConfirmingAutoPrepare(false)}
+        />
+      ) : null}
 
       <SettingsSection title="Locale">
         <SettingsRow

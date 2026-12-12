@@ -123,7 +123,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(16);
+      expect(health.schemaVersion).toBe(17);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -136,7 +136,6 @@ describe("HTTP API & SSE", () => {
       expect(activeRes.status).toBe(200);
       const activeControl = MissionControlResponseSchema.parse(await activeRes.json());
       expect(activeControl.onboarded).toBe(true);
-      expect(activeControl.operatingMode).toBe("full_autopilot");
       expect(activeControl.needsInput.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.working.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.submitted.length).toBeGreaterThanOrEqual(1);
@@ -174,15 +173,19 @@ describe("HTTP API & SSE", () => {
       const patchRes = await app.request("/api/runtime", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          operatingMode: "approve_before_submit",
-          daemonState: "paused",
-        }),
+        body: JSON.stringify({ daemonState: "paused" }),
       });
       expect(patchRes.status).toBe(200);
       const updatedControl = MissionControlResponseSchema.parse(await patchRes.json());
-      expect(updatedControl.operatingMode).toBe("approve_before_submit");
       expect(updatedControl.daemonState).toBe("paused");
+      expect(updatedControl).not.toHaveProperty("operatingMode");
+
+      const modeRes = await app.request("/api/runtime", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operatingMode: "discover" }),
+      });
+      expect(modeRes.status).toBe(400);
 
       const secondChunk = await reader.read();
       expect(secondChunk.done).toBe(false);
@@ -192,7 +195,6 @@ describe("HTTP API & SSE", () => {
       const stateEvent = secondEvents.find((event) => event.type === "daemon.state_changed");
       expect(stateEvent).toBeDefined();
       if (stateEvent?.type === "daemon.state_changed") {
-        expect(stateEvent.operatingMode).toBe("approve_before_submit");
         expect(stateEvent.daemonState).toBe("paused");
       }
 
@@ -1183,14 +1185,12 @@ describe("HTTP API & SSE", () => {
               minSalaryUsd: 190000,
             },
           },
-          operatingMode: "approve_before_submit",
           daemonState: "running",
         }),
       });
       expect(completeRes.status).toBe(200);
       const missionControl = MissionControlResponseSchema.parse(await completeRes.json());
       expect(missionControl.onboarded).toBe(true);
-      expect(missionControl.operatingMode).toBe("approve_before_submit");
       expect(missionControl.daemonState).toBe("running");
 
       const afterStateRes = await app.request("/api/onboarding");

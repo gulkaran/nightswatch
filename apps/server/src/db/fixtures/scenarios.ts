@@ -1,4 +1,5 @@
 import {
+  type AppSettings,
   type ApplicationAnswer,
   ApplicationAnswerSchema,
   ApplicationStatusSchema,
@@ -19,8 +20,6 @@ import {
   type KnowledgeDoc,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
-  type OperatingMode,
-  OperatingModeSchema,
   type SeedScenario,
   SeedScenarioSchema,
   type TailoredResume,
@@ -31,6 +30,7 @@ import {
 import { z } from "zod";
 import { boardIdFor } from "../../boards/repo.js";
 import { STARTER_BOARDS } from "../../boards/starter.js";
+import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import {
@@ -82,11 +82,11 @@ interface ScenarioDataset {
   runtime: {
     onboarded: boolean;
     firstSyncCompleted: boolean;
-    operatingMode: OperatingMode;
     daemonState: DaemonState;
     lastVisitedAt: string | null;
     updatedAt: string;
   };
+  settings: Pick<AppSettings, "autoPrepare" | "autoSubmit">;
   profiles: CandidateProfileSeed[];
   knowledgeDocs: KnowledgeDoc[];
   boards: Board[];
@@ -1297,11 +1297,11 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         runtime: {
           onboarded: false,
           firstSyncCompleted: false,
-          operatingMode: OperatingModeSchema.parse("discover"),
           daemonState: DaemonStateSchema.parse("paused"),
           lastVisitedAt: null,
           updatedAt: "2026-04-15T18:00:00.000Z",
         },
+        settings: { autoPrepare: false, autoSubmit: false },
         profiles: [],
         knowledgeDocs: [],
         boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
@@ -1318,11 +1318,11 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         runtime: {
           onboarded: true,
           firstSyncCompleted: false,
-          operatingMode: OperatingModeSchema.parse("approve_before_submit"),
           daemonState: DaemonStateSchema.parse("running"),
           lastVisitedAt: "2026-04-15T18:00:00.000Z",
           updatedAt: "2026-04-15T18:00:00.000Z",
         },
+        settings: { autoPrepare: false, autoSubmit: false },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
@@ -1347,11 +1347,11 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         runtime: {
           onboarded: true,
           firstSyncCompleted: true,
-          operatingMode: OperatingModeSchema.parse("full_autopilot"),
           daemonState: DaemonStateSchema.parse("running"),
           lastVisitedAt: "2026-04-15T18:00:00.000Z",
           updatedAt: "2026-04-15T19:10:00.000Z",
         },
+        settings: { autoPrepare: true, autoSubmit: true },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: buildPolledStarterBoards("2026-04-15T18:00:00.000Z", "2026-04-15T19:00:00.000Z"),
@@ -1421,11 +1421,11 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         runtime: {
           onboarded: true,
           firstSyncCompleted: true,
-          operatingMode: OperatingModeSchema.parse("approve_before_submit"),
           daemonState: DaemonStateSchema.parse("running"),
           lastVisitedAt: "2026-04-15T18:00:00.000Z",
           updatedAt: "2026-04-15T18:55:00.000Z",
         },
+        settings: { autoPrepare: true, autoSubmit: false },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
@@ -1478,12 +1478,12 @@ export function seedScenario(
         id: 1,
         onboarded: dataset.runtime.onboarded,
         firstSyncCompleted: dataset.runtime.firstSyncCompleted,
-        operatingMode: dataset.runtime.operatingMode,
         daemonState: dataset.runtime.daemonState,
         lastVisitedAt: dataset.runtime.lastVisitedAt,
         updatedAt: dataset.runtime.updatedAt,
       })
       .run();
+    updateAppSettings(db, dataset.settings);
 
     for (const profile of dataset.profiles) {
       db.insert(candidateProfiles)

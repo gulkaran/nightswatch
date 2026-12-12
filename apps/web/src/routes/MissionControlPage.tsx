@@ -14,7 +14,7 @@ import {
   openFinding,
   queryKeys,
   triggerBoardScan,
-  updateOperatingMode,
+  updateDaemonState,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatRelativeTime } from "@/lib/time";
@@ -36,9 +36,8 @@ export function MissionControlPage() {
     queryFn: () => fetchMissionControl(),
   });
 
-  const modeMutation = useMutation({
-    mutationFn: (payload: Parameters<typeof updateOperatingMode>[0]) =>
-      updateOperatingMode(payload),
+  const daemonMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof updateDaemonState>[0]) => updateDaemonState(payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.missionControl, updated);
     },
@@ -142,13 +141,11 @@ export function MissionControlPage() {
           onSubmit={handlePasteUrlSubmit}
           isIngesting={ingestUrlMutation.isPending}
           ingestError={ingestUrlMutation.isError ? ingestUrlMutation.error.message : null}
-          operatingMode={data.operatingMode}
           daemonState={data.daemonState}
-          isUpdatingMode={modeMutation.isPending}
-          modeError={modeMutation.isError ? modeMutation.error.message : null}
-          onModeChange={(operatingMode) => modeMutation.mutate({ operatingMode })}
+          isUpdatingDaemon={daemonMutation.isPending}
+          daemonError={daemonMutation.isError ? daemonMutation.error.message : null}
           onToggleDaemon={() =>
-            modeMutation.mutate({
+            daemonMutation.mutate({
               daemonState: isPaused ? "running" : "paused",
             })
           }
