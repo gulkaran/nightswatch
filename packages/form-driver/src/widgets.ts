@@ -545,13 +545,16 @@ function fileAdapter(widget: Extract<Widget, { kind: "file" }>, env: AdapterEnv)
       ? uploader.container.querySelector<HTMLInputElement>('input[type="file"]')
       : widget.input;
   const busy = () => uploader?.container.querySelector(uploader.layout.busy) != null;
-  /** The name of the file the field holds: the uploader's shown name, else the input's file. */
+  /**
+   * The name of the file the field holds. An uploader's input can hold a file the page never
+   * took, so there only the name the uploader shows counts.
+   */
   const heldName = (): string | null => {
-    const shown = uploader?.container.querySelector(uploader.layout.filename);
-    if (shown) {
-      return labelText(shown) || null;
+    if (uploader) {
+      const shown = uploader.container.querySelector(uploader.layout.filename);
+      return shown ? labelText(shown) || null : null;
     }
-    return input()?.files?.[0]?.name ?? null;
+    return widget.input?.files?.[0]?.name ?? null;
   };
   const read = (): AnswerValue | null => {
     const name = heldName();

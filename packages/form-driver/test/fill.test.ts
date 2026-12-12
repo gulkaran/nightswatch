@@ -562,6 +562,21 @@ describe("fill reports every field of the stored plan", () => {
     });
   });
 
+  it("never counts a file the uploader ignored, though its input holds it", async () => {
+    // A page that only takes files a person picked: the input holds the file, the uploader
+    // never starts.
+    const dom = loadPage("greenhouse");
+    const report = await run(dom, "greenhouse", {
+      actuator: fileActuator(dom),
+      files: { tailored_resume: RESUME },
+      fields: plan(storedSchema("greenhouse"), {
+        resume: { kind: "file", asset: "tailored_resume" },
+      }),
+    });
+    expect(query<HTMLInputElement>(dom, "#resume").files?.[0]?.name).toBe(RESUME.name);
+    expect(reported(report, "resume")).toMatchObject({ status: "mismatch", observed: null });
+  });
+
   it("presses Ashby's Yes and No buttons and maps its radios to stored option ids", async () => {
     const dom = loadPage("ashby");
     emulateAshbyYesNo(dom, query(dom, ".ashby-application-form-input-yesno"));
