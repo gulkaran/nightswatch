@@ -4,6 +4,7 @@ import {
   check,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -170,24 +171,56 @@ export const tailoredResumes = sqliteTable("tailored_resumes", {
   updatedAt: text("updated_at").notNull(),
 });
 
-export const applicationAnswers = sqliteTable(
-  "application_answers",
+/** One row per form field of an application, with its typed answer. */
+export const applicationFields = sqliteTable(
+  "application_fields",
   {
-    id: text("id").primaryKey(),
     applicationId: text("application_id")
       .notNull()
       .references(() => applications.id, { onDelete: "cascade" }),
+    /** The platform id when one exists, otherwise a hash of label, kind, and options. */
     fieldKey: text("field_key").notNull(),
-    question: text("question").notNull(),
-    answer: text("answer").notNull(),
-    fieldType: text("field_type").notNull(),
-    required: integer("required", { mode: "boolean" }).notNull().default(false),
+    /** Order on the form. */
+    position: integer("position").notNull(),
+    label: text("label").notNull(),
+    kind: text("kind").notNull(),
+    required: integer("required", { mode: "boolean" }).notNull(),
+    optionsJson: text("options_json"),
+    schemaSource: text("schema_source").notNull(),
+    valueJson: text("value_json"),
+    origin: text("origin"),
+    status: text("status").notNull(),
+    submittedValueJson: text("submitted_value_json"),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
-    index("idx_application_answers_application_id").on(table.applicationId),
-    uniqueIndex("idx_application_answers_app_field").on(table.applicationId, table.fieldKey),
+    primaryKey({ columns: [table.applicationId, table.fieldKey] }),
+    check(
+      "application_fields_options",
+      sql`(${table.kind} IN ('single_choice', 'multi_choice')) = (${table.optionsJson} IS NOT NULL)`,
+    ),
+    check(
+      "application_fields_answer",
+      sql`(${table.status} = 'unresolved') = (${table.origin} IS NULL) AND (${table.status} != 'unresolved' OR ${table.valueJson} IS NULL) AND (${table.status} != 'needs_review' OR ${table.valueJson} IS NOT NULL) AND (${table.status} != 'ready' OR ${table.required} = 0 OR ${table.valueJson} IS NOT NULL)`,
+    ),
   ],
+);
+
+/** The durable Prepare queue: one job per application. */
+export const prepareJobs = sqliteTable(
+  "prepare_jobs",
+  {
+    applicationId: text("application_id")
+      .primaryKey()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    queuedAt: text("queued_at").notNull(),
+    startedAt: text("started_at"),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [index("idx_prepare_jobs_status_queued").on(table.status, table.queuedAt)],
 );
 
 export const traceSteps = sqliteTable(
@@ -334,7 +367,8 @@ export const schema = {
   stagePrompts,
   connectionSecrets,
   companyLogos,
-  applicationAnswers,
+  applicationFields,
+  prepareJobs,
   traceSteps,
   chatMessages,
 };

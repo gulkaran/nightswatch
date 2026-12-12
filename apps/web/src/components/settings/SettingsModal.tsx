@@ -125,7 +125,7 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Model Routing",
     group: "Agents",
     icon: GitFork,
-    keywords: "models thinking effort stage extract keywords tailor autofill",
+    keywords: "models thinking effort stage extract keywords tailor draft answers autofill",
   },
   {
     id: "prompts",

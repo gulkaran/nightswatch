@@ -1,11 +1,13 @@
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
+import { canPrepare, describePrepareStatus, usePreparePosting } from "@/lib/prepare";
 import type { ActiveApplicationSection } from "@/routes/ApplicationLayout";
-import type {
-  ApplicationDetail,
-  ApplicationStatus,
-  PipelineStage,
-  StageStatus,
+import {
+  type ApplicationDetail,
+  type ApplicationStatus,
+  type PipelineStage,
+  type StageStatus,
+  formatAnswerValue,
 } from "@nightswatch/shared";
 import {
   Activity,
@@ -18,6 +20,7 @@ import {
   FileText,
   Lock,
   MessageSquareText,
+  Sparkles,
   XCircle,
 } from "lucide-react";
 import { useState } from "react";
@@ -32,8 +35,12 @@ function formatStageLabel(stage: PipelineStage): string {
       return "Extract Keywords";
     case "tailor_resume":
       return "Tailor Resume";
-    case "autofill":
-      return "Autofill";
+    case "capture_form":
+      return "Capture Form";
+    case "draft_answers":
+      return "Draft Answers";
+    case "fill":
+      return "Fill";
     case "submit":
       return "Submit";
     default: {
@@ -132,6 +139,57 @@ function formatCompactTokens(tokens: number): string {
 
 const CONTEXT_LIMIT_TOKENS = 200_000;
 
+/** Starts Prepare, or shows a queued, running, or failed one. */
+function PrepareRow({ detail }: { detail: ApplicationDetail }) {
+  const mutation = usePreparePosting();
+  const prepareStatus = detail.prepare?.status ?? null;
+  const preparable =
+    !detail.readOnly &&
+    detail.jobPosting.dismissedAt === null &&
+    canPrepare({ applicationStatus: detail.application.status, prepareStatus });
+  const progress = describePrepareStatus(prepareStatus);
+  if (!preparable && (progress === null || prepareStatus === "failed")) {
+    return null;
+  }
+  if (!preparable) {
+    return (
+      <div className="flex items-center gap-3 px-4 py-2 text-foreground/90">
+        <Sparkles
+          className="h-4 w-4 shrink-0 animate-pulse text-info-foreground"
+          aria-hidden="true"
+        />
+        <span className="truncate">{progress}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1 px-4 py-2">
+      <button
+        type="button"
+        disabled={mutation.isPending}
+        onClick={() => mutation.mutate(detail.jobPosting.id)}
+        className="flex w-full cursor-pointer items-center gap-3 rounded-md text-left font-medium text-foreground transition-colors hover:text-foreground/80 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <Sparkles className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+        <span className="truncate">{prepareStatus === "failed" ? "Prepare again" : "Prepare"}</span>
+      </button>
+      {prepareStatus === "failed" && detail.prepare?.error ? (
+        <p
+          title={detail.prepare.error}
+          className="line-clamp-3 break-words rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground [overflow-wrap:anywhere]"
+        >
+          {detail.prepare.error}
+        </p>
+      ) : null}
+      {mutation.isError ? (
+        <p className="break-words text-2xs text-error-foreground [overflow-wrap:anywhere]">
+          {mutation.error.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function FloatingContextCard({
   detail,
   activeSection,
@@ -157,8 +215,11 @@ export function FloatingContextCard({
       : activeSection === "resume"
         ? Math.round((detail.tailoredResume?.latexSource.length ?? 0) / 4)
         : Math.round(
-            detail.answers.reduce(
-              (acc, item) => acc + item.question.length + item.answer.length,
+            detail.fields.reduce(
+              (acc, row) =>
+                acc +
+                row.field.label.length +
+                (row.answer.value ? formatAnswerValue(row.field, row.answer.value).length : 0),
               0,
             ) / 4,
           );
@@ -191,6 +252,8 @@ export function FloatingContextCard({
               {detail.application.source}
             </span>
           </div>
+
+          <PrepareRow detail={detail} />
 
           <a
             href={detail.jobPosting.url}
@@ -269,7 +332,7 @@ export function FloatingContextCard({
               <span className="truncate">Answers</span>
             </span>
             <span className="tabular-nums text-xs text-secondary-label">
-              {detail.answers.length}
+              {detail.fields.length}
             </span>
           </button>
         </div>

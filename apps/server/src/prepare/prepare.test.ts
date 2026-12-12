@@ -1,0 +1,414 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  type ApplicationDetail,
+  ApplicationDetailSchema,
+  MissionControlResponseSchema,
+  PreparePostingResponseSchema,
+  type SseEvent,
+} from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ServerConfig } from "../config.js";
+import { type DatabaseHandle, openDatabase } from "../db/client.js";
+import { seedScenario } from "../db/fixtures/scenarios.js";
+import { jobPostings, prepareJobs } from "../db/schema.js";
+import { EventBus } from "../events/bus.js";
+import { createApp } from "../http/app.js";
+import type {
+  AgenticProviderRunner,
+  ProviderRunRequest,
+  StructuredProviderRunner,
+} from "../providers/index.js";
+import type { FinalResumeValidator } from "../resume/index.js";
+import { buildTestPdf } from "../resume/test-pdf.js";
+
+const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
+const ASHBY_FORM_URL = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting";
+const ASHBY_FORM = fs.readFileSync(path.join(TESTDATA, "ashby-openai-240d459b.json"), "utf8");
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    cleanup();
+  }
+});
+
+/** Answers every field the prompt asks for with its first option, or a stock value. */
+function draftEveryField(prompt: string): unknown {
+  const pattern =
+    /^- key ("(?:[^"\\]|\\.)*"): .*\((\w+), (?:required|optional)\)\n(?: {2}options: ("(?:[^"\\]|\\.)*") = [^\n]*\n)? {2}TO DRAFT/gm;
+  return {
+    answers: [...prompt.matchAll(pattern)].map((match) => {
+      const key = JSON.parse(match[1] as string);
+      const firstOption = match[3] ? JSON.parse(match[3]) : null;
+      if (firstOption !== null) {
+        return { key, answer: "value", kind: "choice", optionIds: [firstOption] };
+      }
+      if (match[2] === "single_choice" || match[2] === "multi_choice") {
+        return {
+          key,
+          answer: "value",
+          kind: "search_choice",
+          query: "San Francisco",
+          accept: ["San Francisco"],
+        };
+      }
+      if (match[2] === "boolean") {
+        return { key, answer: "value", kind: "boolean", value: true };
+      }
+      if (match[2] === "date") {
+        return { key, answer: "value", kind: "date", iso: "2026-06-01" };
+      }
+      return { key, answer: "value", kind: "text", text: "Drafted from the resume." };
+    }),
+  };
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+interface HarnessOptions {
+  /** Replies to the answer-drafting call. Defaults to answering everything. */
+  draft?: (prompt: string) => unknown;
+  /** Holds every answer-drafting call until it resolves. */
+  draftGate?: Promise<void>;
+  fetchImpl?: typeof fetch;
+  handle?: DatabaseHandle;
+  dataDir?: string;
+}
+
+function createHarness(options: HarnessOptions = {}) {
+  const handle =
+    options.handle ??
+    (() => {
+      const opened = openDatabase(":memory:");
+      seedScenario(opened.db, opened.sqlite, "manual-review");
+      cleanups.push(() => opened.close());
+      return opened;
+    })();
+  const dataDir =
+    options.dataDir ??
+    (() => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightswatch-prepare-test-"));
+      cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+      return dir;
+    })();
+
+  const draftPrompts: string[] = [];
+  const structuredRunner: StructuredProviderRunner = {
+    async runStructured<T>(request: ProviderRunRequest<T>) {
+      let reply: unknown;
+      if (request.userPrompt.includes("## Application form")) {
+        draftPrompts.push(request.userPrompt);
+        await options.draftGate;
+        reply = (options.draft ?? draftEveryField)(request.userPrompt);
+      } else {
+        reply = {
+          keywords: [{ keyword: "React", category: "technology", importance: "required" }],
+        };
+      }
+      return {
+        data: request.schema.parse(reply),
+        provider: request.provider,
+        model: request.model ?? null,
+        durationMs: 3,
+        retries: 0,
+        rawOutput: "",
+      };
+    },
+  };
+  const agenticRunner: AgenticProviderRunner = {
+    async runAgentic(request) {
+      const texPath = path.join(request.runDir, "resume.tex");
+      fs.writeFileSync(
+        texPath,
+        fs
+          .readFileSync(texPath, "utf8")
+          .replace("\\end{document}", "\\item Built React tools.\n\\end{document}"),
+      );
+      return {
+        provider: request.provider,
+        model: request.model ?? "test-model",
+        finalText: "- Changes:\n  - Built React tools. | TAILOR | Matched React",
+        toolTrace: [],
+        rawStdout: "",
+        rawStderr: "",
+        durationMs: 5,
+        exitCode: 0,
+      };
+    },
+  };
+  const pdfBytes = buildTestPdf([[{ x: 40, y: 740, text: "Alex Rivera", fontSize: 12 }]]);
+  const validateFinalTex: FinalResumeValidator = async ({ runDir }) => {
+    fs.writeFileSync(path.join(runDir, "resume.pdf"), pdfBytes);
+    return {
+      metrics: {
+        ok: true,
+        pageCount: 1,
+        fillPct: 96,
+        remainingHeightPt: 20,
+        remainingLines: 1,
+        overflowLines: 0,
+        overfullBoxes: [],
+        marginIssues: [],
+        overlappingText: false,
+        errors: [],
+        hint: "PASS",
+      },
+      attempt: {
+        attempt: 1,
+        ok: true,
+        durationMs: 1,
+        pageCount: 1,
+        fillPct: 96,
+        errors: [],
+        timestamp: new Date().toISOString(),
+      },
+    };
+  };
+  const fetchImpl =
+    options.fetchImpl ??
+    ((async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      return url === ASHBY_FORM_URL
+        ? new Response(ASHBY_FORM, { headers: { "Content-Type": "application/json" } })
+        : new Response("Not Found", { status: 404 });
+    }) as typeof fetch);
+
+  const eventBus = new EventBus();
+  const events: SseEvent[] = [];
+  cleanups.push(eventBus.subscribe((event) => events.push(event)));
+  const config: ServerConfig = {
+    host: "127.0.0.1",
+    port: 3000,
+    dataDir,
+    dbPath: ":memory:",
+    checkpointsDir: path.join(dataDir, "checkpoints"),
+    auth: { mode: "local" },
+    webDistDir: "/tmp/nightswatch-nonexistent-web-dist",
+  };
+  const app = createApp({
+    db: handle.db,
+    sqlite: handle.sqlite,
+    config,
+    eventBus,
+    heartbeatIntervalMs: 60_000,
+    fetchImpl,
+    structuredRunner,
+    agenticRunner,
+    tectonicBin: "/fake/tectonic",
+    validateFinalTex,
+    providerWhichImpl: () => null,
+  });
+
+  const prepare = (postingId: string) =>
+    app.request(`/api/postings/${postingId}/prepare`, { method: "POST" });
+  const detail = async (applicationId: string): Promise<ApplicationDetail> =>
+    ApplicationDetailSchema.parse(
+      await (await app.request(`/api/applications/${applicationId}`)).json(),
+    );
+  const working = async () =>
+    MissionControlResponseSchema.parse(await (await app.request("/api/mission-control")).json())
+      .working;
+  const settled = (applicationId: string, status: "succeeded" | "failed" = "succeeded") =>
+    vi.waitFor(
+      async () => {
+        const current = await detail(applicationId);
+        expect(current.prepare?.status).toBe(status);
+        return current;
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+
+  return { app, handle, dataDir, events, draftPrompts, prepare, detail, working, settled };
+}
+
+describe("Prepare", () => {
+  it("prepares a finding on an automatic board through every stage into Needs Your Input", async () => {
+    const harness = createHarness();
+    const res = await harness.prepare("job-notion-editor-swe");
+    expect(res.status).toBe(202);
+    const queued = PreparePostingResponseSchema.parse(await res.json());
+    expect(queued.prepare.status).toBe("queued");
+
+    // Pressing Prepare again leaves the job alone.
+    const again = await harness.prepare("job-notion-editor-swe");
+    expect(again.status).toBe(200);
+    expect(PreparePostingResponseSchema.parse(await again.json()).applicationId).toBe(
+      queued.applicationId,
+    );
+
+    const prepared = await harness.settled(queued.applicationId);
+    expect(prepared.traceSteps.map((step) => [step.stage, step.status])).toEqual([
+      ["discover", "succeeded"],
+      ["filter", "succeeded"],
+      ["capture_form", "succeeded"],
+      ["extract_keywords", "succeeded"],
+      ["tailor_resume", "succeeded"],
+      ["draft_answers", "succeeded"],
+    ]);
+    expect(prepared.application).toMatchObject({
+      status: "needs_input",
+      needsInputReason: "review_before_submit",
+      prepareStatus: "succeeded",
+    });
+    expect(prepared.tailoredResume?.pdfPath).toBeTruthy();
+    const pdf = await harness.app.request(`/api/applications/${queued.applicationId}/resume.pdf`);
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+
+    const fields = new Map(prepared.fields.map((row) => [row.field.key, row]));
+    expect(fields.get("question_10174617004")?.answer).toEqual({
+      status: "ready",
+      value: { kind: "choice", optionIds: ["32770984004"] },
+      origin: "profile",
+    });
+    // Choice answers the model drafted name one of the field's option ids.
+    const years = fields.get("question_10174615004");
+    expect(years?.answer).toMatchObject({
+      origin: "ai",
+      value: { kind: "choice", optionIds: ["32770960004"] },
+    });
+    expect(
+      prepared.fields.filter((row) => row.field.required && row.answer.status === "unresolved"),
+    ).toEqual([]);
+
+    // The final event carries the Needs Your Input state.
+    const last = harness.events.filter(
+      (event) =>
+        event.type === "application.updated" && event.applicationId === queued.applicationId,
+    );
+    expect(last.at(-1)).toMatchObject({ status: "needs_input" });
+  });
+
+  it("asks for the extension on an assisted board and for answers when a required field is unresolved", async () => {
+    const harness = createHarness({ draft: () => ({ answers: [] }) });
+    harness.handle.db
+      .update(jobPostings)
+      .set({ source: "rippling" })
+      .where(eq(jobPostings.id, "job-notion-ai-pe"))
+      .run();
+
+    const assisted = PreparePostingResponseSchema.parse(
+      await (await harness.prepare("job-notion-ai-pe")).json(),
+    );
+    const assistedDetail = await harness.settled(assisted.applicationId);
+    expect(assistedDetail.application.needsInputReason).toBe("extension_required");
+    // Only the standard profile fields, all answered from the profile with no model call.
+    expect(assistedDetail.fields.every((row) => row.field.source === "profile")).toBe(true);
+    expect(assistedDetail.fields.find((row) => row.field.label === "Resume")?.answer.value).toEqual(
+      {
+        kind: "file",
+        asset: "tailored_resume",
+      },
+    );
+    expect(assistedDetail.traceSteps.find((step) => step.stage === "draft_answers")).toMatchObject({
+      status: "succeeded",
+      provider: null,
+    });
+
+    const automatic = PreparePostingResponseSchema.parse(
+      await (await harness.prepare("job-notion-editor-swe")).json(),
+    );
+    const unresolved = await harness.settled(automatic.applicationId);
+    expect(unresolved.application.needsInputReason).toBe("unresolved_fields");
+    expect(
+      unresolved.fields.find((row) => row.field.key === "question_10174618004")?.answer.status,
+    ).toBe("unresolved");
+  });
+
+  it("runs two jobs at once, pauses a dismissed posting's job, and resumes it on restore", async () => {
+    const gate = deferred();
+    const harness = createHarness({ draftGate: gate.promise });
+    const ids: string[] = [];
+    for (const postingId of ["job-notion-editor-swe", "job-notion-ai-pe", "job-notion-staff-pe"]) {
+      const res = await harness.prepare(postingId);
+      expect(res.status).toBe(202);
+      ids.push(PreparePostingResponseSchema.parse(await res.json()).applicationId);
+    }
+
+    // All three wait under Working: two running, one queued.
+    const working = await harness.working();
+    const statusOf = (id: string) => working.find((item) => item.id === id)?.prepareStatus;
+    expect(ids.map(statusOf)).toEqual(["running", "running", "queued"]);
+
+    expect(
+      (await harness.app.request("/api/postings/job-notion-staff-pe/dismiss", { method: "POST" }))
+        .status,
+    ).toBe(200);
+    expect((await harness.prepare("job-notion-staff-pe")).status).toBe(409);
+    gate.resolve();
+    await harness.settled(ids[0] as string);
+    await harness.settled(ids[1] as string);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await harness.detail(ids[2] as string)).prepare?.status).toBe("queued");
+
+    const restore = await harness.app.request("/api/postings/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ postingIds: ["job-notion-staff-pe"] }),
+    });
+    expect(restore.status).toBe(200);
+    const resumed = await harness.settled(ids[2] as string);
+    expect(resumed.application.status).toBe("needs_input");
+  });
+
+  it("restarts a job a stopped server left running, reusing the stages that finished", async () => {
+    const first = createHarness();
+    const prepared = PreparePostingResponseSchema.parse(
+      await (await first.prepare("job-notion-editor-swe")).json(),
+    );
+    await first.settled(prepared.applicationId);
+
+    // A server that stopped mid-run leaves the row running.
+    first.handle.db
+      .update(prepareJobs)
+      .set({ status: "running", finishedAt: null })
+      .where(eq(prepareJobs.applicationId, prepared.applicationId))
+      .run();
+
+    const restarted = createHarness({ handle: first.handle, dataDir: first.dataDir });
+    const resumed = await restarted.settled(prepared.applicationId);
+    expect(resumed.prepare?.attempts).toBe(2);
+    const second = resumed.traceSteps.slice(6).map((step) => [step.stage, step.status]);
+    expect(second).toEqual([
+      ["capture_form", "succeeded"],
+      ["extract_keywords", "skipped"],
+      ["tailor_resume", "skipped"],
+      ["draft_answers", "succeeded"],
+    ]);
+    // Fields answered on the first run are kept, so the second run drafts nothing.
+    expect(restarted.draftPrompts).toEqual([]);
+  });
+
+  it("records a failed stage and lets Prepare run again", async () => {
+    let formUp = false;
+    const harness = createHarness({
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        return formUp && url === ASHBY_FORM_URL
+          ? new Response(ASHBY_FORM, { headers: { "Content-Type": "application/json" } })
+          : new Response("Unavailable", { status: 503 });
+      }) as typeof fetch,
+    });
+    const { applicationId } = PreparePostingResponseSchema.parse(
+      await (await harness.prepare("job-notion-editor-swe")).json(),
+    );
+    const failed = await harness.settled(applicationId, "failed");
+    expect(failed.prepare?.error).toBeTruthy();
+    expect(failed.application).toMatchObject({ status: "working", prepareStatus: "failed" });
+    expect(failed.traceSteps.at(-1)).toMatchObject({ stage: "capture_form", status: "failed" });
+
+    formUp = true;
+    expect((await harness.prepare("job-notion-editor-swe")).status).toBe(202);
+    expect((await harness.settled(applicationId)).application.status).toBe("needs_input");
+  });
+});

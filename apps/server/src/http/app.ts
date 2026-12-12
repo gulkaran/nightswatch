@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ApplicationBucketSchema,
+  ApplicationFieldSchema,
   ApplicationStatusSchema,
   AtsSourceIdSchema,
   BoardCatalogSummarySchema,
@@ -25,6 +26,7 @@ import {
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
   PostingDismissalSchema,
+  PreparePostingResponseSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
   RestorePostingsRequestSchema,
@@ -40,10 +42,10 @@ import {
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
   TailorTraceResponseSchema,
-  UpdateAnswerRequestSchema,
   UpdateAppSettingsRequestSchema,
   UpdateBoardRequestSchema,
   UpdateDaemonStateRequestSchema,
+  UpdateFieldAnswerRequestSchema,
   UpdateProfileSettingsRequestSchema,
   UpdateProviderPreferenceRequestSchema,
   UpdateStageModelRouteRequestSchema,
@@ -73,6 +75,7 @@ import {
 } from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
+import { updateFieldAnswerByUser } from "../db/fields-repo.js";
 import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
 import {
@@ -92,7 +95,6 @@ import {
   markRuntimeVisited,
   saveBaseResumeDoc,
   saveOnboardingResumeSource,
-  updateApplicationAnswer,
   updateRuntimeState,
   upsertProviderPreference,
 } from "../db/queries.js";
@@ -107,6 +109,13 @@ import {
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
 import { dismissCompany, dismissPosting, restorePostings } from "../postings/dismissal.js";
+import { type PrepareQueue, createPrepareQueue } from "../prepare/queue.js";
+import {
+  preparePosting,
+  publishApplicationState,
+  refreshPreparedNeedsInput,
+  runPrepare,
+} from "../prepare/run.js";
 import {
   type AgenticProviderRunner,
   type CliExecutor,
@@ -186,6 +195,8 @@ export interface CreateAppDependencies {
   providerExecutor?: CliExecutor;
   /** Pacing and retry overrides for Settings-triggered harvests. */
   harvestOptions?: Pick<HarvestOptions, "probeIntervalMs" | "probeLimit" | "crawl" | "log">;
+  /** Prepare jobs run at once. */
+  prepareConcurrency?: number;
 }
 
 type JsonParseResult = { ok: true; data: unknown } | { ok: false };
@@ -260,6 +271,25 @@ export function createApp(deps: CreateAppDependencies): Hono {
   let scanInFlight = false;
   let harvestInFlight: Promise<unknown> | null = null;
   failInterruptedHarvestRuns(db, "settings");
+
+  const prepareDeps = {
+    db,
+    dataDir: config.dataDir,
+    eventBus,
+    fetchImpl: deps.fetchImpl,
+    structuredRunner: deps.structuredRunner,
+    agenticRunner: deps.agenticRunner,
+    tectonicBin: deps.tectonicBin,
+    validateFinalTex: deps.validateFinalTex,
+  };
+  const prepareQueue: PrepareQueue = createPrepareQueue({
+    db,
+    concurrency: deps.prepareConcurrency,
+    run: (applicationId) => runPrepare(prepareDeps, applicationId),
+    onSettled: (applicationId) => publishApplicationState(prepareDeps, applicationId),
+  });
+  // Jobs queued or interrupted before a restart pick up where they were.
+  prepareQueue.kick();
   const PROVIDER_CACHE_TTL_MS = 60_000;
   let cachedProviders: {
     data: z.infer<typeof ProvidersHealthResponseSchema>["providers"];
@@ -610,6 +640,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
         eventBus,
         fetchImpl: deps.fetchImpl,
       });
+      prepareQueue.kick();
       return c.json(ScanNowResponseSchema.parse(result), 200);
     } finally {
       scanInFlight = false;
@@ -795,6 +826,36 @@ export function createApp(deps: CreateAppDependencies): Hono {
     );
   });
 
+  app.post("/api/postings/:id/prepare", (c) => {
+    const result = preparePosting({ db, eventBus, postingId: c.req.param("id") });
+    switch (result.kind) {
+      case "not_found":
+        return c.json({ error: "Posting not found" }, 404);
+      case "dismissed":
+        return c.json({ error: "Restore the posting before preparing it" }, 409);
+      case "read_only":
+        return c.json({ error: "A submitted or closed application can't be prepared" }, 409);
+      case "unchanged":
+      case "enqueued": {
+        if (result.kind === "enqueued") {
+          publishApplicationState(prepareDeps, result.applicationId);
+          prepareQueue.kick();
+        }
+        return c.json(
+          PreparePostingResponseSchema.parse({
+            applicationId: result.applicationId,
+            prepare: result.job,
+          }),
+          result.kind === "enqueued" ? 202 : 200,
+        );
+      }
+      default: {
+        const _exhaustive: never = result;
+        return _exhaustive;
+      }
+    }
+  });
+
   const publishDismissalChange = (postingIds: string[], dismissedAt: string | null) => {
     if (postingIds.length > 0) {
       eventBus.publish({ type: "postings.dismissal_changed", postingIds, dismissedAt });
@@ -849,6 +910,8 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
     const postingIds = restorePostings(db, parsed.data.postingIds);
     publishDismissalChange(postingIds, null);
+    // Prepare jobs paused by the dismissal resume.
+    prepareQueue.kick();
     return c.json(RestorePostingsResponseSchema.parse({ postingIds }), 200);
   });
 
@@ -981,42 +1044,40 @@ export function createApp(deps: CreateAppDependencies): Hono {
     });
   });
 
-  app.patch("/api/applications/:id/answers/:answerId", async (c) => {
+  app.patch("/api/applications/:id/fields/:fieldKey", async (c) => {
     const applicationId = c.req.param("id");
-    const answerId = c.req.param("answerId");
+    const fieldKey = c.req.param("fieldKey");
 
     const bodyResult = await readJsonBody(c);
     if (!bodyResult.ok) {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    const parsed = UpdateAnswerRequestSchema.safeParse(bodyResult.data);
+    const parsed = UpdateFieldAnswerRequestSchema.safeParse(bodyResult.data);
     if (!parsed.success) {
-      return c.json({ error: "Invalid answer update payload", issues: parsed.error.issues }, 400);
+      return c.json({ error: "Invalid answer payload", issues: parsed.error.issues }, 400);
     }
 
-    const result = updateApplicationAnswer(db, {
+    const result = updateFieldAnswerByUser(db, {
       applicationId,
-      answerId,
-      answer: parsed.data.answer,
+      fieldKey,
+      value: parsed.data.value,
     });
 
     switch (result.kind) {
       case "not_found":
-        return c.json({ error: "Application or answer not found" }, 404);
+        return c.json({ error: "Application or field not found" }, 404);
       case "read_only":
         return c.json(
           { error: `Application in status "${result.status}" is read-only`, status: result.status },
           409,
         );
+      case "invalid":
+        return c.json({ error: result.message }, 400);
       case "updated":
-        eventBus.publish({
-          type: "application.updated",
-          applicationId,
-          status: result.applicationStatus,
-          updatedAt: result.updatedAt,
-        });
-        return c.json(result.answer, 200);
+        refreshPreparedNeedsInput(db, applicationId);
+        publishApplicationState(prepareDeps, applicationId);
+        return c.json(ApplicationFieldSchema.parse(result.field), 200);
       default: {
         const _exhaustive: never = result;
         return _exhaustive;

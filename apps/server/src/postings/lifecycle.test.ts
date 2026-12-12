@@ -257,7 +257,7 @@ describe("retention", () => {
       const kept = getApplicationDetail(handle.db, "app-notion-staff-pe");
       expect(kept?.jobPosting.dismissedAt).not.toBeNull();
       expect(kept?.application.status).toBe("needs_input");
-      expect(kept?.answers).toHaveLength(2);
+      expect(kept?.fields).toHaveLength(2);
       expect(kept?.tailoredResume).not.toBeNull();
     } finally {
       handle.close();

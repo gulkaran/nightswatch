@@ -29,7 +29,7 @@ export interface ProviderRunRequest<T> {
   model?: string;
   systemPrompt: string;
   userPrompt: string;
-  schema: z.ZodType<T>;
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   timeoutMs?: number;
   maxRetries?: number;
 }

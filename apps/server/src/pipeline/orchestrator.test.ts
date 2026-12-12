@@ -588,6 +588,7 @@ describe("board catalog polling", () => {
       const off = await poll();
       expect(off.discoveredCount).toBe(1);
       expect(off.createdApplicationIds).toEqual([]);
+      expect(off.queuedPrepareIds).toEqual([]);
       expect(listApplications(handle.db)).toEqual([]);
 
       updateAppSettings(handle.db, { autoPrepare: true });
@@ -595,6 +596,11 @@ describe("board catalog polling", () => {
       const on = await poll();
       expect(on.discoveredCount).toBe(1);
       expect(on.createdApplicationIds).toHaveLength(1);
+      // Auto Prepare queues the new finding, which waits under Working.
+      expect(on.queuedPrepareIds).toEqual(on.createdApplicationIds);
+      expect(listApplications(handle.db)).toMatchObject([
+        { id: on.createdApplicationIds[0], status: "working", prepareStatus: "queued" },
+      ]);
     } finally {
       handle.close();
     }

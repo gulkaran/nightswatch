@@ -1,11 +1,12 @@
 import {
+  type AnswerValue,
   type AppSettings,
   AppSettingsSchema,
-  type ApplicationAnswer,
-  ApplicationAnswerSchema,
   type ApplicationBucket,
   type ApplicationDetail,
   ApplicationDetailSchema,
+  type ApplicationField,
+  ApplicationFieldSchema,
   type ApplicationStatus,
   type ApplicationSummary,
   ApplicationSummaryListSchema,
@@ -54,6 +55,8 @@ import {
   OpenFindingResponseSchema,
   type PostingDismissal,
   PostingDismissalSchema,
+  type PreparePostingResponse,
+  PreparePostingResponseSchema,
   type ProviderStatusResponse,
   ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
@@ -79,12 +82,11 @@ import {
   TailorResumeResponseSchema,
   type TailorTraceResponse,
   TailorTraceResponseSchema,
-  type UpdateAnswerRequest,
-  UpdateAnswerRequestSchema,
   type UpdateAppSettingsRequest,
   UpdateAppSettingsRequestSchema,
   type UpdateDaemonStateRequest,
   UpdateDaemonStateRequestSchema,
+  UpdateFieldAnswerRequestSchema,
   type UpdateProfileSettingsInput,
   UpdateProfileSettingsRequestSchema,
   type UpdateProviderPreferenceRequest,
@@ -140,6 +142,7 @@ export const API_ENDPOINTS = {
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
   postingApplication: (postingId: string) =>
     `/api/postings/${encodeURIComponent(postingId)}/application`,
+  postingPrepare: (postingId: string) => `/api/postings/${encodeURIComponent(postingId)}/prepare`,
   postingDismiss: (postingId: string) => `/api/postings/${encodeURIComponent(postingId)}/dismiss`,
   postingsRestore: "/api/postings/restore",
   companyDismiss: "/api/companies/dismiss",
@@ -147,8 +150,8 @@ export const API_ENDPOINTS = {
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
-  applicationAnswer: (applicationId: string, answerId: string) =>
-    `/api/applications/${encodeURIComponent(applicationId)}/answers/${encodeURIComponent(answerId)}`,
+  applicationField: (applicationId: string, fieldKey: string) =>
+    `/api/applications/${encodeURIComponent(applicationId)}/fields/${encodeURIComponent(fieldKey)}`,
   events: "/api/events",
 } as const;
 
@@ -363,19 +366,16 @@ export function updateDaemonState(
   });
 }
 
-export function updateApplicationAnswer(
-  params: {
-    applicationId: string;
-    answerId: string;
-    answer: UpdateAnswerRequest["answer"];
-  },
+/** Saves the user's answer for one field. Null clears it. */
+export function updateApplicationField(
+  params: { applicationId: string; fieldKey: string; value: AnswerValue | null },
   fetchImpl?: FetchLike,
-): Promise<ApplicationAnswer> {
-  const validated = UpdateAnswerRequestSchema.safeParse({ answer: params.answer });
+): Promise<ApplicationField> {
+  const validated = UpdateFieldAnswerRequestSchema.safeParse({ value: params.value });
   if (!validated.success) {
     return Promise.reject(
       new ApiError({
-        message: `Invalid answer update request: ${validated.error.message}`,
+        message: `Invalid answer: ${validated.error.message}`,
         status: 400,
         code: "INVALID_REQUEST",
       }),
@@ -383,10 +383,10 @@ export function updateApplicationAnswer(
   }
 
   return requestJson({
-    url: API_ENDPOINTS.applicationAnswer(params.applicationId, params.answerId),
+    url: API_ENDPOINTS.applicationField(params.applicationId, params.fieldKey),
     method: "PATCH",
     body: validated.data,
-    parse: (payload) => parseApiResponse(ApplicationAnswerSchema, payload, "updated answer"),
+    parse: (payload) => parseApiResponse(ApplicationFieldSchema, payload, "updated field"),
     fetchImpl,
   });
 }
@@ -511,6 +511,19 @@ export function openFinding(
     url: API_ENDPOINTS.postingApplication(postingId),
     method: "POST",
     parse: (payload) => parseApiResponse(OpenFindingResponseSchema, payload, "open finding"),
+    fetchImpl,
+  });
+}
+
+/** Queues Prepare for a finding, opening its application first if needed. */
+export function preparePosting(
+  postingId: string,
+  fetchImpl?: FetchLike,
+): Promise<PreparePostingResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.postingPrepare(postingId),
+    method: "POST",
+    parse: (payload) => parseApiResponse(PreparePostingResponseSchema, payload, "prepare posting"),
     fetchImpl,
   });
 }

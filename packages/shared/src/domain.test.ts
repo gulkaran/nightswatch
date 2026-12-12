@@ -13,8 +13,8 @@ import {
   SseEventSchema,
   TailorResumeRequestSchema,
   TailorResumeResultSchema,
-  UpdateAnswerRequestSchema,
   UpdateDaemonStateRequestSchema,
+  UpdateFieldAnswerRequestSchema,
   getApplicationBucket,
   isApplicationReadOnly,
 } from "./index.js";
@@ -149,7 +149,7 @@ describe("API schemas", () => {
     title: "Staff Software Engineer",
     source: "greenhouse" as const,
     status: "needs_input" as const,
-    needsInputReason: "approval_required" as const,
+    needsInputReason: "review_before_submit" as const,
     filterReason: null,
     updatedAt: NOW,
     submittedAt: null,
@@ -159,6 +159,7 @@ describe("API schemas", () => {
       status: "succeeded" as const,
       provider: "claude" as const,
     },
+    prepareStatus: "succeeded" as const,
   };
 
   it("parses a complete ApplicationDetail payload", () => {
@@ -212,18 +213,41 @@ describe("API schemas", () => {
         ],
         updatedAt: NOW,
       },
-      answers: [
+      fields: [
         {
-          id: "ans-1",
           applicationId: "app-1",
-          fieldKey: "work_auth",
-          question: "Are you authorized to work in the US?",
-          answer: "Yes",
-          fieldType: "select",
-          required: true,
+          field: {
+            key: "question_70262902",
+            label: "Are you authorized to work in the US?",
+            kind: "single_choice",
+            required: true,
+            source: "api",
+            options: {
+              mode: "static",
+              options: [
+                { id: "758609868", label: "Yes" },
+                { id: "758609869", label: "No" },
+              ],
+            },
+          },
+          answer: {
+            status: "ready",
+            value: { kind: "choice", optionIds: ["758609868"] },
+            origin: "profile",
+          },
+          submittedValue: null,
           updatedAt: NOW,
         },
       ],
+      prepare: {
+        applicationId: "app-1",
+        status: "succeeded",
+        error: null,
+        attempts: 1,
+        queuedAt: NOW,
+        startedAt: NOW,
+        finishedAt: NOW,
+      },
       traceSteps: [
         {
           id: "step-1",
@@ -304,6 +328,7 @@ describe("API schemas", () => {
           postingId: "job-1",
           applicationId: null,
           applicationStatus: null,
+          prepareStatus: null,
           company: "Stripe",
           companyLogoUrl: null,
           title: "Software Engineer, Payments",
@@ -339,8 +364,12 @@ describe("API schemas", () => {
       false,
     );
 
-    expect(UpdateAnswerRequestSchema.parse({ answer: "" })).toEqual({ answer: "" });
-    expect(UpdateAnswerRequestSchema.safeParse({ answer: 123 }).success).toBe(false);
+    expect(UpdateFieldAnswerRequestSchema.parse({ value: null })).toEqual({ value: null });
+    expect(
+      UpdateFieldAnswerRequestSchema.safeParse({ value: { kind: "choice", optionIds: [] } })
+        .success,
+    ).toBe(false);
+    expect(UpdateFieldAnswerRequestSchema.safeParse({ value: "Yes" }).success).toBe(false);
 
     expect(TailorResumeRequestSchema.parse({})).toEqual({});
     expect(

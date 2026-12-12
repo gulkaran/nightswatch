@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   AppSettingsSchema,
-  ApplicationAnswerSchema,
   ApplicationStatusSchema,
   AtsSourceIdSchema,
   BoardFailureKindSchema,
@@ -23,6 +22,8 @@ import {
   OnboardingAgentKindSchema,
   OnboardingAgentsStateSchema,
   PipelineStageSchema,
+  PrepareJobSchema,
+  PrepareJobStatusSchema,
   ProviderUsageMetricSchema,
   RoutableStageSchema,
   SalaryCurrencySchema,
@@ -39,6 +40,7 @@ import {
   TraceStepSchema,
   YesNoUnknownSchema,
 } from "./domain.js";
+import { AnswerValueSchema, ApplicationFieldSchema } from "./form.js";
 
 /** Most recent pipeline stage recorded for an application, used for compact status rows. */
 export const ApplicationLatestStepSchema = z.object({
@@ -63,6 +65,8 @@ export const ApplicationSummarySchema = z.object({
   /** When the user dismissed the posting. A dismissed posting puts its application in `closed`. */
   dismissedAt: z.string().datetime({ offset: true }).nullable(),
   latestStep: ApplicationLatestStepSchema.nullable(),
+  /** The application's Prepare job. Null until someone presses Prepare or Auto Prepare runs. */
+  prepareStatus: PrepareJobStatusSchema.nullable(),
 });
 export type ApplicationSummary = z.infer<typeof ApplicationSummarySchema>;
 
@@ -81,7 +85,9 @@ export const ApplicationDetailSchema = z.object({
   readOnly: z.boolean(),
   jobPosting: JobPostingSchema,
   tailoredResume: TailoredResumeSchema.nullable(),
-  answers: z.array(ApplicationAnswerSchema),
+  /** The application form's fields with their answers, in form order. */
+  fields: z.array(ApplicationFieldSchema),
+  prepare: PrepareJobSchema.nullable(),
   traceSteps: z.array(TraceStepSchema),
   chatCounts: ChatCountsSchema,
 });
@@ -167,6 +173,7 @@ export const FindingSchema = z.object({
   postingId: z.string().min(1),
   applicationId: z.string().min(1).nullable(),
   applicationStatus: ApplicationStatusSchema.nullable(),
+  prepareStatus: PrepareJobStatusSchema.nullable(),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
   title: z.string().min(1),
@@ -201,10 +208,11 @@ export const UpdateDaemonStateRequestSchema = z.object({
 });
 export type UpdateDaemonStateRequest = z.infer<typeof UpdateDaemonStateRequestSchema>;
 
-export const UpdateAnswerRequestSchema = z.object({
-  answer: z.string(),
+/** A null value clears the answer. */
+export const UpdateFieldAnswerRequestSchema = z.object({
+  value: AnswerValueSchema.nullable(),
 });
-export type UpdateAnswerRequest = z.infer<typeof UpdateAnswerRequestSchema>;
+export type UpdateFieldAnswerRequest = z.infer<typeof UpdateFieldAnswerRequestSchema>;
 
 export const IngestJobUrlRequestSchema = z.object({
   url: z.string().url(),
@@ -221,6 +229,12 @@ export const OpenFindingResponseSchema = z.object({
   applicationId: z.string().min(1),
 });
 export type OpenFindingResponse = z.infer<typeof OpenFindingResponseSchema>;
+
+export const PreparePostingResponseSchema = z.object({
+  applicationId: z.string().min(1),
+  prepare: PrepareJobSchema,
+});
+export type PreparePostingResponse = z.infer<typeof PreparePostingResponseSchema>;
 
 /** The postings one dismiss request hid from findings. Restore exactly these to undo it. */
 export const PostingDismissalSchema = z.object({
@@ -319,6 +333,8 @@ export const ScanNowResponseSchema = z.object({
   passedCount: z.number().int().nonnegative(),
   skippedCount: z.number().int().nonnegative(),
   createdApplicationIds: z.array(z.string().min(1)),
+  /** Applications Auto Prepare queued for Prepare. Empty while Auto Prepare is off. */
+  queuedPrepareIds: z.array(z.string().min(1)),
   boardErrors: z.array(BoardScanErrorSchema),
   /** Closed postings a board listed again. */
   reopenedCount: z.number().int().nonnegative(),

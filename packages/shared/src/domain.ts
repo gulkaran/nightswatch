@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ApplicationField } from "./form.js";
 
 export const DaemonStateSchema = z.enum(["running", "paused"]);
 export type DaemonState = z.infer<typeof DaemonStateSchema>;
@@ -205,13 +206,58 @@ export const ApplicationStatusSchema = z.enum([
 export type ApplicationStatus = z.infer<typeof ApplicationStatusSchema>;
 
 export const NeedsInputReasonSchema = z.enum([
-  "approval_required",
+  /** Prepared on an automatic board. The user reviews and presses Submit. */
+  "review_before_submit",
+  /** Prepared on an assisted board. The user finishes in their browser with the extension. */
+  "extension_required",
+  /** A required field has no answer. */
+  "unresolved_fields",
   "blocker_captcha",
   "blocker_auth",
-  "blocker_missing_info",
+  /** The Submit Runner clicked submit but saw no confirmation, so it never retries. */
+  "submit_unconfirmed",
   "blocker_submission_error",
 ]);
 export type NeedsInputReason = z.infer<typeof NeedsInputReasonSchema>;
+
+/**
+ * Where a prepared application waits: on its unresolved required fields first, then on the
+ * board's submit path.
+ */
+export function preparedNeedsInputReason(
+  submitMode: SubmitMode,
+  fields: readonly ApplicationField[],
+): NeedsInputReason {
+  if (fields.some((row) => row.field.required && row.answer.status === "unresolved")) {
+    return "unresolved_fields";
+  }
+  return submitMode === "automatic" ? "review_before_submit" : "extension_required";
+}
+
+/** The reasons `preparedNeedsInputReason` picks, which a field edit may move between. */
+export function isPreparedNeedsInputReason(reason: NeedsInputReason | null): boolean {
+  return (
+    reason === "unresolved_fields" ||
+    reason === "review_before_submit" ||
+    reason === "extension_required"
+  );
+}
+
+/** A Prepare job's place in the queue. Queued and running jobs keep their application `working`. */
+export const PrepareJobStatusSchema = z.enum(["queued", "running", "succeeded", "failed"]);
+export type PrepareJobStatus = z.infer<typeof PrepareJobStatusSchema>;
+
+export const PrepareJobSchema = z.object({
+  applicationId: z.string().min(1),
+  status: PrepareJobStatusSchema,
+  /** Why the last run failed. Null unless `status` is `failed`. */
+  error: z.string().nullable(),
+  attempts: z.number().int().nonnegative(),
+  queuedAt: z.string().datetime({ offset: true }),
+  startedAt: z.string().datetime({ offset: true }).nullable(),
+  finishedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type PrepareJob = z.infer<typeof PrepareJobSchema>;
 
 export const ApplicationBucketSchema = z.enum([
   "needs_input",
@@ -285,7 +331,9 @@ export const PipelineStageSchema = z.enum([
   "filter",
   "extract_keywords",
   "tailor_resume",
-  "autofill",
+  "capture_form",
+  "draft_answers",
+  "fill",
   "submit",
 ]);
 export type PipelineStage = z.infer<typeof PipelineStageSchema>;
@@ -393,28 +441,6 @@ export const TailoredResumeSchema = z.object({
   updatedAt: z.string().datetime({ offset: true }),
 });
 export type TailoredResume = z.infer<typeof TailoredResumeSchema>;
-
-export const AnswerFieldTypeSchema = z.enum([
-  "text",
-  "textarea",
-  "select",
-  "checkbox",
-  "url",
-  "number",
-]);
-export type AnswerFieldType = z.infer<typeof AnswerFieldTypeSchema>;
-
-export const ApplicationAnswerSchema = z.object({
-  id: z.string().min(1),
-  applicationId: z.string().min(1),
-  fieldKey: z.string().min(1),
-  question: z.string().min(1),
-  answer: z.string(),
-  fieldType: AnswerFieldTypeSchema,
-  required: z.boolean(),
-  updatedAt: z.string().datetime({ offset: true }),
-});
-export type ApplicationAnswer = z.infer<typeof ApplicationAnswerSchema>;
 
 export const TraceStepSchema = z.object({
   id: z.string().min(1),
@@ -878,7 +904,7 @@ export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
 export const RoutableStageSchema = z.enum([
   "extract_keywords",
   "tailor_resume",
-  "autofill",
+  "draft_answers",
   "onboarding_conversion",
   "onboarding_research",
 ]);

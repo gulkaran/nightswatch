@@ -27,9 +27,9 @@ const STAGE_META: Readonly<Record<RoutableStage, { label: string; description: s
     label: "Resume Tailoring",
     description: "Agentic LaTeX editing loop with Tectonic PDF layout validation.",
   },
-  autofill: {
-    label: "Form Autofill & Answers",
-    description: "Answers ATS application questions and open-ended prompts.",
+  draft_answers: {
+    label: "Answer Drafting",
+    description: "Drafts the form answers the candidate profile can't answer on its own.",
   },
   onboarding_conversion: {
     label: "Resume LaTeX Conversion",

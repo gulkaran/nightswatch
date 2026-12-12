@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  type ApplicationField,
   ApplicationFieldSchema,
   type FormField,
   describeAnswerMismatch,
   fieldKeyForShape,
   formatAnswerValue,
   parsePhoneForRegion,
+  preparedNeedsInputReason,
 } from "./index.js";
 
 const NOW = "2026-12-12T03:00:00.000Z";
@@ -164,5 +166,32 @@ describe("ApplicationFieldSchema", () => {
         origin: null,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("preparedNeedsInputReason", () => {
+  const field = (required: boolean, status: "ready" | "unresolved"): ApplicationField =>
+    ApplicationFieldSchema.parse({
+      applicationId: "app-1",
+      field: { ...essayField, required },
+      answer:
+        status === "ready"
+          ? { status, value: { kind: "text", text: "Because." }, origin: "ai" }
+          : { status, value: null, origin: null },
+      submittedValue: null,
+      updatedAt: NOW,
+    });
+
+  it("waits on unresolved required fields first, then on the board's submit path", () => {
+    expect(preparedNeedsInputReason("automatic", [field(true, "unresolved")])).toBe(
+      "unresolved_fields",
+    );
+    expect(preparedNeedsInputReason("assisted", [field(true, "unresolved")])).toBe(
+      "unresolved_fields",
+    );
+    expect(preparedNeedsInputReason("automatic", [field(false, "unresolved")])).toBe(
+      "review_before_submit",
+    );
+    expect(preparedNeedsInputReason("assisted", [field(true, "ready")])).toBe("extension_required");
   });
 });

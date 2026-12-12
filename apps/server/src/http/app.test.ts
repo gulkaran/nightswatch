@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  ApplicationAnswerSchema,
   ApplicationDetailSchema,
+  ApplicationFieldSchema,
   ApplicationSummarySchema,
   BoardCatalogSummarySchema,
   BoardHarvestResponseSchema,
@@ -126,7 +126,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(18);
+      expect(health.schemaVersion).toBe(19);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -225,7 +225,7 @@ describe("HTTP API & SSE", () => {
       const detail = ApplicationDetailSchema.parse(await detailRes.json());
       expect(detail.readOnly).toBe(false);
       expect(detail.tailoredResume).not.toBeNull();
-      expect(detail.answers.length).toBeGreaterThan(0);
+      expect(detail.fields.length).toBeGreaterThan(0);
       expect(detail.traceSteps.length).toBeGreaterThan(0);
       expect(detail.chatCounts.resume).toBeGreaterThan(0);
 
@@ -236,53 +236,75 @@ describe("HTTP API & SSE", () => {
     }
   });
 
-  it("allows editing answers on needs_input apps and rejects read-only submitted apps with 409", async () => {
-    const { app, handle, eventBus } = createTestHarness({ scenario: "active-autopilot" });
+  it("edits typed field answers and keeps submitted applications read-only", async () => {
+    const { app, handle, eventBus } = createTestHarness({ scenario: "manual-review" });
     const receivedEvents: string[] = [];
     const unsubscribe = eventBus.subscribe((event) => {
       receivedEvents.push(event.type);
     });
+    const patchField = (applicationId: string, fieldKey: string, value: unknown) =>
+      app.request(`/api/applications/${applicationId}/fields/${fieldKey}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value }),
+      });
+    const readDetail = async (applicationId: string) =>
+      ApplicationDetailSchema.parse(
+        await (await app.request(`/api/applications/${applicationId}`)).json(),
+      );
 
     try {
-      const editRes = await app.request(
-        "/api/applications/app-stripe-staff-fe/answers/ans-stripe-1",
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            answer: "Updated Stripe answer focused on payment reliability and design systems.",
-          }),
-        },
-      );
+      const ramp = "app-ramp-senior-fe";
+      expect((await readDetail(ramp)).application.needsInputReason).toBe("unresolved_fields");
+
+      // A value of the wrong kind for the field is rejected.
+      const wrongKind = await patchField(ramp, "ramp-senior-fe-salary", {
+        kind: "choice",
+        optionIds: ["1"],
+      });
+      expect(wrongKind.status).toBe(400);
+
+      const editRes = await patchField(ramp, "ramp-senior-fe-salary", {
+        kind: "text",
+        text: "$240k base",
+      });
       expect(editRes.status).toBe(200);
-      const updatedAnswer = ApplicationAnswerSchema.parse(await editRes.json());
-      expect(updatedAnswer.answer).toBe(
-        "Updated Stripe answer focused on payment reliability and design systems.",
-      );
+      const updated = ApplicationFieldSchema.parse(await editRes.json());
+      expect(updated.answer).toEqual({
+        status: "ready",
+        value: { kind: "text", text: "$240k base" },
+        origin: "user",
+      });
       expect(receivedEvents).toContain("application.updated");
 
-      const verifyDetailRes = await app.request("/api/applications/app-stripe-staff-fe");
-      const verifyDetail = ApplicationDetailSchema.parse(await verifyDetailRes.json());
-      expect(verifyDetail.answers.find((item) => item.id === "ans-stripe-1")?.answer).toBe(
-        "Updated Stripe answer focused on payment reliability and design systems.",
-      );
+      // Resolving the last required field moves the application to its board's next action.
+      const resolved = await readDetail(ramp);
+      expect(resolved.application.needsInputReason).toBe("review_before_submit");
+      expect(
+        resolved.fields.find((row) => row.field.key === "ramp-senior-fe-salary")?.answer,
+      ).toMatchObject({ status: "ready", origin: "user" });
 
-      const readOnlyRes = await app.request(
-        "/api/applications/app-vercel-design-eng/answers/ans-vercel-1",
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ answer: "Should not overwrite submitted application" }),
-        },
-      );
+      // Clearing a required field leaves it unresolved again.
+      expect((await patchField(ramp, "ramp-senior-fe-salary", null)).status).toBe(200);
+      const cleared = await readDetail(ramp);
+      expect(cleared.application.needsInputReason).toBe("unresolved_fields");
+      expect(
+        cleared.fields.find((row) => row.field.key === "ramp-senior-fe-salary")?.answer,
+      ).toEqual({ status: "unresolved", value: null, origin: null });
+
+      expect((await patchField(ramp, "no-such-field", null)).status).toBe(404);
+
+      const readOnlyRes = await patchField("app-vercel-design-eng", "question_27182801", {
+        kind: "text",
+        text: "Should not overwrite a submitted application",
+      });
       expect(readOnlyRes.status).toBe(409);
-
-      const verifySubmittedRes = await app.request("/api/applications/app-vercel-design-eng");
-      const verifySubmitted = ApplicationDetailSchema.parse(await verifySubmittedRes.json());
-      expect(verifySubmitted.readOnly).toBe(true);
-      expect(verifySubmitted.answers.find((item) => item.id === "ans-vercel-1")?.answer).toBe(
-        "https://alexrivera.dev/systems",
-      );
+      const submitted = await readDetail("app-vercel-design-eng");
+      expect(submitted.readOnly).toBe(true);
+      expect(submitted.fields.find((row) => row.field.key === "question_27182801")).toMatchObject({
+        answer: { value: { kind: "text", text: "https://alexrivera.dev/systems" } },
+        submittedValue: { kind: "text", text: "https://alexrivera.dev/systems" },
+      });
     } finally {
       unsubscribe();
       handle.close();
@@ -878,7 +900,7 @@ describe("HTTP API & SSE", () => {
         expect(detail.jobPosting.dismissedAt).toBe(dismissal.dismissedAt);
         expect(detail.application.status).toBe("needs_input");
         expect(detail.tailoredResume).not.toBeNull();
-        expect(detail.answers).toHaveLength(2);
+        expect(detail.fields).toHaveLength(2);
 
         // A repeat dismiss reports the original dismissal.
         const again = await post(app, "/api/postings/job-notion-staff-pe/dismiss");

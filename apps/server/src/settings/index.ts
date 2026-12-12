@@ -39,16 +39,9 @@ import {
 import { buildConvertResumeSystemPrompt } from "../onboarding/convert-prompt.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "../onboarding/research-prompt.js";
 import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "../pipeline/prompts.js";
+import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "../prepare/draft-prompt.js";
 import { resolveAgyModelId } from "../providers/inspect.js";
 import { buildTailorSystemPrompt } from "../resume/tailor-prompt.js";
-
-const DEFAULT_AUTOFILL_PROMPT = `You are an application autofill agent. Given a candidate profile, tailored resume, reusable stories, and ATS form fields, produce accurate, concise, truthful answers in the candidate's voice.
-
-Rules:
-- Never fabricate employers, dates, degrees, work authorization, or metrics.
-- Keep open-ended answers direct, grounded in verified projects and achievements, and tailored to the role.
-- For demographic or voluntary self-identification fields, follow the candidate's preferences or select "Decline to self-identify" when unspecified.
-- If a required field cannot be answered truthfully from the candidate's profile or documents, flag it for manual review instead of guessing.`;
 
 export interface StagePromptMetadata {
   readonly stage: RoutableStage;
@@ -71,10 +64,11 @@ export const STAGE_PROMPT_METADATA: readonly StagePromptMetadata[] = [
     getDefaultPrompt: () => buildTailorSystemPrompt({ knowledgeDir: "./knowledge" }),
   },
   {
-    stage: "autofill",
-    label: "Form Autofill & Answers",
-    description: "Drafts answers to ATS form questions and open-ended prompts.",
-    getDefaultPrompt: () => DEFAULT_AUTOFILL_PROMPT,
+    stage: "draft_answers",
+    label: "Answer Drafting",
+    description:
+      "Drafts answers to the form questions the candidate profile can't answer on its own.",
+    getDefaultPrompt: () => DEFAULT_DRAFT_ANSWERS_PROMPT,
   },
   {
     stage: "onboarding_conversion",
@@ -103,7 +97,7 @@ export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
     model: "gemini-4-neon",
     thinkingLevel: "medium",
   },
-  autofill: {
+  draft_answers: {
     provider: "codex",
     model: "gpt-6.2-sol",
     thinkingLevel: "medium",

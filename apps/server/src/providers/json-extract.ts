@@ -131,7 +131,10 @@ function formatZodIssues(error: z.ZodError): string {
     .join("; ");
 }
 
-export function extractAndParseJson<T>(rawText: string, schema: z.ZodType<T>): T {
+export function extractAndParseJson<T>(
+  rawText: string,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+): T {
   const trimmed = rawText.trim();
   if (trimmed.length === 0) {
     throw new ProviderOutputParseError("Provider returned empty output when JSON was expected.", {

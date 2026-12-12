@@ -1,7 +1,7 @@
 import {
   type AppSettings,
-  type ApplicationAnswer,
-  ApplicationAnswerSchema,
+  type ApplicationField,
+  ApplicationFieldSchema,
   ApplicationStatusSchema,
   type Board,
   BoardSchema,
@@ -10,6 +10,9 @@ import {
   type DaemonState,
   DaemonStateSchema,
   DiscoveryFilterRulesSchema,
+  type FieldAnswer,
+  type FieldOptions,
+  type FormField,
   type JobPosting,
   JobPostingSchema,
   type KeywordCategory,
@@ -26,6 +29,7 @@ import {
   TailoredResumeSchema,
   type TraceStep,
   TraceStepSchema,
+  UNRESOLVED_ANSWER,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { boardIdFor } from "../../boards/repo.js";
@@ -35,7 +39,7 @@ import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import {
   appSettings,
-  applicationAnswers,
+  applicationFields,
   applications,
   boards,
   candidateProfiles,
@@ -46,6 +50,7 @@ import {
   knowledgeDocs,
   onboardingAgentRuns,
   onboardingResumeSources,
+  prepareJobs,
   runtimeState,
   stageModelRoutes,
   stagePrompts,
@@ -78,6 +83,29 @@ const ApplicationSeedSchema = z.object({
 });
 type ApplicationSeed = z.infer<typeof ApplicationSeedSchema>;
 
+const YES_NO_OPTIONS: FieldOptions = {
+  mode: "static",
+  options: [
+    { id: "1", label: "Yes" },
+    { id: "0", label: "No" },
+  ],
+};
+
+/** One prepared form field. A submitted one records the answer as what the page held. */
+function seedField(
+  applicationId: string,
+  updatedAt: string,
+  input: { field: FormField; answer: FieldAnswer; submitted?: boolean },
+): ApplicationField {
+  return ApplicationFieldSchema.parse({
+    applicationId,
+    field: input.field,
+    answer: input.answer,
+    submittedValue: input.submitted ? input.answer.value : null,
+    updatedAt,
+  });
+}
+
 interface ScenarioDataset {
   runtime: {
     onboarded: boolean;
@@ -93,7 +121,7 @@ interface ScenarioDataset {
   jobPostings: JobPosting[];
   applications: ApplicationSeed[];
   tailoredResumes: TailoredResume[];
-  answers: ApplicationAnswer[];
+  fields: ApplicationField[];
   traceSteps: TraceStep[];
   chatMessages: ChatMessage[];
 }
@@ -107,7 +135,7 @@ export interface SeedResult {
     jobPostings: number;
     applications: number;
     tailoredResumes: number;
-    answers: number;
+    fields: number;
     traceSteps: number;
     chatMessages: number;
   };
@@ -208,7 +236,7 @@ function buildStripeBundle(): {
   posting: JobPosting;
   application: ApplicationSeed;
   resume: TailoredResume;
-  answers: ApplicationAnswer[];
+  fields: ApplicationField[];
   steps: TraceStep[];
   chats: ChatMessage[];
 } {
@@ -317,37 +345,80 @@ function buildStripeBundle(): {
     updatedAt: "2026-04-15T18:35:00.000Z",
   });
 
-  const answers = [
-    ApplicationAnswerSchema.parse({
-      id: "ans-stripe-1",
-      applicationId: application.id,
-      fieldKey: "why_stripe",
-      question: "Why do you want to work on Stripe's Payments Frontend team?",
-      answer:
-        "I have spent the last five years optimizing high-stakes checkout latency and accessible React design systems, and Stripe sets the bar for craft and developer ergonomics.",
-      fieldType: "textarea",
-      required: true,
-      updatedAt: "2026-04-15T18:45:00.000Z",
+  const fields = [
+    seedField(application.id, "2026-04-15T18:45:00.000Z", {
+      field: {
+        key: "phone",
+        label: "Phone",
+        kind: "phone",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "ready",
+        value: { kind: "phone", e164: "+14155550142", region: "US" },
+        origin: "profile",
+      },
     }),
-    ApplicationAnswerSchema.parse({
-      id: "ans-stripe-2",
-      applicationId: application.id,
-      fieldKey: "work_authorization",
-      question: "Are you legally authorized to work in the United States?",
-      answer: "Yes",
-      fieldType: "select",
-      required: true,
-      updatedAt: "2026-04-15T18:45:00.000Z",
+    seedField(application.id, "2026-04-15T18:45:00.000Z", {
+      field: {
+        key: "resume",
+        label: "Resume/CV",
+        kind: "file",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "ready",
+        value: { kind: "file", asset: "tailored_resume" },
+        origin: "profile",
+      },
     }),
-    ApplicationAnswerSchema.parse({
-      id: "ans-stripe-3",
-      applicationId: application.id,
-      fieldKey: "portfolio_url",
-      question: "Portfolio or GitHub URL",
-      answer: "https://alexrivera.dev/systems",
-      fieldType: "url",
-      required: false,
-      updatedAt: "2026-04-15T18:45:00.000Z",
+    seedField(application.id, "2026-04-15T18:45:00.000Z", {
+      field: {
+        key: "question_31415901",
+        label: "Why do you want to work on Stripe's Payments Frontend team?",
+        kind: "textarea",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "needs_review",
+        value: {
+          kind: "text",
+          text: "I have spent the last five years optimizing high-stakes checkout latency and accessible React design systems, and Stripe sets the bar for craft and developer ergonomics.",
+        },
+        origin: "ai",
+      },
+    }),
+    seedField(application.id, "2026-04-15T18:45:00.000Z", {
+      field: {
+        key: "question_31415902",
+        label: "Are you legally authorized to work in the United States?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: YES_NO_OPTIONS,
+      },
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["1"] }, origin: "profile" },
+    }),
+    seedField(application.id, "2026-04-15T18:45:00.000Z", {
+      field: {
+        key: "question_31415903",
+        label: "Portfolio or GitHub URL",
+        kind: "text",
+        required: false,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "ready",
+        value: { kind: "text", text: "https://alexrivera.dev/systems" },
+        origin: "profile",
+      },
     }),
   ];
 
@@ -407,7 +478,7 @@ function buildStripeBundle(): {
     TraceStepSchema.parse({
       id: "step-stripe-5",
       applicationId: application.id,
-      stage: "autofill",
+      stage: "draft_answers",
       status: "succeeded",
       provider: "claude",
       model: "claude-sonnet-4-5",
@@ -461,14 +532,14 @@ function buildStripeBundle(): {
     }),
   ];
 
-  return { posting, application, resume, answers, steps, chats };
+  return { posting, application, resume, fields, steps, chats };
 }
 
 function buildLinearBundle(): {
   posting: JobPosting;
   application: ApplicationSeed;
   resume: TailoredResume;
-  answers: ApplicationAnswer[];
+  fields: ApplicationField[];
   steps: TraceStep[];
   chats: ChatMessage[];
 } {
@@ -552,17 +623,24 @@ function buildLinearBundle(): {
     updatedAt: "2026-04-15T19:08:00.000Z",
   });
 
-  const answers = [
-    ApplicationAnswerSchema.parse({
-      id: "ans-linear-1",
-      applicationId: application.id,
-      fieldKey: "favorite_tool",
-      question: "Tell us about a piece of software you admire for its craft.",
-      answer:
-        "I admire tools that treat every 16ms frame as a promise — specifically local-first editors where keyboard navigation and optimistic state make network latency invisible.",
-      fieldType: "textarea",
-      required: true,
-      updatedAt: "2026-04-15T19:09:00.000Z",
+  const fields = [
+    seedField(application.id, "2026-04-15T19:09:00.000Z", {
+      field: {
+        key: "4b7e2f0a-61c9-4d3e-9a55-0f1d2c3b4a59",
+        label: "Tell us about a piece of software you admire for its craft.",
+        kind: "textarea",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "needs_review",
+        value: {
+          kind: "text",
+          text: "I admire local-first editors where keyboard navigation and optimistic state make network latency invisible.",
+        },
+        origin: "ai",
+      },
     }),
   ];
 
@@ -621,14 +699,14 @@ function buildLinearBundle(): {
     }),
   ];
 
-  return { posting, application, resume, answers, steps, chats: [] };
+  return { posting, application, resume, fields, steps, chats: [] };
 }
 
 function buildVercelBundle(): {
   posting: JobPosting;
   application: ApplicationSeed;
   resume: TailoredResume;
-  answers: ApplicationAnswer[];
+  fields: ApplicationField[];
   steps: TraceStep[];
   chats: ChatMessage[];
 } {
@@ -712,26 +790,34 @@ function buildVercelBundle(): {
     updatedAt: "2026-04-15T18:40:00.000Z",
   });
 
-  const answers = [
-    ApplicationAnswerSchema.parse({
-      id: "ans-vercel-1",
-      applicationId: application.id,
-      fieldKey: "design_system_link",
-      question: "Share a link to UI work or a design system you built.",
-      answer: "https://alexrivera.dev/systems",
-      fieldType: "url",
-      required: true,
-      updatedAt: "2026-04-15T18:50:00.000Z",
+  const fields = [
+    seedField(application.id, "2026-04-15T18:50:00.000Z", {
+      field: {
+        key: "question_27182801",
+        label: "Share a link to UI work or a design system you built.",
+        kind: "text",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "ready",
+        value: { kind: "text", text: "https://alexrivera.dev/systems" },
+        origin: "ai",
+      },
+      submitted: true,
     }),
-    ApplicationAnswerSchema.parse({
-      id: "ans-vercel-2",
-      applicationId: application.id,
-      fieldKey: "relocation_needed",
-      question: "Do you require relocation assistance?",
-      answer: "No",
-      fieldType: "select",
-      required: true,
-      updatedAt: "2026-04-15T18:50:00.000Z",
+    seedField(application.id, "2026-04-15T18:50:00.000Z", {
+      field: {
+        key: "question_27182802",
+        label: "Do you require relocation assistance?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: YES_NO_OPTIONS,
+      },
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["0"] }, origin: "profile" },
+      submitted: true,
     }),
   ];
 
@@ -776,14 +862,14 @@ function buildVercelBundle(): {
     }),
   ];
 
-  return { posting, application, resume, answers, steps, chats };
+  return { posting, application, resume, fields, steps, chats };
 }
 
 function buildAnthropicBundle(): {
   posting: JobPosting;
   application: ApplicationSeed;
   resume: TailoredResume;
-  answers: ApplicationAnswer[];
+  fields: ApplicationField[];
   steps: TraceStep[];
   chats: ChatMessage[];
 } {
@@ -852,17 +938,25 @@ function buildAnthropicBundle(): {
     updatedAt: "2026-04-12T11:00:00.000Z",
   });
 
-  const answers = [
-    ApplicationAnswerSchema.parse({
-      id: "ans-anthropic-1",
-      applicationId: application.id,
-      fieldKey: "mission_alignment",
-      question: "Why are you interested in Anthropic?",
-      answer:
-        "I want to build high-trust developer tools and transparent observability interfaces that make AI systems safer and more legible to engineers.",
-      fieldType: "textarea",
-      required: true,
-      updatedAt: "2026-04-12T11:15:00.000Z",
+  const fields = [
+    seedField(application.id, "2026-04-12T11:15:00.000Z", {
+      field: {
+        key: "9c1d7a3e-2b5f-4e80-8d6a-7f3b1e0c5d92",
+        label: "Why are you interested in Anthropic?",
+        kind: "textarea",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "ready",
+        value: {
+          kind: "text",
+          text: "I want to build high-trust developer tools and transparent observability interfaces that make AI systems safer and more legible to engineers.",
+        },
+        origin: "user",
+      },
+      submitted: true,
     }),
   ];
 
@@ -882,7 +976,7 @@ function buildAnthropicBundle(): {
     }),
   ];
 
-  return { posting, application, resume, answers, steps, chats: [] };
+  return { posting, application, resume, fields, steps, chats: [] };
 }
 
 function buildFilteredDatadogBundle(): {
@@ -1091,11 +1185,13 @@ function buildManualApprovalBundle(options: {
   matchedTerm: string;
   stretchTerm: string;
   updatedAt: string;
+  /** Leaves a required salary question unresolved, as the sensitive gate does. */
+  unresolvedSalary?: boolean;
 }): {
   posting: JobPosting;
   application: ApplicationSeed;
   resume: TailoredResume;
-  answers: ApplicationAnswer[];
+  fields: ApplicationField[];
   steps: TraceStep[];
   chats: ChatMessage[];
 } {
@@ -1138,7 +1234,7 @@ function buildManualApprovalBundle(options: {
     id: `app-${options.idSuffix}`,
     jobPostingId: posting.id,
     status: "needs_input",
-    needsInputReason: "approval_required",
+    needsInputReason: options.unresolvedSalary ? "unresolved_fields" : "review_before_submit",
     submittedAt: null,
     createdAt: "2026-04-15T18:16:00.000Z",
     updatedAt: options.updatedAt,
@@ -1170,27 +1266,55 @@ function buildManualApprovalBundle(options: {
     updatedAt: options.updatedAt,
   });
 
-  const answers = [
-    ApplicationAnswerSchema.parse({
-      id: `ans-${options.idSuffix}-1`,
-      applicationId: application.id,
-      fieldKey: "why_company",
-      question: `Why are you excited to join ${options.company}?`,
-      answer: `${options.company}'s investment in ${options.matchedTerm} and ${options.stretchTerm} aligns directly with my background building fast collaborative developer software.`,
-      fieldType: "textarea",
-      required: true,
-      updatedAt: options.updatedAt,
+  const fields = [
+    seedField(application.id, options.updatedAt, {
+      field: {
+        key: `${options.idSuffix}-why`,
+        label: `Why are you excited to join ${options.company}?`,
+        kind: "textarea",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "needs_review",
+        value: {
+          kind: "text",
+          text: `${options.company}'s investment in ${options.matchedTerm} and ${options.stretchTerm} aligns directly with my background building fast collaborative developer software.`,
+        },
+        origin: "ai",
+      },
     }),
-    ApplicationAnswerSchema.parse({
-      id: `ans-${options.idSuffix}-2`,
-      applicationId: application.id,
-      fieldKey: "earliest_start",
-      question: "What is your earliest available start date?",
-      answer: "30 days from offer acceptance",
-      fieldType: "text",
-      required: true,
-      updatedAt: options.updatedAt,
+    seedField(application.id, options.updatedAt, {
+      field: {
+        key: `${options.idSuffix}-start`,
+        label: "What is your earliest available start date?",
+        kind: "text",
+        required: true,
+        source: "api",
+        options: null,
+      },
+      answer: {
+        status: "ready",
+        value: { kind: "text", text: "30 days from offer acceptance" },
+        origin: "ai",
+      },
     }),
+    ...(options.unresolvedSalary
+      ? [
+          seedField(application.id, options.updatedAt, {
+            field: {
+              key: `${options.idSuffix}-salary`,
+              label: "What are your salary expectations?",
+              kind: "text",
+              required: true,
+              source: "api",
+              options: null,
+            },
+            answer: UNRESOLVED_ANSWER,
+          }),
+        ]
+      : []),
   ];
 
   const steps = [
@@ -1210,7 +1334,7 @@ function buildManualApprovalBundle(options: {
     TraceStepSchema.parse({
       id: `step-${options.idSuffix}-2`,
       applicationId: application.id,
-      stage: "autofill",
+      stage: "draft_answers",
       status: "succeeded",
       provider: "claude",
       model: "claude-sonnet-4-5",
@@ -1234,7 +1358,7 @@ function buildManualApprovalBundle(options: {
     }),
   ];
 
-  return { posting, application, resume, answers, steps, chats };
+  return { posting, application, resume, fields, steps, chats };
 }
 
 /** An open posting that passed the filter and has no application, as a poll leaves it. */
@@ -1347,7 +1471,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
-        answers: [],
+        fields: [],
         traceSteps: [],
         chatMessages: [],
       };
@@ -1368,7 +1492,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
-        answers: [],
+        fields: [],
         traceSteps: [],
         chatMessages: [],
       };
@@ -1413,7 +1537,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
           figma.application,
         ],
         tailoredResumes: [stripe.resume, linear.resume, vercel.resume, anthropic.resume],
-        answers: [...stripe.answers, ...linear.answers, ...vercel.answers, ...anthropic.answers],
+        fields: [...stripe.fields, ...linear.fields, ...vercel.fields, ...anthropic.fields],
         traceSteps: [
           ...stripe.steps,
           ...linear.steps,
@@ -1453,6 +1577,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         matchedTerm: "React",
         stretchTerm: "real-time expense tables",
         updatedAt: "2026-04-15T18:35:00.000Z",
+        unresolvedSalary: true,
       });
       const vercel = buildVercelBundle();
       // Notion findings beside its prepared application, one of them already dismissed, so
@@ -1498,7 +1623,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         jobPostings: [notion.posting, ramp.posting, vercel.posting, ...notionFindings],
         applications: [notion.application, ramp.application, vercel.application],
         tailoredResumes: [notion.resume, ramp.resume, vercel.resume],
-        answers: [...notion.answers, ...ramp.answers, ...vercel.answers],
+        fields: [...notion.fields, ...ramp.fields, ...vercel.fields],
         traceSteps: [...notion.steps, ...ramp.steps, ...vercel.steps],
         chatMessages: [...notion.chats, ...ramp.chats, ...vercel.chats],
       };
@@ -1525,7 +1650,8 @@ export function seedScenario(
     db.delete(tailorTraces).run();
     db.delete(chatMessages).run();
     db.delete(traceSteps).run();
-    db.delete(applicationAnswers).run();
+    db.delete(applicationFields).run();
+    db.delete(prepareJobs).run();
     db.delete(tailoredResumes).run();
     db.delete(applications).run();
     db.delete(jobPostings).run();
@@ -1664,20 +1790,26 @@ export function seedScenario(
         .run();
     }
 
-    for (const answer of dataset.answers) {
-      db.insert(applicationAnswers)
+    dataset.fields.forEach((row, position) => {
+      db.insert(applicationFields)
         .values({
-          id: answer.id,
-          applicationId: answer.applicationId,
-          fieldKey: answer.fieldKey,
-          question: answer.question,
-          answer: answer.answer,
-          fieldType: answer.fieldType,
-          required: answer.required,
-          updatedAt: answer.updatedAt,
+          applicationId: row.applicationId,
+          fieldKey: row.field.key,
+          position,
+          label: row.field.label,
+          kind: row.field.kind,
+          required: row.field.required,
+          optionsJson: row.field.options === null ? null : JSON.stringify(row.field.options),
+          schemaSource: row.field.source,
+          valueJson: row.answer.value === null ? null : JSON.stringify(row.answer.value),
+          origin: row.answer.origin,
+          status: row.answer.status,
+          submittedValueJson:
+            row.submittedValue === null ? null : JSON.stringify(row.submittedValue),
+          updatedAt: row.updatedAt,
         })
         .run();
-    }
+    });
 
     for (const step of dataset.traceSteps) {
       db.insert(traceSteps)
@@ -1724,7 +1856,7 @@ export function seedScenario(
       jobPostings: dataset.jobPostings.length,
       applications: dataset.applications.length,
       tailoredResumes: dataset.tailoredResumes.length,
-      answers: dataset.answers.length,
+      fields: dataset.fields.length,
       traceSteps: dataset.traceSteps.length,
       chatMessages: dataset.chatMessages.length,
     },

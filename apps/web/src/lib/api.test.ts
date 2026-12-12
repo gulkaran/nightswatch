@@ -15,15 +15,16 @@ import {
   markMissionControlVisited,
   openFinding,
   parseSseEvent,
+  preparePosting,
   restorePostings,
   triggerBoardScan,
-  updateApplicationAnswer,
+  updateApplicationField,
   updateDaemonState,
 } from "@/lib/api";
 import { buildHighlightSegments } from "@/lib/highlight";
 import type {
-  ApplicationAnswer,
   ApplicationDetail,
+  ApplicationField,
   HealthResponse,
   KeywordSpan,
   MissionControlResponse,
@@ -257,11 +258,12 @@ describe("API boundary validation", () => {
         title: "Staff Frontend Engineer",
         source: "ashby",
         status: "needs_input",
-        needsInputReason: "approval_required",
+        needsInputReason: "review_before_submit",
         filterReason: null,
         updatedAt: "2026-12-04T20:00:00Z",
         submittedAt: null,
         dismissedAt: null,
+        prepareStatus: "succeeded",
         latestStep: null,
       },
       readOnly: false,
@@ -287,7 +289,16 @@ describe("API boundary validation", () => {
         dismissedAt: null,
       },
       tailoredResume: null,
-      answers: [],
+      fields: [],
+      prepare: {
+        applicationId: "app/1",
+        status: "succeeded",
+        error: null,
+        attempts: 1,
+        queuedAt: "2026-12-04T19:30:00Z",
+        startedAt: "2026-12-04T19:30:01Z",
+        finishedAt: "2026-12-04T19:32:00Z",
+      },
       traceSteps: [],
       chatCounts: { job_posting: 0, resume: 0, answers: 0 },
     };
@@ -349,35 +360,75 @@ describe("API boundary validation", () => {
     expect(result.daemonState).toBe("paused");
   });
 
-  it("sends PATCH /api/applications/:id/answers/:answerId and validates returned answer", async () => {
+  it("sends PATCH /api/applications/:id/fields/:fieldKey with a typed answer", async () => {
     let seenUrl = "";
     let seenMethod = "";
-    const updated: ApplicationAnswer = {
-      id: "ans-1",
+    let seenBody = "";
+    const updated: ApplicationField = {
       applicationId: "app-1",
-      fieldKey: "why_company",
-      question: "Why do you want to join?",
-      answer: "I care deeply about craft and fast software.",
-      fieldType: "textarea",
-      required: true,
+      field: {
+        key: "question_65173355",
+        label: "Are you legally work authorized to work in the US?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: {
+          mode: "static",
+          options: [
+            { id: "1", label: "Yes" },
+            { id: "0", label: "No" },
+          ],
+        },
+      },
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["1"] }, origin: "user" },
+      submittedValue: null,
       updatedAt: "2026-12-04T20:10:00Z",
     };
 
-    const result = await updateApplicationAnswer(
+    const result = await updateApplicationField(
       {
         applicationId: "app-1",
-        answerId: "ans-1",
-        answer: updated.answer,
+        fieldKey: "question_65173355",
+        value: { kind: "choice", optionIds: ["1"] },
       },
       createJsonFetch(200, updated, (url, init) => {
         seenUrl = url;
         seenMethod = init?.method ?? "";
+        seenBody = typeof init?.body === "string" ? init.body : "";
       }),
     );
 
-    expect(seenUrl).toBe("/api/applications/app-1/answers/ans-1");
+    expect(seenUrl).toBe("/api/applications/app-1/fields/question_65173355");
     expect(seenMethod).toBe("PATCH");
-    expect(result.answer).toBe(updated.answer);
+    expect(JSON.parse(seenBody)).toEqual({ value: { kind: "choice", optionIds: ["1"] } });
+    expect(result.answer.origin).toBe("user");
+  });
+
+  it("queues Prepare with POST /api/postings/:id/prepare", async () => {
+    let seenUrl = "";
+    const result = await preparePosting(
+      "job-1",
+      createJsonFetch(
+        202,
+        {
+          applicationId: "app-1",
+          prepare: {
+            applicationId: "app-1",
+            status: "queued",
+            error: null,
+            attempts: 0,
+            queuedAt: "2026-12-04T20:10:00Z",
+            startedAt: null,
+            finishedAt: null,
+          },
+        },
+        (url) => {
+          seenUrl = url;
+        },
+      ),
+    );
+    expect(seenUrl).toBe("/api/postings/job-1/prepare");
+    expect(result.prepare.status).toBe("queued");
   });
 
   it("serializes query filters for GET /api/applications", async () => {
@@ -406,6 +457,7 @@ describe("API boundary validation", () => {
         passedCount: 1,
         skippedCount: 1,
         createdApplicationIds: ["app-1"],
+        queuedPrepareIds: ["app-1"],
         boardErrors: [],
         reopenedCount: 0,
         closedCount: 0,

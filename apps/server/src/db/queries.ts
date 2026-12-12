@@ -1,7 +1,5 @@
 import crypto from "node:crypto";
 import {
-  type ApplicationAnswer,
-  ApplicationAnswerSchema,
   type ApplicationBucket,
   type ApplicationDetail,
   ApplicationDetailSchema,
@@ -32,6 +30,7 @@ import {
   OnboardingAgentRunSchema,
   type OnboardingAgentsState,
   OnboardingAgentsStateSchema,
+  PrepareJobSchema,
   ResumeDiffHunkSchema,
   type SourceId,
   type TailorTraceSnapshot,
@@ -51,9 +50,9 @@ import {
   scoreFinding,
 } from "../skills/match.js";
 import type { AppDatabase } from "./client.js";
+import { listApplicationFields } from "./fields-repo.js";
 import {
   appSettings,
-  applicationAnswers,
   applications,
   candidateProfiles,
   chatMessages,
@@ -61,6 +60,7 @@ import {
   knowledgeDocs,
   onboardingAgentRuns,
   onboardingResumeSources,
+  prepareJobs,
   providerPreferences,
   runtimeState,
   tailorTraces,
@@ -220,9 +220,11 @@ export function listApplications(
       updatedAt: applications.updatedAt,
       submittedAt: applications.submittedAt,
       dismissedAt: jobPostings.dismissedAt,
+      prepareStatus: prepareJobs.status,
     })
     .from(applications)
     .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
+    .leftJoin(prepareJobs, eq(prepareJobs.applicationId, applications.id))
     // A filtered application on a closed posting is discovery noise awaiting retention.
     // Applications past the filter stage stay listed after their posting closes.
     .where(or(isNull(jobPostings.closedAt), ne(applications.status, "filtered")))
@@ -291,6 +293,7 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
       postingId: jobPostings.id,
       applicationId: applications.id,
       applicationStatus: applications.status,
+      prepareStatus: prepareJobs.status,
       company: jobPostings.company,
       companyLogoUrl: jobPostings.companyLogoUrl,
       title: jobPostings.title,
@@ -303,6 +306,7 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
     })
     .from(jobPostings)
     .leftJoin(applications, eq(applications.jobPostingId, jobPostings.id))
+    .leftJoin(prepareJobs, eq(prepareJobs.applicationId, applications.id))
     .where(
       and(
         isNull(jobPostings.closedAt),
@@ -482,6 +486,13 @@ export function getApplicationDetail(
     return null;
   }
 
+  const prepareRow = db
+    .select()
+    .from(prepareJobs)
+    .where(eq(prepareJobs.applicationId, applicationId))
+    .get();
+  const prepare = prepareRow ? PrepareJobSchema.parse(prepareRow) : null;
+
   const summary = ApplicationSummarySchema.parse({
     id: appRow.application.id,
     jobPostingId: appRow.application.jobPostingId,
@@ -495,6 +506,7 @@ export function getApplicationDetail(
     updatedAt: appRow.application.updatedAt,
     submittedAt: appRow.application.submittedAt,
     dismissedAt: appRow.posting.dismissedAt,
+    prepareStatus: prepare?.status ?? null,
     latestStep: getLatestStep(db, applicationId),
   });
 
@@ -540,26 +552,6 @@ export function getApplicationDetail(
       })
     : null;
 
-  const answerRows = db
-    .select()
-    .from(applicationAnswers)
-    .where(eq(applicationAnswers.applicationId, applicationId))
-    .orderBy(asc(applicationAnswers.fieldKey))
-    .all();
-
-  const answers = answerRows.map((row) =>
-    ApplicationAnswerSchema.parse({
-      id: row.id,
-      applicationId: row.applicationId,
-      fieldKey: row.fieldKey,
-      question: row.question,
-      answer: row.answer,
-      fieldType: row.fieldType,
-      required: row.required,
-      updatedAt: row.updatedAt,
-    }),
-  );
-
   const stepRows = db
     .select()
     .from(traceSteps)
@@ -604,84 +596,11 @@ export function getApplicationDetail(
     readOnly: isApplicationReadOnly(summary.status),
     jobPosting,
     tailoredResume,
-    answers,
+    fields: listApplicationFields(db, applicationId),
+    prepare,
     traceSteps: steps,
     chatCounts,
   });
-}
-
-export type UpdateAnswerResult =
-  | { kind: "not_found" }
-  | { kind: "read_only"; status: ApplicationStatus }
-  | {
-      kind: "updated";
-      answer: ApplicationAnswer;
-      applicationStatus: ApplicationStatus;
-      updatedAt: string;
-    };
-
-export function updateApplicationAnswer(
-  db: AppDatabase,
-  input: { applicationId: string; answerId: string; answer: string },
-): UpdateAnswerResult {
-  const appRow = db
-    .select({ id: applications.id, status: applications.status })
-    .from(applications)
-    .where(eq(applications.id, input.applicationId))
-    .get();
-
-  if (!appRow) {
-    return { kind: "not_found" };
-  }
-
-  const status = ApplicationStatusSchema.parse(appRow.status);
-  if (isApplicationReadOnly(status)) {
-    return { kind: "read_only", status };
-  }
-
-  const existingAnswer = db
-    .select()
-    .from(applicationAnswers)
-    .where(
-      and(
-        eq(applicationAnswers.id, input.answerId),
-        eq(applicationAnswers.applicationId, input.applicationId),
-      ),
-    )
-    .get();
-
-  if (!existingAnswer) {
-    return { kind: "not_found" };
-  }
-
-  const updatedAt = new Date().toISOString();
-  db.update(applicationAnswers)
-    .set({
-      answer: input.answer,
-      updatedAt,
-    })
-    .where(eq(applicationAnswers.id, input.answerId))
-    .run();
-
-  db.update(applications).set({ updatedAt }).where(eq(applications.id, input.applicationId)).run();
-
-  const updatedAnswer = ApplicationAnswerSchema.parse({
-    id: existingAnswer.id,
-    applicationId: existingAnswer.applicationId,
-    fieldKey: existingAnswer.fieldKey,
-    question: existingAnswer.question,
-    answer: input.answer,
-    fieldType: existingAnswer.fieldType,
-    required: existingAnswer.required,
-    updatedAt,
-  });
-
-  return {
-    kind: "updated",
-    answer: updatedAnswer,
-    applicationStatus: status,
-    updatedAt,
-  };
 }
 
 export function upsertTailorTrace(db: AppDatabase, snapshot: TailorTraceSnapshot): void {

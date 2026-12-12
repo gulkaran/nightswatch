@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getAppSettings } from "../settings/index.js";
 import { listCheckpoints, restoreCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { getSchemaVersion, openDatabase } from "./client.js";
+import { updateFieldAnswerByUser } from "./fields-repo.js";
 import { seedScenario } from "./fixtures/scenarios.js";
 import { searchKnowledgeDocs } from "./knowledge-search.js";
 import { applyMigrations } from "./migrate.js";
@@ -16,7 +17,6 @@ import {
   getOnboardingResumeSource,
   listApplications,
   saveOnboardingResumeSource,
-  updateApplicationAnswer,
   upsertOnboardingAgentRun,
 } from "./queries.js";
 import { knowledgeDocs } from "./schema.js";
@@ -42,10 +42,10 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(18);
+      expect(getSchemaVersion(handle.sqlite)).toBe(19);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(18);
+      expect(getSchemaVersion(handle.sqlite)).toBe(19);
 
       const tables = handle.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -70,7 +70,8 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
           "tailor_traces",
           "onboarding_resume_sources",
           "onboarding_agent_runs",
-          "application_answers",
+          "application_fields",
+          "prepare_jobs",
           "trace_steps",
           "chat_messages",
           "connection_secrets",
@@ -171,9 +172,10 @@ describe("Seed scenarios", () => {
       const manualControl = getMissionControl(handle.db);
       expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: true, autoSubmit: false });
       expect(manualControl.needsInput.length).toBeGreaterThanOrEqual(1);
-      expect(
-        manualControl.needsInput.every((item) => item.needsInputReason === "approval_required"),
-      ).toBe(true);
+      expect(manualControl.needsInput.map((item) => item.needsInputReason).sort()).toEqual([
+        "review_before_submit",
+        "unresolved_fields",
+      ]);
     } finally {
       handle.close();
     }
@@ -252,10 +254,10 @@ describe("SQLite checkpoints", () => {
 
     const mutatedHandle = openDatabase(dbPath);
     try {
-      const updated = updateApplicationAnswer(mutatedHandle.db, {
+      const updated = updateFieldAnswerByUser(mutatedHandle.db, {
         applicationId: "app-stripe-staff-fe",
-        answerId: "ans-stripe-1",
-        answer: "Temporary mutated answer that should be rolled back.",
+        fieldKey: "question_31415901",
+        value: { kind: "text", text: "Temporary mutated answer that should be rolled back." },
       });
       expect(updated.kind).toBe("updated");
 
@@ -277,9 +279,11 @@ describe("SQLite checkpoints", () => {
       expect(control.onboarded).toBe(true);
       expect(getAppSettings(restoredHandle.db).autoPrepare).toBe(true);
       const stripe = getApplicationDetail(restoredHandle.db, "app-stripe-staff-fe");
-      expect(stripe?.answers.find((a) => a.id === "ans-stripe-1")?.answer).toContain(
-        "checkout latency",
-      );
+      const why = stripe?.fields.find((row) => row.field.key === "question_31415901");
+      expect(why?.answer).toMatchObject({ status: "needs_review", origin: "ai" });
+      expect(why?.answer.value).toMatchObject({
+        text: expect.stringContaining("checkout latency"),
+      });
     } finally {
       restoredHandle.close();
     }

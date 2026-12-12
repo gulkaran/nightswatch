@@ -119,14 +119,18 @@ interface ApplicationStatusLabel {
 function describeNeedsInput(reason: NeedsInputReason | null): ApplicationStatusLabel {
   switch (reason) {
     case null:
-    case "approval_required":
-      return { text: "Ready for your approval", tone: "attention" };
+    case "review_before_submit":
+      return { text: "Ready for your review", tone: "attention" };
+    case "extension_required":
+      return { text: "Finish in your browser", tone: "attention" };
+    case "unresolved_fields":
+      return { text: "Answers need your input", tone: "attention" };
     case "blocker_captcha":
       return { text: "Blocked by CAPTCHA", tone: "attention" };
     case "blocker_auth":
       return { text: "Sign-in required", tone: "attention" };
-    case "blocker_missing_info":
-      return { text: "Missing information", tone: "attention" };
+    case "submit_unconfirmed":
+      return { text: "Submission not confirmed", tone: "attention" };
     case "blocker_submission_error":
       return { text: "Submission failed", tone: "failed" };
     default: {
@@ -141,7 +145,9 @@ const STAGE_COPY: Record<PipelineStage, { running: string; done: string }> = {
   filter: { running: "Checking fit", done: "Fit confirmed" },
   extract_keywords: { running: "Extracting keywords", done: "Keywords extracted" },
   tailor_resume: { running: "Tailoring resume", done: "Resume tailored" },
-  autofill: { running: "Drafting application answers", done: "Application answers drafted" },
+  capture_form: { running: "Reading application form", done: "Application form read" },
+  draft_answers: { running: "Drafting application answers", done: "Application answers drafted" },
+  fill: { running: "Filling application", done: "Application filled" },
   submit: { running: "Submitting application", done: "Application submitted" },
 };
 
@@ -169,11 +175,17 @@ export function describeApplicationStatus(
   if (application.status === "needs_input") {
     return describeNeedsInput(application.needsInputReason);
   }
+  if (application.prepareStatus === "queued") {
+    return { text: "Queued to prepare", tone: "progress" };
+  }
+  if (application.prepareStatus === "failed") {
+    return { text: "Prepare failed", tone: "failed" };
+  }
   if (application.latestStep) {
     return describeStep(application.latestStep);
   }
   if (application.status === "working") {
-    return { text: "Queued", tone: "progress" };
+    return { text: "Not prepared yet", tone: "progress" };
   }
   return null;
 }

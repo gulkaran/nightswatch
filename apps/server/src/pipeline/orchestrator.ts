@@ -26,7 +26,7 @@ import {
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { getApplicationDetail, getRuntimeState, updateRuntimeState } from "../db/queries.js";
-import { applications, jobPostings, traceSteps } from "../db/schema.js";
+import { applications, jobPostings } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import {
   closeUnseenPostings,
@@ -36,6 +36,7 @@ import {
   pollProvesCoverage,
   touchUnreadablePostings,
 } from "../postings/lifecycle.js";
+import { enqueuePrepare } from "../prepare/jobs.js";
 import {
   type AgenticProviderRunner,
   type StructuredProviderRunner,
@@ -47,6 +48,7 @@ import { tagPostingSkills } from "../skills/match.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
 import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
 import { evaluatePostingFilter } from "./filter.js";
+import { recordTraceStep } from "./trace.js";
 
 export interface IngestPostingResult {
   created: boolean;
@@ -66,6 +68,7 @@ export interface PollRunResult {
   passedCount: number;
   skippedCount: number;
   createdApplicationIds: string[];
+  queuedPrepareIds: string[];
   boardErrors: BoardScanError[];
   reopenedCount: number;
   closedCount: number;
@@ -89,38 +92,6 @@ export interface RunKeywordExtractionResult {
 
 function makeId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
-}
-
-function recordTraceStep(
-  db: AppDatabase,
-  input: {
-    applicationId: string;
-    stage: "discover" | "filter" | "extract_keywords";
-    status: "succeeded" | "failed" | "skipped";
-    provider?: CliProvider | null;
-    model?: string | null;
-    durationMs: number;
-    retries?: number;
-    error?: string | null;
-    startedAt: string;
-    finishedAt: string;
-  },
-): void {
-  db.insert(traceSteps)
-    .values({
-      id: makeId("step"),
-      applicationId: input.applicationId,
-      stage: input.stage,
-      status: input.status,
-      provider: input.provider ?? null,
-      model: input.model ?? null,
-      durationMs: Math.max(0, Math.round(input.durationMs)),
-      retries: input.retries ?? 0,
-      error: input.error ?? null,
-      startedAt: input.startedAt,
-      finishedAt: input.finishedAt,
-    })
-    .run();
 }
 
 type JobPostingRow = typeof jobPostings.$inferSelect;
@@ -455,6 +426,7 @@ export async function runBoardPoll(input: {
   let reopenedCount = 0;
   let closedCount = 0;
   const createdApplicationIds: string[] = [];
+  const queuedPrepareIds: string[] = [];
   const boardErrors: BoardScanError[] = [];
 
   const handleAttempt = async (attempt: BoardPollAttempt<Board>) => {
@@ -508,6 +480,13 @@ export async function runBoardPoll(input: {
       }
       if (ingested.applicationId) {
         createdApplicationIds.push(ingested.applicationId);
+        // Applications exist for new postings only while Auto Prepare is on.
+        if (
+          ingested.filterVerdict === "passed" &&
+          enqueuePrepare(input.db, ingested.applicationId).kind === "enqueued"
+        ) {
+          queuedPrepareIds.push(ingested.applicationId);
+        }
       }
     }
 
@@ -565,6 +544,7 @@ export async function runBoardPoll(input: {
     passedCount,
     skippedCount,
     createdApplicationIds,
+    queuedPrepareIds,
     boardErrors,
     reopenedCount,
     closedCount,
