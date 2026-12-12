@@ -2,6 +2,7 @@ import {
   ApplicationStatusSchema,
   DraftPageFieldsRequestSchema,
   DraftPageFieldsResponseSchema,
+  ExtensionStatusResponseSchema,
   type FormField,
   MarkSubmittedRequestSchema,
   MarkSubmittedResponseSchema,
@@ -19,7 +20,11 @@ import { listApplicationFields, upsertFormFields } from "../db/fields-repo.js";
 import { applications } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { loadExtensionApplication, matchTab } from "../extension/match.js";
-import { authenticateExtension, pairExtension } from "../extension/pairing.js";
+import {
+  authenticateExtension,
+  pairExtension,
+  pairedExtensionForToken,
+} from "../extension/pairing.js";
 import { DraftProfileMissingError } from "../prepare/draft-answers.js";
 import {
   type PrepareDependencies,
@@ -144,6 +149,15 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
       return c.json({ error: "This pairing code is wrong, used, or expired" }, 401);
     }
     return c.json(PairExtensionResponseSchema.parse(paired), 201);
+  });
+
+  // The extension polls this to show a live connection: the guard has already checked the token.
+  app.get(`${EXTENSION_API_PREFIX}status`, (c) => {
+    const extension = pairedExtensionForToken(db, bearerToken(c.req.header("Authorization")) ?? "");
+    if (!extension) {
+      return c.json({ error: "This extension token isn't paired" }, 401);
+    }
+    return c.json(ExtensionStatusResponseSchema.parse({ extension }), 200);
   });
 
   app.post(`${EXTENSION_API_PREFIX}match`, async (c) => {

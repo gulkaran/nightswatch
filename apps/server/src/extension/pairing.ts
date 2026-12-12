@@ -86,23 +86,29 @@ export function pairExtension(
   });
 }
 
+/** The paired browser a token belongs to. Null for an unknown or revoked token. */
+export function pairedExtensionForToken(db: AppDatabase, token: string): PairedExtension | null {
+  const row = db
+    .select()
+    .from(extensionTokens)
+    .where(eq(extensionTokens.tokenHash, sha256(token)))
+    .get();
+  return row ? toPairedExtension(row) : null;
+}
+
 /** The paired browser a token belongs to, recording the use. Null for an unknown token. */
 export function authenticateExtension(
   db: AppDatabase,
   token: string,
   now: Date = new Date(),
 ): PairedExtension | null {
-  const row = db
-    .select()
-    .from(extensionTokens)
-    .where(eq(extensionTokens.tokenHash, sha256(token)))
-    .get();
-  if (!row) {
+  const paired = pairedExtensionForToken(db, token);
+  if (!paired) {
     return null;
   }
   const lastUsedAt = now.toISOString();
-  db.update(extensionTokens).set({ lastUsedAt }).where(eq(extensionTokens.id, row.id)).run();
-  return toPairedExtension({ ...row, lastUsedAt });
+  db.update(extensionTokens).set({ lastUsedAt }).where(eq(extensionTokens.id, paired.id)).run();
+  return { ...paired, lastUsedAt };
 }
 
 export function listPairedExtensions(db: AppDatabase): PairedExtension[] {

@@ -5,6 +5,7 @@ import {
   ApplicationDetailSchema,
   DraftPageFieldsResponseSchema,
   ExtensionPairingCodeSchema,
+  ExtensionStatusResponseSchema,
   type FillReport,
   type FormField,
   MarkSubmittedResponseSchema,
@@ -189,6 +190,24 @@ describe("extension pairing and origin guard", () => {
     });
     expect(after.status).toBe(401);
     expect(after.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
+  });
+
+  it("reports the paired browser on status until Settings revokes its token", async () => {
+    const { app, pair, extensionRequest } = createHarness();
+    expect((await extensionRequest("/api/extension/status")).status).toBe(401);
+    const { token, extension } = await pair();
+
+    const live = await extensionRequest("/api/extension/status", { token });
+    expect(live.status).toBe(200);
+    expect(live.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
+    const status = ExtensionStatusResponseSchema.parse(await live.json());
+    expect(status.extension).toMatchObject({ id: extension.id, deviceName: "Chrome on macOS" });
+    expect(status.extension.lastUsedAt).not.toBeNull();
+
+    await app.request(`/api/connections/extensions/${extension.id}`, { method: "DELETE" });
+    const revoked = await extensionRequest("/api/extension/status", { token });
+    expect(revoked.status).toBe(401);
+    expect(await revoked.json()).toEqual({ error: "This extension token isn't paired" });
   });
 
   it("accepts a pairing code once, in any case, and never after it expires", async () => {

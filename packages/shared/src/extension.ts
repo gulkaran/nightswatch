@@ -46,6 +46,12 @@ export const PairedExtensionsResponseSchema = z.object({
 });
 export type PairedExtensionsResponse = z.infer<typeof PairedExtensionsResponseSchema>;
 
+/** The browser a token pairs, for the extension to show while its connection stays live. */
+export const ExtensionStatusResponseSchema = z.object({
+  extension: PairedExtensionSchema,
+});
+export type ExtensionStatusResponse = z.infer<typeof ExtensionStatusResponseSchema>;
+
 /** The browser tab to match: its top URL and the URL of every frame inside it. */
 export const MatchTabRequestSchema = z.object({
   tabUrl: z.string().max(8192),
