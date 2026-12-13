@@ -83,6 +83,7 @@ function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: str
     auth: options.auth ?? { mode: "local" },
     webDistDir: "/tmp/nightswatch-nonexistent-web-dist",
     extensionId: options.extensionId ?? null,
+    submitUrlRewrites: [],
   };
   const app = createApp({
     db: handle.db,

@@ -1,5 +1,7 @@
 import {
+  type ApplicationField,
   ApplicationStatusSchema,
+  type FormField,
   NeedsInputReasonSchema,
   SOURCE_REGISTRY,
   SourceIdSchema,
@@ -24,7 +26,8 @@ import {
   createCliProviderRunner,
 } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
-import { getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
+import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
+import { enqueueSubmit } from "../submit/runs.js";
 import { type CapturablePosting, captureFormSchema } from "./capture-form.js";
 import { draftAnswers } from "./draft-answers.js";
 import { type EnqueuePrepareResult, enqueuePrepare } from "./jobs.js";
@@ -188,8 +191,41 @@ export async function draftApplicationAnswers(
 }
 
 /**
+ * Stores fields read off the live page and drafts the ones nobody has answered, so asking again
+ * spends nothing. Returns the fields in the order given. Throws what drafting throws, after the
+ * profile's answers are saved.
+ */
+export async function draftPageFields(
+  deps: PrepareDependencies,
+  applicationId: string,
+  pageFields: readonly FormField[],
+): Promise<ApplicationField[]> {
+  upsertFormFields(deps.db, applicationId, pageFields, {
+    replace: false,
+    now: new Date().toISOString(),
+  });
+  const requested = new Set(pageFields.map((field) => field.key));
+  const unanswered = listApplicationFields(deps.db, applicationId)
+    .filter((entry) => requested.has(entry.field.key) && entry.answer.origin === null)
+    .map((entry) => entry.field.key);
+  try {
+    if (unanswered.length > 0) {
+      await draftApplicationAnswers(deps, applicationId, unanswered);
+    }
+  } finally {
+    refreshPreparedNeedsInput(deps.db, applicationId);
+    publishApplicationState(deps, applicationId);
+  }
+  const byKey = new Map(
+    listApplicationFields(deps.db, applicationId).map((entry) => [entry.field.key, entry]),
+  );
+  return pageFields.flatMap((field) => byKey.get(field.key) ?? []);
+}
+
+/**
  * Prepares one application: captures the form, extracts keywords, tailors the resume, and
- * drafts every answer, then moves it to Needs Your Input with the reason its board calls for.
+ * drafts every answer, then moves it to Needs Your Input with the reason its board calls for, or,
+ * with Auto Submit on and every answer ready on an automatic board, queues the Submit Runner.
  * Each stage reuses finished work, so a retry after a failure only redoes what failed.
  */
 export async function runPrepare(deps: PrepareDependencies, applicationId: string): Promise<void> {
@@ -219,15 +255,31 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
     // The user moved the application on while Prepare ran.
     return;
   }
+  const reason = preparedReason(deps.db, applicationId, row.posting.source);
+  if (reason === "review_before_submit" && readyForAutoSubmit(deps.db, applicationId)) {
+    // Auto Submit takes over: the application stays in Working with a queued Submit Runner run.
+    if (enqueueSubmit(deps.db, applicationId, "auto").kind === "enqueued") {
+      return;
+    }
+  }
   deps.db
     .update(applications)
-    .set({
-      status: "needs_input",
-      needsInputReason: preparedReason(deps.db, applicationId, row.posting.source),
-      updatedAt: new Date().toISOString(),
-    })
+    .set({ status: "needs_input", needsInputReason: reason, updatedAt: new Date().toISOString() })
     .where(eq(applications.id, applicationId))
     .run();
+}
+
+/**
+ * Auto Submit only takes an application nobody needs to look at: with it on, every answer Prepare
+ * drafted is ready. An answer flagged for review waits for the user like Auto Submit off.
+ */
+function readyForAutoSubmit(db: AppDatabase, applicationId: string): boolean {
+  return (
+    getAppSettings(db).autoSubmit &&
+    listApplicationFields(db, applicationId).every(
+      (entry) => entry.answer.status !== "needs_review",
+    )
+  );
 }
 
 function preparedReason(db: AppDatabase, applicationId: string, source: string) {

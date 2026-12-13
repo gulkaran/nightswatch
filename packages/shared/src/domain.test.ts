@@ -160,6 +160,7 @@ describe("API schemas", () => {
       provider: "claude" as const,
     },
     prepareStatus: "succeeded" as const,
+    submitStatus: null,
   };
 
   it("parses a complete ApplicationDetail payload", () => {
@@ -248,6 +249,7 @@ describe("API schemas", () => {
         startedAt: NOW,
         finishedAt: NOW,
       },
+      submitRun: null,
       traceSteps: [
         {
           id: "step-1",

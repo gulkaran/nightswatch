@@ -41,6 +41,8 @@ import {
   type SseEvent,
   StartBoardHarvestRequestSchema,
   StartOnboardingAgentsRequestSchema,
+  SubmitApplicationResponseSchema,
+  SubmitOutcomesResponseSchema,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
   TailorTraceResponseSchema,
@@ -102,6 +104,7 @@ import {
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
 import { createPairingCode, listPairedExtensions, revokeExtension } from "../extension/pairing.js";
+import { type JobQueue, createJobQueue } from "../jobs/queue.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
 import {
@@ -112,7 +115,11 @@ import {
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
 import { dismissCompany, dismissPosting, restorePostings } from "../postings/dismissal.js";
-import { type PrepareQueue, createPrepareQueue } from "../prepare/queue.js";
+import {
+  claimNextPrepareJob,
+  finishPrepareJob,
+  requeueInterruptedPrepareJobs,
+} from "../prepare/jobs.js";
 import {
   preparePosting,
   publishApplicationState,
@@ -155,6 +162,15 @@ import {
   upsertStagePrompt,
 } from "../settings/index.js";
 import { getConnectionSecretsStatus, setConnectionSecret } from "../settings/secrets.js";
+import { type OpenSubmitPage, openChromeSubmitPage } from "../submit/page.js";
+import { type SubmitTiming, runSubmitJob } from "../submit/run.js";
+import {
+  claimNextSubmitRun,
+  enqueueSubmit,
+  getSubmitRunRow,
+  listBoardSubmitOutcomes,
+  recoverInterruptedSubmitRuns,
+} from "../submit/runs.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
@@ -162,6 +178,8 @@ import { tailoredResumePdfResponse } from "./resume-pdf.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
 const SERVER_VERSION = "0.1.0";
+/** Prepare jobs run at once. */
+const DEFAULT_PREPARE_CONCURRENCY = 2;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
 
 const SearchLimitSchema = z.coerce.number().int().min(1).max(100);
@@ -203,6 +221,9 @@ export interface CreateAppDependencies {
   harvestOptions?: Pick<HarvestOptions, "probeIntervalMs" | "probeLimit" | "crawl" | "log">;
   /** Prepare jobs run at once. */
   prepareConcurrency?: number;
+  /** Opens a posting's page for the Submit Runner. Defaults to headless Google Chrome. */
+  openSubmitPage?: OpenSubmitPage;
+  submitTiming?: Partial<SubmitTiming>;
 }
 
 async function readOptionalJsonBody(c: Context): Promise<JsonParseResult> {
@@ -278,14 +299,47 @@ export function createApp(deps: CreateAppDependencies): Hono {
     tectonicBin: deps.tectonicBin,
     validateFinalTex: deps.validateFinalTex,
   };
-  const prepareQueue: PrepareQueue = createPrepareQueue({
-    db,
-    concurrency: deps.prepareConcurrency,
-    run: (applicationId) => runPrepare(prepareDeps, applicationId),
-    onSettled: (applicationId) => publishApplicationState(prepareDeps, applicationId),
+  // One browser profile, so one Submit Runner run at a time.
+  const submitQueue: JobQueue = createJobQueue({
+    name: "submit",
+    concurrency: 1,
+    claim: () => claimNextSubmitRun(db),
+    run: (runId) =>
+      runSubmitJob(
+        {
+          prepare: prepareDeps,
+          openPage: deps.openSubmitPage ?? openChromeSubmitPage,
+          rewrites: config.submitUrlRewrites,
+          timing: deps.submitTiming,
+        },
+        runId,
+      ),
   });
-  // Jobs queued or interrupted before a restart pick up where they were.
+  const prepareQueue: JobQueue = createJobQueue({
+    name: "prepare",
+    concurrency: deps.prepareConcurrency ?? DEFAULT_PREPARE_CONCURRENCY,
+    claim: () => claimNextPrepareJob(db)?.applicationId ?? null,
+    run: async (applicationId) => {
+      try {
+        await runPrepare(prepareDeps, applicationId);
+        finishPrepareJob(db, applicationId, { status: "succeeded" });
+      } catch (error) {
+        finishPrepareJob(db, applicationId, {
+          status: "failed",
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      publishApplicationState(prepareDeps, applicationId);
+      // Prepare may have handed the application to Auto Submit.
+      submitQueue.kick();
+    },
+  });
+  // Jobs queued or interrupted before a restart pick up where they were. A Submit Runner run
+  // stopped after its click is never run again.
+  requeueInterruptedPrepareJobs(db);
+  recoverInterruptedSubmitRuns(db);
   prepareQueue.kick();
+  submitQueue.kick();
   const PROVIDER_CACHE_TTL_MS = 60_000;
   let cachedProviders: {
     data: z.infer<typeof ProvidersHealthResponseSchema>["providers"];
@@ -907,8 +961,9 @@ export function createApp(deps: CreateAppDependencies): Hono {
     }
     const postingIds = restorePostings(db, parsed.data.postingIds);
     publishDismissalChange(postingIds, null);
-    // Prepare jobs paused by the dismissal resume.
+    // Prepare jobs and Submit Runner runs paused by the dismissal resume.
     prepareQueue.kick();
+    submitQueue.kick();
     return c.json(RestorePostingsResponseSchema.parse({ postingIds }), 200);
   });
 
@@ -1018,6 +1073,48 @@ export function createApp(deps: CreateAppDependencies): Hono {
       tailoredResumePdfResponse(db, config.dataDir, c.req.param("id")) ??
       c.json({ error: "Tailored resume PDF not found" }, 404)
     );
+  });
+
+  // The Submit button on an automatic board: queues a Submit Runner run.
+  app.post("/api/applications/:id/submit", (c) => {
+    const applicationId = c.req.param("id");
+    const result = enqueueSubmit(db, applicationId, "user");
+    switch (result.kind) {
+      case "not_found":
+        return c.json({ error: "Application not found" }, 404);
+      case "refused":
+        return c.json({ error: result.message }, 409);
+      case "enqueued":
+        publishApplicationState(prepareDeps, applicationId);
+        submitQueue.kick();
+        return c.json(SubmitApplicationResponseSchema.parse({ run: result.run }), 202);
+      case "unchanged":
+        return c.json(SubmitApplicationResponseSchema.parse({ run: result.run }), 200);
+      default: {
+        const _exhaustive: never = result;
+        return _exhaustive;
+      }
+    }
+  });
+
+  app.get("/api/applications/:id/submit-runs/:runId/screenshot.png", (c) => {
+    const row = getSubmitRunRow(db, c.req.param("runId"));
+    if (!row || row.applicationId !== c.req.param("id") || row.screenshotPath === null) {
+      return c.json({ error: "Screenshot not found" }, 404);
+    }
+    const file = path.resolve(config.dataDir, row.screenshotPath);
+    if (!fs.existsSync(file)) {
+      return c.json({ error: "Screenshot not found" }, 404);
+    }
+    return new Response(fs.readFileSync(file), {
+      status: 200,
+      headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+    });
+  });
+
+  // Submit Runner outcomes per board, for deciding whether a board stays automatic.
+  app.get("/api/submit/outcomes", (c) => {
+    return c.json(SubmitOutcomesResponseSchema.parse({ boards: listBoardSubmitOutcomes(db) }), 200);
   });
 
   app.patch("/api/applications/:id/fields/:fieldKey", async (c) => {

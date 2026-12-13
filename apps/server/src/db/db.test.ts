@@ -42,10 +42,10 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(20);
+      expect(getSchemaVersion(handle.sqlite)).toBe(21);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(20);
+      expect(getSchemaVersion(handle.sqlite)).toBe(21);
 
       const tables = handle.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -125,7 +125,7 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
 });
 
 describe("Seed scenarios", () => {
-  it("seeds fresh, onboarded, active-autopilot, and manual-review idempotently with valid keyword offsets", () => {
+  it("seeds every scenario idempotently with valid keyword offsets", () => {
     const handle = openDatabase(":memory:");
     try {
       const freshResult = seedScenario(handle.db, handle.sqlite, "fresh");
@@ -176,6 +176,16 @@ describe("Seed scenarios", () => {
         "extension_required",
         "review_before_submit",
         "unresolved_fields",
+      ]);
+
+      seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+      expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: false, autoSubmit: false });
+      const ready = getMissionControl(handle.db).needsInput;
+      expect(ready.map((item) => [item.source, item.needsInputReason]).sort()).toEqual([
+        ["ashby", "review_before_submit"],
+        ["greenhouse", "review_before_submit"],
+        ["lever", "review_before_submit"],
+        ["workable", "review_before_submit"],
       ]);
     } finally {
       handle.close();

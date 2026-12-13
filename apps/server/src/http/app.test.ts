@@ -90,6 +90,7 @@ function createTestHarness(
     auth: options.auth ?? { mode: "local" },
     webDistDir: options.webDistDir ?? "/tmp/nightswatch-nonexistent-web-dist",
     extensionId: null,
+    submitUrlRewrites: [],
   };
   const app = createApp({
     db: handle.db,
@@ -127,7 +128,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(20);
+      expect(health.schemaVersion).toBe(21);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);

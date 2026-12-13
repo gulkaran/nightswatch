@@ -1,9 +1,9 @@
 import {
+  type ApplicationField,
   ApplicationStatusSchema,
   DraftPageFieldsRequestSchema,
   DraftPageFieldsResponseSchema,
   ExtensionStatusResponseSchema,
-  type FormField,
   MarkSubmittedRequestSchema,
   MarkSubmittedResponseSchema,
   MatchTabRequestSchema,
@@ -16,7 +16,6 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { z } from "zod";
 import type { ServerConfig } from "../config.js";
 import type { AppDatabase } from "../db/client.js";
-import { listApplicationFields, upsertFormFields } from "../db/fields-repo.js";
 import { applications } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { loadExtensionApplication, matchTab } from "../extension/match.js";
@@ -28,9 +27,8 @@ import {
 import { DraftProfileMissingError } from "../prepare/draft-answers.js";
 import {
   type PrepareDependencies,
-  draftApplicationAnswers,
+  draftPageFields,
   publishApplicationState,
-  refreshPreparedNeedsInput,
 } from "../prepare/run.js";
 import {
   ProviderExecutionError,
@@ -182,21 +180,9 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
       return c.json({ error: `Application in status "${status}" is read-only`, status }, 409);
     }
 
-    const pageFields: FormField[] = body.data.fields;
-    const keys = pageFields.map((field) => field.key);
-    upsertFormFields(db, applicationId, pageFields, {
-      replace: false,
-      now: new Date().toISOString(),
-    });
-    // A field someone already answered keeps its answer, so asking again spends nothing.
-    const requested = new Set(keys);
-    const unanswered = listApplicationFields(db, applicationId)
-      .filter((entry) => requested.has(entry.field.key) && entry.answer.origin === null)
-      .map((entry) => entry.field.key);
+    let fields: ApplicationField[];
     try {
-      if (unanswered.length > 0) {
-        await draftApplicationAnswers(prepareDeps, applicationId, unanswered);
-      }
+      fields = await draftPageFields(prepareDeps, applicationId, body.data.fields);
     } catch (error) {
       if (error instanceof DraftProfileMissingError) {
         return c.json({ error: error.message }, 409);
@@ -211,18 +197,8 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
         return c.json({ error: error.message }, 502);
       }
       throw error;
-    } finally {
-      refreshPreparedNeedsInput(db, applicationId);
-      publishApplicationState(prepareDeps, applicationId);
     }
-
-    const byKey = new Map(
-      listApplicationFields(db, applicationId).map((entry) => [entry.field.key, entry]),
-    );
-    return c.json(
-      DraftPageFieldsResponseSchema.parse({ fields: keys.map((key) => byKey.get(key)) }),
-      200,
-    );
+    return c.json(DraftPageFieldsResponseSchema.parse({ fields }), 200);
   });
 
   app.get(`${EXTENSION_API_PREFIX}applications/:id/resume.pdf`, (c) => {
@@ -238,7 +214,7 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (!body.ok) {
       return body.response;
     }
-    const result = recordSubmission(db, applicationId, body.data.reports);
+    const result = recordSubmission(db, applicationId, body.data.reports, { from: "needs_input" });
     switch (result.kind) {
       case "not_found":
         return c.json({ error: "Application not found" }, 404);

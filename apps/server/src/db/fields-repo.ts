@@ -150,6 +150,42 @@ export function upsertFormFields(
   });
 }
 
+/**
+ * Replaces the standard profile fields Prepare stores for a form the server can't read with the
+ * fields the live page shows, in page order. A field both share by key keeps its answer.
+ */
+export function adoptPageSchema(
+  db: AppDatabase,
+  applicationId: string,
+  pageFields: readonly FormField[],
+  now: string,
+): void {
+  // A nested transaction becomes a savepoint, so the upsert commits with the deletes.
+  db.transaction(() => {
+    const keys = new Set(pageFields.map((field) => field.key));
+    for (const row of db
+      .select({
+        fieldKey: applicationFields.fieldKey,
+        schemaSource: applicationFields.schemaSource,
+      })
+      .from(applicationFields)
+      .where(eq(applicationFields.applicationId, applicationId))
+      .all()) {
+      if (row.schemaSource === "profile" && !keys.has(row.fieldKey)) {
+        db.delete(applicationFields)
+          .where(
+            and(
+              eq(applicationFields.applicationId, applicationId),
+              eq(applicationFields.fieldKey, row.fieldKey),
+            ),
+          )
+          .run();
+      }
+    }
+    upsertFormFields(db, applicationId, pageFields, { replace: true, now });
+  });
+}
+
 /** Saves answers by field key. Keys the application doesn't have are ignored. */
 export function writeFieldAnswers(
   db: AppDatabase,

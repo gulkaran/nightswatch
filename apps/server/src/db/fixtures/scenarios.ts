@@ -59,10 +59,16 @@ import {
   runtimeState,
   stageModelRoutes,
   stagePrompts,
+  submitRuns,
   tailorTraces,
   tailoredResumes,
   traceSteps,
 } from "../schema.js";
+import {
+  ASHBY_OPENAI_FORM,
+  GREENHOUSE_DISCORD_FORM,
+  WORKABLE_HUGGINGFACE_FORM,
+} from "./submit-forms.js";
 
 const CandidateProfileSeedSchema = z.object({
   id: z.string().min(1),
@@ -1446,6 +1452,84 @@ function buildStarterBoards(
   });
 }
 
+/**
+ * Four prepared applications on saved real postings, one per automatic board, for the Submit
+ * Runner against the verify harness's ATS fixture server. Greenhouse, Ashby, and Workable hold
+ * a ready answer for every field; Lever holds the standard profile fields Prepare stores for a
+ * form the server can't read, so the runner adopts the page's fields.
+ */
+function buildReadyToSubmitBundles() {
+  const updatedAt = "2026-04-15T18:50:00.000Z";
+  const discord = buildManualApprovalBundle({
+    idSuffix: "discord-data-eng",
+    company: "Discord",
+    source: "greenhouse",
+    title: "Data Engineer",
+    url: "https://job-boards.greenhouse.io/discord/jobs/8942144002",
+    externalId: "8942144002",
+    boardId: boardIdFor("greenhouse", "discord"),
+    description:
+      "Discord is hiring a Data Engineer to build the Python and SQL pipelines behind trust and safety analytics for hundreds of millions of users.",
+    matchedTerm: "SQL",
+    stretchTerm: "trust and safety analytics",
+    updatedAt,
+    form: GREENHOUSE_DISCORD_FORM,
+  });
+  const openai = buildManualApprovalBundle({
+    idSuffix: "openai-research-eng",
+    company: "OpenAI",
+    source: "ashby",
+    title: "Research Engineer",
+    url: "https://jobs.ashbyhq.com/openai/240d459b-696d-43eb-8497-fab3e56ecd9b",
+    externalId: "240d459b-696d-43eb-8497-fab3e56ecd9b",
+    boardId: boardIdFor("ashby", "openai"),
+    description:
+      "OpenAI is hiring a Research Engineer to build Python training infrastructure and distributed evaluation systems for frontier models.",
+    matchedTerm: "Python",
+    stretchTerm: "distributed evaluation systems",
+    updatedAt,
+    form: ASHBY_OPENAI_FORM,
+  });
+  const palantir = buildManualApprovalBundle({
+    idSuffix: "palantir-abp",
+    company: "Palantir",
+    source: "lever",
+    title: "Administrative Business Partner",
+    url: "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd",
+    externalId: "6ed76ce8-4156-4b60-b120-403538bd66cd",
+    boardId: boardIdFor("lever", "palantir"),
+    description:
+      "Palantir is hiring an Administrative Business Partner to run calendars, travel, and operations for engineering leaders in TypeScript-heavy product teams.",
+    matchedTerm: "TypeScript",
+    stretchTerm: "operations for engineering leaders",
+    updatedAt,
+    form: standardProfileFields().map((field) => ({
+      field,
+      answer: {
+        status: "ready",
+        value: SEED_PROFILE_VALUES[field.label] ?? null,
+        origin: "profile",
+      },
+    })),
+  });
+  const huggingface = buildManualApprovalBundle({
+    idSuffix: "huggingface-oss-mle",
+    company: "Hugging Face",
+    source: "workable",
+    title: "Open-Source Machine Learning Engineer",
+    url: "https://apply.workable.com/huggingface/j/19A136F8E2/",
+    externalId: "19A136F8E2",
+    boardId: boardIdFor("workable", "huggingface"),
+    description:
+      "Hugging Face is hiring an Open-Source Machine Learning Engineer to maintain Python and TypeScript libraries used by millions of developers.",
+    matchedTerm: "TypeScript",
+    stretchTerm: "libraries used by millions of developers",
+    updatedAt,
+    form: WORKABLE_HUGGINGFACE_FORM,
+  });
+  return [discord, openai, palantir, huggingface];
+}
+
 function buildPolledStarterBoards(createdAt: string, polledAt: string): Board[] {
   const healthy = Object.fromEntries(
     STARTER_BOARDS.map((target) => [
@@ -1683,6 +1767,53 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       };
     }
 
+    case "ready-to-submit": {
+      const bundles = buildReadyToSubmitBundles();
+      const createdAt = "2026-04-15T18:00:00.000Z";
+      return {
+        runtime: {
+          onboarded: true,
+          firstSyncCompleted: true,
+          // Paused, so no poll adds findings while the runner is under test.
+          daemonState: DaemonStateSchema.parse("paused"),
+          lastVisitedAt: createdAt,
+          updatedAt: "2026-04-15T18:55:00.000Z",
+        },
+        settings: { autoPrepare: false, autoSubmit: false },
+        profiles: [createBaseProfile()],
+        knowledgeDocs: createBaseKnowledgeDocs(),
+        boards: [
+          ...buildStarterBoards(createdAt),
+          BoardSchema.parse({
+            id: boardIdFor("workable", "huggingface"),
+            source: "workable",
+            boardToken: "huggingface",
+            company: "Hugging Face",
+            status: "active",
+            discoverySource: "seed",
+            consecutiveFailures: 0,
+            cooldownUntil: null,
+            lastPolledAt: null,
+            lastSuccessAt: null,
+            lastYieldAt: null,
+            lastPostingCount: null,
+            lastError: null,
+            lastFailureKind: null,
+            goneFailures: 0,
+            goneSince: null,
+            createdAt,
+            updatedAt: createdAt,
+          }),
+        ],
+        jobPostings: bundles.map((bundle) => bundle.posting),
+        applications: bundles.map((bundle) => bundle.application),
+        tailoredResumes: bundles.map((bundle) => bundle.resume),
+        fields: bundles.flatMap((bundle) => bundle.fields),
+        traceSteps: bundles.flatMap((bundle) => bundle.steps),
+        chatMessages: bundles.flatMap((bundle) => bundle.chats),
+      };
+    }
+
     default: {
       const _exhaustive: never = scenario;
       return _exhaustive;
@@ -1705,6 +1836,7 @@ export function seedScenario(
     db.delete(chatMessages).run();
     db.delete(traceSteps).run();
     db.delete(applicationFields).run();
+    db.delete(submitRuns).run();
     db.delete(prepareJobs).run();
     db.delete(tailoredResumes).run();
     db.delete(applications).run();

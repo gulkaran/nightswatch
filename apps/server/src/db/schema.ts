@@ -223,6 +223,44 @@ export const prepareJobs = sqliteTable(
   (table) => [index("idx_prepare_jobs_status_queued").on(table.status, table.queuedAt)],
 );
 
+/** One Submit Runner run. At most one unfinished run per application. */
+export const submitRuns = sqliteTable(
+  "submit_runs",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    trigger: text("trigger").notNull(),
+    status: text("status").notNull(),
+    outcome: text("outcome"),
+    detail: text("detail"),
+    finalUrl: text("final_url"),
+    fillReportJson: text("fill_report_json"),
+    /** Relative to the data directory. */
+    screenshotPath: text("screenshot_path"),
+    queuedAt: text("queued_at").notNull(),
+    startedAt: text("started_at"),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [
+    index("idx_submit_runs_status_queued").on(table.status, table.queuedAt),
+    index("idx_submit_runs_application").on(table.applicationId, table.queuedAt),
+    uniqueIndex("idx_submit_runs_active")
+      .on(table.applicationId)
+      .where(sql`${table.status} != 'finished'`),
+    check("submit_runs_trigger", sql`${table.trigger} IN ('auto', 'user')`),
+    check(
+      "submit_runs_status",
+      sql`${table.status} IN ('queued', 'running', 'submitting', 'finished')`,
+    ),
+    check(
+      "submit_runs_outcome",
+      sql`(${table.status} = 'finished') = (${table.outcome} IS NOT NULL) AND (${table.status} = 'finished') = (${table.finishedAt} IS NOT NULL) AND (${table.status} = 'queued') = (${table.startedAt} IS NULL)`,
+    ),
+  ],
+);
+
 export const traceSteps = sqliteTable(
   "trace_steps",
   {

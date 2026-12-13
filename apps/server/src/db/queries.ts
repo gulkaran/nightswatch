@@ -49,6 +49,7 @@ import {
   readRelevancePercentiles,
   scoreFinding,
 } from "../skills/match.js";
+import { latestSubmitRun } from "../submit/runs.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
 import {
@@ -63,6 +64,7 @@ import {
   prepareJobs,
   providerPreferences,
   runtimeState,
+  submitRuns,
   tailorTraces,
   tailoredResumes,
   traceSteps,
@@ -196,6 +198,14 @@ function getLatestStep(db: AppDatabase, applicationId: string): ApplicationLates
   return row ? ApplicationLatestStepSchema.parse(row) : null;
 }
 
+/** The status of the application's newest Submit Runner run, or null before its first. */
+const latestSubmitStatus = sql<string | null>`(
+  SELECT ${submitRuns.status} FROM ${submitRuns}
+  WHERE ${submitRuns.applicationId} = ${applications.id}
+  ORDER BY ${submitRuns.queuedAt} DESC, ${submitRuns.id} DESC
+  LIMIT 1
+)`;
+
 export function listApplications(
   db: AppDatabase,
   filters: {
@@ -221,6 +231,7 @@ export function listApplications(
       submittedAt: applications.submittedAt,
       dismissedAt: jobPostings.dismissedAt,
       prepareStatus: prepareJobs.status,
+      submitStatus: latestSubmitStatus,
     })
     .from(applications)
     .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
@@ -492,6 +503,7 @@ export function getApplicationDetail(
     .where(eq(prepareJobs.applicationId, applicationId))
     .get();
   const prepare = prepareRow ? PrepareJobSchema.parse(prepareRow) : null;
+  const submitRun = latestSubmitRun(db, applicationId);
 
   const summary = ApplicationSummarySchema.parse({
     id: appRow.application.id,
@@ -507,6 +519,7 @@ export function getApplicationDetail(
     submittedAt: appRow.application.submittedAt,
     dismissedAt: appRow.posting.dismissedAt,
     prepareStatus: prepare?.status ?? null,
+    submitStatus: submitRun?.status ?? null,
     latestStep: getLatestStep(db, applicationId),
   });
 
@@ -598,6 +611,7 @@ export function getApplicationDetail(
     tailoredResume,
     fields: listApplicationFields(db, applicationId),
     prepare,
+    submitRun,
     traceSteps: steps,
     chatCounts,
   });

@@ -21,13 +21,14 @@ export type RecordSubmissionResult =
  * Marks a prepared application submitted, storing what each field held from the final fill
  * reports. A field in several reports keeps the last one's value. Submitting locks the resume
  * and fields, and a submitted application can't stay dismissed, so its posting is restored.
- * Recording the same submission again changes nothing.
+ * Recording the same submission again changes nothing. `from` is the status the submitter
+ * found it in: Needs Your Input for the extension, Working for the Submit Runner's own run.
  */
 export function recordSubmission(
   db: AppDatabase,
   applicationId: string,
   reports: readonly FillReport[],
-  now: Date = new Date(),
+  options: { from: "needs_input" | "working"; now?: Date },
 ): RecordSubmissionResult {
   // A nested transaction becomes a savepoint, so the field writes commit with the status.
   return db.transaction(() => {
@@ -48,7 +49,7 @@ export function recordSubmission(
     if (status === "submitted") {
       return { kind: "already_submitted" } as const;
     }
-    if (status !== "needs_input") {
+    if (status !== options.from) {
       return { kind: "not_prepared", status } as const;
     }
 
@@ -61,7 +62,7 @@ export function recordSubmission(
         }
       }
     }
-    const at = now.toISOString();
+    const at = (options.now ?? new Date()).toISOString();
     recordSubmittedValues(db, applicationId, submitted, at);
     db.update(applications)
       .set({ status: "submitted", needsInputReason: null, submittedAt: at, updatedAt: at })

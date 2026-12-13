@@ -496,6 +496,7 @@ export const SeedScenarioSchema = z.enum([
   "onboarded",
   "active-autopilot",
   "manual-review",
+  "ready-to-submit",
 ]);
 export type SeedScenario = z.infer<typeof SeedScenarioSchema>;
 

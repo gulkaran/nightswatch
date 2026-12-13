@@ -141,6 +141,13 @@
       "when": 1740000019000,
       "tag": "0019_extension_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1740000020000,
+      "tag": "0020_submit_runs",
+      "breakpoints": true
     }
   ]
 }

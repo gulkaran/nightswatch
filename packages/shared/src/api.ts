@@ -41,6 +41,7 @@ import {
   YesNoUnknownSchema,
 } from "./domain.js";
 import { AnswerValueSchema, ApplicationFieldSchema } from "./form.js";
+import { SubmitRunSchema, SubmitRunStatusSchema } from "./submit.js";
 
 /** Most recent pipeline stage recorded for an application, used for compact status rows. */
 export const ApplicationLatestStepSchema = z.object({
@@ -67,6 +68,8 @@ export const ApplicationSummarySchema = z.object({
   latestStep: ApplicationLatestStepSchema.nullable(),
   /** The application's Prepare job. Null until someone presses Prepare or Auto Prepare runs. */
   prepareStatus: PrepareJobStatusSchema.nullable(),
+  /** The application's latest Submit Runner run. Null until one is queued. */
+  submitStatus: SubmitRunStatusSchema.nullable(),
 });
 export type ApplicationSummary = z.infer<typeof ApplicationSummarySchema>;
 
@@ -88,6 +91,8 @@ export const ApplicationDetailSchema = z.object({
   /** The application form's fields with their answers, in form order. */
   fields: z.array(ApplicationFieldSchema),
   prepare: PrepareJobSchema.nullable(),
+  /** The latest Submit Runner run, with its fill report. */
+  submitRun: SubmitRunSchema.nullable(),
   traceSteps: z.array(TraceStepSchema),
   chatCounts: ChatCountsSchema,
 });

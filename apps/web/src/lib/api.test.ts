@@ -267,6 +267,7 @@ describe("API boundary validation", () => {
         submittedAt: null,
         dismissedAt: null,
         prepareStatus: "succeeded",
+        submitStatus: null,
         latestStep: null,
       },
       readOnly: false,
@@ -302,6 +303,7 @@ describe("API boundary validation", () => {
         startedAt: "2026-12-04T19:30:01Z",
         finishedAt: "2026-12-04T19:32:00Z",
       },
+      submitRun: null,
       traceSteps: [],
       chatCounts: { job_posting: 0, resume: 0, answers: 0 },
     };

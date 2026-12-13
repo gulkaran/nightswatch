@@ -70,6 +70,7 @@ function createHarness(fetchImpl: typeof fetch) {
     dbPath: ":memory:",
     webDistDir: path.join(os.tmpdir(), "nightswatch-web-dist-missing"),
     extensionId: null,
+    submitUrlRewrites: [],
     auth: { mode: "local" },
   };
   const app = createApp({

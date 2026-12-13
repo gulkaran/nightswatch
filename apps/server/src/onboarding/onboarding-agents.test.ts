@@ -644,6 +644,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         auth: { mode: "local" },
         webDistDir: "/tmp/nonexistent",
         extensionId: null,
+        submitUrlRewrites: [],
       };
 
       const app = createApp({
