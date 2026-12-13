@@ -7,10 +7,11 @@ Nightswatch splits runtime responsibilities into two parts. The Engine (`apps/se
 The workspace uses `pnpm` workspaces, TypeScript 5.8, and Biome 1.9.
 
 - `packages/shared` (`@nightswatch/shared`) exports Zod schemas, TypeScript domain types (`src/domain.ts`), HTTP request and response contracts (`src/api.ts`), and SSE event contracts (`src/events.ts`). Both server and client validate payloads against this package.
-- `packages/form-driver` (`@nightswatch/form-driver`) fills application forms through the DOM alone. `extract()` reads a frame's form into `FormField`s, `reconcile()` pairs them with the stored schema, and `fill()` writes typed answers through an `Actuator` and reads them back into a `FillReport`. Per-board layout knowledge lives in `BOARD_LAYOUTS`, recorded from real postings. The build also emits `dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver` for the extension and the Submit Runner to inject.
-- `apps/server` (`@nightswatch/server`) runs as a single Node 24 process built with Hono, `better-sqlite3`, Drizzle ORM, Playwright Chromium, and Tectonic. In production and Docker, it serves the built static `apps/web/dist` bundle on the same port as `/api/*`.
+- `packages/form-driver` (`@nightswatch/form-driver`) fills application forms through the DOM alone. `extract()` reads a frame's form into `FormField`s, `reconcile()` pairs them with the stored schema, and `fill()` writes typed answers through an `Actuator` and reads them back into a `FillReport`. `check()` compares a form with the plan without writing. `detectBlocker()` reports a rendered CAPTCHA or sign-in wall. Per-board layout knowledge lives in `BOARD_LAYOUTS`, recorded from real postings of Greenhouse, Lever, Ashby, Workable, and Workday. The build also emits `dist/form-driver.iife.js` (`@nightswatch/form-driver/bundle`), which sets `globalThis.NightswatchFormDriver`. The Submit Runner injects that bundle into every page it opens, and the extension's content script bundles the package itself.
+- `apps/server` (`@nightswatch/server`) runs as a single Node 24 process built with Hono, `better-sqlite3`, Drizzle ORM, `playwright-core`, and Tectonic. In production and Docker, it serves the built static `apps/web/dist` bundle on the same port as `/api/*`.
 - `apps/web` (`@nightswatch/web`) is a Vite single-page app built with React 19, TanStack Router, TanStack Query, Tailwind CSS v4, and shadcn/ui. Biome blocks imports from `@nightswatch/server` or `apps/server` via `noRestrictedImports`.
-- `apps/desktop` (planned in Phase 6) wraps `apps/web` in a thin macOS Electron shell without duplicating application logic.
+- `apps/extension` (`@nightswatch/extension`) is a Manifest V3 Chrome extension built with esbuild into `apps/extension/dist`. It has a service worker, a content script in every frame, a side panel, and an options page. It holds no AI and no database, and it calls the server only under `/api/extension/*`.
+- `apps/desktop` (planned in Phase 7) wraps `apps/web` in a thin macOS Electron shell without duplicating application logic.
 
 ## SQLite schema and FTS5 sync
 
@@ -18,17 +19,21 @@ Nightswatch uses a fresh SQLite schema defined in `apps/server/src/db/schema.ts`
 
 The core tables cover daemon state, candidate knowledge, and every application artifact.
 
-- `runtime_state` stores onboarding status, active `operating_mode`, `daemon_state`, and `last_visited_at`.
+- `runtime_state` stores onboarding status, `first_sync_completed`, `daemon_state`, and `last_visited_at`.
+- `app_settings` is the single row of Settings values. `auto_prepare` and `auto_submit` hold the **Auto Prepare** and **Auto Submit** switches, and both default to off.
 - `candidate_profiles` stores the candidate profile and serialized target roles.
 - `knowledge_docs` stores `base_resume`, `story`, `uploaded_doc`, and `portfolio_snapshot` records.
 - `boards` is the board catalog that polling reads. Each row is keyed uniquely by `(source, board_token)`, with case-insensitive tokens. Each row stores `company`, `company_logo_url`, `status` (`active`, `paused`, or `retired`), `discovery_source` (`seed`, `common_crawl`, or `manual`), and runtime health in `consecutive_failures`, `cooldown_until`, `last_polled_at`, `last_success_at`, `last_yield_at`, `last_posting_count`, `last_error`, `last_failure_kind`, `gone_failures`, and `gone_since`.
 - `board_harvest_runs` records each Common Crawl harvest: `trigger` (`cli` or `settings`), `sources_json`, `dry_run`, `status` (`running`, `succeeded`, or `failed`), per-source `reports_json`, `error`, `started_at`, and `finished_at`.
-- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, serialized `keyword_spans_json`, and the ATS `published_at` when the board reports one. A passed posting also stores its Freehire skill slugs in `skill_tags_json` and the tagger version that wrote them in `skill_tags_version`. Both stay null for skipped postings. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them. `last_seen_at` records the last poll or direct fetch that showed the posting. `closed_at` and `closed_reason` are null together while the posting is open, which a `CHECK` constraint enforces.
+- `job_postings` stores postings keyed uniquely by `(source, external_id)`, along with `filter_verdict`, `filter_reason`, serialized `keyword_spans_json`, and the ATS `published_at` when the board reports one. A passed posting also stores its Freehire skill slugs in `skill_tags_json` and the tagger version that wrote them in `skill_tags_version`. Both stay null for skipped postings. `board_id` references the `boards` row that listed the posting. It is null for a pasted URL whose board is not in the catalog. Each poll links still-listed postings that have no board yet, so rows stored before migration 0009 get their board on the next poll that lists them. `last_seen_at` records the last poll or direct fetch that showed the posting. `closed_at` and `closed_reason` are null together while the posting is open, which a `CHECK` constraint enforces. `dismissed_at` is set while you have dismissed the posting. A dismissed posting leaves findings, and its application moves to the `closed` bucket until you restore it.
 - `job_postings_fts` is an FTS5 index of `posting_id`, `title`, and `description` for passed postings only. Insert, update, and delete triggers on `job_postings` keep it in step. It keys on `posting_id` because `VACUUM` may renumber the implicit rowid of a table with a text primary key.
 - `applications` links each posting to its current `status`, `needs_input_reason`, and submission timestamp. `job_posting_id` uses `ON DELETE RESTRICT`, so a posting that still has an application cannot be deleted.
 - `tailored_resumes` stores a 1-to-1 tailored LaTeX source, compiled `pdf_path`, and serialized `diff_hunks_json` per application.
 - `application_fields` stores each captured form field once per `(application_id, field_key)`, in form `position` order. A row holds the field schema (`label`, `kind`, `required`, `options_json`, `schema_source`) and its answer (`status`, `value_json`, `origin`), and `submitted_value_json` records what the page held at submit time. `CHECK` constraints keep options on choice kinds only and keep the answer columns consistent with `status`. `value_json` is a typed `AnswerValue` from `packages/shared/src/form.ts`, so a choice stores the platform's option ids, never labels.
 - `prepare_jobs` is the durable Prepare queue, with one row per application: `status` (`queued`, `running`, `succeeded`, or `failed`), `error`, `attempts`, `queued_at`, `started_at`, and `finished_at`.
+- `submit_runs` is the durable Submit Runner queue, with one row per run: `trigger` (`auto` or `user`), `status` (`queued`, `running`, `submitting`, or `finished`), `outcome`, `detail`, `final_url`, `fill_report_json`, `screenshot_path`, and timestamps. A partial unique index allows at most one unfinished run per application. `CHECK` constraints tie `outcome` and `finished_at` to `finished` and `started_at` to every status but `queued`.
+- `extension_pairing_codes` holds at most one row, the SHA-256 of the pairing code Settings last showed, with its expiry.
+- `extension_tokens` holds one row per paired browser: the SHA-256 of its token, `device_name`, `paired_at`, and `last_used_at`. Revoking deletes the row.
 - `trace_steps` records per-stage execution history (`stage`, `status`, `provider`, `model`, `duration_ms`, `retries`, `error`, and timestamps).
 - `chat_messages` stores messages scoped by `(application_id, section)` across the three section threads (`job_posting`, `resume`, `answers`).
 - `connection_secrets` stores write-only credentials keyed by `ConnectionSecretIdSchema`, which today holds only `logo_dev`. Values are plaintext, because an encryption key would sit in the same data directory. No response returns a value.
@@ -41,7 +46,7 @@ Candidate knowledge retrieval replaces embedding search (`@huggingface/transform
 The `boards` table is the only list of boards that polling reads. Adding, pausing, resuming, or retiring a row changes the next poll without a code change or a restart.
 
 - `openDatabase` inserts the starter boards from `apps/server/src/boards/starter.ts` after migrations, with `ON CONFLICT DO NOTHING`. A paused or retired starter board stays that way across restarts. Every seed scenario writes the full starter set so the next boot adds nothing.
-- `SOURCE_REGISTRY` in `packages/shared/src/domain.ts` describes each source. Only Greenhouse, Ashby, Lever, and Workable have `applyCapability: "auto_apply"`. Every other source has `extension_assist`. This field describes the apply tier. It does not implement form submission.
+- `SOURCE_REGISTRY` in `packages/shared/src/domain.ts` describes each source. Its `submitMode` is `automatic` for Greenhouse, Ashby, Lever, and Workable and `assisted` for every other source. The Submit Runner submits only `automatic` boards. The UI never shows the submit mode.
 - Multi-tenant ATS sources use a board token. Single-company sources use their source ID as the token of one starter board. They accept no manual or harvested boards.
 - The adapters in `apps/server/src/ats/tenants/` share one URL parser per provider across Common Crawl, manual board creation, and **Paste Job URL**. `tenantSource` prefixes each local posting ID with the lowercase board token and a colon before storage. Two tenants can issue the same job number. A pasted job and a later poll share the same key even if the board was added after the paste.
 - Workable embeds descriptions in its widget listing. Rippling, Gem, SmartRecruiters, Workday, Oracle, iCIMS, Jobvite, and JazzHR fetch details only for jobs that need them. Jobvite and JazzHR read listing links, and iCIMS follows sitemap indexes and reads the job iframe.
@@ -113,20 +118,96 @@ Retiring a board with `PATCH /api/boards/<id>` closes its open postings with `cl
 
 `POST /api/scan` reports the passes in `reopenedCount`, `closedCount`, and `deletedCount`.
 
-## Autopilot pipeline
+## Pipeline stages
 
-Each application moves through eight ordered stages defined by `PipelineStageSchema` in `packages/shared/src/domain.ts`. Stages 3 to 6 make up Prepare. One Prepare job runs them in order for an application. Jobs come from `POST /api/postings/<id>/prepare` and, while Auto Prepare is on, from each new passing posting a poll finds. The queue in `apps/server/src/prepare/queue.ts` runs at most two jobs at once, holds a dismissed posting's job until the posting is restored, and requeues `running` jobs on startup. A succeeded job leaves the application in `needs_input` with `review_before_submit` (automatic boards), `extension_required` (assisted boards), or `unresolved_fields` (a required field has no answer).
+`PipelineStageSchema` in `packages/shared/src/domain.ts` names eight stages. An application runs them in this order, and every stage writes a `trace_steps` row with provider, model, duration, retry count, and any error string.
 
-1. `discover` polls the due boards in the SQLite `boards` catalog on the configured interval (default 15 minutes) or ingests a single pasted board URL. The first sync indexes postings without queueing them. Only new postings run through the later stages, so a re-poll of an unchanged board runs no filter.
+1. `discover` polls the due boards in the SQLite `boards` catalog or ingests a single pasted board URL. The first sync indexes postings without queueing them. Only new postings run through the later stages, so a re-poll of an unchanged board runs no filter.
 2. `filter` evaluates deterministic rules against the candidate profile and discovery settings, assigning a `passed` or `skipped` verdict with an exact reason and no LLM call.
-3. `capture_form` reads the application form into `application_fields`. Greenhouse (`?questions=true` plus the shared education lists), Ashby (public GraphQL), and Workable (form API) come from their public APIs with platform option ids. Lever publishes no questions, and assisted boards are only reachable in the browser. Both start from the standard profile fields, and the Form Driver's `extract()` will read their live page.
+3. `capture_form` reads the application form into `application_fields` in `apps/server/src/prepare/capture-form.ts`. Greenhouse (`?questions=true` plus the shared education lists), Ashby (public GraphQL), and Workable (form API) come from their public APIs with platform option ids. Lever publishes no questions, and assisted boards are reachable only in the browser. Both start from the standard profile fields. The Submit Runner replaces those fields with the ones `extract()` reads from Lever's live page, and the extension adds the page fields it asks Nightswatch to draft.
 4. `extract_keywords` runs a configured fast AI model to produce exact character-offset `KeywordSpan` entries on the posting description and caches them in `keyword_spans_json`. Ingest never runs it. Prepare skips it when the posting already has spans.
 5. `tailor_resume` runs an agentic tool-calling loop over candidate knowledge docs and `template.tex`. It compiles the tailored LaTeX into a PDF with Tectonic (XeTeX) and saves structured `ResumeDiffHunk` records. Prepare skips it when a tailored PDF exists.
-6. `draft_answers` answers every field in `apps/server/src/prepare/draft-answers.ts`. Profile rules go first. A sensitive gate keeps EEO, salary, government ID, work authorization, sponsorship, and residence questions away from the model, so the profile answers them or they stay `unresolved`. One structured call to the configured model drafts the rest, limited to each choice field's option ids, and may answer `unresolved`. Essays and flagged answers become `needs_review`. `draftAnswers` takes optional `fieldKeys` to redraft named fields.
-7. `fill` enters the answers into the live form.
-8. `submit` submits the completed form, sets the application status to `submitted`, and locks resume and answer edits via `isApplicationReadOnly`.
+6. `draft_answers` answers every field in `apps/server/src/prepare/draft-answers.ts`. Profile rules go first. A sensitive gate keeps EEO, salary, government ID, work authorization, sponsorship, and residence questions away from the model, so the profile answers them or they stay `unresolved`. One structured call to the configured model drafts the rest, limited to each choice field's option ids, and may answer `unresolved`. Essays and flagged answers become `needs_review`. `draftAnswers` takes optional `fieldKeys` to draft only the named fields.
+7. `fill` is the Submit Runner's fill of the live form. It fails unless every field the page renders reads back `verified`.
+8. `submit` is the Submit Runner's submit click and its wait for the board's confirmation. A submit gate that holds the run back records it as `skipped` with the reason.
 
-Every stage writes a `trace_steps` row with provider, model, duration, retry count, and any error string.
+### Prepare
+
+Stages 3 to 6 make up Prepare. `runPrepare` in `apps/server/src/prepare/run.ts` runs them for one application. Each stage reuses finished work, so a retry after a failure only redoes what failed.
+
+- `POST /api/postings/<id>/prepare` queues a job. With **Auto Prepare** on, each poll after the first sync also queues one for every new passing posting.
+- `enqueuePrepare` in `apps/server/src/prepare/jobs.ts` is idempotent. It queues a job only when there is none or the last one failed, and it moves the application to `working`.
+- `createJobQueue` in `apps/server/src/jobs/queue.ts` runs at most two Prepare jobs at once. `claimNextPrepareJob` skips a job whose posting is dismissed until the posting is restored. `requeueInterruptedPrepareJobs` requeues `running` jobs on startup.
+- A finished job leaves the application in `needs_input`. `preparedNeedsInputReason` picks `unresolved_fields` when a required field has no answer, otherwise `review_before_submit` on an automatic board or `extension_required` on an assisted one. An answer edit moves the application between these three reasons.
+- With **Auto Submit** on, a job that would end at `review_before_submit` with no `needs_review` answer queues a Submit Runner run with trigger `auto` instead. The application stays in `working`.
+
+### Typed answers
+
+`packages/shared/src/form.ts` defines the form and answer types. A `FormField` has a `key`, `label`, `kind`, `required`, and `source` (`api`, `page`, or `profile`). Its kind is `text`, `textarea`, `phone`, `date`, `boolean`, `file`, `single_choice`, or `multi_choice`, and only choice kinds carry options. A field with no platform id is keyed by a hash of its normalized label, kind, and options.
+
+A `FieldAnswer` has a `status` (`ready`, `needs_review`, or `unresolved`), an `origin` (`profile`, `ai`, or `user`), and an `AnswerValue` stored by meaning. A choice stores option ids, and a search choice stores its typeahead query with the labels it accepts. A phone stores an E.164 number with its region, and a file names an asset (`tailored_resume` or `cover_letter`). Display text is derived from the value and the field's options, never stored. `PATCH /api/applications/<id>/fields/<fieldKey>` sets or clears one answer (`UpdateFieldAnswerRequestSchema`) and returns HTTP `400` for a value the field cannot hold.
+
+## Submit Runner
+
+The Submit Runner in `apps/server/src/submit/` submits applications on automatic boards from headless Chrome. It is the only code that clicks an employer's submit button.
+
+`POST /api/applications/<id>/submit` queues a run with trigger `user`, and Prepare queues one with trigger `auto`. `enqueueSubmit` refuses with HTTP `409` an assisted board and an application where `nextApplicationAction` offers no **Submit**. That covers a CAPTCHA, a sign-in, and a click that may have gone through. A queued run moves the application to `working`. One queue runs one run at a time, because every run shares one Chrome profile.
+
+A run works through these steps.
+
+1. It checks gates 1 and 5 before the browser opens. The board must be `automatic`. The user pressed **Submit**, or **Auto Submit** is still on.
+2. It launches Google Chrome (`channel: "chrome"`) headless on the persistent profile `<dataDir>/browser-profile`, injects the Form Driver bundle into every document, and opens the board's apply page.
+3. It waits for a form that holds the same fields for one second, so a page whose scripts rewrite the form finishes first.
+4. For a form the server could not read, it stores the page's fields and drafts the unanswered ones.
+5. It fills through `fillThroughBridge`. The page calls back into Playwright through two exposed functions. `__nightswatchBridge` performs trusted clicks, typing, and file uploads. `__nightswatchDraft` drafts fields the page shows that Prepare never saw.
+6. It checks gate 4: the page shows no CAPTCHA or sign-in wall. It then checks gates 2 and 3: every field the page renders has a `ready` answer and reads back `verified`. A stored field the page does not render does not hold the run back.
+7. It marks the run `submitting`, clicks the board's submit button, and waits up to 30 seconds for the board's confirmation.
+8. It saves a full-page screenshot to `<dataDir>/submissions/<runId>.png` and records the run.
+
+Each finished run has one `SubmitOutcome`. The outcome sets where the application goes.
+
+| Outcome | Meaning | Application |
+| --- | --- | --- |
+| `submitted` | The board showed its confirmation. | `submitted`, with each field's `submitted_value_json` |
+| `captcha` | A CAPTCHA appeared before or after the click. | `needs_input`, `blocker_captcha` |
+| `login_wall` | A sign-in wall appeared. | `needs_input`, `blocker_auth` |
+| `unconfirmed` | No confirmation within 30 seconds of the click. | `needs_input`, `submit_unconfirmed` |
+| `gate_failed` | A gate held the run back before the click. | `needs_input`, with the gate's reason |
+| `error` | The run broke before it reached any other outcome. | `needs_input`, `blocker_submission_error` |
+
+A failed gate leaves `review_before_submit` (Auto Submit off, or an answer to review), `unresolved_fields`, `blocker_submission_error` (a field that did not read back), or `extension_required` (an assisted board).
+
+On startup, `recoverInterruptedSubmitRuns` requeues a `running` run. A `submitting` run may have reached the employer, so it finishes `unconfirmed` and is never run again. A run whose posting is dismissed waits in the queue until the posting is restored.
+
+- `GET /api/applications/<id>` returns the latest run as `submitRun`, with its fill report.
+- `GET /api/applications/<id>/submit-runs/<runId>/screenshot.png` serves the run's screenshot, or HTTP `404`.
+- `GET /api/submit/outcomes` counts finished runs per board by outcome, with `captchaRate`.
+- `pnpm run submit:dry-run -- <applicationId>` runs one application up to the submit click. Chrome may only send `GET`, `HEAD`, and `OPTIONS` requests, and the dry run writes nothing to the database. It prints the gate result and saves a screenshot under `<dataDir>/submissions`.
+
+`NIGHTSWATCH_SUBMIT_URL_MAP` is for tests only. It is a JSON object from URL prefix to replacement prefix. While it is set, the runner opens each apply page at the rewritten URL and refuses every write to a host other than loopback. The verify skill's `ats-fixture-server.mjs` uses it to serve saved board pages.
+
+## Browser extension and engine API
+
+The extension finishes applications in the user's own Chrome. It calls only the engine API under `/api/extension/*`, which `apps/server/src/http/extension.ts` mounts.
+
+Pairing trades a one-time code for a long-lived token.
+
+1. `POST /api/connections/extensions/pairing-code` issues an 8-character code shown as `XXXX-XXXX`. It replaces any earlier code and expires after 10 minutes. The server stores only its SHA-256.
+2. `POST /api/extension/pair` takes the code and a device name (`PairExtensionRequestSchema`). It accepts the code once, before it expires, ignoring case and separators. It returns HTTP `201` with a token that starts with `nwx_`, and HTTP `401` for a wrong, used, or expired code.
+3. Every other extension route needs `Authorization: Bearer <token>`, whatever `NIGHTSWATCH_AUTH_MODE` is. A revoked or unknown token gets HTTP `401`. Each use stamps `last_used_at`.
+4. `GET /api/connections/extensions` lists paired browsers, and `DELETE /api/connections/extensions/:id` revokes one at once.
+
+A request that carries an `Origin` header must come from a `chrome-extension://` origin, or HTTP `403` refuses it before any handler runs. With `NIGHTSWATCH_EXTENSION_ID` set to a 32-letter Chrome extension id, only that extension's origin passes. The guard answers CORS preflight for the extension origin.
+
+The engine API has these routes.
+
+- `GET /api/extension/status` returns the paired browser for the token (`ExtensionStatusResponseSchema`).
+- `POST /api/extension/match` takes the tab URL and every frame URL (`MatchTabRequestSchema`) and parses each with its board's URL parser. It answers `prepared` with the application, its fields, the resume path, and the contact profile, `not_prepared` with the Prepare job status, or `unknown`. `prepared` covers an application in `needs_input` and one already submitted.
+- `POST /api/extension/applications/:id/draft` stores the page fields it is sent and drafts the ones nobody has answered (`DraftPageFieldsRequestSchema`). It returns HTTP `409` for a read-only application.
+- `GET /api/extension/applications/:id/resume.pdf` serves the tailored resume PDF.
+- `POST /api/extension/applications/:id/submitted` records the submission from the fill report of every frame and form step (`MarkSubmittedRequestSchema`). It accepts only an application in `needs_input`, and recording it again changes nothing.
+
+In the extension, the service worker owns each tab's frames and runs one task per tab at a time, so a read never races a fill. The content script in each frame runs the Form Driver with a DOM `Actuator` and announces when a frame's number of form controls changes. The service worker keeps each form step's fill report in `chrome.storage.session`. The side panel binds to one tab and sends that tab's reports with **Mark as Submitted**. When a page ignores a resume set through a `DataTransfer`, the service worker sets the file through `chrome.debugger` with `DOM.setFileInputFiles`.
 
 ## Findings and match scores
 
@@ -183,21 +264,26 @@ The server resolves company logos, so the browser never contacts a logo provider
 - `GET /api/boards` lists the catalog with health (`BoardListResponseSchema`). It accepts `q` (case-insensitive match on token or company), `status`, and `limit`, and reports `total` before `limit` applies. `GET /api/boards/summary` reports per-source counts of active, cooling down, paused, and retired boards, plus the latest harvest run (`BoardCatalogSummarySchema`). `POST /api/boards/harvest` starts a background harvest for `sources` (default all) and returns HTTP `202` with the run, or HTTP `409` while one is running. `POST /api/boards` adds a `manual` board from a source and token or from a `url` (`CreateBoardRequestSchema`). It returns HTTP `400` for an unsupported URL, `404` for a board that does not exist, and `409` for a duplicate `(source, board_token)`. `PATCH /api/boards/:id` sets `status` to `active`, `paused`, or `retired` (`UpdateBoardRequestSchema`). `POST /api/scan` polls the due boards and reports `boardsPolled`, `boardsCoolingDown`, `unreadableCount`, and per-board `boardErrors`.
 - `GET /api/applications` filters by `bucket`, `status`, `source`, `company`, and `q`.
 - `POST /api/postings/<id>/application` returns `{ applicationId }` with HTTP `201` when it creates the application and HTTP `200` when it exists.
+- `POST /api/postings/<id>/prepare` opens the posting's application if needed and queues Prepare (`PreparePostingResponseSchema`). It returns HTTP `202` when it queues a job, HTTP `200` with the existing job, and HTTP `409` for a dismissed posting or a read-only application.
+- `POST /api/postings/<id>/dismiss` and `POST /api/companies/dismiss` (`DismissCompanyRequestSchema`) return the postings the call dismissed (`PostingDismissalSchema`). A posting with a submitted application cannot be dismissed, so `/dismiss` returns HTTP `409` for one and a company dismissal skips it. `POST /api/postings/restore` (`RestorePostingsRequestSchema`) clears the dismissals and resumes the Prepare jobs and Submit Runner runs they held.
+- `POST /api/applications/<id>/submit` queues a Submit Runner run. The [Submit Runner](#submit-runner) section lists its other routes.
+- `PATCH /api/applications/<id>/fields/<fieldKey>` updates one typed answer (`UpdateFieldAnswerRequestSchema`) and returns HTTP `409` for a read-only application.
 - `GET /api/logos/:domain` returns the cached or newly resolved logo bytes with their content type, or HTTP `404` when no provider has one. It returns HTTP `400` unless `:domain` is a lowercase hostname with an alphabetic TLD, so IP literals, ports, paths, `localhost`, and LAN TLDs such as `.local` never reach a provider.
 - `PUT /api/connections/secrets/:id` saves a trimmed secret or deletes it when `value` is `null` (`SetConnectionSecretRequestSchema`), and returns `connectionSecrets`. `GET /api/settings` reports `connectionSecrets`, a boolean per secret read from `connection_secrets` on each request. `PATCH /api/settings` cannot change it.
-- Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), which carry `findings` with their match scores, best first, application detail views (`ApplicationDetailSchema`), operating mode and daemon state updates (`UpdateOperatingModeRequestSchema`), and inline answer updates (`UpdateAnswerRequestSchema`).
-- The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, `daemon.state_changed`, `tailor.trace_updated`, and `onboarding.agent_updated`).
+- Read and mutation endpoints serve Mission Control snapshots (`MissionControlResponseSchema`), which carry `findings` with their match scores, best first, application detail views (`ApplicationDetailSchema`) with `fields`, `prepare`, and `submitRun`, and daemon state updates through `PATCH /api/runtime` (`UpdateDaemonStateRequestSchema`).
+- The SSE stream emits `SseEventSchema` payloads (`connected`, `heartbeat`, `application.updated`, `postings.dismissal_changed`, `daemon.state_changed`, `tailor.trace_updated`, and `onboarding.agent_updated`).
 
 Authentication is controlled by `NIGHTSWATCH_AUTH_MODE` in `apps/server/src/config.ts`.
 
 - In `token` mode (default in Docker), the server requires a single instance token provided by `NIGHTSWATCH_TOKEN` or auto-generated once into `<dataDir>/instance.token` with `0600` permissions. Browsers authenticate via an `HttpOnly` cookie, and Electron or API clients pass an `Authorization: Bearer` header.
 - In `local` mode (default for loopback development), the server binds to `127.0.0.1` without requiring a token.
+- In both modes, `/api/extension/*` skips the instance token and requires a paired extension token instead, as the [engine API](#browser-extension-and-engine-api) section describes. `NIGHTSWATCH_EXTENSION_ID` pins those routes to one Chrome extension.
 
 ## Seed and checkpoint workflow
 
 Development and automated tests avoid binary database fixtures in git.
 
-- Typed seed scripts in `apps/server/src/db/fixtures/` build realistic states by executing real Drizzle migrations first. Run `pnpm run db:seed -- <scenario>` with `fresh`, `onboarded`, `active-autopilot`, or `manual-review`.
+- Typed seed scripts in `apps/server/src/db/fixtures/` build realistic states by executing real Drizzle migrations first. Run `pnpm run db:seed -- <scenario>` with `fresh`, `onboarded`, `active-autopilot`, `manual-review`, or `ready-to-submit`. `ready-to-submit` holds one application per automatic board at `review_before_submit`, with Auto Submit off.
 - Local session snapshots use `pnpm run db:checkpoint -- save <name>`, `restore <name>`, and `list`, storing copies under `<dataDir>/checkpoints`.
 - Unit and integration tests in Vitest run against in-memory SQLite (`NIGHTSWATCH_DB_PATH=:memory:`) with recorded JSON fixtures for external ATS and LLM responses.
 
@@ -206,11 +292,11 @@ Development and automated tests avoid binary database fixtures in git.
 One codebase supports both homelab and local desktop operation.
 
 - **Remote deployment (homelab Docker Compose).** The container built from `Dockerfile` runs `node apps/server/dist/index.js` on `0.0.0.0:3000`, serves `apps/web/dist` from `NIGHTSWATCH_WEB_DIST`, and persists all state under `./data:/data`. Users connect over LAN or Tailscale from any browser, an installed PWA, or the macOS Electron app in Remote mode.
-- **Local deployment (macOS Electron or direct checkout).** The host runs `apps/server` bound to `127.0.0.1` and discovers CLI binaries already on the host `PATH`. On wake, it catches up on missed postings and runs autopilot while active.
+- **Local deployment (macOS Electron or direct checkout).** The host runs `apps/server` bound to `127.0.0.1` and discovers CLI binaries already on the host `PATH`. On wake, it catches up on missed postings.
 
 ## Persistent `/data/bin` CLI strategy in Docker
 
-The `Dockerfile` builds on `node:24-bookworm-slim` and pre-installs Playwright Chromium (in `/ms-playwright`) and the architecture-matched Tectonic binary (in `/usr/local/bin/tectonic`). It intentionally excludes `codex`, `claude`, and `agy` CLIs from the image.
+The `Dockerfile` builds on `node:24-bookworm-slim` and pre-installs Playwright Chromium (in `/ms-playwright`) and the architecture-matched Tectonic binary (in `/usr/local/bin/tectonic`). It intentionally excludes `codex`, `claude`, and `agy` CLIs from the image. The Submit Runner launches Google Chrome (`channel: "chrome"`), which the image does not install.
 
 Instead, the container configures persistent paths inside the `/data` volume.
 

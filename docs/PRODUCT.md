@@ -1,33 +1,62 @@
 # Nightswatch product specification
 
-Nightswatch is a job discovery and application daemon with a power-user control plane. It polls employer job boards directly, filters postings deterministically against your profile, extracts keywords, tailors your resume, and autofills applications.
+Nightswatch is a job discovery and application daemon with a power-user control plane. It polls employer job boards directly, filters postings deterministically against your profile, and ranks every match. For the jobs you pick, it tailors your resume, drafts every application answer, and submits the application headlessly or fills it in your own browser.
 
-Nightswatch is moving to a discover-first flow. You discover and curate postings, then apply to the jobs you like. Autopilot stays an explicit opt-in.
+You review findings and press **Prepare** on the jobs you like, or turn on **Auto Prepare** to prepare every new finding. Nothing is submitted without your **Submit** unless you turn on **Auto Submit**.
 
-## Apply tiers
+## Submit modes
 
-Each job source declares how Nightswatch can apply to its postings.
+Each job source has a submit mode, `automatic` or `assisted`, in `SOURCE_REGISTRY`. The UI never shows it.
 
-- **Tier 1 (`auto_apply`).** Greenhouse, Ashby, Lever, and Workable. The Tier 1 workflow uses headless Playwright to fill and submit forms or pause for approval first. Workable supports discovery and URL ingestion. Its form automation is pending.
-- **Tier 2 (`extension_assist`).** Rippling, Gem, SmartRecruiters, Workday, Oracle, iCIMS, Jobvite, JazzHR, and the Amazon, Google, Apple, IBM, Uber, and Meta career sites. Nightswatch already discovers these postings. Applying is planned. Nightswatch will tailor the resume PDF and prepare answers, and a Nightswatch Chrome extension will autofill the live form in your own browser.
+- **`automatic`.** Greenhouse, Ashby, Lever, and Workable. The Submit Runner fills and submits these applications in headless Chrome, either when you press **Submit** or on its own with **Auto Submit** on.
+- **`assisted`.** Rippling, Gem, SmartRecruiters, Workday, Oracle, iCIMS, Jobvite, JazzHR, and the Amazon, Google, Apple, IBM, Uber, and Meta career sites. You open the posting in Chrome, and the Nightswatch extension fills the form from the prepared answers. You press the employer's submit button yourself.
+
+The extension also finishes an automatic application that the Submit Runner cannot, such as one behind a CAPTCHA or a sign-in. The Form Driver that both use has page layouts for Greenhouse, Lever, Ashby, Workable, and Workday.
 
 Nightswatch pulls only from employer ATS boards and company career pages. It does not use job aggregators, and it focuses on North American companies.
 
-## Operating modes and daemon control
+## Prepare, submit, and daemon control
 
-Three operating modes govern how far the daemon advances each matching job posting.
+Prepare is the job that readies one application. It captures the form, extracts keywords, tailors the resume, and drafts every answer. When it finishes, the application waits in **Needs Your Input** with a reason.
 
-- `Full Autopilot` (`full_autopilot`) discovers postings, filters them, extracts keywords, tailors the resume, autofills the form, and submits the application without pausing.
-- `Approve Before Submit` (`approve_before_submit`) runs through resume tailoring and form autofill, then pauses each application in **Needs Your Input** until you review and submit it.
-- `Discover` (`discover`) discovers and indexes matching postings without tailoring resumes or submitting applications.
+- `review_before_submit` means an automatic application is ready for your review and **Submit**.
+- `extension_required` means an assisted application is ready to finish in your browser.
+- `unresolved_fields` means a required field has no answer. Answer it in **Application Answers**, and the application moves to the board's next step.
 
-Additional daemon rules prevent accidental mass submissions and handle external blockers.
+Two switches in **Settings > General** decide how much runs without you. Both start off.
 
-- The global **Paused** switch halts all background polling and pipeline work. It stays synchronized with active schedules.
-- The first sync on a fresh instance only discovers and indexes postings. It never queues the initial backlog for automatic submission.
-- An optional daily submission cap in Settings stops automatic submissions once the day's limit is reached.
-- Resolvable friction, such as email verification codes fetched over Gmail IMAP, resolves automatically.
-- Unresolvable external blockers route the application to **Needs Your Input** for manual handoff. From there, you open the original posting, download or copy the tailored PDF and answers, and mark the application as submitted or dismiss it. Nightswatch does not embed a remote browser or VNC view.
+- **Auto Prepare** queues Prepare for each new posting that passes your filters when a poll finds it. Turning it on asks you to confirm, because each Prepare spends model usage. With it off, new postings wait in **Recent Findings** until you press **Prepare** or **Dismiss**.
+- **Auto Submit** lets the Submit Runner submit an automatic application as soon as Prepare finishes. It submits only when every answer is ready. An answer that needs review, such as an AI-drafted essay, holds the application at `review_before_submit`.
+
+The Submit Runner checks five gates before it clicks submit. The board must be automatic. You pressed **Submit**, or Auto Submit is still on. Every field on the page has a ready answer, and every field reads back as that answer. The page shows no CAPTCHA or sign-in wall. A gate that fails moves the application to **Needs Your Input** with the reason. The Submit Runner never solves a CAPTCHA or signs in, and it never runs again after a submit click it could not confirm.
+
+- A CAPTCHA routes the application to `blocker_captcha`, and a sign-in wall routes it to `blocker_auth`. Finish it in your browser with the extension.
+- A submit click with no confirmation within 30 seconds routes the application to `submit_unconfirmed`. The click may have reached the employer, so Nightswatch never tries it again. Check the posting, then finish it in your browser.
+- A fill that did not take, or a run that broke, routes the application to `blocker_submission_error`. Press **Submit** to try again.
+
+These daemon rules also apply.
+
+- The **Pause** button on Mission Control and the **Background work** switch in **Settings > General** set the same daemon state.
+- The first sync on a fresh instance only discovers and indexes postings. It never queues Prepare for the initial backlog.
+- Mission Control's usage card shows today's submissions against the optional daily submission cap from **Job Discovery**.
+- A blocked application ends in your browser. **Open posting** opens the original posting, the extension fills it, and **Mark as Submitted** in the extension records what each field held. Nightswatch does not embed a remote browser or VNC view.
+
+## Browser extension
+
+The Nightswatch Chrome extension (`apps/extension`) fills prepared applications in your own browser. It holds no AI and no database. It reads and writes only through the Nightswatch server.
+
+1. In Nightswatch, open **Settings > Connections > Browser extension** and press **Pair extension**. Nightswatch shows a one-time code that expires after 10 minutes.
+2. In the extension's options page, enter the Nightswatch address, the code, and a name for this browser, then press **Pair**.
+3. Open a prepared posting and click the toolbar button. A side panel opens for that tab.
+
+The side panel matches the tab, and every frame in it, to a posting Nightswatch stored. For a prepared application, it lists the step's required fields and has four buttons.
+
+- **Autofill** fills the form with the stored answers. Each field scrolls into view and is outlined as it fills. A field with no answer is outlined in amber and never guessed.
+- **Draft missing answers** asks Nightswatch to draft the fields on the page that Prepare never saw, then fills them.
+- **Attach resume** sets the tailored resume PDF on the page's upload field.
+- **Mark as Submitted** records the application as submitted, with what each field held. Press it after you press the employer's submit button.
+
+The extension never presses the employer's submit button. **Settings > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
 
 ## Onboarding
 
@@ -59,21 +88,23 @@ A harvest grows the catalog with boards found on the web. It reads Common Crawl'
 The collapsible sidebar holds the single list of application agents. Nightswatch does not duplicate this list on a separate Applications page.
 
 - The top area contains a search input and a filter button for company, status, and related criteria.
-- **Needs Your Input** stays pinned at the top for applications paused for approval or blocker handoff.
-- **Working** and **Submitted** anchor near the bottom directly above the bottom icon dock. **Working** sits above **Submitted**, and **Submitted** starts collapsed.
+- **Needs Your Input** stays pinned at the top for prepared applications and blocker handoffs. Each row names its reason, such as `Ready for your review`, `Finish in your browser`, or `Blocked by CAPTCHA`.
+- **Working** and **Submitted** anchor near the bottom directly above the bottom icon dock. **Working** sits above **Submitted**, and **Submitted** starts collapsed. A row in **Working** shows its Prepare or Submit Runner progress, such as `Queued to prepare` or `Submitting`.
 - The bottom icon dock opens **Gmail** (a recruiting-only feed linked to applications) and **Settings**.
-- Filtered postings stay out of the sidebar.
+- Filtered postings and dismissed postings stay out of the sidebar.
 
 ## Mission Control
 
 Mission Control is the home view shown when you open Nightswatch or click **Nightswatch** in the breadcrumb.
 
-- Top controls include the operating mode selector, global **Paused** switch, live daemon status, **Scan Now**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
+- The top bar holds the **Paste a job URL** input with **Scan now**, **Pause** or **Resume**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
-- **Needs Your Action** lists applications waiting on you, grouped by company.
-- **Recent Findings** lists every open posting that passed your filters, grouped into collapsible companies. Each finding shows a match score from 0 to 100 and the skills you have and lack. The best match comes first.
+- **Needs Your Action** lists applications waiting on you, grouped by company. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
+- **Recent Findings** lists every open posting that passed your filters and is not dismissed, grouped into collapsible companies. Each finding shows a match score from 0 to 100 and the skills you have and lack. The best match comes first.
 - The score comes from your profile skills, base resume, stories, and target roles. It makes no AI call, so an edit to your profile re-scores every finding on the next load.
-- Opening a finding creates its application. **Tailor resume** extracts keywords with the fast model first when the posting has none.
+- Opening a finding creates its application. Hovering a finding shows **Prepare** and **Dismiss**, and hovering a company shows **Dismiss company**.
+
+**Dismiss** hides a posting from findings, and **Dismiss company** hides every open posting of that company. A toast offers **Undo** for 8 seconds. A dismissed posting keeps its application, fields, and tailored resume, and any Prepare job or Submit Runner run waits until you restore it. A posting with a submitted application cannot be dismissed.
 
 ## Application View
 
@@ -81,33 +112,36 @@ Each application opens in a single center canvas with three sections.
 
 - **Job Posting** displays the company logo, title, salary range, location, full description, AI-highlighted matched keywords, missing and stretch skills, and the deterministic filter verdict.
 - **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. It becomes read-only once submitted.
-- **Application Answers** lists every filled form question and answer. Answers are editable while awaiting approval or in manual mode, and become read-only once submitted.
+- **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready`, `needs_review`, or `unresolved`, and comes from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
 
 Each section has its own conversation thread in the bottom composer. **Tailored Resume** and **Application Answers** chats reuse the agentic tool-calling editing loop while the application is editable. After submission, **Tailored Resume** and **Application Answers** lock while **Job Posting** chat stays open for interview preparation.
+
+The floating context card shows **Prepare** while the application has not been prepared and **Submit** where Needs Your Input offers it. Its **Submission** dropdown shows the last Submit Runner run with its outcome, a screenshot of the page, and what each field held.
 
 ## Settings
 
 Settings exposes ten configuration areas for the daemon and candidate profile.
 
-- **General** controls pausing and resuming background work, time zone, and language.
+- **General** controls background work, **Auto Prepare**, **Auto Submit**, time zone, and language.
 - **Profile** stores a single candidate profile in the initial build. It holds contact information, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
 - **Job Discovery** configures target roles, seniority, locations, remote and hybrid preferences, compensation, polling interval (default 15 minutes), how many days closed postings are kept before deletion (default 7), and optional daily submission cap.
 - **Appearance** selects light, dark, or custom themes with SF Pro typography and crisp density.
 - **Notifications** sends Linq alerts only when an application enters **Needs Your Input**. Email alerts and periodic recaps are out of scope for the initial build.
 - **Providers** manages subscription CLIs (`codex`, `claude`, and `agy` OAuth) behind one provider interface. It displays install status, sign-in status, exact login commands, health checks, and token and run counts without dollar cost estimates. API keys and Ollama are excluded from the initial build.
-- **Stage Model Routing** assigns a provider, model, and reasoning effort to each pipeline stage.
+- **Stage Model Routing** assigns a provider, model, and reasoning effort to `extract_keywords`, `tailor_resume`, `draft_answers`, and the two onboarding stages.
 - **Prompts** displays and edits the system prompt for each stage, with a reset-to-default action.
-- **Connections** manages Gmail IMAP, Linq iMessage, job boards, company logos, and portfolio sources with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** shows whether logos come from logo.dev or the free Hunter API, and saves or clears a logo.dev publishable key. Nightswatch never shows a saved key again.
-- **Schedules & Night Mode** defines recurring work windows and one-time sessions with start time, end time, time zone, and operating mode. When enabled, the active schedule sets the operating mode. When disabled, your manual mode selection applies.
+- **Connections** manages Gmail IMAP, Linq iMessage, job boards, company logos, the browser extension, and portfolio sources with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** shows whether logos come from logo.dev or the free Hunter API, and saves or clears a logo.dev publishable key. Nightswatch never shows a saved key again. **Browser extension** issues pairing codes and lists paired browsers with **Revoke**.
+- **Schedules & Night Mode** stores recurring work windows and one-time sessions, each with a name, days or a date, a start time, an end time, and a time zone. No server code reads the windows yet.
 
 ## Build order
 
-Delivery proceeds in seven vertical phases.
+Delivery proceeds in eight vertical phases.
 
 0. **Phase 0 (monorepo skeleton and Docker).** Set up `pnpm` workspaces, `packages/shared`, `apps/server` serving `apps/web`, SQLite with Drizzle migrations, FTS5 indexing, typed seed scenarios, `Dockerfile`, and `docker-compose.yml`.
-1. **Phase 1 (headless engine pipeline).** Build Greenhouse, Ashby, and Lever polling, deterministic filtering, fast AI keyword extraction, agentic Tectonic resume tailoring with diffs, Playwright autofill, and trace and Q&A persistence.
-2. **Phase 2 (API and real-time event stream).** Expose HTTP endpoints for Mission Control stats, sidebar lists, application details, Paste Job URL, and mode switching, plus SSE live updates.
+1. **Phase 1 (headless engine pipeline).** Build Greenhouse, Ashby, and Lever polling, deterministic filtering, fast AI keyword extraction, agentic Tectonic resume tailoring with diffs, and trace persistence.
+2. **Phase 2 (API and real-time event stream).** Expose HTTP endpoints for Mission Control stats, sidebar lists, application details, Paste Job URL, and daemon state, plus SSE live updates.
 3. **Phase 3 (app shell, sidebar, and Mission Control).** Wire onboarding, the collapsible sidebar, and Mission Control to live server data.
 4. **Phase 4 (application canvas).** Build breadcrumbs, vertical snap transitions, the left TOC indicator, the floating context box with the Trace dropdown and context window indicator, and the three-thread composer.
 5. **Phase 5 (Settings control plane).** Implement providers, stage model routing, prompt editing, profile management, job discovery rules, schedules, and Gmail and Linq connections.
-6. **Phase 6 (macOS Electron app).** Wrap `apps/web` in a thin macOS shell supporting Remote homelab connections, Local daemon spawning, Dock badges, and native notifications.
+6. **Phase 6 (Prepare, submit, and the browser extension).** Add Auto Prepare and Auto Submit, Dismiss, the Prepare queue with form capture and typed answers, the Form Driver, the engine API with extension pairing, the Chrome extension, and the Submit Runner.
+7. **Phase 7 (macOS Electron app).** Wrap `apps/web` in a thin macOS shell supporting Remote homelab connections, Local daemon spawning, Dock badges, and native notifications.

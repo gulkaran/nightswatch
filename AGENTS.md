@@ -45,7 +45,7 @@ Store all application state in SQLite managed by `apps/server`.
 
 Read the dedicated document for the area you are working on.
 
-- Read the [product specification](docs/PRODUCT.md) for operating modes, user flows, Settings sections, and build phases.
+- Read the [product specification](docs/PRODUCT.md) for submit modes, Auto Prepare and Auto Submit, user flows, Settings sections, and build phases.
 - Read the [system architecture](docs/ARCHITECTURE.md) for package structure, SQLite tables, pipeline stages, API contracts, and deployment modes.
 - Read the [UI specification](docs/UI_SPEC.md) for visual rules, layout behavior, breadcrumbs, vertical snap transitions, and composer interactions.
 - Read the [Nightswatch verification skill](.agents/skills/verify-nightswatch/SKILL.md) before marking backend or UI work complete.

@@ -42,16 +42,31 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - Collapse or expand the sidebar without losing navigation context.
 - Keep all application agents in the sidebar. Do not add a separate Applications page.
 - Place a search input and a filter trigger at the top of the sidebar to filter by company, status, and related attributes.
-- Pin **Needs Your Input** at the top of the sidebar list so items awaiting review or manual handoff stay visible first.
+- Pin **Needs Your Input** at the top of the sidebar list so items awaiting review or manual handoff stay visible first. Each row's status line names its reason, as the [Needs Your Input reasons](#needs-your-input-reasons) table lists.
 - Anchor **Working** and **Submitted** at the bottom of the sidebar directly above the bottom icon dock. Place **Working** directly above **Submitted**, and render **Submitted** collapsed by default.
 - Render **Gmail** and **Settings** in the bottom icon dock.
-- Exclude `filtered` postings from the sidebar.
+- In **Working**, show a row's Prepare or Submit Runner progress, such as `Queued to prepare`, `Prepare failed`, `Queued to submit`, or `Submitting`.
+- Exclude `filtered` postings and dismissed postings from the sidebar.
+
+### Needs Your Input reasons
+
+`describeNeedsInput` in `apps/web/src/components/sidebar/ApplicationRow.tsx` writes each reason's status line. `nextApplicationAction` in `packages/shared/src/submit.ts` picks the button that **Needs Your Action** and the context card offer. An assisted board always offers **Open posting**.
+
+| Reason | Status line | Next action on an automatic board |
+| --- | --- | --- |
+| `review_before_submit` | `Ready for your review` | **Submit** |
+| `extension_required` | `Finish in your browser` | **Open posting** |
+| `unresolved_fields` | `Answers need your input` | None until every required field has an answer |
+| `blocker_captcha` | `Blocked by CAPTCHA` | **Open posting** |
+| `blocker_auth` | `Sign-in required` | **Open posting** |
+| `submit_unconfirmed` | `Submission not confirmed` | **Open posting** |
+| `blocker_submission_error` | `Submission failed` | **Submit** |
 
 ## Mission Control layout
 
 Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb.
 
-- Place the operating mode selector (`Full Autopilot`, `Approve Before Submit`, `Discover`), global **Paused** switch, live daemon status, **Scan Now** button, and **Paste Job URL** input in the top bar.
+- Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
 - Render **Needs Your Action** and **Recent Findings** as two stacked sections below the activity, usage, and monthly cards.
 - Group the rows of both sections by company. Each company is a collapsible row with its logo, name, and role count. **Needs Your Action** companies start expanded and **Recent Findings** companies start collapsed.
@@ -61,6 +76,8 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 - Under the title, show the location, then up to 3 skills you have and up to 2 you lack, such as `Has Go, React +4 · Missing Rust`.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
 - Hovering or focusing a finding row reveals a **Dismiss** button at its right, and a company row reveals **Dismiss company** in the same column. Findings with a submitted application have none. A dismissal removes its rows at once and shows a toast at the bottom center with **Undo** for 8 seconds.
+- Beside **Dismiss**, show **Prepare** on a finding that has no Prepare job or whose job failed. While a job is queued, running, or failed, the finding's badge reads `Queued`, `Preparing`, or `Prepare failed`.
+- Hovering or focusing a **Needs Your Action** row replaces its badge and time with the row's next action, **Submit** or **Open posting**. **Submit** calls `POST /api/applications/<id>/submit`. **Open posting** opens the posting URL in a new tab.
 
 ## Application View layout and top breadcrumbs
 
@@ -100,9 +117,10 @@ Render a minimal table of contents indicator pinned to the left edge of the Appl
 
 Render a floating context card on the right side of the Application View canvas, visually separate from the bottom-center composer.
 
-- Show the primary action for the current application status. Examples include **Approve & Submit**, manual blocker handoff controls with the original posting link, and the submitted badge with that link.
+- Show the application's status with its source, then the actions its state allows. **Prepare** (or **Prepare again** after a failure) appears while Prepare can run, and **Submit** appears where `nextApplicationAction` offers it. While a job or run is in flight, show its progress instead. **Open original posting** is always present.
+- Include a **Submission** dropdown once a Submit Runner run has finished. Show the outcome (`Confirmed`, `CAPTCHA`, `Sign-in wall`, `Unconfirmed`, `Held back`, or `Failed`), the run's detail, a **View screenshot** link, and the fill report with each field's status and observed value.
 - Provide quick jump buttons for **Resume** and **Answers** that trigger the vertical snap transition and push browser history.
-- Include a compact **Trace** dropdown covering all eight pipeline stages (`discover`, `filter`, `capture_form`, `extract_keywords`, `tailor_resume`, `draft_answers`, `fill`, and `submit`). Show duration, provider and model name, retry count, and error text per stage.
+- Include a compact **Trace** dropdown that lists every recorded step of the eight pipeline stages (`discover`, `filter`, `capture_form`, `extract_keywords`, `tailor_resume`, `draft_answers`, `fill`, and `submit`). Show duration, provider and model name, retry count, and error text per step.
 - Show a **Context window** usage indicator for the active section conversation.
 
 ## Bottom-center context-aware composer
