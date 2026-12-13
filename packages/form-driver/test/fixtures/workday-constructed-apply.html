@@ -137,6 +137,7 @@
   let index = 0;
   const closeLists = () => {
     for (const list of document.querySelectorAll('[data-automation-id="activeListContainer"]')) list.remove();
+    for (const button of document.querySelectorAll('button[aria-expanded="true"]')) button.setAttribute("aria-expanded", "false");
   };
   const popup = (anchor) => {
     closeLists();
@@ -190,6 +191,10 @@
   });
   const SOURCES = ["Company Website", "Employee Referral", "Glassdoor", "Indeed", "Job Fair", "LinkedIn Jobs", "Other"];
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeLists();
+      return;
+    }
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || !input.closest('[data-automation-id="multiSelectContainer"]')) return;
     if (event.keyCode !== 13) return;

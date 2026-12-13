@@ -57,9 +57,9 @@ const PROFILE: PlannedField[] = [
 const DRAFTS: Record<string, AnswerValue> = {
   "source--source": { kind: "search_choice", query: "LinkedIn", accept: ["LinkedIn Jobs"] },
   candidateIsPreviousWorker: { kind: "choice", optionIds: ["false"] },
-  "country--country": { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+  "country--country": { kind: "choice", optionIds: ["Canada"] },
   "address--city": { kind: "text", text: "Toronto" },
-  "phoneNumber--phoneType": { kind: "search_choice", query: "Mobile", accept: ["Mobile"] },
+  "phoneNumber--phoneType": { kind: "choice", optionIds: ["Mobile"] },
   "phoneNumber--phoneNumber": { kind: "text", text: "4165550134" },
 };
 
@@ -153,29 +153,30 @@ describe("Workday's apply flow", () => {
 
   it("leaves a dropdown alone and says so when no option is the answer", async () => {
     const dom = loadWorkday();
+    // Stored from an earlier list that offered Narnia.
+    const country: FormField = {
+      key: "country--country",
+      label: "Country",
+      required: true,
+      source: "page",
+      kind: "single_choice",
+      options: { mode: "static", options: [{ id: "Narnia", label: "Narnia" }] },
+    };
     const report = await fill({
       doc: dom.window.document,
       layout: WORKDAY,
-      fields: PROFILE,
+      fields: [
+        ...PROFILE,
+        { field: country, answer: ready({ kind: "choice", optionIds: ["Narnia"] }) },
+      ],
       actuator: domActuator(),
       timing: FAST,
-      draft: async (gaps) =>
-        gaps
-          .filter((gap) => gap.key === "country--country")
-          .map((gap) => ({
-            key: gap.key,
-            answer: {
-              status: "needs_review",
-              value: { kind: "search_choice", query: "Narnia", accept: ["Narnia"] },
-              origin: "ai",
-            },
-          })),
     });
 
     expect(reported(report, "country--country")).toMatchObject({
       status: "unresolved",
       observed: null,
-      detail: 'No option is one of ["Narnia"]',
+      detail: 'The page offers no option "Narnia"',
     });
     expect(text(dom, "#country--country")).toBe("Select One");
   });
@@ -210,6 +211,49 @@ describe("Workday's apply flow", () => {
       status: "mismatch",
       observed: null,
     });
+  });
+
+  it("drafts a Yes/No dropdown with the options it lists once opened, and picks one by id", async () => {
+    const dom = loadWorkday();
+    nextStep(dom);
+    nextStep(dom);
+    const asked: FormField[] = [];
+
+    const report = await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      fields: PROFILE,
+      actuator: domActuator(),
+      timing: FAST,
+      draft: async (gaps) => {
+        asked.push(...gaps);
+        return [
+          {
+            key: "primaryQuestionnaire--q3",
+            answer: ready({ kind: "choice", optionIds: ["No"] }),
+          },
+        ];
+      },
+    });
+
+    const yesNo = {
+      mode: "static",
+      options: [
+        { id: "Yes", label: "Yes" },
+        { id: "No", label: "No" },
+      ],
+    };
+    expect(asked.filter((field) => field.kind === "single_choice")).toEqual([
+      expect.objectContaining({ key: "primaryQuestionnaire--q1", options: yesNo }),
+      expect.objectContaining({ key: "primaryQuestionnaire--q3", options: yesNo }),
+    ]);
+    expect(reported(report, "primaryQuestionnaire--q3")).toMatchObject({
+      status: "verified",
+      observed: { kind: "choice", optionIds: ["No"] },
+    });
+    expect(text(dom, "#primaryQuestionnaire--q3")).toBe("No");
+    expect(text(dom, "#primaryQuestionnaire--q1")).toBe("Select One");
+    expect(dom.window.document.querySelector('[role="listbox"]')).toBeNull();
   });
 
   it("attaches the tailored resume on the next step, in the Resume/CV section", async () => {

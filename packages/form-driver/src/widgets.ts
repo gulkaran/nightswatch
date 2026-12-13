@@ -2,6 +2,7 @@ import {
   type AnswerAsset,
   type AnswerKind,
   type AnswerValue,
+  type FieldOption,
   type FormField,
   PHONE_CALLING_CODES,
   answerKindForField,
@@ -603,6 +604,32 @@ function fileAdapter(widget: Extract<Widget, { kind: "file" }>, env: AdapterEnv)
   };
 }
 
+async function openList(button: HTMLElement, actuator: Actuator, timing: Timing): Promise<void> {
+  if (optionsOf(button).length === 0) {
+    await actuator.click(button);
+    await waitUntil(() => optionsOf(button).length > 0, timing);
+  }
+}
+
+/**
+ * The options a list button offers. Its listbox renders only while it is open, so this opens it,
+ * reads each option's label as its id, and closes it again.
+ */
+export async function listOptions(
+  widget: Extract<Widget, { kind: "list_button" }>,
+  actuator: Actuator,
+  timing: Timing,
+): Promise<FieldOption[]> {
+  const { button } = widget;
+  await openList(button, actuator, timing);
+  const labels = optionsOf(button)
+    .map(optionText)
+    .filter((label) => label.length > 0);
+  await actuator.press(button, "Escape");
+  await waitUntil(() => optionsOf(button).length === 0, timing);
+  return labels.map((label) => ({ id: label, label }));
+}
+
 /** A button that opens a listbox: it shows the chosen option's label, or a placeholder. */
 function listButtonAdapter(
   widget: Extract<Widget, { kind: "list_button" }>,
@@ -621,10 +648,7 @@ function listButtonAdapter(
       if (answersMatch(value, read())) {
         return OK;
       }
-      if (optionsOf(button).length === 0) {
-        await actuator.click(button);
-        await waitUntil(() => optionsOf(button).length > 0, timing);
-      }
+      await openList(button, actuator, timing);
       const chosen = chooseOptions(field, value, optionsOf(button), optionText);
       if (typeof chosen === "string") {
         await actuator.press(button, "Escape");

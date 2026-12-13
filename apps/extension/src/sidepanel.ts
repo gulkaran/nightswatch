@@ -23,7 +23,7 @@ import {
   probeConnection,
 } from "./lib/connection.js";
 import { h } from "./lib/dom.js";
-import { type Connection, draftFields, markSubmitted, matchTab, resumePdf } from "./lib/engine.js";
+import { type Connection, markSubmitted, matchTab, resumePdf } from "./lib/engine.js";
 import { frameJob } from "./lib/job.js";
 import {
   type FrameEvent,
@@ -320,26 +320,26 @@ function onScreen(current: PreparedView): FillReport[] {
   return current.tab?.forms.map((form) => form.report) ?? [];
 }
 
+/**
+ * Fills the form, drafting the questions Prepare never saw as it goes. The fill opens each
+ * dropdown before drafting, so a question reaches the drafter with the options it lists.
+ */
 async function draftMissing(): Promise<void> {
   const current = prepared();
   if (!current) {
     return;
   }
   const applicationId = current.application.id;
-  const gaps = draftableGaps(onScreen(current), current.application.fields);
-  patch(applicationId, { busy: { action: "draft", label: null, done: 0 }, notice: null });
+  await autofill(true);
   try {
-    await draftFields(connection(), applicationId, gaps);
-    // The drafted answers are stored fields now; fill with them.
+    // The drafted answers are stored fields now.
     const result = await matchTab(connection(), await askWorker({ kind: "tab.urls", tabId }));
     if (result.match === "prepared" && result.application.id === applicationId) {
-      patch(applicationId, { application: result.application, busy: null });
+      patch(applicationId, { application: result.application });
     }
   } catch (error) {
-    patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
-    return;
+    patch(applicationId, { notice: { tone: "error", text: errorText(error) } });
   }
-  await autofill(true);
 }
 
 async function attachResume(): Promise<void> {

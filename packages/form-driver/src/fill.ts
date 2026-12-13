@@ -3,16 +3,23 @@ import {
   type AnswerValue,
   type FieldAnswer,
   type FieldFillReport,
+  type FieldOption,
   type FillReport,
   type FormField,
   describeAnswerMismatch,
 } from "@nightswatch/shared";
 import type { Actuator, FileRef } from "./actuator.js";
 import type { BoardLayout } from "./boards.js";
-import { type PageForm, extract, widgetAnchor } from "./extract.js";
+import { type PageField, type PageForm, extract, widgetAnchor } from "./extract.js";
 import { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";
 import { answersMatch } from "./values.js";
-import { type AdapterEnv, DEFAULT_TIMING, type Timing, adapterFor } from "./widgets.js";
+import {
+  type AdapterEnv,
+  DEFAULT_TIMING,
+  type Timing,
+  adapterFor,
+  listOptions,
+} from "./widgets.js";
 
 /** One stored field of the application and its answer, as Prepare left it. */
 export interface PlannedField {
@@ -195,7 +202,40 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
-  let form: PageForm | null = extract(plan.doc, plan.layout);
+  /** What each list button offered once opened, by key: its listbox renders only while open. */
+  const listed = new Map<string, FieldOption[]>();
+  const withOptions = async (entry: PageField): Promise<PageField> => {
+    const { field, widget } = entry;
+    if (widget.kind !== "list_button" || field.kind !== "single_choice") {
+      return entry;
+    }
+    let options = listed.get(field.key);
+    if (!options) {
+      try {
+        options = await listOptions(widget, plan.actuator, env.timing);
+      } catch {
+        // The field stays a search, which a drafted label can still answer.
+        options = [];
+      }
+      listed.set(field.key, options);
+    }
+    return options.length > 0
+      ? { ...entry, field: { ...field, options: { mode: "static", options } } }
+      : entry;
+  };
+  const read = async (): Promise<PageForm | null> => {
+    const page = extract(plan.doc, plan.layout);
+    if (!page) {
+      return null;
+    }
+    const fields: PageField[] = [];
+    for (const entry of page.fields) {
+      fields.push(await withOptions(entry));
+    }
+    return { ...page, fields };
+  };
+
+  let form: PageForm | null = await read();
   if (!form) {
     return null;
   }
@@ -223,7 +263,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
         report: report(entry, answers.get(key), outcome, env, notes.get(key) ?? null),
       });
     }
-    form = extract(plan.doc, plan.layout) ?? { frameUrl, fields: [] };
+    form = (await read()) ?? { frameUrl, fields: [] };
   }
 
   // The confirming read: a later write can reset an earlier field, or hide a conditional one.
