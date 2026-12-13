@@ -148,6 +148,7 @@ describe("API schemas", () => {
     companyLogoUrl: null,
     title: "Staff Software Engineer",
     source: "greenhouse" as const,
+    postingUrl: "https://job-boards.greenhouse.io/acme/jobs/1",
     status: "needs_input" as const,
     needsInputReason: "review_before_submit" as const,
     filterReason: null,

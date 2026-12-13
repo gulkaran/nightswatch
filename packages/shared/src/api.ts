@@ -58,6 +58,8 @@ export const ApplicationSummarySchema = z.object({
   companyLogoUrl: z.string().nullable(),
   title: z.string().min(1),
   source: SourceIdSchema,
+  /** The posting's page, for finishing an application in the browser. */
+  postingUrl: z.string().url(),
   status: ApplicationStatusSchema,
   needsInputReason: NeedsInputReasonSchema.nullable(),
   filterReason: z.string().nullable(),

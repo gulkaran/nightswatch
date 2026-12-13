@@ -2,6 +2,7 @@ import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { ProviderIcon } from "@/components/brand/ProviderIcon";
 export { CompanyAvatar };
 import { cn } from "@/lib/cn";
+import { describeSubmitProgress } from "@/lib/submit";
 import { formatRelativeTime } from "@/lib/time";
 import type {
   ApplicationLatestStep,
@@ -174,6 +175,10 @@ export function describeApplicationStatus(
 ): ApplicationStatusLabel | null {
   if (application.status === "needs_input") {
     return describeNeedsInput(application.needsInputReason);
+  }
+  const submitting = describeSubmitProgress(application.submitStatus);
+  if (application.status === "working" && submitting) {
+    return { text: submitting, tone: "progress" };
   }
   if (application.prepareStatus === "queued") {
     return { text: "Queued to prepare", tone: "progress" };

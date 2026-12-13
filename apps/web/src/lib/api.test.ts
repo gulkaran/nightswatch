@@ -20,6 +20,7 @@ import {
   preparePosting,
   restorePostings,
   revokePairedExtension,
+  submitApplication,
   triggerBoardScan,
   updateApplicationField,
   updateDaemonState,
@@ -260,6 +261,7 @@ describe("API boundary validation", () => {
         companyLogoUrl: null,
         title: "Staff Frontend Engineer",
         source: "ashby",
+        postingUrl: "https://jobs.ashbyhq.com/linear/1",
         status: "needs_input",
         needsInputReason: "review_before_submit",
         filterReason: null,
@@ -434,6 +436,39 @@ describe("API boundary validation", () => {
     );
     expect(seenUrl).toBe("/api/postings/job-1/prepare");
     expect(result.prepare.status).toBe("queued");
+  });
+
+  it("queues the Submit Runner with POST /api/applications/:id/submit", async () => {
+    let seen = { url: "", method: "" };
+    const result = await submitApplication(
+      "app/1",
+      createJsonFetch(
+        202,
+        {
+          run: {
+            id: "submit-1",
+            applicationId: "app/1",
+            trigger: "user",
+            status: "queued",
+            queuedAt: "2026-12-04T20:10:00Z",
+          },
+        },
+        (url, init) => {
+          seen = { url, method: init?.method ?? "" };
+        },
+      ),
+    );
+    expect(seen).toEqual({ url: "/api/applications/app%2F1/submit", method: "POST" });
+    expect(result.run.status).toBe("queued");
+  });
+
+  it("surfaces the server's refusal to submit on an assisted board", async () => {
+    await expect(
+      submitApplication(
+        "app-1",
+        createJsonFetch(409, { error: "Workday applications are submitted from your browser" }),
+      ),
+    ).rejects.toThrow("Workday applications are submitted from your browser");
   });
 
   it("serializes query filters for GET /api/applications", async () => {

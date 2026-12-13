@@ -1,13 +1,17 @@
 import { Badge } from "@/components/ui/badge";
+import { API_ENDPOINTS } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { canPrepare, describePrepareStatus, usePreparePosting } from "@/lib/prepare";
+import { describeSubmitOutcome, describeSubmitProgress, useSubmitApplication } from "@/lib/submit";
 import type { ActiveApplicationSection } from "@/routes/ApplicationLayout";
 import {
   type ApplicationDetail,
   type ApplicationStatus,
+  type FillStatus,
   type PipelineStage,
   type StageStatus,
   formatAnswerValue,
+  nextApplicationAction,
 } from "@nightswatch/shared";
 import {
   Activity,
@@ -18,8 +22,10 @@ import {
   ExternalLink,
   FileCode2,
   FileText,
+  ImageIcon,
   Lock,
   MessageSquareText,
+  Send,
   Sparkles,
   XCircle,
 } from "lucide-react";
@@ -190,6 +196,126 @@ function PrepareRow({ detail }: { detail: ApplicationDetail }) {
   );
 }
 
+/** Submits through the Submit Runner on an automatic board, or shows a run in flight. */
+function SubmitRow({ detail }: { detail: ApplicationDetail }) {
+  const mutation = useSubmitApplication();
+  const progress = describeSubmitProgress(detail.submitRun?.status ?? null);
+  if (progress && detail.application.status === "working") {
+    return (
+      <div className="flex items-center gap-3 px-4 py-2 text-foreground/90">
+        <Send className="h-4 w-4 shrink-0 animate-pulse text-info-foreground" aria-hidden="true" />
+        <span className="truncate">{progress}</span>
+      </div>
+    );
+  }
+  if (detail.readOnly || nextApplicationAction(detail.application) !== "submit") {
+    return null;
+  }
+  return (
+    <div className="space-y-1 px-4 py-2">
+      <button
+        type="button"
+        disabled={mutation.isPending}
+        onClick={() => mutation.mutate(detail.application.id)}
+        className="flex w-full cursor-pointer items-center gap-3 rounded-md text-left font-medium text-foreground transition-colors hover:text-foreground/80 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <Send className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+        <span className="truncate">Submit</span>
+      </button>
+      {mutation.isError ? (
+        <p className="break-words text-2xs text-error-foreground [overflow-wrap:anywhere]">
+          {mutation.error.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const FILL_STATUS_VARIANTS: Record<FillStatus, "matched" | "missing" | "stretch" | "secondary"> = {
+  verified: "matched",
+  mismatch: "missing",
+  unresolved: "stretch",
+  missing: "secondary",
+};
+
+/** The latest Submit Runner run: how it ended, its screenshot, and what each field held. */
+function SubmissionPanel({ detail }: { detail: ApplicationDetail }) {
+  const [open, setOpen] = useState(false);
+  const run = detail.submitRun;
+  if (run?.status !== "finished") {
+    return null;
+  }
+  return (
+    <div className="py-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground"
+      >
+        <span className="flex shrink-0 items-center gap-3">
+          <Send className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+          <span>Submission</span>
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-secondary-label">
+          <span className="truncate">{describeSubmitOutcome(run.outcome)}</span>
+          <ChevronDown
+            className={cn(
+              "h-3.5 w-3.5 shrink-0 transition-transform duration-150 ease-out",
+              open && "rotate-180",
+            )}
+            aria-hidden="true"
+          />
+        </span>
+      </button>
+
+      {open ? (
+        <div className="max-h-[280px] space-y-2 overflow-y-auto px-3.5 pt-2 pb-1.5">
+          {run.detail ? (
+            <p className="break-words rounded bg-background/70 px-2 py-1 text-2xs text-foreground/85 [overflow-wrap:anywhere]">
+              {run.detail}
+            </p>
+          ) : null}
+          {run.hasScreenshot ? (
+            <a
+              href={API_ENDPOINTS.submitRunScreenshot(detail.application.id, run.id)}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 rounded-md px-1 py-1 text-xs text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground"
+            >
+              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
+              View screenshot
+            </a>
+          ) : null}
+          {run.fillReport ? (
+            <ul aria-label="Fill report" className="space-y-1.5">
+              {run.fillReport.fields.map((entry) => (
+                <li
+                  key={entry.field.key}
+                  className="rounded-lg border border-border bg-background/70 p-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-foreground" title={entry.field.label}>
+                      {entry.field.label}
+                    </span>
+                    <Badge variant={FILL_STATUS_VARIANTS[entry.status]}>{entry.status}</Badge>
+                  </div>
+                  <p className="mt-1 truncate text-2xs text-secondary-label">
+                    {entry.observed ? formatAnswerValue(entry.field, entry.observed) : "Empty"}
+                    {entry.detail ? ` · ${entry.detail}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="px-1 text-xs text-secondary-label">The form was never filled.</p>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function FloatingContextCard({
   detail,
   activeSection,
@@ -254,6 +380,7 @@ export function FloatingContextCard({
           </div>
 
           <PrepareRow detail={detail} />
+          <SubmitRow detail={detail} />
 
           <a
             href={detail.jobPosting.url}
@@ -336,6 +463,8 @@ export function FloatingContextCard({
             </span>
           </button>
         </div>
+
+        <SubmissionPanel detail={detail} />
 
         {/* Group 3: Trace Dropdown */}
         <div className="py-2.5">

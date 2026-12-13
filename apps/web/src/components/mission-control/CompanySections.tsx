@@ -1,10 +1,11 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { describeApplicationStatus } from "@/components/sidebar/ApplicationRow";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { groupByCompany } from "@/lib/group-by-company";
 import { canPrepare, describePrepareStatus } from "@/lib/prepare";
+import { useSubmitApplication } from "@/lib/submit";
 import { formatRelativeTime } from "@/lib/time";
 import {
   type ApplicationStatus,
@@ -12,9 +13,10 @@ import {
   type Finding,
   type FindingMatch,
   isApplicationReadOnly,
+  nextApplicationAction,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, EyeOff, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, ExternalLink, EyeOff, Send, Sparkles, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
@@ -187,9 +189,17 @@ function canDismiss(finding: Finding): boolean {
   return finding.applicationStatus === null || !isApplicationReadOnly(finding.applicationStatus);
 }
 
-function RowTail({ badge, timestamp }: { badge: ReactNode; timestamp: string }) {
+function RowTail({
+  badge,
+  timestamp,
+  className,
+}: {
+  badge: ReactNode;
+  timestamp: string;
+  className?: string;
+}) {
   return (
-    <div className="flex shrink-0 items-center gap-2.5">
+    <div className={cn("flex shrink-0 items-center gap-2.5", className)}>
       {badge}
       <span className="hidden shrink-0 tabular-nums text-xs text-secondary-label sm:inline">
         {formatRelativeTime(timestamp)}
@@ -221,7 +231,7 @@ function NeedsActionCompanyGroup({
       onToggle={() => setOpen((prev) => !prev)}
     >
       {items.map((item) => (
-        <li key={item.id}>
+        <li key={item.id} className="group/needs relative">
           <Link to="/apps/$id" params={{ id: item.id }} className={ROW_CLASS}>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-medium text-foreground">{item.title}</div>
@@ -234,11 +244,64 @@ function NeedsActionCompanyGroup({
                 <Badge variant={STATUS_VARIANTS[item.status]}>{STATUS_LABELS[item.status]}</Badge>
               }
               timestamp={item.updatedAt}
+              // The next action takes the tail's place while it shows.
+              className={
+                nextApplicationAction(item)
+                  ? "transition-opacity duration-100 ease-out group-focus-within/needs:opacity-0 group-hover/needs:opacity-0 pointer-coarse:opacity-0"
+                  : undefined
+              }
             />
           </Link>
+          <NextActionSlot item={item} />
         </li>
       ))}
     </CompanyGroup>
+  );
+}
+
+/**
+ * The row's next step, shown on hover: Submit queues the Submit Runner on an automatic board,
+ * and Open posting sends the user to finish in the browser.
+ */
+function NextActionSlot({ item }: { item: ApplicationSummary }) {
+  const submit = useSubmitApplication();
+  const action = nextApplicationAction(item);
+  if (action === null) {
+    return null;
+  }
+  return (
+    <span
+      className={cn(
+        REVEAL_ON_HOVER_CLASS,
+        "absolute inset-y-0 right-4 gap-1 group-focus-within/needs:opacity-100 group-hover/needs:opacity-100",
+      )}
+    >
+      {action === "submit" ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={`Submit ${item.title}`}
+          title={submit.isError ? submit.error.message : "Fill and submit the application"}
+          disabled={submit.isPending}
+          onClick={() => submit.mutate(item.id)}
+        >
+          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          Submit
+        </Button>
+      ) : (
+        <a
+          href={item.postingUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Open posting ${item.title}`}
+          title="Finish the application in your browser"
+          className={buttonVariants({ variant: "secondary", size: "sm" })}
+        >
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          Open posting
+        </a>
+      )}
+    </span>
   );
 }
 

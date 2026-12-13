@@ -80,6 +80,8 @@ import {
   type StartBoardHarvestRequest,
   type StartOnboardingAgentsRequest,
   StartOnboardingAgentsRequestSchema,
+  type SubmitApplicationResponse,
+  SubmitApplicationResponseSchema,
   type TailorResumeRequest,
   TailorResumeRequestSchema,
   type TailorResumeResponse,
@@ -157,6 +159,9 @@ export const API_ENDPOINTS = {
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
+  applicationSubmit: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit`,
+  submitRunScreenshot: (applicationId: string, runId: string) =>
+    `/api/applications/${encodeURIComponent(applicationId)}/submit-runs/${encodeURIComponent(runId)}/screenshot.png`,
   applicationField: (applicationId: string, fieldKey: string) =>
     `/api/applications/${encodeURIComponent(applicationId)}/fields/${encodeURIComponent(fieldKey)}`,
   events: "/api/events",
@@ -532,6 +537,20 @@ export function preparePosting(
     url: API_ENDPOINTS.postingPrepare(postingId),
     method: "POST",
     parse: (payload) => parseApiResponse(PreparePostingResponseSchema, payload, "prepare posting"),
+    fetchImpl,
+  });
+}
+
+/** Queues the Submit Runner for a prepared application on an automatic board. */
+export function submitApplication(
+  applicationId: string,
+  fetchImpl?: FetchLike,
+): Promise<SubmitApplicationResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationSubmit(applicationId),
+    method: "POST",
+    parse: (payload) =>
+      parseApiResponse(SubmitApplicationResponseSchema, payload, "submit application"),
     fetchImpl,
   });
 }
