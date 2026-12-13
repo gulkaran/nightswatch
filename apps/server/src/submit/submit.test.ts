@@ -423,6 +423,12 @@ describe("Submit Runner", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(restarted.browser.opened).toHaveLength(0);
     expect((await restarted.detail(WORKABLE.app)).submitRun?.id).toBe(finished(done).id);
+
+    // The click may have gone through, so Submit can't send it again.
+    const again = await restarted.submit(WORKABLE.app);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: "Finish this application on the posting" });
+    expect(restarted.browser.opened).toHaveLength(0);
   });
 
   it("holds back a form whose fields didn't take their answers, with the fill report", async () => {
@@ -467,6 +473,11 @@ describe("Submit Runner", () => {
       "page",
     );
     expect(harness.draftPrompts).toHaveLength(1);
+    const early = await harness.submit(WORKABLE.app);
+    expect(early.status).toBe(409);
+    expect(await early.json()).toEqual({
+      error: "Answer every required field before submitting",
+    });
   });
 
   it("finishes a run whose browser fails as blocker_submission_error", async () => {

@@ -1,16 +1,20 @@
 import crypto from "node:crypto";
 import {
+  type ApplicationStatus,
   ApplicationStatusSchema,
   type BoardSubmitOutcomes,
   FillReportSchema,
   type NeedsInputReason,
+  NeedsInputReasonSchema,
   SOURCE_REGISTRY,
+  type SourceId,
   SourceIdSchema,
   type SubmitOutcome,
   SubmitOutcomeSchema,
   type SubmitRun,
   SubmitRunSchema,
   type SubmitTrigger,
+  nextApplicationAction,
 } from "@nightswatch/shared";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
@@ -60,9 +64,10 @@ export type EnqueueSubmitResult =
   | { kind: "refused"; message: string };
 
 /**
- * Queues a Submit Runner run, which puts the application in Working. The user submits from Needs
- * Your Input; Auto Submit submits from the Working state Prepare leaves. Idempotent: an
- * application with an unfinished run keeps it.
+ * Queues a Submit Runner run, which puts the application in Working. The user submits only where
+ * Needs Your Input offers Submit, so a CAPTCHA, a sign-in, or an unconfirmed click (which may have
+ * gone through) is never submitted again. Auto Submit submits from the Working state Prepare
+ * leaves. Idempotent: an application with an unfinished run keeps it.
  */
 export function enqueueSubmit(
   db: AppDatabase,
@@ -72,7 +77,11 @@ export function enqueueSubmit(
 ): EnqueueSubmitResult {
   return db.transaction((tx) => {
     const app = tx
-      .select({ status: applications.status, source: jobPostings.source })
+      .select({
+        status: applications.status,
+        needsInputReason: applications.needsInputReason,
+        source: jobPostings.source,
+      })
       .from(applications)
       .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
       .where(eq(applications.id, applicationId))
@@ -98,12 +107,14 @@ export function enqueueSubmit(
       } as const;
     }
     const status = ApplicationStatusSchema.parse(app.status);
-    const from = trigger === "user" ? "needs_input" : "working";
-    if (status !== from) {
-      return {
-        kind: "refused",
-        message: `An application in status "${status}" can't be submitted`,
-      } as const;
+    const refusal = submitRefusal(
+      trigger,
+      status,
+      NeedsInputReasonSchema.nullable().parse(app.needsInputReason),
+      source,
+    );
+    if (refusal !== null) {
+      return { kind: "refused", message: refusal } as const;
     }
 
     const queuedAt = now.toISOString();
@@ -119,6 +130,28 @@ export function enqueueSubmit(
     }
     return { kind: "enqueued", run: toSubmitRun(row) } as const;
   });
+}
+
+function submitRefusal(
+  trigger: SubmitTrigger,
+  status: ApplicationStatus,
+  needsInputReason: NeedsInputReason | null,
+  source: SourceId,
+): string | null {
+  if (trigger === "auto") {
+    return status === "working" ? null : `An application in status "${status}" can't be submitted`;
+  }
+  if (status !== "needs_input") {
+    return `An application in status "${status}" can't be submitted`;
+  }
+  switch (nextApplicationAction({ source, status, needsInputReason })) {
+    case "submit":
+      return null;
+    case "open_posting":
+      return "Finish this application on the posting";
+    case null:
+      return "Answer every required field before submitting";
+  }
 }
 
 /**
