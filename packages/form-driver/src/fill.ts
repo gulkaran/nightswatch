@@ -152,12 +152,21 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
   const drafted = new Set<string>();
   const notes = new Map<string, string>();
 
+  /**
+   * A gap needs a draft when the plan has no answer for it, or holds one of a kind the page's
+   * field can't take, such as a phone answer for the plain text box Ashby renders.
+   */
+  const needsDraft = (entry: ReconciledField) => {
+    if (!entry.gap || drafted.has(entry.field.key)) {
+      return false;
+    }
+    const value = answers.get(entry.field.key)?.value;
+    return (
+      value === undefined || (value !== null && describeAnswerMismatch(entry.field, value) !== null)
+    );
+  };
   const draftGaps = async (pending: readonly ReconciledField[]) => {
-    const gaps = pending
-      .filter(
-        (entry) => entry.gap && !answers.has(entry.field.key) && !drafted.has(entry.field.key),
-      )
-      .map((entry) => entry.field);
+    const gaps = pending.filter(needsDraft).map((entry) => entry.field);
     if (!plan.draft || gaps.length === 0) {
       return;
     }

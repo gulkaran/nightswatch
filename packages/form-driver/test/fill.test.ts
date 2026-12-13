@@ -452,6 +452,29 @@ describe("fill on a search typeahead", () => {
     });
   });
 
+  it("drafts again a stored answer the page's field can't hold", async () => {
+    const dom = loadPage("ashby");
+    const drafted: FormField[][] = [];
+    const report = await run(dom, "ashby", {
+      fields: plan(storedSchema("ashby"), { phone: CANADIAN_PHONE }),
+      draft: async (gaps) => {
+        drafted.push(gaps);
+        return gaps
+          .filter((gap) => gap.key === "phone")
+          .map((gap) => ({ key: gap.key, answer: ready({ kind: "text", text: "+14165550134" }) }));
+      },
+    });
+    // The API calls it a phone; the page renders a plain text box.
+    expect(drafted.flat().find((gap) => gap.key === "phone")).toMatchObject({
+      kind: "text",
+      source: "page",
+    });
+    expect(reported(report, "phone")).toMatchObject({
+      status: "verified",
+      observed: { kind: "text", text: "+14165550134" },
+    });
+  });
+
   it("stops at the pass cap and says which fields came after it", async () => {
     const dom = loadPage("greenhouse");
     emulateSchoolSearch(dom, (option) => {
