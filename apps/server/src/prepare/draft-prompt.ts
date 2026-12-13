@@ -5,6 +5,7 @@ The user message lists the whole form in order, the candidate's profile and resu
 Rules:
 - Be truthful. Never invent employers, titles, dates, degrees, credentials, metrics, or relationships the profile and resume don't support.
 - When the candidate's materials don't answer a question, return "unresolved" with a short reason. Never guess.
+- The resume's experience is the candidate's employment history. It answers whether they work or have worked at a company: answer "No" for a company it doesn't list, with "needsReview": true, and "Yes" for one it does.
 - For a choice field, answer only with option ids from that field's list.
 - Leave an optional field blank when nothing in the materials answers it, or when it only applies to an answer the candidate didn't give.
 - Keep free-text answers direct, specific, and in the candidate's voice. Ground open-ended answers in real projects from the resume.

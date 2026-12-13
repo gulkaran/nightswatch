@@ -78,12 +78,16 @@ async function setup(
 /** A model double that records what it was asked and replies with the given answers. */
 function stubRunner(reply: (prompt: string) => unknown): StructuredProviderRunner & {
   prompts: string[];
+  systemPrompts: string[];
 } {
   const prompts: string[] = [];
+  const systemPrompts: string[] = [];
   return {
     prompts,
+    systemPrompts,
     async runStructured<T>(request: ProviderRunRequest<T>) {
       prompts.push(request.userPrompt);
+      systemPrompts.push(request.systemPrompt);
       return {
         data: request.schema.parse(reply(request.userPrompt)),
         provider: request.provider,
@@ -339,6 +343,50 @@ describe("draftAnswers", () => {
     // A field the model skipped is unresolved, never guessed.
     expect(answerOf(fields, "question_65173351").status).toBe("unresolved");
     expect(fieldOf(fields, "question_65173353").kind).toBe("single_choice");
+  });
+
+  it("asks whether the candidate worked at a company against the resume's work history", async () => {
+    const handle = await setup();
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "worked_here",
+          label: "Have you previously worked at Linear?",
+          required: true,
+          source: "api",
+          kind: "single_choice",
+          options: {
+            mode: "static",
+            options: [
+              { id: "1", label: "Yes" },
+              { id: "0", label: "No" },
+            ],
+          },
+        },
+      ],
+      { replace: false, now: new Date().toISOString() },
+    );
+    const runner = stubRunner(() => ({ answers: [] }));
+    await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      fieldKeys: ["worked_here"],
+      runner,
+      target: { provider: "codex" },
+    });
+
+    const [prompt = "", system = ""] = [runner.prompts[0], runner.systemPrompts[0]];
+    expect(draftedKeys(prompt)).toEqual(["worked_here"]);
+    expect(prompt).toContain(
+      "## Resume\nLed frontend architecture for a multi-tenant developer console",
+    );
+    // Absence from the resume answers the question; it isn't a missing fact.
+    expect(system).toContain("The resume's experience is the candidate's employment history.");
+    expect(system).toContain(
+      'answer "No" for a company it doesn\'t list, with "needsReview": true',
+    );
   });
 
   it("never overwrites a user's answer and drafts only the requested fields", async () => {
