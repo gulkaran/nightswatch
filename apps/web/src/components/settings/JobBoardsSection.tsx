@@ -9,6 +9,7 @@ import {
   startBoardHarvest,
   updateBoardStatus,
 } from "@/lib/api";
+import { countOf } from "@/lib/plural";
 import { formatRelativeTime } from "@/lib/time";
 import {
   type AtsSourceId,
@@ -90,8 +91,8 @@ function HarvestStatus({ run }: { run: BoardHarvestRun | null }) {
         </Badge>
         Started at{" "}
         {new Date(run.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.{" "}
-        {run.reports.length} of {run.sources.length} sources done, {NUMBER.format(totals.inserted)}{" "}
-        boards added so far.
+        {run.reports.length} of {run.sources.length} sources done,{" "}
+        {countOf(totals.inserted, "board")} added so far.
       </p>
     );
   }
@@ -108,8 +109,8 @@ function HarvestStatus({ run }: { run: BoardHarvestRun | null }) {
   return (
     <p className="text-xs text-muted-foreground">
       Last harvest {formatRelativeTime(run.finishedAt ?? run.startedAt)}
-      {run.dryRun ? " (dry run)" : ""}: {NUMBER.format(totals.inserted)} boards added from{" "}
-      {NUMBER.format(totals.candidates)} candidates, {NUMBER.format(totals.probed)} probed.
+      {run.dryRun ? " (dry run)" : ""}: {countOf(totals.inserted, "board")} added from{" "}
+      {countOf(totals.candidates, "candidate")}, {NUMBER.format(totals.probed)} probed.
       {sourceErrors.length > 0
         ? ` Common Crawl failed for ${sourceErrors.map((report) => SOURCE_REGISTRY[report.source].label).join(", ")}.`
         : ""}

@@ -1,4 +1,5 @@
 import { cn } from "@/lib/cn";
+import { countOf } from "@/lib/plural";
 import type { MissionControlActivity } from "@nightswatch/shared";
 import { CalendarDays } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -129,7 +130,7 @@ export function ActivityHeatmapCard({
           {hoveredCell
             ? hoveredCell.isFuture
               ? hoveredCell.label
-              : `${hoveredCell.count} ${hoveredCell.count === 1 ? "application" : "applications"} · ${hoveredCell.label}`
+              : `${countOf(hoveredCell.count, "application")} · ${hoveredCell.label}`
             : null}
         </span>
       </div>
@@ -137,7 +138,7 @@ export function ActivityHeatmapCard({
       <div
         className="grid grid-flow-col grid-rows-7 gap-[3px]"
         role="img"
-        aria-label={`Application submission activity over the last ${WEEKS_TO_SHOW} weeks: ${activity.totalSubmitted} applications sent`}
+        aria-label={`Application submission activity over the last ${WEEKS_TO_SHOW} weeks: ${countOf(activity.totalSubmitted, "application")} sent`}
         onMouseLeave={() => setHoveredCell(null)}
       >
         {cells.map((cell) => (
@@ -145,9 +146,7 @@ export function ActivityHeatmapCard({
             key={cell.dateKey}
             onMouseEnter={() => setHoveredCell(cell)}
             title={
-              cell.isFuture
-                ? cell.label
-                : `${cell.count} ${cell.count === 1 ? "application" : "applications"} on ${cell.label}`
+              cell.isFuture ? cell.label : `${countOf(cell.count, "application")} on ${cell.label}`
             }
             className={cn(
               "aspect-square w-full rounded-[2.5px] transition-[transform,filter] duration-100 ease-out",

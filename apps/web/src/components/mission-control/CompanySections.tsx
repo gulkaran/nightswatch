@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { groupByCompany } from "@/lib/group-by-company";
+import { countOf } from "@/lib/plural";
 import { canPrepare, describePrepareStatus } from "@/lib/prepare";
 import { useSubmitApplication } from "@/lib/submit";
 import { formatRelativeTime } from "@/lib/time";
@@ -151,7 +152,7 @@ function CompanyGroup({
   return (
     <div>
       <div className="group/company flex items-center gap-3 px-4 py-2.5">
-        <Disclosure open={open} onToggle={onToggle} label={`${company}, ${count} roles`}>
+        <Disclosure open={open} onToggle={onToggle} label={`${company}, ${countOf(count, "role")}`}>
           <CompanyAvatar
             company={company}
             logoUrl={companyLogoUrl}

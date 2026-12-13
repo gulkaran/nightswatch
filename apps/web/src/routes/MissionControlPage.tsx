@@ -21,6 +21,7 @@ import {
   updateDaemonState,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { countOf } from "@/lib/plural";
 import { usePreparePosting } from "@/lib/prepare";
 import { formatRelativeTime } from "@/lib/time";
 import type {
@@ -251,8 +252,8 @@ export function MissionControlPage() {
                 : "Board scan complete"}
             </span>
             <span className="tabular-nums text-muted-foreground">
-              {lastScanResult.boardsPolled} boards · {lastScanResult.discoveredCount} new ·{" "}
-              {lastScanResult.passedCount} passed · {lastScanResult.skippedCount} skipped
+              {countOf(lastScanResult.boardsPolled, "board")} · {lastScanResult.discoveredCount} new
+              · {lastScanResult.passedCount} passed · {lastScanResult.skippedCount} skipped
             </span>
             {lastScanResult.boardsCoolingDown > 0 ? (
               <Badge variant="stretch">{lastScanResult.boardsCoolingDown} cooling down</Badge>
