@@ -1,4 +1,13 @@
-export { type Actuator, type FileRef, domActuator } from "./actuator.js";
+export {
+  type Actuator,
+  type ActuatorBridge,
+  BRIDGE_TARGET_ATTRIBUTE,
+  type BridgeAction,
+  type FileRef,
+  bridgeActuator,
+  domActuator,
+} from "./actuator.js";
+export { type PageBlocker, detectBlocker } from "./blockers.js";
 export {
   BOARD_LAYOUTS,
   type BoardLayout,

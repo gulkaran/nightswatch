@@ -1,10 +1,9 @@
 /**
  * Synthetic widget behavior. A saved page keeps a widget's real markup but none of its scripts,
  * so these reproduce what the widget's own code does with the events the Form Driver sends. Each
- * follows the DOM the live widget rendered on the posting named beside it.
+ * follows the DOM the live widget rendered on the posting named beside it. They take a plain
+ * `Document`, so the jsdom suite and the verify harness's fixture server share them.
  */
-import type { JSDOM } from "jsdom";
-
 export interface SelectOption {
   label: string;
   /** intl-tel-input region code a country picker's option shows a flag for. */
@@ -31,8 +30,7 @@ function required<T>(value: T | null | undefined, what: string): T {
  * the control when it opens, the input points at the listbox through `aria-controls`, a chosen
  * option shows in `.select__single-value`, and an async list shows "Loading..." until it lands.
  */
-export function emulateReactSelect(dom: JSDOM, id: string, behavior: ReactSelectBehavior): void {
-  const doc = dom.window.document;
+export function emulateReactSelect(doc: Document, id: string, behavior: ReactSelectBehavior): void {
   const input = required(doc.getElementById(id), `#${id}`) as HTMLInputElement;
   const control = required(input.closest(".select__control"), "react-select control");
   const values = required(control.querySelector(".select__value-container"), "value container");
@@ -146,8 +144,7 @@ export function filtered(options: readonly SelectOption[], query: string): Selec
 }
 
 /** The intl-tel-input stylesheet rule that hides a closed dropdown. */
-function addItiStylesheet(dom: JSDOM): void {
-  const doc = dom.window.document;
+function addItiStylesheet(doc: Document): void {
   const style = doc.createElement("style");
   style.textContent = ".iti__hide { display: none; }";
   doc.head.append(style);
@@ -166,9 +163,8 @@ function formatNanp(input: HTMLInputElement): void {
  * one swaps the button's flag class and its "+1" dial code. Typing a North American number formats
  * it as "(416) 555-0134".
  */
-export function emulateIntlTelInput(dom: JSDOM, iti: Element): void {
-  addItiStylesheet(dom);
-  const doc = dom.window.document;
+export function emulateIntlTelInput(doc: Document, iti: Element): void {
+  addItiStylesheet(doc);
   const button = required(iti.querySelector<HTMLElement>(".iti__selected-country"), "iti button");
   const dropdown = required(
     doc.getElementById(button.getAttribute("aria-controls") ?? ""),
@@ -213,9 +209,8 @@ export function selectItiCountry(iti: Element, region: string, dial: string, nam
  * the board's "Country" react-select drives it. Its options read "Canada +1" with a flag, the
  * chosen one shows only the flag and "+1", and choosing calls `setCountry` on the phone widget.
  */
-export function emulateGreenhousePhone(dom: JSDOM): void {
-  addItiStylesheet(dom);
-  const doc = dom.window.document;
+export function emulateGreenhousePhone(doc: Document): void {
+  addItiStylesheet(doc);
   const iti = required(doc.querySelector("#application-form .iti"), "Greenhouse phone widget");
   const input = required(iti.querySelector<HTMLInputElement>("#phone"), "#phone");
   const countries: SelectOption[] = Array.from(
@@ -227,7 +222,7 @@ export function emulateGreenhousePhone(dom: JSDOM): void {
     },
   );
   const byLabel = new Map(countries.map((country) => [country.label, country]));
-  emulateReactSelect(dom, "country", {
+  emulateReactSelect(doc, "country", {
     load: (query) => filtered(countries, query),
     onSelect: (option) => {
       const dial = option.shown?.slice(1) ?? "";
@@ -239,7 +234,7 @@ export function emulateGreenhousePhone(dom: JSDOM): void {
 }
 
 /** Ashby's Yes and No buttons (jobs.ashbyhq.com/openai): pressing one sets `aria-pressed`. */
-export function emulateAshbyYesNo(dom: JSDOM, container: Element): void {
+export function emulateAshbyYesNo(doc: Document, container: Element): void {
   const yes = required(container.querySelector<HTMLElement>('[data-option="yes"]'), "Yes button");
   const no = required(container.querySelector<HTMLElement>('[data-option="no"]'), "No button");
   const box = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -261,11 +256,10 @@ export function emulateAshbyYesNo(dom: JSDOM, container: Element): void {
  * that finishes the upload, so a test decides when it lands, or that it never does.
  */
 export function emulateGreenhouseUpload(
-  dom: JSDOM,
+  doc: Document,
   key: string,
   land: (finish: () => void) => void,
 ): void {
-  const doc = dom.window.document;
   const input = required(doc.getElementById(key), `#${key}`) as HTMLInputElement;
   const container = required(input.closest(".file-upload"), "uploader");
   const wrapper = required(container.querySelector(".file-upload__wrapper"), "uploader wrapper");

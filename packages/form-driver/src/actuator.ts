@@ -127,3 +127,53 @@ export function domActuator(): Actuator {
     },
   };
 }
+
+/** The attribute that names the element a bridged action targets, while the action runs. */
+export const BRIDGE_TARGET_ATTRIBUTE = "data-nightswatch-target";
+
+/** One action the page hands to the driver outside it, aimed at the element `selector` finds. */
+export type BridgeAction =
+  | { op: "click"; selector: string }
+  | { op: "type"; selector: string; text: string }
+  | { op: "press"; selector: string; key: string }
+  | { op: "setFiles"; selector: string; file: { name: string; type: string } };
+
+/** Performs a bridged action with trusted input, such as a Playwright function the page calls. */
+export type ActuatorBridge = (action: BridgeAction) => Promise<void>;
+
+let bridgeTargets = 0;
+
+/**
+ * An Actuator whose clicks, keystrokes, and files come from the driver outside the page, so the
+ * page sees trusted events. The element is marked for the action's length so the driver can find
+ * it. Values still go through the native setter. A click the driver can't make (the element has
+ * no box to click) falls back to DOM events.
+ */
+export function bridgeActuator(bridge: ActuatorBridge): Actuator {
+  const dom = domActuator();
+  const aimed = async (el: Element, act: (selector: string) => Promise<void>) => {
+    const id = String(++bridgeTargets);
+    el.setAttribute(BRIDGE_TARGET_ATTRIBUTE, id);
+    try {
+      await act(`[${BRIDGE_TARGET_ATTRIBUTE}="${id}"]`);
+    } finally {
+      el.removeAttribute(BRIDGE_TARGET_ATTRIBUTE);
+    }
+  };
+  return {
+    setValue: dom.setValue,
+    async click(el) {
+      try {
+        await aimed(el, (selector) => bridge({ op: "click", selector }));
+      } catch {
+        await dom.click(el);
+      }
+    },
+    type: (el, text) => aimed(el, (selector) => bridge({ op: "type", selector, text })),
+    press: (el, key) => aimed(el, (selector) => bridge({ op: "press", selector, key })),
+    setFiles: (el, file) =>
+      aimed(el, (selector) =>
+        bridge({ op: "setFiles", selector, file: { name: file.name, type: file.type } }),
+      ),
+  };
+}

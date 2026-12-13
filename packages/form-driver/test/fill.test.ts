@@ -251,7 +251,7 @@ describe("fill reads the typed value a widget holds, not what it displays", () =
     const iti = query(dom, `form[data-ui="application-form"] .iti`);
     // The saved page opened on Canada; start from the United States, which shares +1.
     selectItiCountry(iti, "us", "1", "United States");
-    emulateIntlTelInput(dom, iti);
+    emulateIntlTelInput(dom.window.document, iti);
     const steps: FillStep[] = [];
 
     const report = await run(dom, "workable", {
@@ -277,7 +277,7 @@ describe("fill reads the typed value a widget holds, not what it displays", () =
 
   it("fills a United States number when the widget already shows +1 for Canada", async () => {
     const dom = loadPage("workable");
-    emulateIntlTelInput(dom, query(dom, `form[data-ui="application-form"] .iti`));
+    emulateIntlTelInput(dom.window.document, query(dom, `form[data-ui="application-form"] .iti`));
     const us: AnswerValue = { kind: "phone", e164: "+14155550134", region: "US" };
     const report = await run(dom, "workable", {
       fields: plan(storedSchema("workable"), { phone: us }),
@@ -287,7 +287,7 @@ describe("fill reads the typed value a widget holds, not what it displays", () =
 
   it("chooses Canada in Greenhouse's country picker, which shows only the flag and +1", async () => {
     const dom = loadPage("greenhouse");
-    emulateGreenhousePhone(dom);
+    emulateGreenhousePhone(dom.window.document);
     const report = await run(dom, "greenhouse", {
       fields: plan(storedSchema("greenhouse"), { phone: CANADIAN_PHONE }),
     });
@@ -326,7 +326,7 @@ const SCHOOLS: SelectOption[] = [
 /** Greenhouse's school field: each query is a network request answered with at most ten schools. */
 function emulateSchoolSearch(dom: JSDOM, onSelect?: (option: SelectOption) => void) {
   const queries: string[] = [];
-  emulateReactSelect(dom, "school--0", {
+  emulateReactSelect(dom.window.document, "school--0", {
     load: (text) => {
       queries.push(text);
       return new Promise((resolve) =>
@@ -525,7 +525,9 @@ describe("fill reports every field of the stored plan", () => {
 
   it("waits for Greenhouse's uploader to show the uploaded file", async () => {
     const dom = loadPage("greenhouse");
-    emulateGreenhouseUpload(dom, "resume", (finish) => dom.window.setTimeout(finish, 100));
+    emulateGreenhouseUpload(dom.window.document, "resume", (finish) =>
+      dom.window.setTimeout(finish, 100),
+    );
     const report = await run(dom, "greenhouse", {
       actuator: fileActuator(dom),
       files: { tailored_resume: RESUME },
@@ -547,7 +549,7 @@ describe("fill reports every field of the stored plan", () => {
 
   it("reports an upload that never lands", async () => {
     const dom = loadPage("greenhouse");
-    emulateGreenhouseUpload(dom, "resume", () => {});
+    emulateGreenhouseUpload(dom.window.document, "resume", () => {});
     const report = await run(dom, "greenhouse", {
       actuator: fileActuator(dom),
       files: { tailored_resume: RESUME },
@@ -579,7 +581,7 @@ describe("fill reports every field of the stored plan", () => {
 
   it("presses Ashby's Yes and No buttons and maps its radios to stored option ids", async () => {
     const dom = loadPage("ashby");
-    emulateAshbyYesNo(dom, query(dom, ".ashby-application-form-input-yesno"));
+    emulateAshbyYesNo(dom.window.document, query(dom, ".ashby-application-form-input-yesno"));
     const report = await run(dom, "ashby", {
       fields: plan(storedSchema("ashby"), {
         _systemfield_name: { kind: "text", text: "Ada Lovelace" },
