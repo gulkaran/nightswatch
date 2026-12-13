@@ -14,28 +14,31 @@ RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/form-driver/package.json packages/form-driver/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 
 RUN pnpm install --frozen-lockfile
 
 COPY packages/shared packages/shared
+COPY packages/form-driver packages/form-driver
 COPY apps/server apps/server
 COPY apps/web apps/web
 
-RUN pnpm run build \
+RUN pnpm --filter @nightswatch/shared run build \
+  && pnpm --filter @nightswatch/form-driver run build \
+  && pnpm --filter @nightswatch/web run build \
+  && pnpm --filter @nightswatch/server run build \
   && pnpm prune --prod \
-  && mkdir -p packages/shared/node_modules apps/server/node_modules apps/server/drizzle
+  && mkdir -p packages/shared/node_modules packages/form-driver/node_modules apps/server/node_modules apps/server/drizzle
 
 FROM node:24-bookworm-slim AS runtime
 
 ARG TARGETARCH
-ARG PLAYWRIGHT_VERSION=1.65.2
+ARG PLAYWRIGHT_VERSION=1.66.0
 ARG TECTONIC_VERSION=0.17.0
 
 WORKDIR /app
-
-ENV PLAYWRIGHT_BROWSERS_PATH="/ms-playwright"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates \
@@ -49,15 +52,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   libssl3 \
   tar \
   xz-utils \
-  && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}" \
-  && npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
-  && chmod -R a+rX "${PLAYWRIGHT_BROWSERS_PATH}" \
-  && rm -rf /var/lib/apt/lists/* /root/.npm
+  && rm -rf /var/lib/apt/lists/*
+
+# The Submit Runner drives installed Google Chrome, which ships for linux/amd64 only.
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+  if [ "${arch}" = "amd64" ]; then \
+    npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chrome \
+    && rm -rf /var/lib/apt/lists/* /root/.npm; \
+  else \
+    echo "Skipping Google Chrome on ${arch}: the Submit Runner is unavailable on this image"; \
+  fi
 
 RUN set -eux; \
   arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
   case "${arch}" in \
-    amd64) target="x86_64-unknown-linux-gnu" ;; \
+    amd64) target="x86_64-unknown-linux-musl" ;; \
     arm64) target="aarch64-unknown-linux-musl" ;; \
     *) echo "Unsupported TARGETARCH: ${arch}" >&2; exit 1 ;; \
   esac; \
@@ -72,6 +81,9 @@ COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/packages/shared/package.json ./packages/shared/package.json
 COPY --from=builder --chown=node:node /app/packages/shared/dist ./packages/shared/dist
 COPY --from=builder --chown=node:node /app/packages/shared/node_modules ./packages/shared/node_modules
+COPY --from=builder --chown=node:node /app/packages/form-driver/package.json ./packages/form-driver/package.json
+COPY --from=builder --chown=node:node /app/packages/form-driver/dist ./packages/form-driver/dist
+COPY --from=builder --chown=node:node /app/packages/form-driver/node_modules ./packages/form-driver/node_modules
 COPY --from=builder --chown=node:node /app/apps/server/package.json ./apps/server/package.json
 COPY --from=builder --chown=node:node /app/apps/server/dist ./apps/server/dist
 COPY --from=builder --chown=node:node /app/apps/server/node_modules ./apps/server/node_modules
@@ -91,8 +103,7 @@ ENV PATH="/data/bin:${PATH}" \
   NIGHTSWATCH_WEB_DIST="/app/apps/web/dist" \
   XDG_CONFIG_HOME="/data/config" \
   XDG_DATA_HOME="/data/share" \
-  XDG_CACHE_HOME="/data/cache" \
-  PLAYWRIGHT_BROWSERS_PATH="/ms-playwright"
+  XDG_CACHE_HOME="/data/cache"
 
 EXPOSE 3000
 

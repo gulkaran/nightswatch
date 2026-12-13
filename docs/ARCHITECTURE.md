@@ -296,7 +296,7 @@ One codebase supports both homelab and local desktop operation.
 
 ## Persistent `/data/bin` CLI strategy in Docker
 
-The `Dockerfile` builds on `node:24-bookworm-slim` and pre-installs Playwright Chromium (in `/ms-playwright`) and the architecture-matched Tectonic binary (in `/usr/local/bin/tectonic`). It intentionally excludes `codex`, `claude`, and `agy` CLIs from the image. The Submit Runner launches Google Chrome (`channel: "chrome"`), which the image does not install.
+The `Dockerfile` builds on `node:24-bookworm-slim` and pre-installs the static musl Tectonic binary for the target architecture (in `/usr/local/bin/tectonic`). On `linux/amd64` it also installs Google Chrome, which the Submit Runner launches with `channel: "chrome"`. Google ships no Linux arm64 build, so `linux/arm64` images have no Submit Runner and assisted submission through the extension is the only path there. It intentionally excludes `codex`, `claude`, and `agy` CLIs from the image.
 
 Instead, the container configures persistent paths inside the `/data` volume.
 
