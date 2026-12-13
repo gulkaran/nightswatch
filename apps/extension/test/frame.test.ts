@@ -81,7 +81,7 @@ describe("reading a frame", () => {
 
 describe("filling a frame", () => {
   it("fills planned answers and outlines the question nobody answered, leaving it blank", async () => {
-    const reply = await fillFrame(document, JOB, {}, {});
+    const { reply } = await fillFrame(document, JOB, {}, {});
 
     expect(statuses(reply)).toEqual({
       first_name: "verified",
@@ -98,7 +98,7 @@ describe("filling a frame", () => {
     const asked: string[] = [];
     const drafted: AnswerValue = { kind: "text", text: "The data platform is the product." };
 
-    const reply = await fillFrame(
+    const { reply } = await fillFrame(
       document,
       JOB,
       {},

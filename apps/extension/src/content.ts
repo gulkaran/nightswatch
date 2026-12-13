@@ -86,7 +86,7 @@ async function handle(request: FrameRequest): Promise<FrameResponses[FrameReques
       return readFrame(document, request.job);
     case "frame.fill": {
       const { applicationId } = request.job;
-      return fillFrame(document, request.job, request.files, {
+      const filled = await fillFrame(document, request.job, request.files, {
         draft: request.draft
           ? (fields) => tellExtension({ kind: "frame.draft", applicationId, fields })
           : undefined,
@@ -95,6 +95,11 @@ async function handle(request: FrameRequest): Promise<FrameResponses[FrameReques
           onProgress: (progress) => announce({ kind: "frame.step", applicationId, progress }),
         }),
       });
+      // A later read, such as the one Save and Continue records, checks the drafted answers too.
+      if (currentJob === request.job) {
+        currentJob = filled.job;
+      }
+      return filled.reply;
     }
     case "frame.attach":
       return attachInFrame(document, request.job, request.file);

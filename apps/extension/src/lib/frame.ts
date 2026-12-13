@@ -5,6 +5,7 @@ import {
   type DraftGaps,
   type FileRef,
   type FillStep,
+  type PlannedField,
   type ReconciledField,
   adapterFor,
   answersMatch,
@@ -97,34 +98,64 @@ export function readFrame(doc: Document, job: FrameJob): FrameReply {
   };
 }
 
+/** What a fill left: the frame's reply, and the plan with every answer drafted on the way. */
+export interface FrameFill {
+  reply: FrameReply;
+  /**
+   * The job a later read of this frame must check against. Drafted answers are stored fields
+   * now, each with the options the fill saw when it opened the field's list.
+   */
+  job: FrameJob;
+}
+
 /** Fills the frame's form with the plan's answers, walking it in view, then flags what's left. */
 export async function fillFrame(
   doc: Document,
   job: FrameJob,
   files: WireFiles,
   options: { draft?: DraftGaps; onStep?: (step: FillStep) => void | Promise<void> },
-): Promise<FrameReply> {
+): Promise<FrameFill> {
   const layout = layoutFor(job);
   if (!layout) {
-    return { supported: false, report: null, confirmed: false };
+    return { reply: { supported: false, report: null, confirmed: false }, job };
   }
   if (!extract(doc, layout)) {
-    return { supported: true, report: null, confirmed: isConfirmed(doc, layout) };
+    return { reply: { supported: true, report: null, confirmed: isConfirmed(doc, layout) }, job };
   }
   clearFlags(doc);
+  const drafted: PlannedField[] = [];
+  const { draft } = options;
   const report = await fill({
     doc,
     layout,
     fields: job.fields,
     actuator: domActuator(),
     files: filesFor(job, files),
-    draft: options.draft,
+    draft: draft
+      ? async (gaps) => {
+          const answers = await draft(gaps);
+          for (const { key, answer } of answers) {
+            const field = gaps.find((gap) => gap.key === key);
+            if (field) {
+              drafted.push({ field, answer });
+            }
+          }
+          return answers;
+        }
+      : undefined,
     onStep: options.onStep,
   });
+  const after: FrameJob = {
+    ...job,
+    fields: [
+      ...job.fields.filter((entry) => !drafted.some((d) => d.field.key === entry.field.key)),
+      ...drafted,
+    ],
+  };
   if (report) {
-    flagReport(doc, layout, job, report);
+    flagReport(doc, layout, after, report);
   }
-  return { supported: true, report, confirmed: isConfirmed(doc, layout) };
+  return { reply: { supported: true, report, confirmed: isConfirmed(doc, layout) }, job: after };
 }
 
 /** The field the plan answers with the tailored resume, as this frame renders it. */
