@@ -83,7 +83,27 @@ function readFixture(name) {
 }
 
 /** The saved page with its scripts played, ready to serve or to hand the extension driver. */
-function renderPage(board, variant, bundle) {
+// Synthetic conditional question from the Form Driver test, only on the opt-in saved page.
+function revealSchool() {
+  document.addEventListener("click", (event) => {
+    const option = event.target.closest('[role="option"]');
+    if (!option?.id.startsWith("react-select-school--0-option-") || option.textContent !== "Other") return;
+    const key = "question_70000001";
+    if (document.getElementById(key)) return;
+    const copy = document.querySelector("#question_39233360002").closest(".field-wrapper").cloneNode(true);
+    const label = copy.querySelector("label");
+    label.id = key + "-label";
+    label.htmlFor = key;
+    label.textContent = "If your school isn't listed, enter its name";
+    const input = copy.querySelector("input");
+    input.id = key;
+    input.value = "";
+    input.setAttribute("aria-label", label.textContent);
+    document.querySelector("#school--0").closest(".education--container").after(copy);
+  }, true);
+}
+
+function renderPage(board, variant, bundle, school = false) {
   const spec = BOARDS[board];
   const config = {
     board,
@@ -95,6 +115,7 @@ function renderPage(board, variant, bundle) {
     "<script>",
     bundle.replaceAll("</script", "<\\/script"),
     `NightswatchSavedPage.playSavedPage(document, ${JSON.stringify(config).replaceAll("</", "<\\/")});`,
+    school && board === "greenhouse" ? `(${revealSchool})();` : "",
     "</script>",
   ].join("\n");
   const html = readFixture(`${spec.page}.html`);
@@ -169,7 +190,7 @@ async function main() {
           res,
           200,
           "text/html; charset=utf-8",
-          renderPage(pageMatch[1], variant, bundle),
+          renderPage(pageMatch[1], variant, bundle, url.searchParams.get("school") === "other"),
         );
       }
       const [, board, ...rest] = url.pathname.split("/");

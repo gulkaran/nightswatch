@@ -88,6 +88,8 @@ Steps:
   - `queuedPrepareIds` lists three ids, and the probe shows an `application.updated` frame for each.
   - `GET /api/mission-control`, read right after, shows two of the ids with `prepareStatus: "running"` and one with `"queued"`. All three then fail at `extract_keywords` with `CLI binary "<provider>" is not installed`, and the sidebar reads **Prepare failed**.
 
+- **Observe the first provider invocation.** Launch ready-to-submit with the [provider probe](../SKILL.md#count-provider-attempts) and both automation switches off. Ingest a new live Greenhouse posting that passes filters, for example `curl -fsS -X POST -H 'Content-Type: application/json' -d '{"url":"https://job-boards.greenhouse.io/brex/jobs/8815495002"}' "$BASE_URL/api/jobs/ingest-url"`. Check `GET /api/mission-control` for its title and null prepare status. Require `test ! -s "$EVIDENCE_DIR/probe/calls.log"` before Prepare. Run the [web driver](../SKILL.md#local-playwright-drivers) with `prepare "Senior Software Engineer, Backend (Product Engineering)" "Brex, 1 role"`, substituting the current title and company label. Require HTTP 202, then a nonempty log and a failed `extract_keywords` step with the probe error in the application detail. Retries can add lines. A prefilled seed can reuse all stages and makes a poor positive control.
+
 ## Gotchas
 
 - Prepare spends real subscription usage. On a live Greenhouse posting, codex took 2.5 to 4 minutes to tailor and about 11 seconds to draft answers.

@@ -42,7 +42,19 @@ Steps (`L=.agents/skills/verify-nightswatch/scripts/extension-live.mjs`; every r
 - **Download fallback.** Add `--upload block --steps attach`. The panel reads `The page didn't take the resume (...). Download it and attach it yourself.` with a `Download <file>` link, and `blockedRequests` lists the S3 POST.
 - **Embedded form.** Run with `--url "https://discord.com/careers?gh_jid=8942144002" --embed "https://job-boards.greenhouse.io/embed/job_app?for=discord&token=8942144002" --steps autofill`. The tab is a loopback careers page, the match comes from the iframe, and the one report's `frameUrl` is the embed.
 - **Workday up to sign-in.** Ingest a real Workday posting with `POST /api/jobs/ingest-url` and Prepare it (`extension_required`). Run with the posting URL, `--click "Apply,Apply Manually" --headed`. The page stops at **Create Account**, and the panel reads `No application form on this page yet. Open the application, signing in if the site asks, and this panel finds the form.` with every button disabled. Never create an account.
-- **Workday steps on the constructed page.** Run with `--url <the posting's .../apply/applyManually URL> --fixture packages/form-driver/test/fixtures/workday-constructed-apply.html --steps autofill,draft,next,autofill,attach,next,draft,next,submit`. Step one fills the profile names, then the drafter's Country, City, and Phone Number through list buttons and text boxes. On the Application Questions step the profile answers the sponsorship dropdown by option id. Step two attaches the resume in **Resume/CV**. `submitted-request-reports.json` holds three step reports.
+- **Workday steps on the constructed page.** Instead of preparing a real posting, launch manual-review and use its already prepared Acme application. Route `draft_answers` to a provider with quota. The seed has no phone. Expect Phone Number to stay unresolved and Phone Device Type to list Home, Mobile and Work without necessarily choosing one. For a positive fill, supply both facts before drafting on a fresh instance:
+
+```bash
+PROFILE=$(curl -fsS "$BASE_URL/api/settings" | jq -c '.profile | .phone="+1 415 555 0134" | .summary+=" My phone is a mobile phone."')
+curl -fsS -X PATCH -H 'Content-Type: application/json' -d "$PROFILE" "$BASE_URL/api/settings/profile"
+node "$L" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday" \
+  --url https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041/apply/applyManually \
+  --fixture packages/form-driver/test/fixtures/workday-constructed-apply.html \
+  --steps autofill,draft,next,autofill,attach,next,draft,next,submit \
+  --playwright apps/server/node_modules/playwright-core --executable "$CHROMIUM"
+```
+
+  Set `CHROMIUM` to the cached executable above. Check `submitted-application.json` for Country and Phone Device Type as choices with option IDs, and `primaryQuestionnaire--q3` with Yes/No options and profile answer `{"kind":"choice","optionIds":["No"]}`. Check the attachment on step two, `verified` for q3 in `fill-reports-after-draft-2.json`, and three steps in `submitted-request-reports.json`.
 
 ## Gotchas
 

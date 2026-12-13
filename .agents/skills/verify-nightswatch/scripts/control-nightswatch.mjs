@@ -606,6 +606,7 @@ async function handleLaunch(flags) {
           logPath,
           scenario,
           fromDb,
+          submitUrlMap: JSON.parse(flags["submit-url-map"] ?? "null"),
           authMode,
           evidenceDir,
           startedAt: new Date().toISOString(),

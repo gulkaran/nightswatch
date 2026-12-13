@@ -69,6 +69,19 @@ Steps:
   - A gap that the answers file covers, such as `candidate-location`, is answered through the `draft` hook and shows in `drafted`.
 - **Clean up.** Run `control-nightswatch.mjs stop --run-dir "$RUN_DIR"`.
 
+- **Exercise the conditional school question in Chrome.** Start [the ATS fixture server](./submit-runner.md) and export `NIGHTSWATCH_PLAYWRIGHT` per [Local Playwright drivers](../SKILL.md#local-playwright-drivers). Only the opt-in saved Greenhouse page adds this synthetic question. Discord itself has no such follow-up.
+
+```bash
+E="$EVIDENCE_DIR"
+F="$FIXTURE"
+S=.agents/skills/verify-nightswatch/scripts
+jq '{fields: map({field:.,answer:{status:"unresolved",value:null,origin:null}})}' packages/form-driver/test/fixtures/greenhouse-discord-8942144002.schema.json > "$E/plan.json"
+echo '{"f_9f9c02162a6ae191":{"kind":"search_choice","query":"Wilfrid Polytechnic","accept":["Wilfrid Polytechnic"],"fallbackOptionLabel":"Other"},"question_70000001":{"kind":"text","text":"Wilfrid Polytechnic"}}' > "$E/answers.json"
+node "$S/form-driver-live.mjs" --board greenhouse --url "$F/__fixture/page/greenhouse?school=other" --plan "$E/plan.json" --answers "$E/answers.json" --evidence-dir "$E/school" --channel chrome
+```
+
+  Expect two stable passes in `school/summary.json`. In `school/fill-report.json`, the school reads back `Other` and the newly revealed `question_70000001` reads back `Wilfrid Polytechnic`, both `verified`.
+
 ## Gotchas
 
 - Never let the page submit. The script aborts every request other than GET, HEAD, and OPTIONS, and it cancels any `submit` event. Keep both guards when you extend it.

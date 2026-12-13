@@ -42,6 +42,14 @@ The `active-autopilot` seed carries three lifecycle states. `app-airbnb-staff-in
 - **Check the canvas states.** Open `$BASE_URL/apps/app-stripe-staff-fe`. The header shows a **Posting closed** badge, titled with the close date, beside the status badge. Open `$BASE_URL/apps/app-figma-ios-lead`. The page shows **This posting is no longer available** after one `404` request, with no retry.
 - **Save the setting from the UI.** Open **Settings > Job Discovery**, type `5` into `Remove closed postings after N days`, and click **Save rules**. `GET /api/settings` reports `deleteClosedPostingsAfterDays: 5`.
 
+- **Age a closure for retention.** On disposable manual-review with the default seven days, run this fixture setup before the [scoped scan](../SKILL.md#scope-a-scan). The dismissed design posting has no application. SQLite requires both closure columns to be set or both NULL. Backdating only `closed_at` violates the CHECK.
+
+```bash
+sqlite3 "$RUN_DIR/data/nightswatch.sqlite" "UPDATE job_postings SET closed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-8 days'), closed_reason='unseen' WHERE id='job-notion-design-eng'; SELECT changes();"
+```
+
+  Require one changed row. Run the scan and check `deletedCount: 1` and `SELECT count(*) FROM job_postings WHERE id='job-notion-design-eng'` returning zero.
+
 ## Gotchas
 
 - `POST /api/scan` makes live requests. The Stripe board lists hundreds of postings, and the `active-autopilot` seed turns Auto Prepare on, so each new posting gets an application and the first scan creates hundreds of `filtered` applications.
