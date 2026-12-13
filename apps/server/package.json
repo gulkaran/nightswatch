@@ -18,6 +18,7 @@
     "pipe:keywords": "tsx src/cli/pipeline.ts keywords",
     "pipe:tailor": "tsx src/cli/pipeline.ts tailor",
     "boards:harvest": "tsx src/cli/boards.ts harvest",
+    "submit:dry-run": "tsx src/cli/submit.ts",
     "skills:import": "tsx src/skills/import-freehire.ts"
   },
   "dependencies": {
