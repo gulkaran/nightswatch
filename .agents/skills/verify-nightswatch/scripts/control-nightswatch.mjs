@@ -6,7 +6,13 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const VALID_SCENARIOS = new Set(["fresh", "onboarded", "active-autopilot", "manual-review"]);
+const VALID_SCENARIOS = new Set([
+  "fresh",
+  "onboarded",
+  "active-autopilot",
+  "manual-review",
+  "ready-to-submit",
+]);
 const VALID_AUTH_MODES = new Set(["local", "token"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
@@ -17,7 +23,7 @@ const WEB_INDEX_HTML = path.join(WEB_DIST_DIR, "index.html");
 function printUsage() {
   const lines = [
     "Usage:",
-    "  control-nightswatch.mjs launch (--scenario <fresh|onboarded|active-autopilot|manual-review> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>]",
+    "  control-nightswatch.mjs launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]",
     "  control-nightswatch.mjs doctor --run-dir <dir>",
     "  control-nightswatch.mjs sse-probe --run-dir <dir> [--timeout-ms <ms>] [--trigger-cmd <cmd>] [--max-events <n>]",
     "  control-nightswatch.mjs stop --run-dir <dir>",
@@ -534,13 +540,23 @@ async function handleLaunch(flags) {
   }
 
   const serverEnv = {
-    ...omitEnvKeys(process.env, new Set(["NIGHTSWATCH_DB_PATH", "NIGHTSWATCH_TOKEN"])),
+    ...omitEnvKeys(
+      process.env,
+      new Set(["NIGHTSWATCH_DB_PATH", "NIGHTSWATCH_TOKEN", "NIGHTSWATCH_SUBMIT_URL_MAP"]),
+    ),
     NIGHTSWATCH_HOST: "127.0.0.1",
     NIGHTSWATCH_PORT: String(port),
     NIGHTSWATCH_DATA_DIR: dataDir,
     NIGHTSWATCH_AUTH_MODE: authMode,
     NIGHTSWATCH_WEB_DIST: WEB_DIST_DIR,
   };
+
+  // Test only: the Submit Runner opens these local pages instead of the boards' own, as the ATS
+  // fixture server prints them.
+  if (flags["submit-url-map"]) {
+    JSON.parse(flags["submit-url-map"]);
+    serverEnv.NIGHTSWATCH_SUBMIT_URL_MAP = flags["submit-url-map"];
+  }
 
   if (authMode === "token" && token !== null) {
     serverEnv.NIGHTSWATCH_TOKEN = token;
