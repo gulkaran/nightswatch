@@ -44,3 +44,12 @@ export {
   accepts,
   adapterFor,
 } from "./widgets.js";
+export {
+  BRIDGE_GLOBAL,
+  DRAFT_GLOBAL,
+  type FormProbe,
+  type RemoteFiles,
+  fillThroughBridge,
+  probeConfirmation,
+  probeForm,
+} from "./remote.js";
