@@ -66,6 +66,13 @@ export type OpenSubmitPage = (input: OpenSubmitPageInput) => Promise<SubmitPage>
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const POLL_MS = 250;
+/**
+ * How long the form must stay the same before it is filled. A server-rendered form is replaced
+ * when the page's scripts take over (hydration), which wipes anything written before.
+ */
+const FORM_SETTLE_MS = 1_000;
+/** How long the page may keep fetching after load before the runner stops waiting for quiet. */
+const NETWORK_IDLE_TIMEOUT_MS = 15_000;
 /** How long a trusted click may wait for its element to take pointer input. */
 const CLICK_TIMEOUT_MS = 5_000;
 
@@ -180,8 +187,12 @@ export const openChromeSubmitPage: OpenSubmitPage = async (input) => {
     return {
       async open(url) {
         await page.goto(rewriteUrl(url, input.rewrites), { waitUntil: "load", timeout: 60_000 });
+        await page
+          .waitForLoadState("networkidle", { timeout: NETWORK_IDLE_TIMEOUT_MS })
+          .catch(() => {});
       },
       async waitForForm(timeoutMs) {
+        let settling: { signature: string; since: number } | null = null;
         const found = await poll<FormWait>(timeoutMs, async () => {
           const probe = await page.evaluate(
             (board) => (globalThis as PageScope).NightswatchFormDriver?.probeForm(board) ?? null,
@@ -190,7 +201,20 @@ export const openChromeSubmitPage: OpenSubmitPage = async (input) => {
           if (probe?.blocker) {
             return { kind: "blocked", blocker: probe.blocker };
           }
-          return probe?.fields ? { kind: "form", fields: probe.fields } : null;
+          if (!probe?.fields) {
+            settling = null;
+            return null;
+          }
+          const signature = JSON.stringify(
+            probe.fields.map((field) => [field.key, field.kind, field.required]),
+          );
+          if (settling?.signature !== signature) {
+            settling = { signature, since: Date.now() };
+            return null;
+          }
+          return Date.now() - settling.since >= FORM_SETTLE_MS
+            ? { kind: "form", fields: probe.fields }
+            : null;
         });
         return found ?? { kind: "absent" };
       },
