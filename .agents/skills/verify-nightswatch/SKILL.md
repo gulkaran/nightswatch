@@ -17,7 +17,7 @@ Build the workspace before starting a verification instance when source files ch
 pnpm run build
 ```
 
-Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, or `active-autopilot` to match the scenario you need:
+Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, `active-autopilot`, or `ready-to-submit` to match the scenario you need:
 
 ```bash
 RUN_DIR="/tmp/nightswatch-verify-$(date +%s)"
@@ -42,6 +42,8 @@ To verify against a real database, such as the developer's own `apps/server/data
 You can run several verification instances side by side because each launch uses its own loopback port and data directory. Never drive a server that another session started.
 
 To verify token authentication mode, pass `--auth-mode token` and an optional `--token <value>`. When you omit `--token`, the server generates `<run-dir>/data/instance.token` with mode `0600`.
+
+To drive the Submit Runner without reaching an employer, start `scripts/ats-fixture-server.mjs` and pass the `urlMap` it prints as `--submit-url-map '<json>'`. The server then opens the fixture's saved pages in place of the boards' own and refuses any write to a host other than loopback. `launch` drops an inherited `NIGHTSWATCH_SUBMIT_URL_MAP`, so an instance without the flag opens real postings. See `./features/submit-runner.md`.
 
 ## Doctor
 
@@ -78,8 +80,8 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
 - **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
-- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
-- `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button `Trace`.
+- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
+- `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button `Trace`. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
 - `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then click `Save`, `Reset`, or `Mark reviewed`.
 
@@ -94,13 +96,14 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
 
-- `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists, and every open, undismissed, filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
+- `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists (each summary carries `postingUrl` and `submitStatus`, the status of its latest submit run), and every open, undismissed, filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
 - `POST $BASE_URL/api/postings/<id>/application` returns the posting's application ID and creates it on first call (HTTP `201`, then `200`).
 - `POST $BASE_URL/api/postings/<id>/prepare` queues the posting for Prepare (form capture, keywords, tailoring, answer drafting) and returns `{applicationId, prepare}` with HTTP `202`. It returns `200` when the job is already queued, running, or done, and `409` for a dismissed posting or a read-only application.
 - `POST $BASE_URL/api/postings/<id>/dismiss` and `POST $BASE_URL/api/companies/dismiss` (`{"company":"<name>"}`) dismiss postings and return their `postingIds`. A submitted application returns HTTP `409`. `POST $BASE_URL/api/postings/restore` (`{"postingIds":[...]}`) undoes a dismissal. Each emits `postings.dismissal_changed`.
 - `PATCH $BASE_URL/api/runtime` updates `daemonState` and emits a `daemon.state_changed` SSE event.
 - `GET $BASE_URL/api/applications?bucket=<bucket>&q=<query>` lists filtered applications.
-- `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, typed form `fields`, the `prepare` job, trace steps, and `readOnly` flag.
+- `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, typed form `fields`, the `prepare` job, the latest `submitRun` with its outcome and fill report, trace steps, and `readOnly` flag.
+- `POST $BASE_URL/api/applications/<id>/submit` queues a Submit Runner run (HTTP `202`), returns the live run with `200` while one is queued or running, and returns `409` for an assisted board or an application whose next action isn't Submit. `GET $BASE_URL/api/applications/<id>/submit-runs/<runId>/screenshot.png` serves the run's screenshot. `GET $BASE_URL/api/submit/outcomes` counts each board's finished runs by outcome. See `./features/submit-runner.md`.
 - `POST $BASE_URL/api/applications/<id>/tailor` runs agentic Tectonic resume tailoring, persists `tailored_resumes` and `trace_steps`, emits `application.updated`, and returns HTTP `409` on read-only applications.
 - `GET $BASE_URL/api/applications/<id>/resume.pdf` serves the persisted tailored PDF (`application/pdf`) or HTTP `404` when absent.
 - `PATCH $BASE_URL/api/applications/<id>/fields/<fieldKey>` saves `{"value": <AnswerValue> | null}` as the user's answer, recomputes `needsInputReason`, emits an `application.updated` SSE event, and returns HTTP `400` for a value the field can't hold and `409` on read-only applications.
@@ -150,7 +153,7 @@ After `stop` exits `0`, confirm that `<run-dir>` no longer exists and that your 
 
 All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs` (Node 24 ESM, zero external dependencies):
 
-- `launch --scenario <fresh|onboarded|active-autopilot|manual-review> [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
+- `launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
 - `doctor --run-dir <dir>` checks PID liveness, `/api/health`, `/` HTML root mount, and `/api/events` initial `connected` frame.
 - `sse-probe --run-dir <dir> [--timeout-ms 4000] [--trigger-cmd "<cmd>"] [--max-events <n>]` subscribes to `/api/events`, runs `--trigger-cmd` after `connected` arrives (with `NIGHTSWATCH_BASE_URL` and `NIGHTSWATCH_RUN_DIR` exported), and prints all captured SSE frames as JSON.
 - `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.
@@ -161,4 +164,10 @@ All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/script
 
 `.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
 
-- `--url <page> --board <greenhouse|lever|ashby|workable> (--plan <plan.json> | --run-dir <dir> --application <id>) --evidence-dir <dir> [--answers <answers.json>] [--resume <file.pdf>] [--playwright <dir>] [--channel <chrome|chromium>]` injects `packages/form-driver/dist/form-driver.iife.js` and runs `extract` and `fill`. It writes `fill-report.json`, `extracted.json`, `plan.json`, `summary.json` (pass count, status counts, blocked requests, cancelled submits), and a full-page `fill.png`. Playwright comes from `--playwright` or `NIGHTSWATCH_PLAYWRIGHT`, because it is not a workspace dependency.
+- `--url <page> --board <greenhouse|lever|ashby|workable> (--plan <plan.json> | --run-dir <dir> --application <id>) --evidence-dir <dir> [--answers <answers.json>] [--resume <file.pdf>] [--playwright <dir>] [--channel <chrome|chromium>]` injects `packages/form-driver/dist/form-driver.iife.js` and runs `extract` and `fill`. It writes `fill-report.json`, `extracted.json`, `plan.json`, `summary.json` (pass count, status counts, blocked requests, cancelled submits), and a full-page `fill.png`. Playwright comes from `--playwright` or `NIGHTSWATCH_PLAYWRIGHT`, because the `playwright` package is not a workspace dependency (the server depends only on `playwright-core`).
+
+`.agents/skills/verify-nightswatch/scripts/ats-fixture-server.mjs` serves saved real Greenhouse, Lever, Ashby, and Workable application pages on loopback with their widgets played by `packages/form-driver/test/saved-page.ts`. Their submit buttons post here and then show each board's real confirmation.
+
+- `[--port <port>] [--state <file>] [--evidence-dir <dir>]` prints `{pid, baseUrl, urlMap}`. `POST /__fixture/variant` with `{"board":"<board>","variant":"confirm|captcha|no_confirmation"}` switches a board's page. `GET /__fixture/submissions` lists the POSTs received, which also append to `<evidence-dir>/submissions.jsonl`. `GET /__fixture/page/<board>?variant=<variant>` serves a standalone page for `extension-live.mjs --fixture`.
+
+`pnpm run submit:dry-run -- <applicationId>` runs the Submit Runner up to the submit click against `NIGHTSWATCH_DATA_DIR`, refusing every request but GET, HEAD, and OPTIONS, and prints the gate result, `sawCaptcha`, `sawSignIn`, the fill statuses, and a screenshot path. It writes nothing to the database.

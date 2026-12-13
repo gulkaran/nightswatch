@@ -15,6 +15,7 @@ Mission Control is the home page at `/` where you review filter-passing postings
 - `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
 - `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`). While Auto Prepare is on, its `queuedPrepareIds` lists the new applications queued for Prepare.
 - `mc-prepare` queues a finding for Prepare from button `Prepare <title>` and shows its **Queued**, **Preparing**, or **Prepare failed** badge. Queued and running jobs list under `working` with `prepareStatus`. See [Prepare](./prepare.md).
+- `mc-next-action` reveals each **Needs Your Action** row's next step on hover: button `Submit <title>` for an automatic board ready to submit, which queues the Submit Runner and reads **Queued to submit**, then **Submitting**, or link `Open posting <title>` for an assisted board or a CAPTCHA, sign-in, or unconfirmed submit. A row with unanswered fields shows neither. See [Submit Runner](./submit-runner.md).
 
 ## How to get to it (user POV)
 
@@ -37,6 +38,7 @@ Preconditions:
 - **Open a finding.** Read a `postingId` with `applicationId: null` from `findings`, then run `curl -fsS -X POST "$BASE_URL/api/postings/<postingId>/application"` twice. The first call returns HTTP `201` and the second HTTP `200` with the same `applicationId`. Re-read Mission Control and confirm the finding now carries that `applicationId` and `applicationStatus: "working"`.
 - **Check match scores.** Scores need tagged postings, so launch with `--from-db` on a database that has findings. Read `findings` and confirm every entry has `match.score` from 0 to 100, the scores never increase down the list, and `match.breakdown` sums to the score within 1 point. In the copy, `select count(*) from job_postings where filter_verdict = 'passed' and skill_tags_json is null` returns `0`, and `select count(*) from job_postings_fts` equals the passed count. In the browser, each **Recent Findings** company shows `Best` and a score badge, and an expanded row reads like `Has Go, React +4 · Missing Rust`.
 - **Re-score after a profile edit.** Remove a skill from the profile in Settings, reload `/api/mission-control`, and confirm findings that listed it move it from `matchedSkills` to `missingSkills` with a lower score.
+- **Submit from a row.** Launch `ready-to-submit` with the ATS fixture server (see [Submit Runner](./submit-runner.md)), hover the `Data Engineer` row under **Needs Your Action**, and click `Submit Data Engineer`. The row reads **Queued to submit** or **Submitting**, the application moves to **Working**, and SSE ends with `application.updated` `submitted`. In `manual-review`, hovering the Workday row `app-acme-senior-swe` shows link `Open posting <title>` and no Submit, and `app-ramp-senior-fe` shows neither.
 - **Check onboarding banner.** Launch a separate `fresh` instance and verify `GET /api/mission-control` returns `onboarded: false` and `daemonState: "paused"`. In the browser, the **Onboarding setup** section renders **Complete your Nightswatch setup**.
 
 ## Gotchas

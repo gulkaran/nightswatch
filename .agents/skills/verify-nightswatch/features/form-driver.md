@@ -1,6 +1,6 @@
 # Form Driver
 
-The Form Driver (`packages/form-driver`) fills an application form in a real page through the DOM alone. It reads the frame's form into typed fields, pairs them with the schema Prepare stored, writes each answer through an `Actuator`, and reads every field back into a `FillReport`. The report gives each field a status of `verified`, `mismatch`, `missing`, or `unresolved`, plus the typed value the page holds. It never clicks submit. The extension imports it in its content script. The Submit Runner will inject its browser bundle, `packages/form-driver/dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver`.
+The Form Driver (`packages/form-driver`) fills an application form in a real page through the DOM alone. It reads the frame's form into typed fields, pairs them with the schema Prepare stored, writes each answer through an `Actuator`, and reads every field back into a `FillReport`. The report gives each field a status of `verified`, `mismatch`, `missing`, or `unresolved`, plus the typed value the page holds. It never clicks submit itself. The extension imports it in its content script. The Submit Runner injects its browser bundle, `packages/form-driver/dist/form-driver.iife.js`, which sets `globalThis.NightswatchFormDriver`, and drives it through the serializable entry points in `remote.ts`.
 
 ## Sub-features
 
@@ -14,6 +14,7 @@ The Form Driver (`packages/form-driver`) fills an application form in a real pag
   - A pair only forms when the page's widget can hold the stored kind.
   - A paired field is required when either side requires it.
   - A page-only field is a gap. A stored field the page doesn't render is absent.
+  - A stored field whose answer the page's widget can't hold (for example a stored phone answer on a plain text box) becomes a gap, and `fill()` sends it to the `draft` hook again in the page's shape.
 - `fd-widgets`: an adapter for each widget writes a typed value and reads one back. The widgets are native inputs, textareas, selects, radio and checkbox groups, react-select comboboxes, search typeaheads, intl-tel-input phones, dates, file uploads (including Greenhouse's uploader), Ashby Yes and No buttons, Workday dropdowns that are a `button[aria-haspopup="listbox"]`, and Workday prompts that search on Enter and keep each pick as a `selectedItem` chip.
   - An uploader's field counts only the file name the uploader shows. A file left on its input that the page never took reads as empty.
   - A prompt counts only its chips. Text typed into its search box is not an answer.
@@ -30,10 +31,12 @@ The Form Driver (`packages/form-driver`) fills an application form in a real pag
   - Ashby uses `.ashby-application-form-success-container`.
   - Workable uses its success sentence.
   - Workday has no recorded marker, so it never reads as confirmed.
+- `fd-blockers`: `detectBlocker(doc)` reports a rendered hCaptcha, reCAPTCHA (not its invisible badge), or Cloudflare Turnstile challenge as `captcha`, and a sign-in or account form as `login_wall`. It checks only what is rendered, so callers check again after a submit click.
+- `fd-remote`: `probeForm`, `fillThroughBridge`, and `probeConfirmation` let a driver outside the page (the Submit Runner) read the form, fill it, and read the confirmation with serializable values only. Trusted clicks, keys, and file uploads go through page global `__nightswatchBridge`, and gaps are drafted through `__nightswatchDraft`.
 
 ## How to get to it (user POV)
 
-- The extension's **Autofill**, **Draft missing answers**, and **Attach resume** run it. See `./extension.md`. The Submit Runner (automatic boards) will call it in a later step.
+- The extension's **Autofill**, **Draft missing answers**, and **Attach resume** run it. See `./extension.md`. The Submit Runner calls it on automatic boards. See `./submit-runner.md`.
 - Developers drive it with `scripts/form-driver-live.mjs` against a real posting. The script reads its plan from a launched instance's `GET /api/applications/<id>` or from a plan file.
 
 ## Driving it with control-nightswatch
