@@ -9,8 +9,11 @@ const { baseUrl, scenario, submitUrlMap } = state;
 if (new URL(baseUrl).hostname !== "127.0.0.1") throw new Error("Expected control instance");
 if (action === "submit") {
   const fixture = submitUrlMap?.["https://job-boards.greenhouse.io/"];
-  if (scenario !== "ready-to-submit" || name !== "Data Engineer" ||
-      !/^http:\/\/127\.0\.0\.1:\d+\/greenhouse\/$/.test(fixture)) {
+  if (
+    scenario !== "ready-to-submit" ||
+    name !== "Data Engineer" ||
+    !/^http:\/\/127\.0\.0\.1:\d+\/greenhouse\/$/.test(fixture)
+  ) {
     throw new Error("Submit requires the mapped Discord seed and loopback fixture");
   }
 }
@@ -22,16 +25,18 @@ try {
   const role = (role, name) => page.getByRole(role, { name, exact: true });
   const button = (name) => role("button", name);
   const capture = async (step) => {
-    fs.writeFileSync(path.join(out, step + ".yml"), await page.locator("body").ariaSnapshot());
-    await page.screenshot({ path: path.join(out, step + ".png"), fullPage: true });
+    fs.writeFileSync(path.join(out, `${step}.yml`), await page.locator("body").ariaSnapshot());
+    await page.screenshot({ path: path.join(out, `${step}.png`), fullPage: true });
   };
-  await page.goto(baseUrl + (action === "canvas" ? "/apps/" + encodeURIComponent(name) : "/"));
+  await page.goto(baseUrl + (action === "canvas" ? `/apps/${encodeURIComponent(name)}` : "/"));
   await button("Settings").waitFor();
   if (action === "canvas") {
     await page.getByRole("button", { name: /^Trace\b/ }).waitFor();
   } else if (action === "settings") {
     await button("Settings").click();
-    await role("navigation", "Settings sections").getByRole("button", { name, exact: true }).click();
+    await role("navigation", "Settings sections")
+      .getByRole("button", { name, exact: true })
+      .click();
     if (toggle === "Auto Prepare") {
       const control = role("switch", toggle);
       if (await control.isChecked()) throw new Error("Start with Auto Prepare off");
@@ -41,20 +46,37 @@ try {
       await button("Cancel").click();
     }
   } else if (action === "findings") {
-    await role("button", "Dismiss company " + name).waitFor();
+    await role("button", `Dismiss company ${name}`).waitFor();
   } else if (["prepare", "dismiss", "submit"].includes(action)) {
-    if (toggle) await page.getByRole("button", { name: toggle, exact: true, expanded: false }).click();
-    const target = button(action[0].toUpperCase() + action.slice(1) + " " + name);
+    if (toggle)
+      await page.getByRole("button", { name: toggle, exact: true, expanded: false }).click();
+    const target = button(`${action[0].toUpperCase() + action.slice(1)} ${name}`);
     await page.getByRole("listitem").filter({ has: target }).last().hover();
     await capture("before");
-    const response = page.waitForResponse(r => r.request().method() === "POST" &&
-      r.url().startsWith(baseUrl + "/api/") && r.url().endsWith("/" + action));
+    const response = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().startsWith(`${baseUrl}/api/`) &&
+        r.url().endsWith(`/${action}`),
+    );
     await target.click();
     const result = await response;
-    fs.writeFileSync(path.join(out, "response.json"), JSON.stringify({
-      scenario, action, name, url: result.url(), status: result.status(), body: await result.json()
-    }, null, 2));
-    if (!result.ok()) throw new Error("HTTP " + result.status());
+    fs.writeFileSync(
+      path.join(out, "response.json"),
+      JSON.stringify(
+        {
+          scenario,
+          action,
+          name,
+          url: result.url(),
+          status: result.status(),
+          body: await result.json(),
+        },
+        null,
+        2,
+      ),
+    );
+    if (!result.ok()) throw new Error(`HTTP ${result.status()}`);
     if (action === "dismiss") await button("Undo").waitFor();
   } else throw new Error("Expected canvas, settings, findings, prepare, dismiss or submit");
   await capture("after");
