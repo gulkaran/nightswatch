@@ -77,6 +77,8 @@ const CandidateProfileSeedSchema = z.object({
   location: z.string().min(1),
   summary: z.string().min(1),
   workAuthorization: z.string().min(1),
+  /** Stored with the profile's details. Only the ready-to-submit candidate gives one. */
+  phone: z.string().optional(),
   targetRoles: z.array(z.string().min(1)).min(1),
   discoveryRules: DiscoveryFilterRulesSchema,
   updatedAt: z.string().datetime({ offset: true }),
@@ -1780,7 +1782,9 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
           updatedAt: "2026-04-15T18:55:00.000Z",
         },
         settings: { autoPrepare: false, autoSubmit: false },
-        profiles: [createBaseProfile()],
+        // A phone, so a page that renders a phone question as a plain text box gets it from
+        // the profile without a model call.
+        profiles: [{ ...createBaseProfile(), phone: "+1 415 555 0134" }],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: [
           ...buildStarterBoards(createdAt),
@@ -1875,6 +1879,7 @@ export function seedScenario(
           targetRolesJson: JSON.stringify(profile.targetRoles),
           discoveryRulesJson: JSON.stringify(profile.discoveryRules),
           detailsJson: JSON.stringify({
+            ...(profile.phone ? { phone: profile.phone } : {}),
             yearsExperience: 6,
             authorizedCountries: ["United States"],
             sponsorshipNow: "no",
