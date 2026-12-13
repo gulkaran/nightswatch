@@ -164,6 +164,15 @@ export const FillReportSchema = z.object({
 });
 export type FillReport = z.infer<typeof FillReportSchema>;
 
+/** The resume's file name, which the employer sees: the candidate's name, never the job's. */
+export function resumeFileName(fullName: string | null | undefined): string {
+  const name = (fullName ?? "")
+    .normalize("NFKD")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return name ? `${name}-Resume.pdf` : "Resume.pdf";
+}
+
 /** The answer kind each field accepts. A search choice field takes a typeahead query. */
 export function answerKindForField(field: FormField): AnswerKind {
   switch (field.kind) {

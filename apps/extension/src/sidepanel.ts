@@ -11,6 +11,7 @@ import {
   type PrepareJobStatus,
   SOURCE_REGISTRY,
   isApplicationReadOnly,
+  resumeFileName,
 } from "@nightswatch/shared";
 import {
   type ConnectionState,
@@ -23,7 +24,7 @@ import {
 } from "./lib/connection.js";
 import { h } from "./lib/dom.js";
 import { type Connection, draftFields, markSubmitted, matchTab, resumePdf } from "./lib/engine.js";
-import { frameJob, resumeFileName } from "./lib/job.js";
+import { frameJob } from "./lib/job.js";
 import {
   type FrameEvent,
   type FrameJob,
@@ -150,7 +151,7 @@ async function resumeFile(current: PreparedView): Promise<WireFile> {
   }
   const bytes = await resumePdf(connection(), application.resumePath);
   const file = {
-    name: resumeFileName(profile),
+    name: resumeFileName(profile?.fullName),
     type: "application/pdf",
     base64: base64FromBytes(bytes),
   };
