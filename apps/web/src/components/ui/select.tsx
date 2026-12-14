@@ -15,7 +15,7 @@ export const selectTriggerVariants = cva(
       variant: {
         default: "border-border bg-secondary text-foreground hover:bg-accent",
         ghost:
-          "border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+          "border-transparent bg-transparent font-normal text-foreground hover:bg-accent hover:text-accent-foreground data-[placeholder]:text-placeholder data-[state=open]:bg-accent",
       },
       size: {
         sm: "h-7 px-2.5 text-xs font-medium",
@@ -101,8 +101,8 @@ export function SelectContent({
           event.preventDefault();
         }}
         className={cn(
-          "dropdown-glass relative z-50 max-h-72 min-w-[10rem] overflow-hidden rounded-lg text-popover-foreground shadow-lg",
-          position === "popper" && "w-[var(--radix-select-trigger-width)] min-w-[12rem]",
+          "dropdown-glass relative z-50 max-h-72 min-w-[10rem] max-w-[min(36rem,92vw)] overflow-hidden rounded-lg text-popover-foreground shadow-lg",
+          position === "popper" && "min-w-[max(var(--radix-select-trigger-width),12rem)]",
           className,
         )}
         {...props}
