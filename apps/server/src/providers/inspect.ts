@@ -65,9 +65,26 @@ const DEFAULT_PROVIDER_MODELS: Readonly<Record<CliProvider, readonly ModelCatalo
     { id: "gpt-6-sol", label: "GPT-6-Sol" },
   ],
   claude: [
-    { id: "claude-opus-4-6", label: "Claude Opus 4.6" },
-    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
-    { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+    {
+      id: "claude-opus-5-5",
+      label: "Claude Opus 5.5",
+      thinkingLevels: ["low", "medium", "high", "extra"],
+    },
+    {
+      id: "claude-sonnet-5-5",
+      label: "Claude Sonnet 5.5",
+      thinkingLevels: ["low", "medium", "high", "extra"],
+    },
+    {
+      id: "claude-fable-5-2",
+      label: "Claude Fable 5.2",
+      thinkingLevels: ["low", "medium", "high", "extra"],
+    },
+    {
+      id: "claude-haiku-5-5",
+      label: "Claude Haiku 5.5",
+      thinkingLevels: ["low", "medium", "high", "extra"],
+    },
   ],
   agy: [
     {
@@ -134,6 +151,141 @@ function readCodexCachedModels(): ModelCatalogItem[] {
       results.push({
         id,
         label: entry.display_name?.trim() || id,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+interface ClaudeCachedModelEntry {
+  id?: string;
+  name?: string;
+  section?: string;
+  thinking?: {
+    effort_options?: Array<{ id?: string }>;
+  };
+  runtime?: {
+    effort_levels?: string[];
+  };
+}
+
+interface ClaudeModelCatalogFile {
+  fetchedAt?: number;
+  catalog?: {
+    surface?: string;
+    config?: {
+      models?: ClaudeCachedModelEntry[];
+    };
+  };
+}
+
+function formatClaudeModelLabel(rawName: string | undefined, fallbackId: string): string {
+  const trimmed = rawName?.trim();
+  if (!trimmed) {
+    return fallbackId;
+  }
+  return /^claude\b/i.test(trimmed) ? trimmed : `Claude ${trimmed}`;
+}
+
+function parseClaudeThinkingLevels(entry: ClaudeCachedModelEntry): ThinkingLevel[] {
+  const rawLevels =
+    entry.thinking?.effort_options
+      ?.map((opt) => opt.id)
+      .filter((id): id is string => Boolean(id)) ??
+    entry.runtime?.effort_levels ??
+    [];
+  const levels = new Set<ThinkingLevel>();
+  for (const raw of rawLevels) {
+    const normalized = normalizeThinkingSuffix(raw);
+    if (normalized) {
+      levels.add(normalized);
+    }
+  }
+  return THINKING_LEVEL_ORDER.filter((level) => levels.has(level));
+}
+
+export function readClaudeCachedModels(claudeConfigDir?: string): ModelCatalogItem[] {
+  const claudeHome =
+    claudeConfigDir?.trim() ||
+    process.env.CLAUDE_CONFIG_DIR?.trim() ||
+    path.join(os.homedir(), ".claude");
+  const catalogDir = path.join(claudeHome, "cache", "model-catalog");
+  try {
+    const filenames = fs
+      .readdirSync(catalogDir)
+      .filter((name) => name.endsWith(".json") && !name.endsWith(".badges.json"));
+    if (filenames.length === 0) {
+      return [];
+    }
+
+    const candidates: Array<{
+      isCcSurface: boolean;
+      fetchedAt: number;
+      models: ClaudeCachedModelEntry[];
+    }> = [];
+
+    for (const filename of filenames) {
+      const fullPath = path.join(catalogDir, filename);
+      try {
+        const raw = fs.readFileSync(fullPath, "utf8");
+        const parsed = JSON.parse(raw) as ClaudeModelCatalogFile;
+        const models = parsed.catalog?.config?.models;
+        if (!Array.isArray(models) || models.length === 0) {
+          continue;
+        }
+        const fetchedAt =
+          typeof parsed.fetchedAt === "number" && Number.isFinite(parsed.fetchedAt)
+            ? parsed.fetchedAt
+            : fs.statSync(fullPath).mtimeMs;
+        candidates.push({
+          isCcSurface: parsed.catalog?.surface === "cc",
+          fetchedAt,
+          models,
+        });
+      } catch {
+        // Ignore unreadable or malformed cache entries.
+      }
+    }
+
+    if (candidates.length === 0) {
+      return [];
+    }
+
+    candidates.sort((a, b) => {
+      if (a.isCcSurface !== b.isCcSurface) {
+        return a.isCcSurface ? -1 : 1;
+      }
+      return b.fetchedAt - a.fetchedAt;
+    });
+
+    const topCandidate = candidates[0];
+    if (!topCandidate) {
+      return [];
+    }
+
+    const chosen = topCandidate.models.filter(
+      (entry) => typeof entry.id === "string" && entry.id.trim().length > 0,
+    );
+    const hasMainSection = chosen.some((entry) => entry.section === "main");
+    const visible = hasMainSection
+      ? chosen.filter((entry) => entry.section === "main")
+      : chosen.filter((entry) => entry.section !== "overflow");
+
+    const seen = new Set<string>();
+    const results: ModelCatalogItem[] = [];
+    for (const entry of visible) {
+      const id = entry.id?.trim();
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const thinkingLevels = parseClaudeThinkingLevels(entry);
+      results.push({
+        id,
+        label: formatClaudeModelLabel(entry.name, id),
+        ...(thinkingLevels.length > 0 ? { thinkingLevels } : {}),
       });
     }
     return results;
@@ -285,6 +437,10 @@ async function inspectSingleProvider(
       } catch {
         authenticated = statusExec.ok && /logged in/i.test(combined);
         authDetail = authenticated ? "Anthropic account" : "Not signed in";
+      }
+      const cachedClaudeModels = readClaudeCachedModels();
+      if (cachedClaudeModels.length > 0) {
+        catalog = cachedClaudeModels;
       }
     } else if (provider === "agy") {
       const modelsExec = await safeExec(executor, entry.binary, ["models"]);
