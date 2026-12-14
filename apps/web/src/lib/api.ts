@@ -59,6 +59,9 @@ import {
   PairedExtensionsResponseSchema,
   type PostingDismissal,
   PostingDismissalSchema,
+  PrepareCompanyRequestSchema,
+  type PrepareCompanyResponse,
+  PrepareCompanyResponseSchema,
   type PreparePostingResponse,
   PreparePostingResponseSchema,
   type ProviderStatusResponse,
@@ -155,6 +158,7 @@ export const API_ENDPOINTS = {
   postingDismiss: (postingId: string) => `/api/postings/${encodeURIComponent(postingId)}/dismiss`,
   postingsRestore: "/api/postings/restore",
   companyDismiss: "/api/companies/dismiss",
+  companyPrepare: "/api/companies/prepare",
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
@@ -563,6 +567,19 @@ export function dismissPosting(
     url: API_ENDPOINTS.postingDismiss(postingId),
     method: "POST",
     parse: (payload) => parseApiResponse(PostingDismissalSchema, payload, "dismiss posting"),
+    fetchImpl,
+  });
+}
+
+export function prepareCompany(
+  company: string,
+  fetchImpl?: FetchLike,
+): Promise<PrepareCompanyResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.companyPrepare,
+    method: "POST",
+    body: PrepareCompanyRequestSchema.parse({ company }),
+    parse: (payload) => parseApiResponse(PrepareCompanyResponseSchema, payload, "prepare company"),
     fetchImpl,
   });
 }

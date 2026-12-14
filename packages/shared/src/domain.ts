@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ApplicationField } from "./form.js";
+import type { SubmitRunStatus } from "./submit.js";
 
 export const DaemonStateSchema = z.enum(["running", "paused"]);
 export type DaemonState = z.infer<typeof DaemonStateSchema>;
@@ -270,13 +271,28 @@ export const ApplicationBucketSchema = z.enum([
 export type ApplicationBucket = z.infer<typeof ApplicationBucketSchema>;
 
 /**
+ * Whether a `working` application has actually started Prepare or Submit.
+ * Viewing a finding creates a `working` application row without a Prepare job; until Prepare
+ * (or Submit) runs, it should not appear under Working.
+ */
+export function hasStartedPreparing(application: {
+  prepareStatus: PrepareJobStatus | null;
+  submitStatus?: SubmitRunStatus | null;
+}): boolean {
+  return application.prepareStatus !== null || (application.submitStatus ?? null) !== null;
+}
+
+/**
  * Checks the posting first: a dismissed posting closes its application whatever the status,
  * so restoring the posting brings the application back where it was.
+ * A `working` application only enters the `working` bucket once Prepare (or Submit) has started.
  */
 export function getApplicationBucket(application: {
   status: ApplicationStatus;
   dismissedAt: string | null;
-}): ApplicationBucket {
+  prepareStatus: PrepareJobStatus | null;
+  submitStatus?: SubmitRunStatus | null;
+}): ApplicationBucket | null {
   if (application.dismissedAt !== null) {
     return "closed";
   }
@@ -285,7 +301,7 @@ export function getApplicationBucket(application: {
     case "needs_input":
       return "needs_input";
     case "working":
-      return "working";
+      return hasStartedPreparing(application) ? "working" : null;
     case "submitted":
       return "submitted";
     case "screening":

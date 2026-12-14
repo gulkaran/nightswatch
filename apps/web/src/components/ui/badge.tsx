@@ -14,6 +14,8 @@ export const badgeVariants = cva(
         missing: "border-error/30 bg-error-surface text-error-foreground",
         stretch: "border-warning/30 bg-warning-surface text-warning-foreground",
         info: "border-info/30 bg-info-surface text-info-foreground",
+        glass:
+          "border-foreground/10 bg-foreground/[0.04] text-muted-foreground backdrop-blur-md dark:border-white/10 dark:bg-white/[0.06]",
       },
     },
     defaultVariants: {

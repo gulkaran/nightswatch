@@ -6,11 +6,11 @@ import { describeSubmitOutcome, describeSubmitProgress, useSubmitApplication } f
 import type { ActiveApplicationSection } from "@/routes/ApplicationLayout";
 import {
   type ApplicationDetail,
-  type ApplicationStatus,
   type FillStatus,
   type PipelineStage,
   type StageStatus,
   formatAnswerValue,
+  hasStartedPreparing,
   nextApplicationAction,
 } from "@nightswatch/shared";
 import {
@@ -84,15 +84,17 @@ function formatDuration(durationMs: number): string {
   return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
-function getStatusMeta(status: ApplicationStatus): {
+function getStatusMeta(application: ApplicationDetail["application"]): {
   label: string;
   tone: "success" | "warning" | "error" | "info" | "muted";
 } {
-  switch (status) {
+  switch (application.status) {
     case "needs_input":
       return { label: "Needs your input", tone: "warning" };
     case "working":
-      return { label: "Working", tone: "info" };
+      return hasStartedPreparing(application)
+        ? { label: "Working", tone: "info" }
+        : { label: "Not prepared", tone: "muted" };
     case "submitted":
       return { label: "Submitted", tone: "success" };
     case "screening":
@@ -110,7 +112,7 @@ function getStatusMeta(status: ApplicationStatus): {
     case "withdrawn":
       return { label: "Withdrawn", tone: "muted" };
     default: {
-      const _exhaustive: never = status;
+      const _exhaustive: never = application.status;
       return _exhaustive;
     }
   }
@@ -330,7 +332,7 @@ export function FloatingContextCard({
   const [traceOpen, setTraceOpen] = useState(false);
 
   const totalDurationMs = detail.traceSteps.reduce((acc, step) => acc + step.durationMs, 0);
-  const statusMeta = getStatusMeta(detail.application.status);
+  const statusMeta = getStatusMeta(detail.application);
   const resumeChangesCount = detail.tailoredResume?.diffHunks.length ?? 0;
 
   // Estimate active thread context usage from section content + chat turns.

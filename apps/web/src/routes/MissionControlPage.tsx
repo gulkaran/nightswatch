@@ -22,7 +22,7 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
-import { usePreparePosting } from "@/lib/prepare";
+import { usePrepareCompany, usePreparePosting } from "@/lib/prepare";
 import { formatRelativeTime } from "@/lib/time";
 import type {
   ApplicationStatus,
@@ -107,6 +107,7 @@ export function MissionControlPage() {
   });
 
   const prepareMutation = usePreparePosting();
+  const prepareCompanyMutation = usePrepareCompany();
 
   const [undoable, setUndoable] = useState<UndoableDismissal | null>(null);
   const closeUndoToast = useCallback(() => setUndoable(null), []);
@@ -294,6 +295,12 @@ export function MissionControlPage() {
           onClose={() => prepareMutation.reset()}
         />
       ) : null}
+      {prepareCompanyMutation.isError ? (
+        <FindingsErrorAlert
+          message={`Unable to prepare company: ${prepareCompanyMutation.error.message}`}
+          onClose={() => prepareCompanyMutation.reset()}
+        />
+      ) : null}
       {dismissMutation.isError ? (
         <FindingsErrorAlert
           message={`Unable to dismiss: ${dismissMutation.error.message}`}
@@ -315,6 +322,10 @@ export function MissionControlPage() {
           openingPostingId={openFindingMutation.isPending ? openFindingMutation.variables : null}
           onPrepare={(finding) => prepareMutation.mutate(finding.postingId)}
           preparingPostingId={prepareMutation.isPending ? prepareMutation.variables : null}
+          onPrepareCompany={(company) => prepareCompanyMutation.mutate(company)}
+          preparingCompany={
+            prepareCompanyMutation.isPending ? prepareCompanyMutation.variables : null
+          }
           onDismiss={(finding) => dismissMutation.mutate({ kind: "posting", finding })}
           onDismissCompany={(company) => dismissMutation.mutate({ kind: "company", company })}
         />

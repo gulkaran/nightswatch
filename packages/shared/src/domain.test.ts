@@ -31,7 +31,7 @@ describe("SOURCE_REGISTRY submit modes", () => {
 });
 
 describe("getApplicationBucket", () => {
-  it("maps every application status to its expected bucket", () => {
+  it("maps every application status to its expected bucket when prepare has started", () => {
     const expected: Record<ApplicationStatus, ApplicationBucket> = {
       needs_input: "needs_input",
       working: "working",
@@ -46,13 +46,44 @@ describe("getApplicationBucket", () => {
     };
 
     for (const status of ApplicationStatusSchema.options) {
-      expect(getApplicationBucket({ status, dismissedAt: null })).toBe(expected[status]);
+      expect(getApplicationBucket({ status, dismissedAt: null, prepareStatus: "queued" })).toBe(
+        expected[status],
+      );
     }
+  });
+
+  it("excludes merely viewed working applications until prepare or submit starts", () => {
+    expect(
+      getApplicationBucket({
+        status: "working",
+        dismissedAt: null,
+        prepareStatus: null,
+        submitStatus: null,
+      }),
+    ).toBeNull();
+    expect(
+      getApplicationBucket({
+        status: "working",
+        dismissedAt: null,
+        prepareStatus: "queued",
+        submitStatus: null,
+      }),
+    ).toBe("working");
+    expect(
+      getApplicationBucket({
+        status: "working",
+        dismissedAt: null,
+        prepareStatus: null,
+        submitStatus: "queued",
+      }),
+    ).toBe("working");
   });
 
   it("closes the application of a dismissed posting whatever its status", () => {
     for (const status of ApplicationStatusSchema.options) {
-      expect(getApplicationBucket({ status, dismissedAt: NOW })).toBe("closed");
+      expect(getApplicationBucket({ status, dismissedAt: NOW, prepareStatus: "queued" })).toBe(
+        "closed",
+      );
     }
   });
 });
@@ -337,6 +368,7 @@ describe("API schemas", () => {
           title: "Software Engineer, Payments",
           location: "Remote",
           remotePolicy: "remote",
+          salaryRange: "$190k - $230k",
           source: "greenhouse",
           discoveredAt: NOW,
           publishedAt: null,

@@ -1966,6 +1966,19 @@ export function seedScenario(
           updatedAt: app.updatedAt,
         })
         .run();
+      if (app.status === "working") {
+        db.insert(prepareJobs)
+          .values({
+            applicationId: app.id,
+            status: "running",
+            error: null,
+            attempts: 1,
+            queuedAt: app.createdAt,
+            startedAt: app.createdAt,
+            finishedAt: null,
+          })
+          .run();
+      }
     }
 
     for (const resume of dataset.tailoredResumes) {

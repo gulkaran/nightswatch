@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 import { AnswersSection } from "@/routes/AnswersSection";
 import { JobPostingSection } from "@/routes/JobPostingSection";
 import { ResumeSection } from "@/routes/ResumeSection";
-import type { ApplicationDetail, ApplicationStatus } from "@nightswatch/shared";
+import { type ApplicationDetail, hasStartedPreparing } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { AlertTriangle, Archive, ChevronRight, Lock, PanelRight } from "lucide-react";
@@ -71,10 +71,10 @@ function getSectionRouteTarget(
   }
 }
 
-function formatStatusLabel(status: ApplicationStatus): string {
-  switch (status) {
+function formatStatusLabel(application: ApplicationDetail["application"]): string {
+  switch (application.status) {
     case "working":
-      return "Working";
+      return hasStartedPreparing(application) ? "Working" : "Not prepared";
     case "needs_input":
       return "Needs Input";
     case "submitted":
@@ -94,7 +94,7 @@ function formatStatusLabel(status: ApplicationStatus): string {
     case "withdrawn":
       return "Withdrawn";
     default: {
-      const _exhaustive: never = status;
+      const _exhaustive: never = application.status;
       return _exhaustive;
     }
   }
@@ -373,7 +373,7 @@ export function ApplicationLayout() {
               </Badge>
             ) : null}
             <Badge variant={detail.readOnly ? "matched" : "stretch"}>
-              {formatStatusLabel(detail.application.status)}
+              {formatStatusLabel(detail.application)}
             </Badge>
             <Button
               variant="ghost"

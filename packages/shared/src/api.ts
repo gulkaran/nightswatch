@@ -186,6 +186,7 @@ export const FindingSchema = z.object({
   title: z.string().min(1),
   location: z.string(),
   remotePolicy: z.string(),
+  salaryRange: z.string().nullable(),
   source: SourceIdSchema,
   discoveredAt: z.string().datetime({ offset: true }),
   /** When the ATS says the posting went live. Null when the board does not report it. */
@@ -242,6 +243,18 @@ export const PreparePostingResponseSchema = z.object({
   prepare: PrepareJobSchema,
 });
 export type PreparePostingResponse = z.infer<typeof PreparePostingResponseSchema>;
+
+/** Matches postings by their exact `company`, the key findings group by. */
+export const PrepareCompanyRequestSchema = z.object({
+  company: z.string().min(1),
+});
+export type PrepareCompanyRequest = z.infer<typeof PrepareCompanyRequestSchema>;
+
+export const PrepareCompanyResponseSchema = z.object({
+  /** Applications whose Prepare jobs were enqueued by this request. */
+  applicationIds: z.array(z.string().min(1)),
+});
+export type PrepareCompanyResponse = z.infer<typeof PrepareCompanyResponseSchema>;
 
 /** The postings one dismiss request hid from findings. Restore exactly these to undo it. */
 export const PostingDismissalSchema = z.object({

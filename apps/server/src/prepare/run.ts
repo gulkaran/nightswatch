@@ -8,7 +8,7 @@ import {
   isPreparedNeedsInputReason,
   preparedNeedsInputReason,
 } from "@nightswatch/shared";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { parseJobUrl } from "../ats/url-parser.js";
 import type { AppDatabase } from "../db/client.js";
 import { listApplicationFields, upsertFormFields } from "../db/fields-repo.js";
@@ -349,4 +349,47 @@ export function preparePosting(input: {
     return result;
   }
   return { ...result, applicationId: ensured.applicationId };
+}
+
+/**
+ * Queues Prepare for every open, undismissed, passed posting of a company that isn't already
+ * prepared, in flight, or read-only. Returns the application IDs newly enqueued.
+ */
+export function prepareCompany(input: {
+  db: AppDatabase;
+  eventBus?: EventBus;
+  company: string;
+}): string[] {
+  const postings = input.db
+    .select({
+      id: jobPostings.id,
+      applicationStatus: applications.status,
+    })
+    .from(jobPostings)
+    .leftJoin(applications, eq(applications.jobPostingId, jobPostings.id))
+    .where(
+      and(
+        eq(jobPostings.company, input.company),
+        isNull(jobPostings.closedAt),
+        isNull(jobPostings.dismissedAt),
+        eq(jobPostings.filterVerdict, "passed"),
+      ),
+    )
+    .all();
+
+  const enqueued: string[] = [];
+  for (const posting of postings) {
+    if (posting.applicationStatus !== null && posting.applicationStatus !== "working") {
+      continue;
+    }
+    const result = preparePosting({
+      db: input.db,
+      eventBus: input.eventBus,
+      postingId: posting.id,
+    });
+    if (result.kind === "enqueued") {
+      enqueued.push(result.applicationId);
+    }
+  }
+  return enqueued;
 }

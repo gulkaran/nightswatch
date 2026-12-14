@@ -28,6 +28,8 @@ import {
   OpenFindingResponseSchema,
   PairedExtensionsResponseSchema,
   PostingDismissalSchema,
+  PrepareCompanyRequestSchema,
+  PrepareCompanyResponseSchema,
   PreparePostingResponseSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
@@ -121,6 +123,7 @@ import {
   requeueInterruptedPrepareJobs,
 } from "../prepare/jobs.js";
 import {
+  prepareCompany,
   preparePosting,
   publishApplicationState,
   refreshPreparedNeedsInput,
@@ -934,6 +937,32 @@ export function createApp(deps: CreateAppDependencies): Hono {
         return _exhaustive;
       }
     }
+  });
+
+  app.post("/api/companies/prepare", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = PrepareCompanyRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid prepare company payload", issues: parsed.error.issues }, 400);
+    }
+    const applicationIds = prepareCompany({
+      db,
+      eventBus,
+      company: parsed.data.company,
+    });
+    for (const applicationId of applicationIds) {
+      publishApplicationState(prepareDeps, applicationId);
+    }
+    if (applicationIds.length > 0) {
+      prepareQueue.kick();
+    }
+    return c.json(
+      PrepareCompanyResponseSchema.parse({ applicationIds }),
+      applicationIds.length > 0 ? 202 : 200,
+    );
   });
 
   app.post("/api/companies/dismiss", async (c) => {

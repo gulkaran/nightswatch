@@ -17,6 +17,7 @@ import {
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
   PostingDismissalSchema,
+  PrepareCompanyResponseSchema,
   ProvidersHealthResponseSchema,
   RestorePostingsResponseSchema,
   ScanNowResponseSchema,
@@ -803,7 +804,7 @@ describe("HTTP API & SSE", () => {
           title: "Software Engineer",
           location: "Remote",
           remotePolicy: "remote",
-          salaryRange: null,
+          salaryRange: "$180k - $220k",
           url: "https://boards.greenhouse.io/acme/jobs/9001",
           description: "Build TypeScript services.",
           filterVerdict: "passed",
@@ -838,12 +839,98 @@ describe("HTTP API & SSE", () => {
       const finding = await readFinding();
       expect(finding?.applicationId).toBe(applicationId);
       expect(finding?.applicationStatus).toBe("working");
+      expect(finding?.prepareStatus).toBeNull();
+      expect(finding?.salaryRange).toBe("$180k - $220k");
       expect((await app.request(`/api/applications/${applicationId}`)).status).toBe(200);
+
+      // Merely viewing a finding should NOT place it in the Working bucket.
+      const afterOpen = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(afterOpen.working.some((item) => item.id === applicationId)).toBe(false);
 
       const missing = await app.request("/api/postings/does-not-exist/application", {
         method: "POST",
       });
       expect(missing.status).toBe(404);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("prepares all open preparable findings for a company via POST /api/companies/prepare", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    try {
+      handle.db
+        .insert(jobPostings)
+        .values([
+          {
+            id: "job-acme-1",
+            source: "greenhouse",
+            boardId: null,
+            externalId: "acme:1",
+            company: "Acme Corp",
+            companyLogoUrl: null,
+            title: "Staff Engineer",
+            location: "San Francisco, CA",
+            remotePolicy: "Hybrid",
+            salaryRange: "$220k - $260k",
+            url: "https://boards.greenhouse.io/acme/jobs/1",
+            description: "Build TypeScript systems.",
+            filterVerdict: "passed",
+            filterReason: null,
+            keywordSpansJson: "[]",
+            discoveredAt: "2026-04-15T18:00:00.000Z",
+            lastSeenAt: "2026-04-15T18:00:00.000Z",
+          },
+          {
+            id: "job-acme-2",
+            source: "greenhouse",
+            boardId: null,
+            externalId: "acme:2",
+            company: "Acme Corp",
+            companyLogoUrl: null,
+            title: "Senior Engineer",
+            location: "New York, NY",
+            remotePolicy: "Hybrid",
+            salaryRange: "$190k - $230k",
+            url: "https://boards.greenhouse.io/acme/jobs/2",
+            description: "Build React apps.",
+            filterVerdict: "passed",
+            filterReason: null,
+            keywordSpansJson: "[]",
+            discoveredAt: "2026-04-15T18:05:00.000Z",
+            lastSeenAt: "2026-04-15T18:05:00.000Z",
+          },
+        ])
+        .run();
+
+      const res = await app.request("/api/companies/prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company: "Acme Corp" }),
+      });
+      expect(res.status).toBe(202);
+      const body = PrepareCompanyResponseSchema.parse(await res.json());
+      expect(body.applicationIds).toHaveLength(2);
+
+      const control = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      for (const id of body.applicationIds) {
+        expect(control.working.some((item) => item.id === id)).toBe(true);
+      }
+
+      // Calling again is idempotent and enqueues nothing new.
+      const repeat = await app.request("/api/companies/prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company: "Acme Corp" }),
+      });
+      expect(repeat.status).toBe(200);
+      expect(PrepareCompanyResponseSchema.parse(await repeat.json()).applicationIds).toHaveLength(
+        0,
+      );
     } finally {
       handle.close();
     }

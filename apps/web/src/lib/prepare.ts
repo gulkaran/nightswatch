@@ -1,4 +1,4 @@
-import { preparePosting, queryKeys } from "@/lib/api";
+import { prepareCompany, preparePosting, queryKeys } from "@/lib/api";
 import type { ApplicationStatus, PrepareJobStatus } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -37,6 +37,19 @@ export function usePreparePosting() {
     onSuccess: ({ applicationId }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
       void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+    },
+  });
+}
+
+export function usePrepareCompany() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (company: string) => prepareCompany(company),
+    onSuccess: ({ applicationIds }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      for (const applicationId of applicationIds) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+      }
     },
   });
 }

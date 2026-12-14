@@ -311,6 +311,7 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
       title: jobPostings.title,
       location: jobPostings.location,
       remotePolicy: jobPostings.remotePolicy,
+      salaryRange: jobPostings.salaryRange,
       source: jobPostings.source,
       discoveredAt: jobPostings.discoveredAt,
       publishedAt: jobPostings.publishedAt,
