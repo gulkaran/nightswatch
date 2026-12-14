@@ -1106,6 +1106,7 @@ const SSE_EVENT_NAMES = [
   "heartbeat",
   "application.updated",
   "postings.dismissal_changed",
+  "postings.updated",
   "daemon.state_changed",
   "tailor.trace_updated",
   "onboarding.agent_updated",
@@ -1156,6 +1157,15 @@ export function useNightswatchEvents(): SseConnectionStatus {
           void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
           // Any open canvas may show one of these postings, and the event names no application.
           void queryClient.invalidateQueries({ queryKey: ["application"] });
+          break;
+        case "postings.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.boardsSummary });
+          void queryClient.invalidateQueries({ queryKey: ["boards"] });
+          if (parsed.closedCount > 0 || parsed.reopenedCount > 0) {
+            void queryClient.invalidateQueries({ queryKey: ["application"] });
+          }
           break;
         case "tailor.trace_updated":
           setStatus("connected");

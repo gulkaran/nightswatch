@@ -549,6 +549,14 @@ describe("SseEventSchema", () => {
         postingIds: ["job-1"],
         dismissedAt: null,
       },
+      {
+        type: "postings.updated",
+        discoveredCount: 3,
+        reopenedCount: 1,
+        closedCount: 2,
+        deletedCount: 0,
+        updatedAt: NOW,
+      },
     ];
 
     for (const event of events) {

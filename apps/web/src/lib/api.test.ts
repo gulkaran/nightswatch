@@ -655,6 +655,18 @@ describe("parseSseEvent", () => {
     }
   });
 
+  it("parses postings.updated for board poll finding updates", () => {
+    const event = {
+      type: "postings.updated",
+      discoveredCount: 4,
+      reopenedCount: 1,
+      closedCount: 2,
+      deletedCount: 0,
+      updatedAt: "2026-12-14T23:30:00.000Z",
+    };
+    expect(parseSseEvent(JSON.stringify(event))).toEqual(event);
+  });
+
   it("parses valid SSE event envelopes", () => {
     const raw = JSON.stringify({
       type: "application.updated",

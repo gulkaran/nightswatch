@@ -39,6 +39,17 @@ export type SsePostingsDismissalChangedEvent = z.infer<
   typeof SsePostingsDismissalChangedEventSchema
 >;
 
+/** A board poll discovered, reopened, closed, or expired postings in the findings catalog. */
+export const SsePostingsUpdatedEventSchema = z.object({
+  type: z.literal("postings.updated"),
+  discoveredCount: z.number().int().nonnegative(),
+  reopenedCount: z.number().int().nonnegative(),
+  closedCount: z.number().int().nonnegative(),
+  deletedCount: z.number().int().nonnegative(),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+export type SsePostingsUpdatedEvent = z.infer<typeof SsePostingsUpdatedEventSchema>;
+
 export const SseDaemonStateChangedEventSchema = z.object({
   type: z.literal("daemon.state_changed"),
   daemonState: DaemonStateSchema,
@@ -65,6 +76,7 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseHeartbeatEventSchema,
   SseApplicationUpdatedEventSchema,
   SsePostingsDismissalChangedEventSchema,
+  SsePostingsUpdatedEventSchema,
   SseDaemonStateChangedEventSchema,
   SseTailorTraceUpdatedEventSchema,
   SseOnboardingAgentUpdatedEventSchema,

@@ -90,6 +90,11 @@ describe("Phase 1A pipeline orchestrator", () => {
         },
       });
 
+      const events: Array<{ type: string; [key: string]: unknown }> = [];
+      eventBus.subscribe((event) => {
+        events.push(event);
+      });
+
       const first = await runBoardPoll({
         db: handle.db,
         sqlite: handle.sqlite,
@@ -102,6 +107,10 @@ describe("Phase 1A pipeline orchestrator", () => {
       expect(first.createdApplicationIds).toHaveLength(0);
       expect(listApplications(handle.db)).toHaveLength(0);
       expect(getRuntimeState(handle.db).firstSyncCompleted).toBe(true);
+      expect(events.some((e) => e.type === "postings.updated" && e.discoveredCount === 1)).toBe(
+        true,
+      );
+      events.length = 0;
 
       updateAppSettings(handle.db, { autoPrepare: true });
       const secondPollFetch = createMockFetch({

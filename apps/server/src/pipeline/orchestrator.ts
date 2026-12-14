@@ -456,6 +456,7 @@ export async function runBoardPoll(input: {
     // A board's backlog is indexed, not queued, until its first successful poll, the same way
     // the first sync is, so a new board never floods the pipeline with old postings.
     const boardIndexOnly = indexOnly || board.lastSuccessAt === null;
+    let boardDiscoveredCount = 0;
 
     for (const posting of outcome.postings) {
       const ingested = await ingestNormalizedPosting({
@@ -473,6 +474,7 @@ export async function runBoardPoll(input: {
       }
 
       discoveredCount += 1;
+      boardDiscoveredCount += 1;
       if (ingested.filterVerdict === "passed") {
         passedCount += 1;
       } else {
@@ -491,17 +493,19 @@ export async function runBoardPoll(input: {
     }
 
     const listedAt = new Date();
-    reopenedCount += markPostingsListed(
+    const boardReopenedCount = markPostingsListed(
       input.db,
       board.source,
       [...outcome.postings.map((posting) => posting.externalId), ...outcome.seenExternalIds],
       listedAt,
     );
+    reopenedCount += boardReopenedCount;
     fillPublishedAt(input.db, board.source, outcome.seenPublishedAt);
     touchUnreadablePostings(input.db, board.source, outcome.unreadableExternalIds, listedAt);
-    if (pollProvesCoverage(outcome)) {
-      closedCount += closeUnseenPostings(input.db, board.id, listedAt);
-    }
+    const boardClosedCount = pollProvesCoverage(outcome)
+      ? closeUnseenPostings(input.db, board.id, listedAt)
+      : 0;
+    closedCount += boardClosedCount;
 
     if (outcome.completedCleanly) {
       recordBoardPoll(input.db, board, {
@@ -513,6 +517,17 @@ export async function runBoardPoll(input: {
       });
     } else {
       reportFailure({ kind: "transient", error: "Board listing did not complete" });
+    }
+
+    if (boardDiscoveredCount > 0 || boardReopenedCount > 0 || boardClosedCount > 0) {
+      input.eventBus?.publish({
+        type: "postings.updated",
+        discoveredCount: boardDiscoveredCount,
+        reopenedCount: boardReopenedCount,
+        closedCount: boardClosedCount,
+        deletedCount: 0,
+        updatedAt: listedAt.toISOString(),
+      });
     }
   };
 
@@ -527,12 +542,24 @@ export async function runBoardPoll(input: {
   }
 
   const finishedAt = new Date();
-  closedCount += applyBoardSafetyNets(input.db, finishedAt);
+  const safetyClosedCount = applyBoardSafetyNets(input.db, finishedAt);
+  closedCount += safetyClosedCount;
   const deletedCount = deleteExpiredPostings(
     input.db,
     getAppSettings(input.db).deleteClosedPostingsAfterDays,
     finishedAt,
   );
+
+  if (safetyClosedCount > 0 || deletedCount > 0 || isFirstSync) {
+    input.eventBus?.publish({
+      type: "postings.updated",
+      discoveredCount: 0,
+      reopenedCount: 0,
+      closedCount: safetyClosedCount,
+      deletedCount,
+      updatedAt: finishedAt.toISOString(),
+    });
+  }
 
   return {
     isFirstSync,
