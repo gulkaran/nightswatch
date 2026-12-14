@@ -99,8 +99,12 @@ describe("Settings HTTP API", () => {
 
       const mcRes = await app.request("/api/mission-control");
       expect(mcRes.status).toBe(200);
-      const mc = (await mcRes.json()) as { usage: { dailyLimit: number } };
-      expect(mc.usage.dailyLimit).toBe(12);
+      const mc = (await mcRes.json()) as {
+        usage: { totalTokens: number; totalRuns: number; providers: Array<{ provider: string }> };
+      };
+      expect(mc.usage.totalTokens).toBeGreaterThanOrEqual(0);
+      expect(mc.usage.totalRuns).toBeGreaterThanOrEqual(0);
+      expect(mc.usage.providers.length).toBe(3);
 
       // Update model route
       const routeRes = await app.request("/api/settings/model-routes/tailor_resume", {

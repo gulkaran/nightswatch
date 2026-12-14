@@ -7,7 +7,6 @@ import {
 import { JobUrlComposer } from "@/components/mission-control/JobUrlComposer";
 import { ThisMonthCard, UsageCard } from "@/components/mission-control/StatsCards";
 import { UndoToast } from "@/components/mission-control/UndoToast";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   dismissCompany,
@@ -17,23 +16,12 @@ import {
   openFinding,
   queryKeys,
   restorePostings,
-  triggerBoardScan,
-  updateDaemonState,
 } from "@/lib/api";
-import { cn } from "@/lib/cn";
-import { countOf } from "@/lib/plural";
 import { usePrepareCompany, usePreparePosting } from "@/lib/prepare";
-import { formatRelativeTime } from "@/lib/time";
-import type {
-  ApplicationStatus,
-  ApplicationSummary,
-  Finding,
-  MissionControlResponse,
-  ScanNowResponse,
-} from "@nightswatch/shared";
+import type { Finding, MissionControlResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ArrowUpRight, ChevronRight, RotateCcw, X } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { AlertTriangle, X } from "lucide-react";
 import { type FormEvent, useCallback, useState } from "react";
 
 type DismissTarget = { kind: "posting"; finding: Finding } | { kind: "company"; company: string };
@@ -64,26 +52,10 @@ export function MissionControlPage() {
   const navigate = useNavigate();
 
   const [jobUrlInput, setJobUrlInput] = useState("");
-  const [lastScanResult, setLastScanResult] = useState<ScanNowResponse | null>(null);
 
   const missionQuery = useQuery({
     queryKey: queryKeys.missionControl,
     queryFn: () => fetchMissionControl(),
-  });
-
-  const daemonMutation = useMutation({
-    mutationFn: (payload: Parameters<typeof updateDaemonState>[0]) => updateDaemonState(payload),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(queryKeys.missionControl, updated);
-    },
-  });
-
-  const scanMutation = useMutation({
-    mutationFn: () => triggerBoardScan(),
-    onSuccess: (result) => {
-      setLastScanResult(result);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
-    },
   });
 
   const ingestUrlMutation = useMutation({
@@ -162,11 +134,11 @@ export function MissionControlPage() {
     return (
       <div className="mx-auto max-w-5xl space-y-6 px-6 py-10">
         <div className="mx-auto h-7 w-40 animate-pulse rounded-md bg-muted" />
-        <div className="mx-auto h-28 max-w-2xl animate-pulse rounded-2xl bg-muted" />
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-12">
-          <div className="h-44 animate-pulse rounded-2xl bg-muted md:col-span-2 lg:col-span-6" />
-          <div className="h-44 animate-pulse rounded-2xl bg-muted lg:col-span-3" />
-          <div className="h-44 animate-pulse rounded-2xl bg-muted lg:col-span-3" />
+        <div className="mx-auto h-12 max-w-2xl animate-pulse rounded-full bg-muted" />
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12">
+          <div className="h-44 animate-pulse rounded-2xl bg-muted md:col-span-2 xl:col-span-6" />
+          <div className="h-44 animate-pulse rounded-2xl bg-muted xl:col-span-3" />
+          <div className="h-44 animate-pulse rounded-2xl bg-muted xl:col-span-3" />
         </div>
         <div className="h-48 animate-pulse rounded-2xl bg-muted" />
       </div>
@@ -196,7 +168,6 @@ export function MissionControlPage() {
   }
 
   const data = missionQuery.data;
-  const isPaused = data.daemonState === "paused";
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 px-6 py-10">
@@ -219,68 +190,13 @@ export function MissionControlPage() {
           onSubmit={handlePasteUrlSubmit}
           isIngesting={ingestUrlMutation.isPending}
           ingestError={ingestUrlMutation.isError ? ingestUrlMutation.error.message : null}
-          daemonState={data.daemonState}
-          isUpdatingDaemon={daemonMutation.isPending}
-          daemonError={daemonMutation.isError ? daemonMutation.error.message : null}
-          onToggleDaemon={() =>
-            daemonMutation.mutate({
-              daemonState: isPaused ? "running" : "paused",
-            })
-          }
-          onScanNow={() => scanMutation.mutate()}
-          isScanning={scanMutation.isPending}
         />
       </header>
 
-      {scanMutation.isError ? (
-        <div
-          role="alert"
-          className="mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-xl border border-error/30 bg-error-surface px-4 py-3 text-xs text-error-foreground"
-        >
-          <span>Scan failed: {scanMutation.error.message}</span>
-          <Button variant="ghost" size="icon-sm" onClick={() => scanMutation.reset()}>
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      ) : null}
-
-      {lastScanResult ? (
-        <output className="context-glass mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground">
-            <span className="font-semibold">
-              {lastScanResult.isFirstSync
-                ? "Initial catalog index complete"
-                : "Board scan complete"}
-            </span>
-            <span className="tabular-nums text-muted-foreground">
-              {countOf(lastScanResult.boardsPolled, "board")} · {lastScanResult.discoveredCount} new
-              · {lastScanResult.passedCount} passed · {lastScanResult.skippedCount} skipped
-            </span>
-            {lastScanResult.boardsCoolingDown > 0 ? (
-              <Badge variant="stretch">{lastScanResult.boardsCoolingDown} cooling down</Badge>
-            ) : null}
-            {lastScanResult.boardErrors.length > 0 ? (
-              <Badge variant="missing">
-                {lastScanResult.boardErrors.length} board error
-                {lastScanResult.boardErrors.length === 1 ? "" : "s"}
-              </Badge>
-            ) : null}
-          </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Dismiss scan summary"
-            onClick={() => setLastScanResult(null)}
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </output>
-      ) : null}
-
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-12">
-        <ActivityHeatmapCard activity={data.activity} className="md:col-span-2 lg:col-span-6" />
-        <UsageCard usage={data.usage} className="md:col-span-1 lg:col-span-3" />
-        <ThisMonthCard thisMonth={data.thisMonth} className="md:col-span-1 lg:col-span-3" />
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12">
+        <ActivityHeatmapCard activity={data.activity} className="md:col-span-2 xl:col-span-6" />
+        <UsageCard usage={data.usage} className="md:col-span-1 xl:col-span-3" />
+        <ThisMonthCard thisMonth={data.thisMonth} className="md:col-span-1 xl:col-span-3" />
       </div>
 
       {openFindingMutation.isError ? (

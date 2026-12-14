@@ -193,6 +193,7 @@ describe("API schemas", () => {
     },
     prepareStatus: "succeeded" as const,
     submitStatus: null,
+    matchScore: 84,
   };
 
   it("parses a complete ApplicationDetail payload", () => {
@@ -344,9 +345,24 @@ describe("API schemas", () => {
         totalInterviews: 1,
       },
       usage: {
-        submittedToday: 2,
-        dailyLimit: 25,
-        resetsAt: NOW,
+        totalTokens: 12000,
+        totalRuns: 3,
+        providers: [
+          {
+            provider: "codex",
+            runs: 2,
+            inputTokens: 8000,
+            outputTokens: 2000,
+            totalTokens: 10000,
+          },
+          {
+            provider: "agy",
+            runs: 1,
+            inputTokens: 1500,
+            outputTokens: 500,
+            totalTokens: 2000,
+          },
+        ],
       },
       thisMonth: {
         submitted: 2,

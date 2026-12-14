@@ -381,8 +381,8 @@ function CompanyGroup({
 
 const ROW_BASE_CLASS =
   "group flex w-full min-w-0 items-center justify-between gap-4 py-2.5 pr-4 text-left transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-/** Indents a row's title under the company name. */
-const ROW_CLASS = cn(ROW_BASE_CLASS, "pl-12");
+/** Aligns a needs-action row's score pill with the company avatar above it. */
+const ROW_CLASS = cn(ROW_BASE_CLASS, "pl-4");
 /** Main clickable area of a finding row; the arrow/menu trigger sits in the sibling slot. */
 const FINDING_ROW_CLASS =
   "flex min-w-0 flex-1 items-center justify-between gap-4 py-2.5 pl-4 pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -439,10 +439,13 @@ function NeedsActionCompanyGroup({
       {items.map((item) => (
         <li key={item.id} className="group/needs relative">
           <Link to="/apps/$id" params={{ id: item.id }} className={ROW_CLASS}>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-foreground">{item.title}</div>
-              <div className="truncate text-xs text-muted-foreground">
-                {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <ScoreBadge score={item.matchScore} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-medium text-foreground">{item.title}</div>
+                <div className="truncate text-xs text-muted-foreground">
+                  {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
+                </div>
               </div>
             </div>
             <RowTail

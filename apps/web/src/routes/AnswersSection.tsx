@@ -64,7 +64,7 @@ function isFullWidthField(row: ApplicationField): boolean {
   if (field.kind === "multi_choice" || answerKindForField(field) === "search_choice") {
     return true;
   }
-  if (field.label.includes("\n") || field.label.length > 44) {
+  if (field.label.includes("\n") || field.label.length > 36) {
     return true;
   }
   const textValue = answer.value?.kind === "text" ? answer.value.text : "";
@@ -148,34 +148,35 @@ function AnswerEditor({
   switch (answerKindForField(field)) {
     case "text":
       return field.kind === "textarea" ? (
-        <div className="-mx-2.5">
-          <Textarea
-            variant="ghost"
-            aria-label={field.label}
-            value={draft.text}
-            disabled={disabled}
-            placeholder={emptyPlaceholder}
-            rows={estimateTextareaRows(draft.text, compact)}
-            onChange={(event) => set({ text: event.target.value })}
-            onKeyDown={handleTextareaKeyDown}
-          />
-        </div>
+        <Textarea
+          variant="subtle"
+          aria-label={field.label}
+          value={draft.text}
+          disabled={disabled}
+          placeholder={emptyPlaceholder}
+          rows={estimateTextareaRows(draft.text, compact)}
+          onChange={(event) => set({ text: event.target.value })}
+          onKeyDown={handleTextareaKeyDown}
+        />
       ) : (
         <Input
           type="text"
-          variant="ghost"
+          variant="subtle"
           aria-label={field.label}
           value={draft.text}
           disabled={disabled}
           placeholder={emptyPlaceholder}
           onChange={(event) => set({ text: event.target.value })}
           onKeyDown={handleInputKeyDown}
-          className="-mx-2.5"
         />
       );
     case "choice":
       return field.kind === "multi_choice" ? (
-        <fieldset aria-label={field.label} className="-mx-2 space-y-0.5" disabled={disabled}>
+        <fieldset
+          aria-label={field.label}
+          className="space-y-0.5 rounded-md border border-border bg-transparent p-1.5"
+          disabled={disabled}
+        >
           {optionsOf(field).map((option) => (
             <label
               key={option.id}
@@ -198,39 +199,37 @@ function AnswerEditor({
           ))}
         </fieldset>
       ) : (
-        <div className="-mx-3">
-          <Select
-            value={draft.optionIds[0] ?? ""}
-            disabled={disabled}
-            onValueChange={(next) => set({ optionIds: next === EMPTY_SELECT_VALUE ? [] : [next] })}
-          >
-            <SelectTrigger variant="ghost" aria-label={field.label} className="max-w-full">
-              <SelectValue placeholder={selectPlaceholder} />
-            </SelectTrigger>
-            <SelectContent align="start">
-              {draft.optionIds.length > 0 ? (
-                <>
-                  <SelectItem value={EMPTY_SELECT_VALUE} className="text-muted-foreground">
-                    Clear answer
-                  </SelectItem>
-                  <SelectSeparator />
-                </>
-              ) : null}
-              {optionsOf(field).map((option) => (
-                <SelectItem key={option.id} value={option.id}>
-                  {option.label}
+        <Select
+          value={draft.optionIds[0] ?? ""}
+          disabled={disabled}
+          onValueChange={(next) => set({ optionIds: next === EMPTY_SELECT_VALUE ? [] : [next] })}
+        >
+          <SelectTrigger variant="subtle" aria-label={field.label} className="w-full">
+            <SelectValue placeholder={selectPlaceholder} />
+          </SelectTrigger>
+          <SelectContent align="start">
+            {draft.optionIds.length > 0 ? (
+              <>
+                <SelectItem value={EMPTY_SELECT_VALUE} className="text-muted-foreground">
+                  Clear answer
                 </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+                <SelectSeparator />
+              </>
+            ) : null}
+            {optionsOf(field).map((option) => (
+              <SelectItem key={option.id} value={option.id}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       );
     case "search_choice":
       return (
-        <div className="-mx-2.5 grid gap-1.5 sm:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-3">
           <Input
             type="text"
-            variant="ghost"
+            variant="subtle"
             aria-label={`${field.label}: text to search`}
             placeholder="Text to search…"
             value={draft.query}
@@ -240,7 +239,7 @@ function AnswerEditor({
           />
           <Input
             type="text"
-            variant="ghost"
+            variant="subtle"
             aria-label={`${field.label}: options to accept`}
             placeholder="Options to accept…"
             value={draft.accept}
@@ -250,7 +249,7 @@ function AnswerEditor({
           />
           <Input
             type="text"
-            variant="ghost"
+            variant="subtle"
             aria-label={`${field.label}: fallback option`}
             placeholder="Fallback option…"
             value={draft.fallback}
@@ -262,45 +261,42 @@ function AnswerEditor({
       );
     case "boolean":
       return (
-        <div className="-mx-3">
-          <Select
-            value={draft.boolean}
-            disabled={disabled}
-            onValueChange={(next) =>
-              set({ boolean: next === EMPTY_SELECT_VALUE ? "" : (next as AnswerDraft["boolean"]) })
-            }
-          >
-            <SelectTrigger variant="ghost" aria-label={field.label}>
-              <SelectValue placeholder={selectPlaceholder} />
-            </SelectTrigger>
-            <SelectContent align="start">
-              {draft.boolean !== "" ? (
-                <>
-                  <SelectItem value={EMPTY_SELECT_VALUE} className="text-muted-foreground">
-                    Clear answer
-                  </SelectItem>
-                  <SelectSeparator />
-                </>
-              ) : null}
-              <SelectItem value="yes">Yes</SelectItem>
-              <SelectItem value="no">No</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        <Select
+          value={draft.boolean}
+          disabled={disabled}
+          onValueChange={(next) =>
+            set({ boolean: next === EMPTY_SELECT_VALUE ? "" : (next as AnswerDraft["boolean"]) })
+          }
+        >
+          <SelectTrigger variant="subtle" aria-label={field.label} className="w-full">
+            <SelectValue placeholder={selectPlaceholder} />
+          </SelectTrigger>
+          <SelectContent align="start">
+            {draft.boolean !== "" ? (
+              <>
+                <SelectItem value={EMPTY_SELECT_VALUE} className="text-muted-foreground">
+                  Clear answer
+                </SelectItem>
+                <SelectSeparator />
+              </>
+            ) : null}
+            <SelectItem value="yes">Yes</SelectItem>
+            <SelectItem value="no">No</SelectItem>
+          </SelectContent>
+        </Select>
       );
     case "phone":
       return (
-        <div className="-mx-2.5 flex items-center gap-0.5">
+        <div className="flex items-center gap-2">
           <Select
             value={draft.region}
             disabled={disabled}
             onValueChange={(next) => set({ region: next })}
           >
             <SelectTrigger
-              variant="ghost"
-              size="sm"
+              variant="subtle"
               aria-label={`${field.label}: region`}
-              className="shrink-0"
+              className="shrink-0 gap-1 px-2 text-xs"
             >
               <SelectValue />
             </SelectTrigger>
@@ -314,7 +310,7 @@ function AnswerEditor({
           </Select>
           <Input
             type="tel"
-            variant="ghost"
+            variant="subtle"
             aria-label={field.label}
             value={draft.phone}
             disabled={disabled}
@@ -329,42 +325,39 @@ function AnswerEditor({
       return (
         <Input
           type="date"
-          variant="ghost"
+          variant="subtle"
           aria-label={field.label}
           value={draft.date}
           disabled={disabled}
           onChange={(event) => set({ date: event.target.value })}
           onKeyDown={handleInputKeyDown}
-          className="-mx-2.5 w-auto"
         />
       );
     case "file":
       return (
-        <div className="-mx-3">
-          <Select
-            value={draft.asset}
-            disabled={disabled}
-            onValueChange={(next) =>
-              set({ asset: next === EMPTY_SELECT_VALUE ? "" : (next as AnswerDraft["asset"]) })
-            }
-          >
-            <SelectTrigger variant="ghost" aria-label={field.label}>
-              <SelectValue placeholder="No file attached" />
-            </SelectTrigger>
-            <SelectContent align="start">
-              {draft.asset !== "" ? (
-                <>
-                  <SelectItem value={EMPTY_SELECT_VALUE} className="text-muted-foreground">
-                    No file
-                  </SelectItem>
-                  <SelectSeparator />
-                </>
-              ) : null}
-              <SelectItem value="tailored_resume">Tailored resume</SelectItem>
-              <SelectItem value="cover_letter">Cover letter</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        <Select
+          value={draft.asset}
+          disabled={disabled}
+          onValueChange={(next) =>
+            set({ asset: next === EMPTY_SELECT_VALUE ? "" : (next as AnswerDraft["asset"]) })
+          }
+        >
+          <SelectTrigger variant="subtle" aria-label={field.label} className="w-full">
+            <SelectValue placeholder="No file attached" />
+          </SelectTrigger>
+          <SelectContent align="start">
+            {draft.asset !== "" ? (
+              <>
+                <SelectItem value={EMPTY_SELECT_VALUE} className="text-muted-foreground">
+                  No file
+                </SelectItem>
+                <SelectSeparator />
+              </>
+            ) : null}
+            <SelectItem value="tailored_resume">Tailored resume</SelectItem>
+            <SelectItem value="cover_letter">Cover letter</SelectItem>
+          </SelectContent>
+        </Select>
       );
     default:
       return null;
@@ -465,7 +458,7 @@ function AnswerFieldItem({
         </div>
       </div>
 
-      <div className="mt-1">
+      <div className="mt-2.5">
         {readOnly ? (
           <div className="space-y-1 text-sm text-foreground/90">
             <p className="whitespace-pre-line">
@@ -571,7 +564,7 @@ export function AnswersSection() {
           No form captured yet. Prepare reads the application form and drafts its answers.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2">
           {fields.map((row) => (
             <AnswerFieldItem
               key={row.field.key}

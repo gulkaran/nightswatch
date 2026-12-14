@@ -72,6 +72,8 @@ export const ApplicationSummarySchema = z.object({
   prepareStatus: PrepareJobStatusSchema.nullable(),
   /** The application's latest Submit Runner run. Null until one is queued. */
   submitStatus: SubmitRunStatusSchema.nullable(),
+  /** Local deterministic match score (0-100) for the underlying posting. */
+  matchScore: z.number().int().min(0).max(100),
 });
 export type ApplicationSummary = z.infer<typeof ApplicationSummarySchema>;
 
@@ -131,10 +133,19 @@ export const MissionControlActivitySchema = z.object({
 });
 export type MissionControlActivity = z.infer<typeof MissionControlActivitySchema>;
 
+export const MissionControlProviderUsageSchema = z.object({
+  provider: CliProviderSchema,
+  runs: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+});
+export type MissionControlProviderUsage = z.infer<typeof MissionControlProviderUsageSchema>;
+
 export const MissionControlUsageSchema = z.object({
-  submittedToday: z.number().int().nonnegative(),
-  dailyLimit: z.number().int().positive(),
-  resetsAt: z.string().datetime({ offset: true }),
+  totalTokens: z.number().int().nonnegative(),
+  totalRuns: z.number().int().nonnegative(),
+  providers: z.array(MissionControlProviderUsageSchema),
 });
 export type MissionControlUsage = z.infer<typeof MissionControlUsageSchema>;
 

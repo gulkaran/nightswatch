@@ -16,6 +16,8 @@ export const selectTriggerVariants = cva(
         default: "border-border bg-secondary text-foreground hover:bg-accent",
         ghost:
           "border-transparent bg-transparent font-normal text-foreground hover:bg-accent hover:text-accent-foreground data-[placeholder]:text-placeholder data-[state=open]:bg-accent",
+        subtle:
+          "border-border bg-transparent font-normal text-foreground hover:bg-accent/50 hover:text-accent-foreground data-[placeholder]:text-placeholder data-[state=open]:bg-accent/60",
       },
       size: {
         sm: "h-7 px-2.5 text-xs font-medium",

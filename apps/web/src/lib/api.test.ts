@@ -230,9 +230,17 @@ describe("API boundary validation", () => {
         totalInterviews: 1,
       },
       usage: {
-        submittedToday: 2,
-        dailyLimit: 25,
-        resetsAt: "2026-12-05T00:00:00Z",
+        totalTokens: 15000,
+        totalRuns: 2,
+        providers: [
+          {
+            provider: "codex",
+            runs: 2,
+            inputTokens: 12000,
+            outputTokens: 3000,
+            totalTokens: 15000,
+          },
+        ],
       },
       thisMonth: {
         submitted: 2,
@@ -270,6 +278,7 @@ describe("API boundary validation", () => {
         dismissedAt: null,
         prepareStatus: "succeeded",
         submitStatus: null,
+        matchScore: 88,
         latestStep: null,
       },
       readOnly: false,
@@ -337,9 +346,17 @@ describe("API boundary validation", () => {
         totalInterviews: 1,
       },
       usage: {
-        submittedToday: 2,
-        dailyLimit: 25,
-        resetsAt: "2026-12-05T00:00:00Z",
+        totalTokens: 15000,
+        totalRuns: 2,
+        providers: [
+          {
+            provider: "codex",
+            runs: 2,
+            inputTokens: 12000,
+            outputTokens: 3000,
+            totalTokens: 15000,
+          },
+        ],
       },
       thisMonth: {
         submitted: 2,
@@ -519,9 +536,9 @@ describe("API boundary validation", () => {
           totalInterviews: 0,
         },
         usage: {
-          submittedToday: 0,
-          dailyLimit: 25,
-          resetsAt: "2026-12-08T00:00:00.000Z",
+          totalTokens: 0,
+          totalRuns: 0,
+          providers: [],
         },
         thisMonth: {
           submitted: 0,

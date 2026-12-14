@@ -116,22 +116,19 @@ export function ActivityHeatmapCard({
   return (
     <section
       aria-label="Application activity"
-      className={cn(
-        "context-glass flex flex-col justify-between gap-3.5 rounded-2xl p-4",
-        className,
-      )}
+      className={cn("context-glass flex flex-col justify-between gap-3 rounded-2xl p-4", className)}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <CalendarDays className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
           <span>Activity</span>
         </div>
-        <span className="h-4 text-right text-2xs tabular-nums text-muted-foreground">
+        <span className="h-4 text-right text-2xs tabular-nums text-secondary-label">
           {hoveredCell
             ? hoveredCell.isFuture
               ? hoveredCell.label
               : `${countOf(hoveredCell.count, "application")} · ${hoveredCell.label}`
-            : null}
+            : rangeLabel}
         </span>
       </div>
 
@@ -155,14 +152,6 @@ export function ActivityHeatmapCard({
             )}
           />
         ))}
-      </div>
-
-      <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-        <span className="truncate tabular-nums">
-          {activity.totalSubmitted} sent · {activity.totalMatched} matched ·{" "}
-          {activity.totalInterviews} interviews
-        </span>
-        <span className="shrink-0 tabular-nums text-secondary-label">{rangeLabel}</span>
       </div>
     </section>
   );
