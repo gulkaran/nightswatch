@@ -32,6 +32,7 @@ import { addBoard } from "../boards/repo.js";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
+import { getBaseResumeDoc } from "../db/knowledge-repo.js";
 import { boards, jobPostings } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
@@ -129,7 +130,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(21);
+      expect(health.schemaVersion).toBe(22);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -511,21 +512,21 @@ describe("HTTP API & SSE", () => {
 
     const mockRunner: AgenticProviderRunner = {
       async runAgentic(req) {
-        const texPath = path.join(req.runDir, "resume.tex");
-        const base = fs.readFileSync(texPath, "utf8");
-        fs.writeFileSync(
-          texPath,
-          base.replace(
-            "\\end{document}",
-            "\\item Built Stripe checkout telemetry.\n\\end{document}",
-          ),
-          "utf8",
-        );
+        const jsonPath = path.join(req.runDir, "resume.json");
+        const doc = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as {
+          experience: Array<{ roles: Array<{ bullets: Array<{ id: string; text: string }> }> }>;
+        };
+        const firstBullet = doc.experience[0]?.roles[0]?.bullets[0];
+        if (firstBullet) {
+          firstBullet.text =
+            "Built Stripe checkout telemetry serving **450K weekly active engineers**.";
+        }
+        fs.writeFileSync(jsonPath, JSON.stringify(doc, null, 2), "utf8");
         return {
           provider: req.provider,
           model: req.model ?? "claude-sonnet-4-6",
           finalText:
-            "- Changes:\n  - Built Stripe checkout telemetry. | TAILOR | Added Stripe telemetry\n- Skipped hard skills:\n  - Rust | Not in sources",
+            "- Changes:\n  - b1 | TAILOR | Added Stripe telemetry\n- Skipped hard skills:\n  - Rust | Not in sources",
           toolTrace: [],
           rawStdout: "",
           rawStderr: "",
@@ -674,17 +675,20 @@ describe("HTTP API & SSE", () => {
     const mockAgenticRunner: AgenticProviderRunner = {
       async runAgentic(req) {
         capturedTailorUserPrompt = req.userPrompt;
-        const texPath = path.join(req.runDir, "resume.tex");
-        const base = fs.readFileSync(texPath, "utf8");
-        fs.writeFileSync(
-          texPath,
-          base.replace("\\end{document}", "\\item Built Kafka services in Ruby.\n\\end{document}"),
-          "utf8",
-        );
+        const jsonPath = path.join(req.runDir, "resume.json");
+        const doc = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as {
+          experience: Array<{ roles: Array<{ bullets: Array<{ id: string; text: string }> }> }>;
+        };
+        const firstBullet = doc.experience[0]?.roles[0]?.bullets[0];
+        if (firstBullet) {
+          firstBullet.text =
+            "Built Kafka services in Ruby serving **450K weekly active engineers**.";
+        }
+        fs.writeFileSync(jsonPath, JSON.stringify(doc, null, 2), "utf8");
         return {
           provider: req.provider,
           model: req.model ?? "claude-sonnet-4-6",
-          finalText: "- Changes:\n  - Built Kafka services in Ruby. | TAILOR | Added Ruby & Kafka",
+          finalText: "- Changes:\n  - b1 | TAILOR | Added Ruby & Kafka",
           toolTrace: [],
           rawStdout: "",
           rawStderr: "",
@@ -1512,8 +1516,10 @@ describe("HTTP API & SSE", () => {
       expect(afterState.baseResume?.content).toContain("high-throughput TypeScript APIs");
       expect(afterState.supportingDocs.map((d) => d.id)).toEqual([doc1.id]);
 
-      // Verify FTS5 trigger indexed the newly saved base resume and supporting doc
-      const searchRes = await app.request("/api/knowledge/search?q=TypeScript");
+      // Verify raw plain-text upload stays in onboarding_resume_sources (never overwrites base_resume in knowledge_docs)
+      // while supporting docs are indexed in FTS5.
+      expect(getBaseResumeDoc(handle.db)).toBeNull();
+      const searchRes = await app.request("/api/knowledge/search?q=latency");
       expect(searchRes.status).toBe(200);
       const searchPayload = z
         .object({ results: z.array(KnowledgeDocSchema) })

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -10,6 +10,8 @@ import {
   OnboardingAgentRunSchema,
   type OnboardingAgentSource,
   type OnboardingAgentStep,
+  type ResumeDocument,
+  ResumeDocumentSchema,
   type ResumeValidationMetrics,
   ResumeValidationMetricsSchema,
   type TailorTraceSnapshot,
@@ -30,17 +32,18 @@ import {
   type WhichResolver,
   createCliAgenticRunner,
 } from "../providers/index.js";
-import type { FinalResumeValidator } from "../resume/index.js";
-import { syncKnowledgeToDisk } from "../resume/knowledge-sync.js";
-import { resolveTectonicBinary } from "../resume/tectonic.js";
-import { RESUME_LATEX_TEMPLATE } from "../resume/template.js";
 import {
+  LAST_PASSING_JSON_FILENAME,
   LAST_PASSING_METRICS_FILENAME,
   LAST_PASSING_PDF_FILENAME,
   LAST_PASSING_TEX_FILENAME,
-  executeResumeValidate,
-  resolveValidateMcpLaunchSpec,
-} from "../resume/validate-mcp.js";
+  WORKING_RESUME_JSON_FILENAME,
+  executeResumeDocumentCompile,
+  resolveEditMcpLaunchSpec,
+} from "../resume/edit-mcp.js";
+import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
+import type { FinalResumeValidator } from "../resume/index.js";
+import { resolveTectonicBinary } from "../resume/tectonic.js";
 import { getCustomStagePrompt } from "../settings/index.js";
 import { buildConvertResumeSystemPrompt, buildConvertResumeUserPrompt } from "./convert-prompt.js";
 import { selectOnboardingProvider } from "./provider-select.js";
@@ -66,29 +69,38 @@ function makeRunId(): string {
   return `conv-${crypto.randomUUID().slice(0, 12)}`;
 }
 
-async function readLastPassingSnapshot(runDir: string): Promise<{
+async function readLastPassingConversionSnapshot(runDir: string): Promise<{
+  doc: ResumeDocument;
   tex: string;
   pdfPath: string;
   metrics: ResumeValidationMetrics;
 } | null> {
+  const jsonPath = path.join(runDir, LAST_PASSING_JSON_FILENAME);
   const pdfPath = path.join(runDir, LAST_PASSING_PDF_FILENAME);
   const texPath = path.join(runDir, LAST_PASSING_TEX_FILENAME);
   const metricsPath = path.join(runDir, LAST_PASSING_METRICS_FILENAME);
 
-  if (!fs.existsSync(pdfPath) || !fs.existsSync(texPath) || !fs.existsSync(metricsPath)) {
+  if (
+    !fs.existsSync(jsonPath) ||
+    !fs.existsSync(pdfPath) ||
+    !fs.existsSync(texPath) ||
+    !fs.existsSync(metricsPath)
+  ) {
     return null;
   }
 
   try {
-    const [tex, metricsRaw] = await Promise.all([
+    const [jsonRaw, tex, metricsRaw] = await Promise.all([
+      readFile(jsonPath, "utf8"),
       readFile(texPath, "utf8"),
       readFile(metricsPath, "utf8"),
     ]);
+    const doc = ResumeDocumentSchema.parse(JSON.parse(jsonRaw));
     const metrics = ResumeValidationMetricsSchema.parse(JSON.parse(metricsRaw));
     if (!metrics.ok) {
       return null;
     }
-    return { tex, pdfPath, metrics };
+    return { doc, tex, pdfPath, metrics };
   } catch {
     return null;
   }
@@ -100,22 +112,19 @@ function mapTraceSpansToConversionSteps(
   nowIso: string,
 ): { steps: OnboardingAgentStep[]; stepNumber: number; currentLabel: string } {
   const steps: OnboardingAgentStep[] = baseSteps.map((s) => ({ ...s, status: "done" }));
-  let editCount = 0;
   let validateCount = 0;
-  let hasEdit = false;
   let hasValidate = false;
 
   for (const span of trace.spans) {
-    const lowerName = span.name.toLowerCase();
     const status: OnboardingAgentStep["status"] =
       span.status === "failed" ? "failed" : span.status === "running" ? "running" : "done";
 
-    if (span.kind === "validate") {
+    if (span.kind === "validate" || span.name.includes("apply_resume_document")) {
       validateCount += 1;
       hasValidate = true;
       const label =
         status === "running"
-          ? `Compiling & validating PDF (pass ${validateCount})`
+          ? `Rendering & validating PDF (pass ${validateCount})`
           : span.detail
             ? `Validated PDF · ${span.detail}`
             : status === "failed"
@@ -131,33 +140,12 @@ function mapTraceSpansToConversionSteps(
       continue;
     }
 
-    if (
-      span.kind === "tool" &&
-      (lowerName.includes("write") || lowerName.includes("edit") || lowerName.includes("file"))
-    ) {
-      editCount += 1;
-      hasEdit = true;
-      steps.push({
-        id: `conv-span-${span.id}`,
-        label:
-          editCount === 1
-            ? "Generating LaTeX document from template"
-            : `Refining LaTeX layout & spacing (edit ${editCount})`,
-        status,
-        detail: span.detail ?? null,
-        timestamp: nowIso,
-      });
-      continue;
-    }
-
     if (span.kind === "llm" && span.status === "running") {
       steps.push({
         id: `conv-span-${span.id}`,
         label: hasValidate
           ? "Reviewing Tectonic layout feedback"
-          : hasEdit
-            ? "Checking template formatting & links"
-            : "Mapping resume sections to template.tex",
+          : "Structuring resume sections into canonical JSON",
         status: "running",
         detail: null,
         timestamp: nowIso,
@@ -165,7 +153,6 @@ function mapTraceSpansToConversionSteps(
     }
   }
 
-  // Ensure only the final active step shows as running.
   const deduped: OnboardingAgentStep[] = [];
   for (const step of steps) {
     const prev = deduped.at(-1);
@@ -175,19 +162,12 @@ function mapTraceSpansToConversionSteps(
     deduped.push(step);
   }
 
-  let stepNumber = 2;
-  if (hasEdit) {
-    stepNumber = 3;
-  }
-  if (hasValidate) {
-    stepNumber = 4;
-  }
-
+  const stepNumber = hasValidate ? 4 : 3;
   const currentStep = [...deduped].reverse().find((s) => s.status === "running") ?? deduped.at(-1);
   return {
     steps: deduped.slice(-8),
     stepNumber,
-    currentLabel: currentStep?.label ?? "Converting resume to LaTeX",
+    currentLabel: currentStep?.label ?? "Converting resume to structured JSON",
   };
 }
 
@@ -223,7 +203,7 @@ export async function runOnboardingResumeConversion(
     {
       id: "src-latex-template",
       kind: "doc",
-      label: "template.tex",
+      label: "Canonical Jake template",
       url: null,
       status: "done",
     },
@@ -231,7 +211,7 @@ export async function runOnboardingResumeConversion(
 
   const baseStep: OnboardingAgentStep = {
     id: "conv-read-upload",
-    label: "Reading uploaded resume and LaTeX template",
+    label: "Reading uploaded resume",
     status: "running",
     detail: null,
     timestamp: startedAt,
@@ -307,11 +287,6 @@ export async function runOnboardingResumeConversion(
   const cacheDir = path.join(resolvedDataDir, "cache");
 
   try {
-    const knowledge = await syncKnowledgeToDisk({
-      db: input.db,
-      dataDir: resolvedDataDir,
-    });
-
     const tectonicBin =
       input.tectonicBin ??
       (await resolveTectonicBinary({
@@ -320,37 +295,19 @@ export async function runOnboardingResumeConversion(
       }));
 
     runDir = await mkdtemp(path.join(os.tmpdir(), "nightswatch-convert-"));
-    const templateTexPath = path.join(runDir, "template.tex");
-    const resumeTexPath = path.join(runDir, "resume.tex");
-    const uploadedTxtPath = path.join(runDir, "uploaded-resume.txt");
-
-    await Promise.all([
-      writeFile(templateTexPath, RESUME_LATEX_TEMPLATE, "utf8"),
-      writeFile(resumeTexPath, RESUME_LATEX_TEMPLATE, "utf8"),
-      writeFile(uploadedTxtPath, resumeSource.rawText, "utf8"),
-    ]);
-
-    let hasUploadedPdf = false;
-    if (resumeSource.storedPath) {
-      const fullStoredPath = path.isAbsolute(resumeSource.storedPath)
-        ? resumeSource.storedPath
-        : path.resolve(resolvedDataDir, resumeSource.storedPath);
-      if (fullStoredPath.toLowerCase().endsWith(".pdf") && fs.existsSync(fullStoredPath)) {
-        await copyFile(fullStoredPath, path.join(runDir, "uploaded-resume.pdf"));
-        hasUploadedPdf = true;
-      }
-    }
+    const emptyKnowledgeDir = path.join(runDir, "empty-knowledge");
+    await mkdir(emptyKnowledgeDir, { recursive: true });
 
     const preparingStep: OnboardingAgentStep = {
       id: "conv-read-upload",
-      label: "Reading uploaded resume and LaTeX template",
+      label: "Reading uploaded resume",
       status: "done",
       detail: null,
       timestamp: new Date().toISOString(),
     };
     const draftingStep: OnboardingAgentStep = {
       id: "conv-drafting",
-      label: "Mapping resume sections to template.tex",
+      label: "Structuring resume sections into canonical JSON",
       status: "running",
       detail: null,
       timestamp: new Date().toISOString(),
@@ -370,10 +327,10 @@ export async function runOnboardingResumeConversion(
       title: resumeSource.title,
       rawText: resumeSource.rawText,
       links: resumeSource.links,
-      hasUploadedPdf,
+      hasUploadedPdf: Boolean(resumeSource.storedPath?.toLowerCase().endsWith(".pdf")),
     });
 
-    const mcpLaunch = resolveValidateMcpLaunchSpec();
+    const mcpLaunch = resolveEditMcpLaunchSpec();
     const runner = input.agenticRunner ?? createCliAgenticRunner();
 
     const agentResult = await runner.runAgentic({
@@ -382,7 +339,8 @@ export async function runOnboardingResumeConversion(
       systemPrompt,
       userPrompt,
       runDir,
-      knowledgeDir: knowledge.knowledgeDir,
+      knowledgeDir: emptyKnowledgeDir,
+      strippedHarness: true,
       timeoutMs: input.timeoutMs ?? DEFAULT_AGENTIC_TIMEOUT_MS,
       traceContext: {
         runId,
@@ -404,9 +362,10 @@ export async function runOnboardingResumeConversion(
         });
       },
       mcpServer: {
-        name: "nightswatch",
+        name: "resume",
         command: mcpLaunch.command,
         args: [...mcpLaunch.args, "--conversion"],
+        approvedTools: ["apply_resume_document"],
         env: {
           NIGHTSWATCH_RUN_DIR: runDir,
           NIGHTSWATCH_DATA_DIR: resolvedDataDir,
@@ -416,49 +375,47 @@ export async function runOnboardingResumeConversion(
       },
     });
 
-    const currentTex = await readFile(resumeTexPath, "utf8");
-    const lastPassing = await readLastPassingSnapshot(runDir);
-
-    let winningTex: string | null = null;
+    const lastPassing = await readLastPassingConversionSnapshot(runDir);
+    const workingJsonPath = path.join(runDir, WORKING_RESUME_JSON_FILENAME);
+    let winningDoc: ResumeDocument | null = null;
     let winningPdfPath: string | null = null;
     let winningMetrics: ResumeValidationMetrics | null = null;
 
-    if (lastPassing && currentTex === lastPassing.tex) {
-      winningTex = lastPassing.tex;
+    if (lastPassing) {
+      winningDoc = lastPassing.doc;
       winningPdfPath = lastPassing.pdfPath;
       winningMetrics = lastPassing.metrics;
-    } else {
-      const validateFinal =
-        input.validateFinalTex ??
-        ((opts) =>
-          executeResumeValidate({
-            runDir: opts.runDir,
-            texFile: "resume.tex",
+    } else if (fs.existsSync(workingJsonPath)) {
+      const parsedDoc = ResumeDocumentSchema.parse(
+        JSON.parse(await readFile(workingJsonPath, "utf8")),
+      );
+      const finalCheck = input.validateFinalTex
+        ? await input.validateFinalTex({
+            runDir,
+            dataDir: resolvedDataDir,
+            cacheDir,
+            tectonicBin,
+          })
+        : await executeResumeDocumentCompile({
+            runDir,
+            doc: parsedDoc,
             conversion: true,
-            dataDir: opts.dataDir,
-            cacheDir: opts.cacheDir,
-            tectonicBin: opts.tectonicBin,
-          }));
-
-      const finalCheck = await validateFinal({
-        runDir,
-        dataDir: resolvedDataDir,
-        cacheDir,
-        tectonicBin,
-      });
-
+            dataDir: resolvedDataDir,
+            cacheDir,
+            tectonicBin,
+          });
       const finalPdfPath = path.join(runDir, "resume.pdf");
       if (finalCheck.metrics.ok && fs.existsSync(finalPdfPath)) {
-        winningTex = currentTex;
+        winningDoc = parsedDoc;
         winningPdfPath = finalPdfPath;
         winningMetrics = finalCheck.metrics;
-      } else if (lastPassing) {
-        winningTex = lastPassing.tex;
-        winningPdfPath = lastPassing.pdfPath;
-        winningMetrics = lastPassing.metrics;
       } else {
         throw new Error(`Converted resume failed Tectonic validation: ${finalCheck.metrics.hint}`);
       }
+    } else {
+      throw new Error(
+        "Conversion agent did not produce a verified ResumeDocument via apply_resume_document.",
+      );
     }
 
     const resumesDir = path.join(resolvedDataDir, "resumes");
@@ -468,11 +425,12 @@ export async function runOnboardingResumeConversion(
     const relativePdfPath = path.relative(resolvedDataDir, persistedPdfPath);
 
     saveBaseResumeDoc(input.db, {
-      title: `${resumeSource.title.replace(/\.[^.]+$/, "")}.tex`,
-      content: winningTex,
+      title: `${resumeSource.title.replace(/\.[^.]+$/, "")}.json`,
+      content: JSON.stringify(winningDoc, null, 2),
       sourceUrl: relativePdfPath,
     });
     setOnboardingConvertedPdfPath(input.db, relativePdfPath);
+    ensureCandidateEvidenceBank(input.db);
 
     const finishedAt = new Date().toISOString();
     const fillLabel = `${Math.round(winningMetrics.fillPct)}% fill`;
@@ -481,7 +439,7 @@ export async function runOnboardingResumeConversion(
     );
     completedSteps.push({
       id: "conv-saved-base",
-      label: `Saved verified LaTeX base resume (1 page · ${fillLabel})`,
+      label: `Saved verified base resume (1 page · ${fillLabel})`,
       status: "done",
       detail: null,
       timestamp: finishedAt,

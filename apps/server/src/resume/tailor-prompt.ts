@@ -1,16 +1,16 @@
-import type { ExtractedKeyword, KeywordImportance } from "@nightswatch/shared";
-import type { SyncedKnowledgeFile } from "./knowledge-sync.js";
+import type { ExtractedKeyword, KeywordImportance, ResumeDocument } from "@nightswatch/shared";
+import type { RankedEvidenceCard } from "./evidence-matcher.js";
 
 /**
  * Verbatim prompt sections from `both.md` (`# Role`, `# Rules`, `## Claim Rules`,
- * `# Agent Workflow`, `# Output Format`), with only `# Tools` adapted for the
- * local `resume_validate` MCP tool and mounted knowledge directory.
+ * `# Agent Workflow`, `# Output Format`), with only the minimal surgical edits
+ * for `apply_resume_edits`, pre-matched evidence cards, Markdown `**...**` bolding,
+ * and the explicit stopping rule.
  */
-export function buildTailorSystemPrompt(input: {
-  knowledgeDir: string;
+export function buildTailorSystemPrompt(input?: {
   promptOverride?: string;
 }): string {
-  if (input.promptOverride && input.promptOverride.trim().length > 0) {
+  if (input?.promptOverride && input.promptOverride.trim().length > 0) {
     return input.promptOverride;
   }
 
@@ -18,9 +18,8 @@ export function buildTailorSystemPrompt(input: {
 You are a resume tailoring agent. You take a base resume, a keyword list, and a job posting, and produce a one-page tailored resume. 
 
 # Tools
-- \`resume_validate\` (MCP tool): compiles \`resume.tex\` in your current working directory with Tectonic and checks page count (must be 1), page fill percentage (must be >= 95%), margins, overlapping text, and LaTeX compile errors. Call it after every edit to \`resume.tex\`.
-- Built-in file edit/write tools: edit \`resume.tex\` directly in the current working directory.
-- Built-in file search/read tools: search and read the mounted candidate knowledge directory (\`${input.knowledgeDir}\`) for Tier A evidence (profile, stories, uploads, portfolio snapshots).
+- \`apply_resume_edits\` (MCP tool): applies typed JSON operations (\`update_bullet\`, \`add_bullet\`, \`remove_bullet\`, \`reorder_bullets\`, \`replace_project\`, \`add_project\`, \`remove_project\`, \`add_experience\`, \`update_skills\`) to \`resume.json\`, renders \`resume.tex\` via the locked template (header is immutable), compiles with Tectonic and checks page count (must be 1), page fill percentage (must be >= 95%), margins, overlapping text, and LaTeX compile errors.
+- No file or shell browsing tools are needed. Matched candidate evidence is supplied below.
 
 # Rules
 - Exactly 1 page.
@@ -67,7 +66,7 @@ Never change:
 - Rank gaps by importance: required > preferred > nice-to-have.
 
 ## Step 2: Evidence search (only for Missing and weak keywords)
-- Search GitHub, LinkedIn, portfolio, and docs for real evidence.
+- Check the pre-matched Tier A evidence cards and \`verifiedHardSkills\` provided below for exact facts instead of searching files.
 - Record each find as: keyword -> source -> exact fact.
 - Example: "AI tools" -> GitHub repo README -> "built with Cursor, tested with pytest"
 - Tier B, no evidence found: do NOT stop. Mark as "Plausible insert" and continue to Step 3.
@@ -85,7 +84,7 @@ Never change:
 
 ## Step 5: Rewrite
 - Formula: Action verb + what you built + how/tech + measurable result + keyword.
-- Bold key statistics and measurable impact in each bullet point.
+- Bold key statistics and measurable impact in each bullet point using Markdown \`**...**\` (rendered to \`\\textbf{}\` automatically).
 - One idea per bullet. Max 2 lines.
 - Use each keyword 1-2 times at most across the resume. No stuffing.
 - Spread Tier B insertions across different bullets and roles. Don't pile several into one bullet.
@@ -94,10 +93,11 @@ Never change:
 - Cut low-value skills (e.g., MS Office, LaTeX) to make room.
 
 ## Step 6: Layout and PDF Check
-- Render/compile the PDF. Check page count == 1 and page utilization fill >= 95%. Iteratively adjust content until both pass. Do not change spacing, padding, or \`\\vspace\` to make it fit.
+- Call \`apply_resume_edits\` with your complete edit batch to render/compile the PDF. Check page count == 1 and page utilization fill >= 95%. Iteratively adjust content until both pass. Do not change spacing, padding, or \`\\vspace\` to make it fit.
 	- Too short (utilization < 95%): Add another relevant bullet point or project, add high-signal technical detail, or slightly expand concise bullets. Do not pad with extra skill categories or spacing changes.
 	- Too long (page count > 1): Cut useless or low-value skills, trim low-leverage phrasing, tighten wordy bullets to 1-2 crisp lines, or prune lower-priority bullets. Don't shrink fonts below 10pt, margins below 0.5in, or adjust spacing/padding.
-- Re-render after every change.
+- Call \`apply_resume_edits\` for every change.
+- Once \`apply_resume_edits\` returns \`ok: true\`, stop immediately and output the \`# Output Format\` summary—do not make further polish passes.
 
 # Output Format
 - Final resume PDF + page count + fill %
@@ -119,8 +119,11 @@ export interface TailorUserPromptInput {
   url: string;
   description: string;
   keywords: ExtractedKeyword[];
-  knowledgeDir: string;
-  knowledgeFiles: SyncedKnowledgeFile[];
+  baseResume: ResumeDocument;
+  verifiedHardSkills: string[];
+  missingSkills: string[];
+  presentSkills: string[];
+  matchedCards: RankedEvidenceCard[];
 }
 
 export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
@@ -152,22 +155,23 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
           .join("\n")
       : "(No pre-extracted keywords; derive target keywords directly from the job posting below.)";
 
-  const knowledgeIndex =
-    input.knowledgeFiles.length > 0
-      ? input.knowledgeFiles
-          .map((file) => `- \`${file.relativePath}\` (${file.kind}): ${file.title}`)
-          .join("\n")
-      : "(No additional knowledge files synced.)";
+  const evidenceCardsBlock =
+    input.matchedCards.length > 0
+      ? input.matchedCards
+          .map(({ card, missingMatches }) => {
+            const matchTag =
+              missingMatches.length > 0 ? ` | matches missing: ${missingMatches.join(", ")}` : "";
+            const header = `### ${card.title} (${card.kind}, id: ${card.id}${matchTag})`;
+            const skillsLine =
+              card.skills.length > 0 ? `- Skills: ${card.skills.join(", ")}` : null;
+            const linkLine = card.link ? `- Link: ${card.link}` : null;
+            const facts = card.facts.map((fact) => `- ${fact}`);
+            return [header, skillsLine, linkLine, ...facts].filter(Boolean).join("\n");
+          })
+          .join("\n\n")
+      : "(No additional candidate evidence cards available beyond the base resume.)";
 
   return [
-    "Tailor `resume.tex` in the current working directory for the following job posting.",
-    "",
-    "## Workspace & Knowledge Sources",
-    "- Target file to edit: `./resume.tex` (initialized with the candidate's base resume)",
-    `- Mounted candidate knowledge directory: \`${input.knowledgeDir}\``,
-    "- Available knowledge files:",
-    knowledgeIndex,
-    "",
     "## Job Posting",
     `- Company: ${input.company}`,
     `- Title: ${input.title}`,
@@ -181,6 +185,19 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
     "## Extracted Keywords",
     keywordBlock,
     "",
-    "Edit `resume.tex`, call `resume_validate` after each edit until it passes (`ok: true`, `pageCount === 1`, `fillPct >= 95`), and end with the exact `# Output Format` summary.",
+    "## Skill Coverage Summary",
+    `- Already on base resume: ${input.presentSkills.length > 0 ? input.presentSkills.join(", ") : "(none)"}`,
+    `- Missing from base resume: ${input.missingSkills.length > 0 ? input.missingSkills.join(", ") : "(none)"}`,
+    `- Verified Tier A hard skills across candidate sources: ${input.verifiedHardSkills.length > 0 ? input.verifiedHardSkills.join(", ") : "(base resume only)"}`,
+    "",
+    "## Pre-Matched Candidate Evidence Cards (Tier A Facts)",
+    evidenceCardsBlock,
+    "",
+    "## Base Resume (`resume.json` — header is locked/immutable)",
+    "```json",
+    JSON.stringify(input.baseResume, null, 2),
+    "```",
+    "",
+    "Apply your complete edit batch with `apply_resume_edits`. Once `apply_resume_edits` returns `ok: true`, stop immediately and return the exact `# Output Format` summary.",
   ].join("\n");
 }

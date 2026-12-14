@@ -1,83 +1,39 @@
+import { ResumeDiffSheet } from "@/components/ResumeDiffSheet";
 import { ResumePdfPreview } from "@/components/ResumePdfPreview";
 import { TailorTraceWaterfall } from "@/components/TailorTraceWaterfall";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { API_ENDPOINTS, fetchTailorTrace, queryKeys, tailorApplicationResume } from "@/lib/api";
-import { computeSmartWordDiff } from "@/lib/word-diff";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
-import type { ResumeDiffHunk, TailorTraceSnapshot } from "@nightswatch/shared";
+import type { TailorTraceSnapshot } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, GitCompare, Lock, RotateCw, Sparkles } from "lucide-react";
+import {
+  Activity,
+  AlertCircle,
+  FileText,
+  GitCompare,
+  Lock,
+  RotateCw,
+  Sparkles,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-function SmartDiffHunkCard({ hunk }: { hunk: ResumeDiffHunk }) {
-  const diff = useMemo(
-    () => computeSmartWordDiff(hunk.before, hunk.after),
-    [hunk.before, hunk.after],
-  );
-
-  return (
-    <div className="overflow-hidden rounded-lg border border-border bg-background/60">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-3.5 py-2">
-        <span className="text-xs font-semibold text-foreground">{hunk.section}</span>
-        <span className="text-2xs text-muted-foreground">{hunk.reason}</span>
-      </div>
-
-      {diff.mode === "inline" ? (
-        <div className="px-3.5 py-3 text-[13px] leading-relaxed text-foreground">
-          {diff.segments.map((segment, index) => {
-            const key = `${hunk.id}-seg-${index}`;
-            if (segment.kind === "equal") {
-              return <span key={key}>{segment.text}</span>;
-            }
-            if (segment.kind === "removed") {
-              return (
-                <del
-                  key={key}
-                  className="rounded-[3px] bg-error-surface px-0.5 text-error-foreground line-through decoration-error/70"
-                >
-                  {segment.text}
-                </del>
-              );
-            }
-            return (
-              <ins
-                key={key}
-                className="rounded-[3px] bg-success-surface px-0.5 text-success-foreground no-underline"
-              >
-                {segment.text}
-              </ins>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="divide-y divide-border text-[13px] leading-relaxed">
-          {diff.before ? (
-            <div className="bg-error-surface px-3.5 py-2.5 text-error-foreground line-through decoration-error/70">
-              {diff.before}
-            </div>
-          ) : null}
-          {diff.after ? (
-            <div className="bg-success-surface px-3.5 py-2.5 text-success-foreground">
-              {diff.after}
-            </div>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-}
+type ResumeViewTab = "diff" | "pdf";
 
 export function ResumeSection() {
   const { application, tailoredResume, readOnly } = useApplicationDetail();
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<ResumeViewTab>("diff");
   const [showCompletedTrace, setShowCompletedTrace] = useState(false);
   const [optimisticStartedAt, setOptimisticStartedAt] = useState<string | null>(null);
+  const [tailorError, setTailorError] = useState<string | null>(null);
   const prevAppIdRef = useRef(application.id);
   if (prevAppIdRef.current !== application.id) {
     prevAppIdRef.current = application.id;
+    setActiveTab("diff");
     setShowCompletedTrace(false);
     setOptimisticStartedAt(null);
+    setTailorError(null);
   }
 
   const traceQuery = useQuery({
@@ -98,23 +54,24 @@ export function ResumeSection() {
     mutationFn: () => tailorApplicationResume(application.id),
     onMutate: () => {
       setShowCompletedTrace(false);
+      setTailorError(null);
       setOptimisticStartedAt(new Date().toISOString());
     },
     onSuccess: () => {
       setOptimisticStartedAt(null);
+      setTailorError(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.application(application.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
     },
-    onError: () => {
+    onError: (error) => {
       setOptimisticStartedAt(null);
+      setTailorError(error instanceof Error ? error.message : "Failed to tailor resume.");
     },
   });
 
   const liveTrace = traceQuery.data?.trace ?? null;
   const isTailoringRunning = tailorMutation.isPending || liveTrace?.status === "running";
 
-  // When a trace run started from an external CLI process finishes, refresh the application
-  // detail so the newly generated PDF and diff appear automatically.
   const prevTraceStatusRef = useRef<string | null>(null);
   useEffect(() => {
     const nextStatus = liveTrace?.status ?? null;
@@ -125,7 +82,6 @@ export function ResumeSection() {
     prevTraceStatusRef.current = nextStatus;
   }, [application.id, liveTrace?.status, queryClient]);
 
-  // Synthesize an immediate initial running snapshot between POST launch and first SSE frame.
   const activeTrace: TailorTraceSnapshot | null = useMemo(() => {
     if (liveTrace && (liveTrace.status === "running" || !tailorMutation.isPending)) {
       return liveTrace;
@@ -160,8 +116,13 @@ export function ResumeSection() {
     (activeTrace?.status === "failed" && tailoredResume === null) ||
     (showCompletedTrace && activeTrace !== null);
 
+  const traceShowsFailureBanner =
+    showTraceInsteadOfResume && activeTrace?.status === "failed" && Boolean(activeTrace.error);
+
+  const hasStructuredDiff = Boolean(tailoredResume?.resumeJson && tailoredResume?.baseResumeJson);
+
   return (
-    <div className="space-y-6 py-2">
+    <div className="space-y-5 py-2">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
@@ -170,7 +131,7 @@ export function ResumeSection() {
           <p className="mt-0.5 text-xs text-secondary-label">
             {isTailoringRunning
               ? "Following live agent trace while tailoring your resume."
-              : "Rendered PDF preview and edits against your base resume."}
+              : "Inline diff against your base resume and compiled 1-page PDF."}
           </p>
         </div>
 
@@ -217,6 +178,18 @@ export function ResumeSection() {
         </div>
       </header>
 
+      {tailorError && !traceShowsFailureBanner ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-lg border border-error/30 bg-error-surface px-3.5 py-2.5 text-xs text-error-foreground"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <span className="font-semibold">Tailoring failed:</span> {tailorError}
+          </div>
+        </div>
+      ) : null}
+
       {showTraceInsteadOfResume && activeTrace ? (
         <TailorTraceWaterfall trace={activeTrace} />
       ) : tailoredResume === null ? (
@@ -243,45 +216,79 @@ export function ResumeSection() {
           ) : null}
         </div>
       ) : (
-        <>
-          <section aria-label="Rendered resume PDF">
-            {tailoredResume.pdfPath ? (
-              <ResumePdfPreview
-                pdfUrl={API_ENDPOINTS.applicationResumePdf(application.id)}
-                versionKey={tailoredResume.updatedAt}
-              />
-            ) : (
-              <p className="rounded-lg border border-border bg-muted/40 px-4 py-6 text-[13px] text-muted-foreground">
-                No compiled PDF path recorded for this resume yet.
-              </p>
-            )}
-          </section>
-
-          <section className="space-y-3 pt-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <GitCompare className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                Diff Against Base Resume
-              </h2>
-              <Badge variant="secondary">
-                <span className="tabular-nums">{tailoredResume.diffHunks.length}</span>{" "}
-                {tailoredResume.diffHunks.length === 1 ? "change" : "changes"}
-              </Badge>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Resume view mode"
+              className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "diff"}
+                onClick={() => setActiveTab("diff")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  activeTab === "diff"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <GitCompare className="h-3.5 w-3.5" aria-hidden="true" />
+                Diff
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "pdf"}
+                onClick={() => setActiveTab("pdf")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  activeTab === "pdf"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                PDF
+              </button>
             </div>
 
-            {tailoredResume.diffHunks.length === 0 ? (
-              <p className="text-[13px] text-secondary-label">
-                No edits were required relative to your base resume.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {tailoredResume.diffHunks.map((hunk) => (
-                  <SmartDiffHunkCard key={hunk.id} hunk={hunk} />
-                ))}
-              </div>
-            )}
-          </section>
-        </>
+            <Badge variant="secondary">
+              <span className="tabular-nums">{tailoredResume.diffHunks.length}</span>{" "}
+              {tailoredResume.diffHunks.length === 1 ? "change" : "changes"}
+            </Badge>
+          </div>
+
+          {activeTab === "diff" ? (
+            <section aria-label="Inline resume diff">
+              {hasStructuredDiff && tailoredResume.baseResumeJson && tailoredResume.resumeJson ? (
+                <ResumeDiffSheet
+                  baseResume={tailoredResume.baseResumeJson}
+                  tailoredResume={tailoredResume.resumeJson}
+                  diffHunks={tailoredResume.diffHunks}
+                />
+              ) : (
+                <div className="rounded-lg border border-border bg-muted/40 px-4 py-6 text-[13px] text-muted-foreground">
+                  Structured diff data is unavailable for this resume. Re-tailor to generate a
+                  structured diff, or switch to the PDF tab to inspect the compiled document.
+                </div>
+              )}
+            </section>
+          ) : (
+            <section aria-label="Rendered resume PDF">
+              {tailoredResume.pdfPath ? (
+                <ResumePdfPreview
+                  pdfUrl={API_ENDPOINTS.applicationResumePdf(application.id)}
+                  versionKey={tailoredResume.updatedAt}
+                />
+              ) : (
+                <p className="rounded-lg border border-border bg-muted/40 px-4 py-6 text-[13px] text-muted-foreground">
+                  No compiled PDF path recorded for this resume yet.
+                </p>
+              )}
+            </section>
+          )}
+        </div>
       )}
     </div>
   );

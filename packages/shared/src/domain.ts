@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ApplicationField } from "./form.js";
+import { ResumeDiffHunkSchema, ResumeDocumentSchema } from "./resume-document.js";
 import type { SubmitRunStatus } from "./submit.js";
 
 export const DaemonStateSchema = z.enum(["running", "paused"]);
@@ -439,20 +440,13 @@ export const JobPostingSchema = z.object({
 });
 export type JobPosting = z.infer<typeof JobPostingSchema>;
 
-export const ResumeDiffHunkSchema = z.object({
-  id: z.string().min(1),
-  section: z.string().min(1),
-  before: z.string(),
-  after: z.string(),
-  reason: z.string(),
-});
-export type ResumeDiffHunk = z.infer<typeof ResumeDiffHunkSchema>;
-
 export const TailoredResumeSchema = z.object({
   id: z.string().min(1),
   applicationId: z.string().min(1),
   latexSource: z.string(),
   pdfPath: z.string().nullable(),
+  resumeJson: ResumeDocumentSchema.nullable().default(null),
+  baseResumeJson: ResumeDocumentSchema.nullable().default(null),
   diffHunks: z.array(ResumeDiffHunkSchema),
   updatedAt: z.string().datetime({ offset: true }),
 });
@@ -804,6 +798,8 @@ export const TailorResumeResultSchema = z.object({
   applicationId: z.string().min(1),
   pdfPath: z.string().min(1),
   latexSource: z.string(),
+  resumeJson: ResumeDocumentSchema,
+  baseResumeJson: ResumeDocumentSchema,
   metrics: ResumeValidationMetricsSchema,
   diffHunks: z.array(ResumeDiffHunkSchema),
   skippedHardSkills: z.array(SkippedHardSkillSchema),

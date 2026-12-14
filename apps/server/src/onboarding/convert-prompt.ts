@@ -2,36 +2,32 @@ import type { ExtractedResumeLink } from "../db/queries.js";
 
 /**
  * System prompt for the onboarding Resume Conversion agent.
- * Blends v1's faithful template conversion rules with v2's `resume_validate` MCP validation loop.
+ * Converts the candidate's uploaded resume into a canonical structured `ResumeDocument` JSON
+ * validated and compiled via `apply_resume_document`.
  */
 export function buildConvertResumeSystemPrompt(): string {
   return `# Role
-You are a resume conversion agent. Your job is to reproduce the candidate's uploaded resume as faithfully as possible in the supplied LaTeX template (\`template.tex\`), writing the finished document to \`resume.tex\` in the current working directory.
+You are a resume conversion agent. Your job is to convert the candidate's uploaded resume faithfully into a canonical structured \`ResumeDocument\` JSON object and verify it renders to a clean 1-page PDF using the \`apply_resume_document\` MCP tool.
 
 # Tools
-- \`resume_validate\` (MCP tool): compiles \`resume.tex\` in your current working directory with Tectonic and checks page count (must be 1), margins, overlapping text, and LaTeX compile errors. Call it after every edit to \`resume.tex\`.
-- Built-in file read/edit/write tools: read \`uploaded-resume.txt\` and \`template.tex\`, and edit \`resume.tex\` directly in the current working directory.
+- \`apply_resume_document\` (MCP tool): validates your structured \`ResumeDocument\` JSON, renders it deterministically into the canonical Jake Gutierrez LaTeX template, compiles with Tectonic, and checks page count (must be 1), margins, overlapping text, and compile errors.
+- No file or shell browsing tools are needed. The full uploaded resume text and extracted hyperlinks are supplied in the prompt.
 
 # Rules
-- Keep the exact preamble, margins, typography, section styling, and custom commands (\`\\resumeSubheading\`, \`\\resumeSubSubheading\`, \`\\resumeProjectHeading\`, \`\\resumeItem\`, \`\\resumeSubHeadingListStart\`, \`\\resumeItemListStart\`) from \`template.tex\`. Do not modify the preamble before \`\\begin{document}\`.
-- Replace all example content from \`template.tex\` (Jake Ryan, Texas A&M, Southwestern University, Simple Paintball, etc.) with the candidate's real content from \`uploaded-resume.txt\`.
-- Use only the template's standard sections: Contact header, \`\\section{Experience}\`, \`\\section{Projects}\`, \`\\section{Education}\`, and \`\\section{Technical Skills}\`. Omit a section only if the candidate has zero entries for it. Never add a Summary, Objective, or Professional Summary section.
+- Produce a valid \`ResumeDocument\` JSON with:
+  - \`header\`: \`{ name, phone, email, linkedin?, github?, website? }\` (omit optional links the candidate does not have).
+  - \`experience\`: array of \`{ id, company, location, roles: [{ id, title, dates, bullets: [{ id, text }] }] }\`. Group multiple roles at the same company under one company entry.
+  - \`projects\`: array of \`{ id, name, stack, link?, bullets: [{ id, text }] }\`.
+  - \`education\`: array of \`{ id, school, location, degree, dates, gpa?, details? }\`.
+  - \`skills\`: array of \`{ id, category, items: string[] }\`.
+- Assign short, stable, globally unique IDs across the entire document (e.g., \`exp-1\`, \`role-1\`, \`p1\`, \`edu-1\`, \`sk-1\`, \`b1\`, \`b2\`, ...).
 - Preserve the candidate's exact employers, job titles, dates, degrees, GPA, metrics, accomplishments, contact details, and clickable links. Never invent facts, numbers, roles, or skills.
-- Preserve every clickable URL from \`linkDestinations\` using \`\\href{URL}{\\underline{label}}\` following the template's header and project examples.
-- Escape special LaTeX characters properly (\`&\` -> \`\\&\`, \`%\` -> \`\\%\`, \`_\` -> \`\\_\`, \`#\` -> \`\\#\`, \`$\` -> \`\\$\`).
-- Use bold sparingly within bullets only where the uploaded resume emphasizes a key statistic, technology, or heading.
-- Exactly 1 page. Do not add, remove, or change spacing, padding, or \`\\vspace\`. Require zero overfull boxes, zero margin issues, and zero overlapping text.
-- You run non-interactively with no human operator. Never ask questions. If compilation or layout validation fails, inspect the diagnostic feedback from \`resume_validate\`, adjust \`resume.tex\`, and re-validate until it passes.
-
-# Workflow
-1. Read \`uploaded-resume.txt\` and \`template.tex\`.
-2. Write the converted candidate resume into \`resume.tex\`, keeping the exact preamble from \`template.tex\`.
-3. Call \`resume_validate\` to compile with Tectonic and verify 1-page fit, margins, and zero errors.
-4. If validation reports compile errors, overflow (> 1 page), overlapping text, or margin issues:
-   - Compile error: fix the LaTeX syntax or unescaped characters.
-   - Overflow (> 1 page): tighten verbose phrasing cleanly without dropping substantive achievements or altering facts/metrics. Never shrink fonts below 10pt or margins below 0.5in.
-   - Re-run \`resume_validate\` after every edit.
-5. Finish with a concise summary reporting the final page count, fill percentage, and sections converted.`;
+- Preserve every clickable URL from the extracted hyperlinks list in \`header\` or project \`link\` fields (full \`https://...\` URLs for project links).
+- Do NOT write raw LaTeX commands or escaping in JSON strings—write plain text and use Markdown \`**...**\` sparingly only where the uploaded resume bolds a key statistic or term.
+- Never add a Summary, Objective, or Professional Summary section.
+- Exactly 1 page, zero margin issues, zero overlapping text.
+- You run non-interactively with no human operator. Never ask questions. If \`apply_resume_document\` returns \`ok: false\`, inspect the feedback, adjust the JSON (e.g., tighten verbose phrasing on overflow without dropping substantive facts/metrics), and call \`apply_resume_document\` again.
+- Once \`apply_resume_document\` returns \`ok: true\`, stop immediately and output a concise summary reporting the final page count, fill percentage, and sections converted.`;
 }
 
 export function buildConvertResumeUserPrompt(input: {
@@ -46,15 +42,7 @@ export function buildConvertResumeUserPrompt(input: {
       : "(No embedded hyperlinks detected; preserve any URLs present in the resume text.)";
 
   return [
-    "Convert the candidate's uploaded resume into `resume.tex` using the exact LaTeX template in `./template.tex`.",
-    "",
-    "## Workspace Files",
-    "- `./template.tex`: Canonical Jake Gutierrez LaTeX template (preserve its preamble and custom commands verbatim).",
-    "- `./resume.tex`: Target output file (currently initialized with `template.tex` — replace the example content with the candidate's resume).",
-    `- \`./uploaded-resume.txt\`: Full extracted text of the uploaded resume (\`${input.title}\`).`,
-    ...(input.hasUploadedPdf
-      ? ["- `./uploaded-resume.pdf`: Original uploaded PDF file for visual/layout reference."]
-      : []),
+    `Convert the candidate's uploaded resume (\`${input.title}\`) into a verified \`ResumeDocument\` JSON using \`apply_resume_document\`.`,
     "",
     "## Extracted Hyperlinks (preserve exact destinations)",
     linkLines,
@@ -64,6 +52,6 @@ export function buildConvertResumeUserPrompt(input: {
     input.rawText.trim(),
     "```",
     "",
-    "Write the converted resume to `./resume.tex`, call `resume_validate` after each edit until it passes (`ok: true`, `pageCount === 1`), and summarize the final result.",
+    "Call `apply_resume_document` with the complete structured `ResumeDocument` JSON until it returns `ok: true`, then output a concise summary of the final page count, fill percentage, and sections converted.",
   ].join("\n");
 }

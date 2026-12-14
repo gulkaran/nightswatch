@@ -9,6 +9,8 @@ import {
   ApplicationStatusSchema,
   type ApplicationSummary,
   ApplicationSummarySchema,
+  type CandidateEvidenceBank,
+  CandidateEvidenceBankSchema,
   CandidateProfileDetailsSchema,
   type ChatCounts,
   ChatSectionSchema,
@@ -40,6 +42,7 @@ import {
   type UpdateProviderPreferenceRequest,
   getApplicationBucket,
   isApplicationReadOnly,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -54,6 +57,7 @@ import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
 import {
   applications,
+  candidateEvidenceBank,
   candidateProfiles,
   chatMessages,
   jobPostings,
@@ -659,6 +663,10 @@ export function getApplicationDetail(
         applicationId: resumeRow.applicationId,
         latexSource: resumeRow.latexSource,
         pdfPath: resumeRow.pdfPath,
+        resumeJson: resumeRow.resumeJson ? tryParseResumeDocumentJson(resumeRow.resumeJson) : null,
+        baseResumeJson: resumeRow.baseResumeJson
+          ? tryParseResumeDocumentJson(resumeRow.baseResumeJson)
+          : null,
         diffHunks: parseJsonArray(resumeRow.diffHunksJson, ResumeDiffHunkSchema),
         updatedAt: resumeRow.updatedAt,
       })
@@ -1019,10 +1027,16 @@ export function completeOnboarding(
   }
 
   if (input.baseResume) {
-    saveBaseResumeDoc(db, {
+    saveOnboardingResumeSource(db, {
       title: input.baseResume.title,
-      content: input.baseResume.content,
+      rawText: input.baseResume.content,
     });
+    if (tryParseResumeDocumentJson(input.baseResume.content)) {
+      saveBaseResumeDoc(db, {
+        title: input.baseResume.title,
+        content: input.baseResume.content,
+      });
+    }
   }
 
   const runtime = updateRuntimeState(db, {
@@ -1119,6 +1133,88 @@ export function setOnboardingConvertedPdfPath(db: AppDatabase, pdfPath: string):
     })
     .where(eq(onboardingResumeSources.id, 1))
     .run();
+}
+
+export function deleteOnboardingResumeSource(db: AppDatabase): boolean {
+  const existing = db
+    .select({ id: onboardingResumeSources.id })
+    .from(onboardingResumeSources)
+    .where(eq(onboardingResumeSources.id, 1))
+    .get();
+  if (!existing) {
+    return false;
+  }
+  db.delete(onboardingResumeSources).where(eq(onboardingResumeSources.id, 1)).run();
+  return true;
+}
+
+export function onboardingResumeSourceAsDoc(db: AppDatabase): KnowledgeDoc | null {
+  const source = getOnboardingResumeSource(db);
+  if (!source) {
+    return null;
+  }
+  return KnowledgeDocSchema.parse({
+    id: "onboarding-resume-source",
+    kind: "base_resume",
+    title: source.title,
+    content: source.rawText,
+    sourceUrl: source.storedPath,
+    updatedAt: source.updatedAt,
+  });
+}
+
+export interface StoredCandidateEvidenceBank {
+  bank: CandidateEvidenceBank;
+  sourceHash: string;
+  updatedAt: string;
+}
+
+export function getCandidateEvidenceBank(db: AppDatabase): StoredCandidateEvidenceBank | null {
+  const row = db.select().from(candidateEvidenceBank).where(eq(candidateEvidenceBank.id, 1)).get();
+  if (!row) {
+    return null;
+  }
+  try {
+    return {
+      bank: CandidateEvidenceBankSchema.parse(JSON.parse(row.bankJson)),
+      sourceHash: row.sourceHash,
+      updatedAt: row.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCandidateEvidenceBank(
+  db: AppDatabase,
+  input: { bank: CandidateEvidenceBank; sourceHash: string },
+): StoredCandidateEvidenceBank {
+  const now = new Date().toISOString();
+  const parsed = CandidateEvidenceBankSchema.parse(input.bank);
+  const bankJson = JSON.stringify(parsed);
+
+  db.insert(candidateEvidenceBank)
+    .values({
+      id: 1,
+      bankJson,
+      sourceHash: input.sourceHash,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: candidateEvidenceBank.id,
+      set: {
+        bankJson,
+        sourceHash: input.sourceHash,
+        updatedAt: now,
+      },
+    })
+    .run();
+
+  return {
+    bank: parsed,
+    sourceHash: input.sourceHash,
+    updatedAt: now,
+  };
 }
 
 export function getOnboardingResumeSource(db: AppDatabase): OnboardingResumeSourceRecord | null {

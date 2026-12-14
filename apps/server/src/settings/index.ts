@@ -61,7 +61,7 @@ export const STAGE_PROMPT_METADATA: readonly StagePromptMetadata[] = [
     stage: "tailor_resume",
     label: "Resume Tailoring",
     description: "Agentic LaTeX tailoring loop with Tectonic layout and fill validation.",
-    getDefaultPrompt: () => buildTailorSystemPrompt({ knowledgeDir: "./knowledge" }),
+    getDefaultPrompt: () => buildTailorSystemPrompt(),
   },
   {
     stage: "draft_answers",

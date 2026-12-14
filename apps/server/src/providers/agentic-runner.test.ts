@@ -21,9 +21,10 @@ import {
 } from "./types.js";
 
 const SAMPLE_MCP: AgenticMcpServerConfig = {
-  name: "nightswatch",
+  name: "resume",
   command: "/usr/local/bin/node",
-  args: ["/app/dist/resume/validate-mcp.js"],
+  args: ["/app/dist/resume/edit-mcp.js"],
+  approvedTools: ["apply_resume_edits"],
   env: {
     NIGHTSWATCH_RUN_DIR: "/tmp/run-1",
     NIGHTSWATCH_DATA_DIR: "/data",
@@ -99,6 +100,51 @@ describe("buildAgenticCommand", () => {
     expect(spec.args.at(-1)).toBe("-");
     expect(spec.stdin).toContain("SYS");
     expect(spec.stdin).toContain("USER");
+  });
+
+  it("builds strippedHarness commands for claude and codex with minimal instructions and auto-approved MCP tools", () => {
+    const claudeSpec = buildAgenticCommand({
+      provider: "claude",
+      model: "claude-opus-5-5",
+      systemPrompt: "VERBATIM_SYS",
+      userPrompt: "USER_DATA",
+      runDir: "/tmp/run-1",
+      knowledgeDir: "/tmp/run-1/empty",
+      mcpServer: SAMPLE_MCP,
+      mcpConfigPath: "/tmp/cfg/mcp-config.json",
+      strippedHarness: true,
+    });
+    expect(claudeSpec.args).toContain("--system-prompt");
+    expect(claudeSpec.args).toContain("--tools");
+    expect(claudeSpec.args).toContain("");
+    expect(claudeSpec.args).toContain("--no-session-persistence");
+    expect(claudeSpec.args).not.toContain("--add-dir");
+    expect(claudeSpec.stdin).toContain("VERBATIM_SYS");
+    expect(claudeSpec.stdin).toContain("USER_DATA");
+
+    const codexSpec = buildAgenticCommand({
+      provider: "codex",
+      model: "gpt-6.3-astra",
+      systemPrompt: "VERBATIM_SYS",
+      userPrompt: "USER_DATA",
+      runDir: "/tmp/run-1",
+      knowledgeDir: "/tmp/run-1/empty",
+      mcpServer: SAMPLE_MCP,
+      strippedHarness: true,
+      minimalInstructionsPath: "/tmp/run-1/minimal-instructions.md",
+    });
+    expect(codexSpec.args).toContain("--sandbox");
+    expect(codexSpec.args).toContain("read-only");
+    expect(codexSpec.args).toContain("--ignore-user-config");
+    expect(codexSpec.args).toContain("shell_tool");
+    expect(codexSpec.args).toContain("project_doc_max_bytes=0");
+    expect(codexSpec.args).toContain(
+      'model_instructions_file="/tmp/run-1/minimal-instructions.md"',
+    );
+    expect(codexSpec.args).toContain(
+      'mcp_servers.resume.tools.apply_resume_edits.approval_mode="approve"',
+    );
+    expect(codexSpec.args).not.toContain("--add-dir");
   });
 
   it("builds agy --output-format stream-json command with --add-dir and -p=<prompt>", () => {
@@ -641,7 +687,7 @@ describe("createCliAgenticRunner", () => {
       expect(pluginJsonExisted).toBe(true);
       expect(JSON.parse(mcpConfigContents)).toEqual({
         mcpServers: {
-          nightswatch: {
+          resume: {
             command: SAMPLE_MCP.command,
             args: SAMPLE_MCP.args,
             env: SAMPLE_MCP.env,

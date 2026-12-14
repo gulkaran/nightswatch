@@ -4,10 +4,13 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { isDeepStrictEqual } from "node:util";
 import {
   type ApplicationStatus,
   type CliProvider,
   KeywordSpanSchema,
+  type ResumeDocument,
+  ResumeDocumentSchema,
   type ResumeValidationMetrics,
   ResumeValidationMetricsSchema,
   type TailorResumeResult,
@@ -16,11 +19,13 @@ import {
   TailorTraceSnapshotSchema,
   type ValidationAttempt,
   ValidationAttemptSchema,
+  diffResumeDocuments,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
-import { getBaseResumeDoc } from "../db/knowledge-repo.js";
+import { getBaseResumeDocument } from "../db/knowledge-repo.js";
 import { upsertTailorTrace } from "../db/queries.js";
 import { applications, jobPostings, tailoredResumes, traceSteps } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
@@ -29,18 +34,23 @@ import {
   DEFAULT_AGENTIC_TIMEOUT_MS,
   createCliAgenticRunner,
 } from "../providers/agentic-runner.js";
-import { syncKnowledgeToDisk } from "./knowledge-sync.js";
-import { computeLatexDiffHunks, parseAgentTailorOutput } from "./latex-diff.js";
-import { buildTailorSystemPrompt, buildTailorUserPrompt } from "./tailor-prompt.js";
-import { resolveTectonicBinary } from "./tectonic.js";
+import { parseSkillTagsJson } from "../skills/match.js";
 import {
+  BASE_RESUME_JSON_FILENAME,
+  LAST_PASSING_JSON_FILENAME,
   LAST_PASSING_METRICS_FILENAME,
   LAST_PASSING_PDF_FILENAME,
   LAST_PASSING_TEX_FILENAME,
   VALIDATE_TRACE_FILENAME,
-  executeResumeValidate,
-  resolveValidateMcpLaunchSpec,
-} from "./validate-mcp.js";
+  WORKING_RESUME_JSON_FILENAME,
+  executeResumeDocumentCompile,
+  resolveEditMcpLaunchSpec,
+} from "./edit-mcp.js";
+import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "./evidence-matcher.js";
+import { parseAgentTailorOutput } from "./latex-diff.js";
+import { renderResumeTex } from "./renderer.js";
+import { buildTailorSystemPrompt, buildTailorUserPrompt } from "./tailor-prompt.js";
+import { resolveTectonicBinary } from "./tectonic.js";
 
 export class ApplicationNotFoundError extends Error {
   readonly applicationId: string;
@@ -55,7 +65,7 @@ export class ApplicationNotFoundError extends Error {
 export class MissingBaseResumeError extends Error {
   constructor() {
     super(
-      "Cannot tailor resume: no base_resume document exists in knowledge_docs. Seed or add a base resume first.",
+      "Cannot tailor resume: no structured base_resume ResumeDocument exists in knowledge_docs. Convert or seed a base resume first.",
     );
     this.name = "MissingBaseResumeError";
   }
@@ -90,7 +100,7 @@ export interface TailorResumeForApplicationInput {
   applicationId: string;
   provider?: CliProvider;
   model?: string;
-  baseResumeOverride?: string;
+  baseResumeOverride?: string | ResumeDocument;
   promptOverride?: string;
   timeoutMs?: number;
   keepTmp?: boolean;
@@ -128,31 +138,53 @@ async function readValidationTrace(runDir: string): Promise<ValidationAttempt[]>
 }
 
 async function readLastPassingSnapshot(runDir: string): Promise<{
+  doc: ResumeDocument;
   tex: string;
   pdfPath: string;
   metrics: ResumeValidationMetrics;
 } | null> {
+  const jsonPath = path.join(runDir, LAST_PASSING_JSON_FILENAME);
   const pdfPath = path.join(runDir, LAST_PASSING_PDF_FILENAME);
   const texPath = path.join(runDir, LAST_PASSING_TEX_FILENAME);
   const metricsPath = path.join(runDir, LAST_PASSING_METRICS_FILENAME);
 
-  if (!fs.existsSync(pdfPath) || !fs.existsSync(texPath) || !fs.existsSync(metricsPath)) {
+  if (
+    !fs.existsSync(jsonPath) ||
+    !fs.existsSync(pdfPath) ||
+    !fs.existsSync(texPath) ||
+    !fs.existsSync(metricsPath)
+  ) {
     return null;
   }
 
   try {
-    const [tex, metricsRaw] = await Promise.all([
+    const [jsonRaw, tex, metricsRaw] = await Promise.all([
+      readFile(jsonPath, "utf8"),
       readFile(texPath, "utf8"),
       readFile(metricsPath, "utf8"),
     ]);
+    const doc = ResumeDocumentSchema.parse(JSON.parse(jsonRaw));
     const metrics = ResumeValidationMetricsSchema.parse(JSON.parse(metricsRaw));
     if (!metrics.ok) {
       return null;
     }
-    return { tex, pdfPath, metrics };
+    return { doc, tex, pdfPath, metrics };
   } catch {
     return null;
   }
+}
+
+function resolveBaseResumeDocument(
+  db: AppDatabase,
+  override?: string | ResumeDocument,
+): ResumeDocument | null {
+  if (override !== undefined) {
+    if (typeof override === "string") {
+      return tryParseResumeDocumentJson(override);
+    }
+    return ResumeDocumentSchema.parse(override);
+  }
+  return getBaseResumeDocument(db);
 }
 
 export async function tailorResumeForApplication(
@@ -172,11 +204,8 @@ export async function tailorResumeForApplication(
     throw new ApplicationNotFoundError(input.applicationId);
   }
 
-  const baseResumeContent =
-    input.baseResumeOverride && input.baseResumeOverride.trim().length > 0
-      ? input.baseResumeOverride
-      : getBaseResumeDoc(input.db)?.content;
-  if (!baseResumeContent || baseResumeContent.trim().length === 0) {
+  const baseResumeDoc = resolveBaseResumeDocument(input.db, input.baseResumeOverride);
+  if (!baseResumeDoc) {
     throw new MissingBaseResumeError();
   }
 
@@ -222,11 +251,6 @@ export async function tailorResumeForApplication(
   publishTrace(latestTrace);
 
   try {
-    const knowledge = await syncKnowledgeToDisk({
-      db: input.db,
-      dataDir: resolvedDataDir,
-    });
-
     const tectonicBin =
       input.tectonicBin ??
       (await resolveTectonicBinary({
@@ -235,8 +259,16 @@ export async function tailorResumeForApplication(
       }));
 
     runDir = await mkdtemp(path.join(os.tmpdir(), "nightswatch-tailor-"));
-    const resumeTexPath = path.join(runDir, "resume.tex");
-    await writeFile(resumeTexPath, baseResumeContent, "utf8");
+    const emptyKnowledgeDir = path.join(runDir, "empty-knowledge");
+    await mkdir(emptyKnowledgeDir, { recursive: true });
+
+    const baseJsonPath = path.join(runDir, BASE_RESUME_JSON_FILENAME);
+    const workingJsonPath = path.join(runDir, WORKING_RESUME_JSON_FILENAME);
+    const serializedBase = `${JSON.stringify(baseResumeDoc, null, 2)}\n`;
+    await Promise.all([
+      writeFile(baseJsonPath, serializedBase, "utf8"),
+      writeFile(workingJsonPath, serializedBase, "utf8"),
+    ]);
 
     const keywordSpans = z.array(KeywordSpanSchema).parse(JSON.parse(row.posting.keywordSpansJson));
     const keywords = keywordSpans.map((span) => ({
@@ -245,8 +277,21 @@ export async function tailorResumeForApplication(
       importance: span.importance,
     }));
 
+    const evidenceBank = ensureCandidateEvidenceBank(input.db);
+    const evidenceMatch = matchEvidenceForJob({
+      job: {
+        company: row.posting.company,
+        title: row.posting.title,
+        description: row.posting.description,
+        extractedKeywords: keywords.map((k) => k.keyword),
+        dictionarySkills: parseSkillTagsJson(row.posting.skillTagsJson),
+      },
+      baseResume: baseResumeDoc,
+      bank: evidenceBank,
+      maxCards: 10,
+    });
+
     const systemPrompt = buildTailorSystemPrompt({
-      knowledgeDir: knowledge.knowledgeDir,
       promptOverride: input.promptOverride,
     });
     const userPrompt = buildTailorUserPrompt({
@@ -257,11 +302,14 @@ export async function tailorResumeForApplication(
       url: row.posting.url,
       description: row.posting.description,
       keywords,
-      knowledgeDir: knowledge.knowledgeDir,
-      knowledgeFiles: knowledge.files,
+      baseResume: baseResumeDoc,
+      verifiedHardSkills: evidenceBank.verifiedHardSkills,
+      missingSkills: evidenceMatch.missingSkills,
+      presentSkills: evidenceMatch.presentSkills,
+      matchedCards: evidenceMatch.topCards,
     });
 
-    const mcpLaunch = resolveValidateMcpLaunchSpec();
+    const mcpLaunch = resolveEditMcpLaunchSpec();
     const runner = input.agenticRunner ?? createCliAgenticRunner();
 
     const agentResult = await runner.runAgentic({
@@ -270,7 +318,8 @@ export async function tailorResumeForApplication(
       systemPrompt,
       userPrompt,
       runDir,
-      knowledgeDir: knowledge.knowledgeDir,
+      knowledgeDir: emptyKnowledgeDir,
+      strippedHarness: true,
       timeoutMs: input.timeoutMs ?? DEFAULT_AGENTIC_TIMEOUT_MS,
       traceContext: {
         runId,
@@ -285,9 +334,10 @@ export async function tailorResumeForApplication(
         publishTrace(snapshot);
       },
       mcpServer: {
-        name: "nightswatch",
+        name: "resume",
         command: mcpLaunch.command,
         args: mcpLaunch.args,
+        approvedTools: ["apply_resume_edits"],
         env: {
           NIGHTSWATCH_RUN_DIR: runDir,
           NIGHTSWATCH_DATA_DIR: resolvedDataDir,
@@ -298,36 +348,38 @@ export async function tailorResumeForApplication(
     });
     resolvedModel = agentResult.model;
 
-    const currentTex = await readFile(resumeTexPath, "utf8");
+    const currentDoc = ResumeDocumentSchema.parse(
+      JSON.parse(await readFile(workingJsonPath, "utf8")),
+    );
     const lastPassing = await readLastPassingSnapshot(runDir);
     let validationAttempts = await readValidationTrace(runDir);
 
+    let winningDoc: ResumeDocument | null = null;
     let winningTex: string | null = null;
     let winningPdfPath: string | null = null;
     let winningMetrics: ResumeValidationMetrics | null = null;
 
-    if (lastPassing && currentTex === lastPassing.tex) {
+    if (lastPassing && isDeepStrictEqual(currentDoc, lastPassing.doc)) {
+      winningDoc = lastPassing.doc;
       winningTex = lastPassing.tex;
       winningPdfPath = lastPassing.pdfPath;
       winningMetrics = lastPassing.metrics;
     } else {
-      const validateFinal =
-        input.validateFinalTex ??
-        ((opts) =>
-          executeResumeValidate({
-            runDir: opts.runDir,
-            texFile: "resume.tex",
-            dataDir: opts.dataDir,
-            cacheDir: opts.cacheDir,
-            tectonicBin: opts.tectonicBin,
-          }));
-
-      const finalCheck = await validateFinal({
-        runDir,
-        dataDir: resolvedDataDir,
-        cacheDir,
-        tectonicBin,
-      });
+      const finalCheck = input.validateFinalTex
+        ? await input.validateFinalTex({
+            runDir,
+            dataDir: resolvedDataDir,
+            cacheDir,
+            tectonicBin,
+          })
+        : await executeResumeDocumentCompile({
+            runDir,
+            doc: currentDoc,
+            conversion: false,
+            dataDir: resolvedDataDir,
+            cacheDir,
+            tectonicBin,
+          });
       validationAttempts = await readValidationTrace(runDir);
       if (validationAttempts.length === 0) {
         validationAttempts = [finalCheck.attempt];
@@ -335,10 +387,12 @@ export async function tailorResumeForApplication(
 
       const finalPdfPath = path.join(runDir, "resume.pdf");
       if (finalCheck.metrics.ok && fs.existsSync(finalPdfPath)) {
-        winningTex = currentTex;
+        winningDoc = currentDoc;
+        winningTex = renderResumeTex(currentDoc);
         winningPdfPath = finalPdfPath;
         winningMetrics = finalCheck.metrics;
       } else if (lastPassing) {
+        winningDoc = lastPassing.doc;
         winningTex = lastPassing.tex;
         winningPdfPath = lastPassing.pdfPath;
         winningMetrics = lastPassing.metrics;
@@ -353,11 +407,18 @@ export async function tailorResumeForApplication(
       }
     }
 
-    if (!winningTex || !winningPdfPath || !winningMetrics) {
+    if (!winningDoc || !winningTex || !winningPdfPath || !winningMetrics) {
       throw new TailorValidationFailedError(
         "Tailored resume did not produce a valid PDF artifact.",
         { metrics: null, validationAttempts },
       );
+    }
+
+    if (!isDeepStrictEqual(baseResumeDoc.header, winningDoc.header)) {
+      throw new TailorValidationFailedError("Tailored resume violated locked header invariant.", {
+        metrics: winningMetrics,
+        validationAttempts,
+      });
     }
 
     const resumesDir = path.join(resolvedDataDir, "resumes");
@@ -366,11 +427,7 @@ export async function tailorResumeForApplication(
     await copyFile(winningPdfPath, persistedPdfPath);
 
     const parsedOutput = parseAgentTailorOutput(agentResult.finalText);
-    const diffHunks = computeLatexDiffHunks({
-      baseLatex: baseResumeContent,
-      tailoredLatex: winningTex,
-      agentChanges: parsedOutput.changes,
-    });
+    const diffHunks = diffResumeDocuments(baseResumeDoc, winningDoc, parsedOutput.changes);
 
     const finishedAt = new Date().toISOString();
     const totalDurationMs = Math.max(0, Math.round(performance.now() - startedMs));
@@ -381,12 +438,17 @@ export async function tailorResumeForApplication(
       .where(eq(tailoredResumes.applicationId, input.applicationId))
       .get();
 
+    const resumeJsonStr = JSON.stringify(winningDoc);
+    const baseResumeJsonStr = JSON.stringify(baseResumeDoc);
+
     if (existingResume) {
       input.db
         .update(tailoredResumes)
         .set({
           latexSource: winningTex,
           pdfPath: persistedPdfPath,
+          resumeJson: resumeJsonStr,
+          baseResumeJson: baseResumeJsonStr,
           diffHunksJson: JSON.stringify(diffHunks),
           updatedAt: finishedAt,
         })
@@ -400,6 +462,8 @@ export async function tailorResumeForApplication(
           applicationId: input.applicationId,
           latexSource: winningTex,
           pdfPath: persistedPdfPath,
+          resumeJson: resumeJsonStr,
+          baseResumeJson: baseResumeJsonStr,
           diffHunksJson: JSON.stringify(diffHunks),
           updatedAt: finishedAt,
         })
@@ -461,6 +525,8 @@ export async function tailorResumeForApplication(
       applicationId: input.applicationId,
       pdfPath: persistedPdfPath,
       latexSource: winningTex,
+      resumeJson: winningDoc,
+      baseResumeJson: baseResumeDoc,
       metrics: winningMetrics,
       diffHunks,
       skippedHardSkills: parsedOutput.skippedHardSkills,

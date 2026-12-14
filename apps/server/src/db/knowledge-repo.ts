@@ -6,6 +6,9 @@ import {
   type KnowledgeDoc,
   type KnowledgeDocKind,
   KnowledgeDocSchema,
+  type ResumeDocument,
+  extractResumePlainText,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -106,6 +109,14 @@ export function getBaseResumeDoc(db: AppDatabase): KnowledgeDoc | null {
   return row ? mapKnowledgeDocRow(row) : null;
 }
 
+export function getBaseResumeDocument(db: AppDatabase): ResumeDocument | null {
+  const doc = getBaseResumeDoc(db);
+  if (!doc) {
+    return null;
+  }
+  return tryParseResumeDocumentJson(doc.content);
+}
+
 function renderCandidateSummary(
   profile: CandidateProfile | null,
   baseResume: KnowledgeDoc | null,
@@ -126,7 +137,9 @@ function renderCandidateSummary(
   }
 
   if (baseResume) {
-    sections.push(`Base Resume (${baseResume.title}):\n${baseResume.content.trim()}`);
+    const parsedDoc = tryParseResumeDocumentJson(baseResume.content);
+    const resumeText = parsedDoc ? extractResumePlainText(parsedDoc) : baseResume.content.trim();
+    sections.push(`Base Resume (${baseResume.title}):\n${resumeText}`);
   }
 
   if (relevantDocs.length > 0) {

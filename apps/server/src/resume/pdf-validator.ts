@@ -58,7 +58,7 @@ export function parseTectonicLogDiagnostics(log: string): {
 function boxesOverlap(a: TextBox, b: TextBox): boolean {
   return (
     Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5
   );
 }
 
@@ -158,8 +158,8 @@ export async function validateResumePdf(
         const box: TextBox = {
           left: x,
           right: x + width,
-          top: y - height * 0.8,
-          bottom: y + height * 0.1,
+          top: y - height * 0.9,
+          bottom: y + height * 0.15,
         };
         if (width > 0 && boxes.some((other) => boxesOverlap(box, other))) {
           overlappingText = true;

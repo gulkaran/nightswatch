@@ -448,10 +448,34 @@ describe("API schemas", () => {
     });
     expect(metrics.ok).toBe(true);
 
+    const sampleDoc = {
+      header: { name: "Alex Rivera", phone: "555-123-4567", email: "alex@example.com" },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Acme",
+          location: "Remote",
+          roles: [
+            {
+              id: "role-1",
+              title: "Software Engineer",
+              dates: "2023 -- Present",
+              bullets: [{ id: "b1", text: "Built backend APIs" }],
+            },
+          ],
+        },
+      ],
+      projects: [],
+      education: [],
+      skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript"] }],
+    };
+
     const result = TailorResumeResultSchema.parse({
       applicationId: "app-1",
       pdfPath: "/data/resumes/app-1.pdf",
       latexSource: "\\documentclass{article}\\begin{document}Hi\\end{document}",
+      resumeJson: sampleDoc,
+      baseResumeJson: sampleDoc,
       metrics,
       diffHunks: [
         {

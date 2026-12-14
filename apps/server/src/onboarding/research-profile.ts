@@ -28,6 +28,7 @@ import {
   type WhichResolver,
   createCliProviderRunner,
 } from "../providers/index.js";
+import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { getCustomStagePrompt } from "../settings/index.js";
 import { selectOnboardingProvider } from "./provider-select.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "./research-prompt.js";
@@ -1238,6 +1239,8 @@ export async function runOnboardingProfileResearch(
       doneParts.length > 0
         ? `Finished researching · ${doneParts.join(" · ")}`
         : "Finished researching profile";
+
+    ensureCandidateEvidenceBank(input.db);
 
     return publish({
       status: "succeeded",

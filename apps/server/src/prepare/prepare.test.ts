@@ -127,17 +127,19 @@ function createHarness(options: HarnessOptions = {}) {
   };
   const agenticRunner: AgenticProviderRunner = {
     async runAgentic(request) {
-      const texPath = path.join(request.runDir, "resume.tex");
-      fs.writeFileSync(
-        texPath,
-        fs
-          .readFileSync(texPath, "utf8")
-          .replace("\\end{document}", "\\item Built React tools.\n\\end{document}"),
-      );
+      const jsonPath = path.join(request.runDir, "resume.json");
+      const doc = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as {
+        experience: Array<{ roles: Array<{ bullets: Array<{ id: string; text: string }> }> }>;
+      };
+      const firstBullet = doc.experience[0]?.roles[0]?.bullets[0];
+      if (firstBullet) {
+        firstBullet.text = "Built React tools for **450K engineers**.";
+      }
+      fs.writeFileSync(jsonPath, JSON.stringify(doc, null, 2), "utf8");
       return {
         provider: request.provider,
         model: request.model ?? "test-model",
-        finalText: "- Changes:\n  - Built React tools. | TAILOR | Matched React",
+        finalText: "- Changes:\n  - b1 | TAILOR | Matched React",
         toolTrace: [],
         rawStdout: "",
         rawStderr: "",

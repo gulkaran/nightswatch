@@ -1,4 +1,5 @@
 import {
+  type AgentTailorChangeNote,
   type AnswerValue,
   type AppSettings,
   type ApplicationField,
@@ -24,6 +25,9 @@ import {
   type KnowledgeDoc,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
+  type ResumeDocument,
+  ResumeDocumentSchema,
+  type ResumeEditOp,
   SOURCE_REGISTRY,
   type SeedScenario,
   SeedScenarioSchema,
@@ -33,12 +37,15 @@ import {
   type TraceStep,
   TraceStepSchema,
   UNRESOLVED_ANSWER,
+  applyResumeOps,
+  diffResumeDocuments,
   preparedNeedsInputReason,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { boardIdFor } from "../../boards/repo.js";
 import { STARTER_BOARDS } from "../../boards/starter.js";
 import { standardProfileFields } from "../../prepare/capture-form.js";
+import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
@@ -47,6 +54,7 @@ import {
   applicationFields,
   applications,
   boards,
+  candidateEvidenceBank,
   candidateProfiles,
   chatMessages,
   companyLogos,
@@ -218,18 +226,185 @@ function createBaseProfile(): CandidateProfileSeed {
   });
 }
 
+export const SEED_BASE_RESUME_DOC: ResumeDocument = ResumeDocumentSchema.parse({
+  header: {
+    name: "Alex Rivera",
+    phone: "415-555-0192",
+    email: "alex.rivera@example.com",
+    linkedin: "linkedin.com/in/alexrivera",
+    github: "github.com/alexrivera",
+    website: "alexrivera.dev",
+  },
+  experience: [
+    {
+      id: "exp-northstar",
+      company: "Northstar Cloud",
+      location: "San Francisco, CA",
+      roles: [
+        {
+          id: "role-staff-fe",
+          title: "Staff Frontend Engineer",
+          dates: "Mar 2023 -- Present",
+          bullets: [
+            {
+              id: "b1",
+              text: "Led frontend architecture for a multi-tenant developer console serving **450K weekly active engineers** using TypeScript and React.",
+            },
+            {
+              id: "b2",
+              text: "Built an accessible TypeScript and React design system adopted across **18 product squads**, cutting UI regressions by **62%**.",
+            },
+            {
+              id: "b3",
+              text: "Reduced p95 checkout and dashboard latency from **840ms to 190ms** through streaming SSR, incremental hydration, and SQLite local caching.",
+            },
+            {
+              id: "b4",
+              text: "Mentored **9 engineers** across frontend platform, WCAG AA accessibility, and GraphQL API boundaries.",
+            },
+          ],
+        },
+        {
+          id: "role-sr-fe",
+          title: "Senior Frontend Engineer",
+          dates: "Jun 2020 -- Feb 2023",
+          bullets: [
+            {
+              id: "b5",
+              text: "Engineered payment form rendering and edge telemetry pipelines using TypeScript, OpenTelemetry traces, and resilient retry queues, maintaining **99.99% uptime**.",
+            },
+            {
+              id: "b6",
+              text: "Shipped keyboard-first command palettes and real-time workspace synchronization for **120K+ daily active users**.",
+            },
+            {
+              id: "b6b",
+              text: "Authored frontend performance budgets and bundle-splitting pipelines that cut initial JS payloads by **44%** across 12 web apps.",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "exp-meridian",
+      company: "Meridian Labs",
+      location: "Seattle, WA",
+      roles: [
+        {
+          id: "role-swe",
+          title: "Software Engineer",
+          dates: "Jul 2018 -- May 2020",
+          bullets: [
+            {
+              id: "b7",
+              text: "Built Node.js and PostgreSQL analytics APIs powering customer reporting dashboards across **400+ enterprise accounts**.",
+            },
+            {
+              id: "b8",
+              text: "Automated CI visual regression testing with Playwright, cutting release hotfixes by **48%**.",
+            },
+            {
+              id: "b8b",
+              text: "Migrated legacy REST endpoints to typed GraphQL schemas with persisted queries, reducing client over-fetching by **55%**.",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  projects: [
+    {
+      id: "p1",
+      name: "SyncCanvas",
+      stack: "TypeScript, React 19, SQLite FTS5, Tailwind CSS",
+      link: "https://alexrivera.dev/systems",
+      bullets: [
+        {
+          id: "b9",
+          text: "Built a local-first collaborative canvas editor with CRDT synchronization, SQLite FTS5 indexing, and sub-**16ms** frame budgets.",
+        },
+        {
+          id: "b9b",
+          text: "Implemented offline-first optimistic mutations with deterministic conflict resolution and **100%** keyboard accessibility.",
+        },
+      ],
+    },
+    {
+      id: "p2",
+      name: "TraceLens",
+      stack: "TypeScript, OpenTelemetry, Node.js, React",
+      link: "https://github.com/alexrivera/tracelens",
+      bullets: [
+        {
+          id: "b10",
+          text: "Designed a streaming waterfall trace viewer ingesting **250K spans/min** with zero-jank virtualized rendering.",
+        },
+        {
+          id: "b10b",
+          text: "Added structured span filtering and p95 latency flamegraphs used by **60+ engineers** to debug production regressions.",
+        },
+      ],
+    },
+  ],
+  education: [
+    {
+      id: "edu-uw",
+      school: "University of Washington",
+      location: "Seattle, WA",
+      degree: "B.S. in Computer Science",
+      dates: "Sep 2014 -- Jun 2018",
+      gpa: "3.9/4.0",
+      details:
+        "Relevant Coursework: Distributed Systems, Operating Systems, Databases, Human-Computer Interaction.",
+    },
+  ],
+  skills: [
+    {
+      id: "sk-lang",
+      category: "Languages",
+      items: ["TypeScript", "JavaScript", "SQL", "Python", "HTML/CSS"],
+    },
+    {
+      id: "sk-fw",
+      category: "Frameworks & UI",
+      items: ["React", "Next.js", "Tailwind CSS", "Node.js", "GraphQL", "Playwright"],
+    },
+    {
+      id: "sk-infra",
+      category: "Infrastructure & Tools",
+      items: ["SQLite", "PostgreSQL", "OpenTelemetry", "Docker", "Git"],
+    },
+  ],
+});
+
+function buildSeedTailoredResume(input: {
+  id: string;
+  applicationId: string;
+  pdfPath: string | null;
+  updatedAt: string;
+  ops: ResumeEditOp[];
+  notes: AgentTailorChangeNote[];
+}): TailoredResume {
+  const tailored = applyResumeOps(SEED_BASE_RESUME_DOC, input.ops);
+  return TailoredResumeSchema.parse({
+    id: input.id,
+    applicationId: input.applicationId,
+    latexSource: renderResumeTex(tailored),
+    pdfPath: input.pdfPath,
+    resumeJson: tailored,
+    baseResumeJson: SEED_BASE_RESUME_DOC,
+    diffHunks: diffResumeDocuments(SEED_BASE_RESUME_DOC, tailored, input.notes),
+    updatedAt: input.updatedAt,
+  });
+}
+
 function createBaseKnowledgeDocs(): KnowledgeDoc[] {
   return [
     KnowledgeDocSchema.parse({
       id: "doc-base-resume",
       kind: "base_resume",
-      title: "Alex Rivera — Base Engineering Resume (LaTeX)",
-      content: [
-        "Led frontend architecture for a multi-tenant developer console serving 450K weekly active engineers.",
-        "Built a TypeScript and React design system adopted across 18 product squads, cutting UI regressions by 62%.",
-        "Reduced p95 checkout and dashboard latency from 840ms to 190ms through streaming SSR, incremental hydration, and SQLite local caching.",
-        "Mentored 9 engineers across frontend platform, accessibility, and GraphQL API boundaries.",
-      ].join(" "),
+      title: "Alex Rivera — Base Engineering Resume",
+      content: JSON.stringify(SEED_BASE_RESUME_DOC, null, 2),
       sourceUrl: null,
       updatedAt: "2026-04-14T12:00:00.000Z",
     }),
@@ -331,40 +506,35 @@ function buildStripeBundle(): {
     updatedAt: "2026-04-15T19:05:00.000Z",
   });
 
-  const resume = TailoredResumeSchema.parse({
+  const resume = buildSeedTailoredResume({
     id: "res-stripe-staff-fe",
     applicationId: application.id,
-    latexSource: [
-      "\\documentclass[11pt]{article}",
-      "\\begin{document}",
-      "\\section*{Alex Rivera --- Staff Frontend Engineer}",
-      "\\begin{itemize}",
-      "  \\item Architected Stripe-scale TypeScript and React payment flows, cutting p95 checkout latency from 840ms to 190ms.",
-      "  \\item Led accessible design systems adopted across 18 squads, reducing UI regressions by 62\\%.",
-      "  \\item Built end-to-end OpenTelemetry frontend observability with 99.99\\% uptime during peak volume.",
-      "\\end{itemize}",
-      "\\end{document}",
-    ].join("\n"),
     pdfPath: "artifacts/resumes/app-stripe-staff-fe.pdf",
-    diffHunks: [
+    updatedAt: "2026-04-15T18:35:00.000Z",
+    ops: [
       {
-        id: "diff-stripe-1",
-        section: "Experience — Checkout Platform",
-        before: "Improved dashboard performance using SSR and local caching.",
-        after:
-          "Cut p95 checkout latency from 840ms to 190ms across TypeScript and React payment flows using streaming SSR and edge telemetry.",
+        op: "update_bullet",
+        bulletId: "b3",
+        text: "Cut p95 checkout latency from **840ms to 190ms** across TypeScript and React payment flows using streaming SSR and edge telemetry.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b2",
+        text: "Led accessible React design systems adopted by **18 product squads**, cutting UI regressions by **62%**.",
+      },
+    ],
+    notes: [
+      {
+        bullet: "b3",
+        action: "TAILOR",
         reason: "Highlight sub-200ms payment latency matching Stripe Checkout requirements.",
       },
       {
-        id: "diff-stripe-2",
-        section: "Experience — Design Systems",
-        before: "Maintained component library for internal teams.",
-        after:
-          "Led accessible React design systems adopted by 18 product squads, cutting UI regressions by 62%.",
+        bullet: "b2",
+        action: "TAILOR",
         reason: "Quantify design systems impact directly mentioned in the role.",
       },
     ],
-    updatedAt: "2026-04-15T18:35:00.000Z",
   });
 
   const fields = [
@@ -618,31 +788,25 @@ function buildLinearBundle(): {
     updatedAt: "2026-04-15T19:10:00.000Z",
   });
 
-  const resume = TailoredResumeSchema.parse({
+  const resume = buildSeedTailoredResume({
     id: "res-linear-senior-pe",
     applicationId: application.id,
-    latexSource: [
-      "\\documentclass[11pt]{article}",
-      "\\begin{document}",
-      "\\section*{Alex Rivera --- Senior Product Engineer}",
-      "\\begin{itemize}",
-      "  \\item Built local-first SQLite caching and keyboard-first command palettes for 450K weekly active developers.",
-      "  \\item Authored zero-jank React 19 + TypeScript workspace primitives with sub-16ms frame budgets.",
-      "\\end{itemize}",
-      "\\end{document}",
-    ].join("\n"),
     pdfPath: null,
-    diffHunks: [
+    updatedAt: "2026-04-15T19:08:00.000Z",
+    ops: [
       {
-        id: "diff-linear-1",
-        section: "Summary",
-        before: "Staff frontend engineer focused on enterprise dashboards.",
-        after:
-          "Product engineer building local-first TypeScript workspaces and instant keyboard navigation.",
+        op: "update_bullet",
+        bulletId: "b6",
+        text: "Built local-first SQLite caching and instant keyboard-first command palettes serving **120K+ daily active users**.",
+      },
+    ],
+    notes: [
+      {
+        bullet: "b6",
+        action: "TAILOR",
         reason: "Align positioning with Linear's craft and local-first architecture.",
       },
     ],
-    updatedAt: "2026-04-15T19:08:00.000Z",
   });
 
   const fields = [
@@ -785,31 +949,25 @@ function buildVercelBundle(): {
     updatedAt: "2026-04-15T18:55:00.000Z",
   });
 
-  const resume = TailoredResumeSchema.parse({
+  const resume = buildSeedTailoredResume({
     id: "res-vercel-design-eng",
     applicationId: application.id,
-    latexSource: [
-      "\\documentclass[11pt]{article}",
-      "\\begin{document}",
-      "\\section*{Alex Rivera --- Design Engineer}",
-      "\\begin{itemize}",
-      "  \\item Built React and Tailwind CSS component primitives across 18 squads with full WCAG AA compliance.",
-      "  \\item Shipped streaming developer console interfaces serving 450K weekly active engineers.",
-      "\\end{itemize}",
-      "\\end{document}",
-    ].join("\n"),
     pdfPath: "artifacts/resumes/app-vercel-design-eng.pdf",
-    diffHunks: [
+    updatedAt: "2026-04-15T18:40:00.000Z",
+    ops: [
       {
-        id: "diff-vercel-1",
-        section: "Experience — UI Systems",
-        before: "Created shared frontend components.",
-        after:
-          "Engineered accessible React and Tailwind CSS primitives with WCAG AA compliance across 18 product squads.",
+        op: "update_bullet",
+        bulletId: "b2",
+        text: "Engineered accessible React and Tailwind CSS primitives with WCAG AA compliance across **18 product squads**, cutting UI regressions by **62%**.",
+      },
+    ],
+    notes: [
+      {
+        bullet: "b2",
+        action: "TAILOR",
         reason: "Highlight component craft and Tailwind expertise.",
       },
     ],
-    updatedAt: "2026-04-15T18:40:00.000Z",
   });
 
   const fields = [
@@ -934,30 +1092,25 @@ function buildAnthropicBundle(): {
     updatedAt: "2026-04-15T17:20:00.000Z",
   });
 
-  const resume = TailoredResumeSchema.parse({
+  const resume = buildSeedTailoredResume({
     id: "res-anthropic-fs",
     applicationId: application.id,
-    latexSource: [
-      "\\documentclass[11pt]{article}",
-      "\\begin{document}",
-      "\\section*{Alex Rivera --- Full-Stack Engineer}",
-      "\\begin{itemize}",
-      "  \\item Built streaming developer workspaces and OpenTelemetry trace viewers in TypeScript and React.",
-      "\\end{itemize}",
-      "\\end{document}",
-    ].join("\n"),
     pdfPath: "artifacts/resumes/app-anthropic-fs.pdf",
-    diffHunks: [
+    updatedAt: "2026-04-12T11:00:00.000Z",
+    ops: [
       {
-        id: "diff-anthropic-1",
-        section: "Experience — Developer Console",
-        before: "Built telemetry views for internal ops.",
-        after:
-          "Designed streaming agent trace and observability interfaces serving 450K weekly active engineers.",
+        op: "update_bullet",
+        bulletId: "b1",
+        text: "Designed streaming agent trace and observability interfaces in TypeScript and React serving **450K weekly active engineers**.",
+      },
+    ],
+    notes: [
+      {
+        bullet: "b1",
+        action: "TAILOR",
         reason: "Directly connects telemetry work to Workbench observability.",
       },
     ],
-    updatedAt: "2026-04-12T11:00:00.000Z",
   });
 
   const fields = [
@@ -1259,30 +1412,25 @@ function buildManualApprovalBundle(options: {
 
   const applicationId = `app-${options.idSuffix}`;
 
-  const resume = TailoredResumeSchema.parse({
+  const resume = buildSeedTailoredResume({
     id: `res-${options.idSuffix}`,
     applicationId,
-    latexSource: [
-      "\\documentclass[11pt]{article}",
-      "\\begin{document}",
-      `\\section*{Alex Rivera --- ${options.title}}`,
-      "\\begin{itemize}",
-      `  \\item Delivered ${options.matchedTerm} initiatives serving 450K weekly active developers.`,
-      `  \\item Partnered across product squads on ${options.stretchTerm} workflows with 99.99\\% reliability.`,
-      "\\end{itemize}",
-      "\\end{document}",
-    ].join("\n"),
     pdfPath: `artifacts/resumes/app-${options.idSuffix}.pdf`,
-    diffHunks: [
+    updatedAt: options.updatedAt,
+    ops: [
       {
-        id: `diff-${options.idSuffix}-1`,
-        section: "Experience — Highlights",
-        before: "Built full-stack web features for developer console.",
-        after: `Delivered ${options.matchedTerm} architecture and ${options.stretchTerm} workflows across 18 squads.`,
+        op: "update_bullet",
+        bulletId: "b1",
+        text: `Delivered **${options.matchedTerm}** architecture and ${options.stretchTerm} workflows serving **450K weekly active engineers**.`,
+      },
+    ],
+    notes: [
+      {
+        bullet: "b1",
+        action: "TAILOR",
         reason: `Tailor top bullet for ${options.company} hiring rubric before human approval.`,
       },
     ],
-    updatedAt: options.updatedAt,
   });
 
   const form = options.form ?? [
@@ -1843,6 +1991,7 @@ export function seedScenario(
     db.delete(submitRuns).run();
     db.delete(prepareJobs).run();
     db.delete(tailoredResumes).run();
+    db.delete(candidateEvidenceBank).run();
     db.delete(applications).run();
     db.delete(jobPostings).run();
     db.delete(boards).run();
@@ -1988,6 +2137,8 @@ export function seedScenario(
           applicationId: resume.applicationId,
           latexSource: resume.latexSource,
           pdfPath: resume.pdfPath,
+          resumeJson: resume.resumeJson ? JSON.stringify(resume.resumeJson) : null,
+          baseResumeJson: resume.baseResumeJson ? JSON.stringify(resume.baseResumeJson) : null,
           diffHunksJson: JSON.stringify(resume.diffHunks),
           updatedAt: resume.updatedAt,
         })

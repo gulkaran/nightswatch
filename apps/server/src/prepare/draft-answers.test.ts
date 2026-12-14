@@ -379,9 +379,8 @@ describe("draftAnswers", () => {
 
     const [prompt = "", system = ""] = [runner.prompts[0], runner.systemPrompts[0]];
     expect(draftedKeys(prompt)).toEqual(["worked_here"]);
-    expect(prompt).toContain(
-      "## Resume\nLed frontend architecture for a multi-tenant developer console",
-    );
+    expect(prompt).toContain("## Resume\nAlex Rivera");
+    expect(prompt).toContain("Led frontend architecture for a multi-tenant developer console");
     // Absence from the resume answers the question; it isn't a missing fact.
     expect(system).toContain("The resume's experience is the candidate's employment history.");
     expect(system).toContain(

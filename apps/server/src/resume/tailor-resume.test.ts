@@ -2,21 +2,30 @@ import fs from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ResumeValidationMetrics, SseEvent } from "@nightswatch/shared";
+import {
+  type ResumeDocument,
+  type ResumeValidationMetrics,
+  type SseEvent,
+  applyResumeOps,
+} from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
+import { SEED_BASE_RESUME_DOC, seedScenario } from "../db/fixtures/scenarios.js";
 import { getApplicationDetail } from "../db/queries.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner } from "../providers/agentic-runner.js";
-import { TailorValidationFailedError, tailorResumeForApplication } from "./tailor-resume.js";
-import { buildTestPdf } from "./test-pdf.js";
 import {
+  BASE_RESUME_JSON_FILENAME,
+  LAST_PASSING_JSON_FILENAME,
   LAST_PASSING_METRICS_FILENAME,
   LAST_PASSING_PDF_FILENAME,
   LAST_PASSING_TEX_FILENAME,
   VALIDATE_TRACE_FILENAME,
-} from "./validate-mcp.js";
+  WORKING_RESUME_JSON_FILENAME,
+} from "./edit-mcp.js";
+import { renderResumeTex } from "./renderer.js";
+import { TailorValidationFailedError, tailorResumeForApplication } from "./tailor-resume.js";
+import { buildTestPdf } from "./test-pdf.js";
 
 const tempDirs: string[] = [];
 
@@ -50,7 +59,7 @@ const PASSING_METRICS: ResumeValidationMetrics = {
 };
 
 describe("tailorResumeForApplication", () => {
-  it("syncs knowledge, runs agent in isolated temp dir, persists PDF + SQLite rows + SSE, and deletes temp dir", async () => {
+  it("runs stripped agent with matched evidence, persists PDF + resumeJson + baseResumeJson + semantic diffs + SSE, and cleans up temp dir", async () => {
     const dataDir = await makeTempDir("nw-tailor-e2e-");
     const handle = openDatabase(":memory:");
     const eventBus = new EventBus();
@@ -60,12 +69,10 @@ describe("tailorResumeForApplication", () => {
     try {
       seedScenario(handle.db, handle.sqlite, "active-autopilot");
 
-      // Pick a seeded working application from active-autopilot.
       const detailBefore = getApplicationDetail(handle.db, "app-stripe-staff-fe");
       expect(detailBefore).not.toBeNull();
 
       let observedRunDir = "";
-      let observedKnowledgeDir = "";
       const samplePdf = buildTestPdf([
         [
           { x: 40, y: 740, text: "Alex Rivera - Tailored Resume", fontSize: 12 },
@@ -76,15 +83,34 @@ describe("tailorResumeForApplication", () => {
       const mockRunner: AgenticProviderRunner = {
         async runAgentic(req) {
           observedRunDir = req.runDir;
-          observedKnowledgeDir = req.knowledgeDir;
-          expect(fs.existsSync(path.join(req.runDir, "resume.tex"))).toBe(true);
-          expect(fs.existsSync(path.join(req.knowledgeDir, "profile.md"))).toBe(true);
+          expect(req.strippedHarness).toBe(true);
+          expect(req.mcpServer.approvedTools).toEqual(["apply_resume_edits"]);
+          expect(fs.existsSync(path.join(req.runDir, BASE_RESUME_JSON_FILENAME))).toBe(true);
+          expect(req.userPrompt).toContain("Pre-Matched Candidate Evidence Cards");
 
-          const baseTex = fs.readFileSync(path.join(req.runDir, "resume.tex"), "utf8");
-          const finalTex = `${baseTex}\nArchitected low-latency TypeScript payment dashboards via staged rollout.\n`;
+          const baseDoc = JSON.parse(
+            await readFile(path.join(req.runDir, BASE_RESUME_JSON_FILENAME), "utf8"),
+          ) as ResumeDocument;
+          const tailoredDoc = applyResumeOps(baseDoc, [
+            {
+              op: "update_bullet",
+              bulletId: "b3",
+              text: "Architected low-latency TypeScript payment dashboards cutting p95 from **840ms to 190ms** via staged rollout.",
+            },
+          ]);
+          const tailoredTex = renderResumeTex(tailoredDoc);
 
-          await writeFile(path.join(req.runDir, "resume.tex"), finalTex, "utf8");
-          await writeFile(path.join(req.runDir, LAST_PASSING_TEX_FILENAME), finalTex, "utf8");
+          await writeFile(
+            path.join(req.runDir, WORKING_RESUME_JSON_FILENAME),
+            JSON.stringify(tailoredDoc, null, 2),
+            "utf8",
+          );
+          await writeFile(
+            path.join(req.runDir, LAST_PASSING_JSON_FILENAME),
+            JSON.stringify(tailoredDoc, null, 2),
+            "utf8",
+          );
+          await writeFile(path.join(req.runDir, LAST_PASSING_TEX_FILENAME), tailoredTex, "utf8");
           await writeFile(path.join(req.runDir, LAST_PASSING_PDF_FILENAME), samplePdf);
           await writeFile(
             path.join(req.runDir, LAST_PASSING_METRICS_FILENAME),
@@ -107,18 +133,18 @@ describe("tailorResumeForApplication", () => {
 
           return {
             provider: req.provider,
-            model: req.model ?? "claude-sonnet-4-6",
+            model: req.model ?? "claude-sonnet-5-5",
             finalText: [
               "- Final resume PDF: resume.pdf | 1 page | 97.2% fill",
               "- Changes:",
-              "  - Architected low-latency TypeScript payment dashboards via staged rollout. | TAILOR | Added TypeScript and staged rollout",
+              "  - b3 | TAILOR | Added TypeScript and staged rollout",
               "- Skipped hard skills:",
               "  - Go | Not in candidate sources",
             ].join("\n"),
             toolTrace: [
               {
                 kind: "validate",
-                name: "resume_validate",
+                name: "apply_resume_edits",
                 summary: "PASS: 1 page, 97.2% filled",
                 timestamp: new Date().toISOString(),
                 durationMs: 180,
@@ -138,39 +164,38 @@ describe("tailorResumeForApplication", () => {
         eventBus,
         applicationId: "app-stripe-staff-fe",
         provider: "claude",
-        model: "claude-sonnet-4-6",
+        model: "claude-sonnet-5-5",
         tectonicBin: "/fake/tectonic",
         agenticRunner: mockRunner,
       });
 
-      // Temp runDir MUST be cleaned up in finally.
       expect(observedRunDir.length).toBeGreaterThan(0);
       expect(fs.existsSync(observedRunDir)).toBe(false);
-      // Canonical knowledgeDir persists under dataDir.
-      expect(observedKnowledgeDir).toBe(path.join(dataDir, "knowledge"));
-      expect(fs.existsSync(observedKnowledgeDir)).toBe(true);
-
-      // Persisted PDF exists.
       expect(result.pdfPath).toBe(path.join(dataDir, "resumes", "app-stripe-staff-fe.pdf"));
       expect(fs.existsSync(result.pdfPath)).toBe(true);
       expect(result.metrics.ok).toBe(true);
+      expect(result.resumeJson.header).toEqual(result.baseResumeJson.header);
       expect(result.skippedHardSkills).toEqual([
         { keyword: "Go", reason: "Not in candidate sources" },
       ]);
       expect(result.validationAttempts).toHaveLength(1);
-      expect(result.diffHunks.length).toBeGreaterThanOrEqual(1);
+      expect(result.diffHunks).toHaveLength(1);
+      expect(result.diffHunks[0]).toMatchObject({
+        targetId: "b3",
+        targetKind: "bullet",
+        changeKind: "modified",
+        reason: "TAILOR: Added TypeScript and staged rollout",
+      });
 
-      // SQLite persistence check.
       const detailAfter = getApplicationDetail(handle.db, "app-stripe-staff-fe");
       expect(detailAfter?.tailoredResume?.pdfPath).toBe(result.pdfPath);
-      expect(detailAfter?.tailoredResume?.latexSource).toBe(result.latexSource);
+      expect(detailAfter?.tailoredResume?.resumeJson).toEqual(result.resumeJson);
+      expect(detailAfter?.tailoredResume?.baseResumeJson).toEqual(result.baseResumeJson);
       expect(
         detailAfter?.traceSteps.some(
           (step) => step.stage === "tailor_resume" && step.status === "succeeded",
         ),
       ).toBe(true);
-
-      // SSE event emitted.
       expect(
         publishedEvents.some(
           (e) => e.type === "application.updated" && e.applicationId === "app-stripe-staff-fe",
@@ -187,11 +212,21 @@ describe("tailorResumeForApplication", () => {
     try {
       seedScenario(handle.db, handle.sqlite, "active-autopilot");
       const samplePdf = buildTestPdf([[{ x: 40, y: 740, text: "Passing snapshot" }]]);
-      const passingTex = "\\documentclass{article}\\begin{document}Passing\\end{document}\n";
-      const brokenTex = "\\documentclass{article}\\begin{document}\\broken\\end{document}\n";
+      const passingDoc = applyResumeOps(SEED_BASE_RESUME_DOC, [
+        { op: "update_bullet", bulletId: "b1", text: "Passing tailored bullet." },
+      ]);
+      const passingTex = renderResumeTex(passingDoc);
+      const laterDoc = applyResumeOps(SEED_BASE_RESUME_DOC, [
+        { op: "update_bullet", bulletId: "b1", text: "Overflowing edit." },
+      ]);
 
       const mockRunner: AgenticProviderRunner = {
         async runAgentic(req) {
+          await writeFile(
+            path.join(req.runDir, LAST_PASSING_JSON_FILENAME),
+            JSON.stringify(passingDoc),
+            "utf8",
+          );
           await writeFile(path.join(req.runDir, LAST_PASSING_TEX_FILENAME), passingTex, "utf8");
           await writeFile(path.join(req.runDir, LAST_PASSING_PDF_FILENAME), samplePdf);
           await writeFile(
@@ -199,10 +234,14 @@ describe("tailorResumeForApplication", () => {
             JSON.stringify(PASSING_METRICS),
             "utf8",
           );
-          await writeFile(path.join(req.runDir, "resume.tex"), brokenTex, "utf8");
+          await writeFile(
+            path.join(req.runDir, WORKING_RESUME_JSON_FILENAME),
+            JSON.stringify(laterDoc),
+            "utf8",
+          );
           return {
             provider: "codex",
-            model: "gpt-5.4-codex",
+            model: "gpt-6.3-astra",
             finalText: "Finished",
             toolTrace: [],
             rawStdout: "",
@@ -224,24 +263,26 @@ describe("tailorResumeForApplication", () => {
           metrics: {
             ...PASSING_METRICS,
             ok: false,
-            pageCount: 0,
-            fillPct: 0,
-            errors: ["LaTeX error: Undefined control sequence."],
-            hint: "FAIL: Compile error",
+            pageCount: 2,
+            fillPct: 100,
+            overflowLines: 4,
+            errors: [],
+            hint: "FAIL: 2 pages",
           },
           attempt: {
             attempt: 2,
             ok: false,
             durationMs: 50,
-            pageCount: null,
-            fillPct: null,
-            errors: ["LaTeX error: Undefined control sequence."],
+            pageCount: 2,
+            fillPct: 100,
+            errors: [],
             timestamp: new Date().toISOString(),
           },
         }),
       });
 
       expect(result.latexSource).toBe(passingTex);
+      expect(result.resumeJson).toEqual(passingDoc);
       expect(result.metrics.ok).toBe(true);
     } finally {
       handle.close();
@@ -321,20 +362,53 @@ describe("tailorResumeForApplication", () => {
       seedScenario(handle.db, handle.sqlite, "active-autopilot");
       handle.sqlite.prepare("DELETE FROM knowledge_docs WHERE kind = 'base_resume'").run();
 
-      const customBaseTex = [
-        "\\section{Experience}",
-        "\\resumeItem{Built internal dashboards in React.}",
-      ].join("\n");
-      const tailoredTex = [
-        "\\section{Experience}",
-        "\\resumeItem{Built real-time TypeScript and React payment dashboards.}",
-      ].join("\n");
+      const customBaseDoc: ResumeDocument = {
+        header: { name: "Jordan Override", phone: "555-000-1111", email: "jordan@example.com" },
+        experience: [
+          {
+            id: "exp-1",
+            company: "Acme",
+            location: "Remote",
+            roles: [
+              {
+                id: "role-1",
+                title: "Engineer",
+                dates: "2023 -- Present",
+                bullets: [{ id: "b1", text: "Built internal dashboards in React." }],
+              },
+            ],
+          },
+        ],
+        projects: [],
+        education: [],
+        skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript"] }],
+      };
+      const tailoredDoc = applyResumeOps(customBaseDoc, [
+        {
+          op: "update_bullet",
+          bulletId: "b1",
+          text: "Built real-time TypeScript and React payment dashboards.",
+        },
+      ]);
+      const tailoredTex = renderResumeTex(tailoredDoc);
 
-      let initialResumeInRunDir = "";
+      let initialBaseInRunDir = "";
       const mockRunner: AgenticProviderRunner = {
         async runAgentic(req) {
-          initialResumeInRunDir = await readFile(path.join(req.runDir, "resume.tex"), "utf8");
-          await writeFile(path.join(req.runDir, "resume.tex"), tailoredTex, "utf8");
+          initialBaseInRunDir = await readFile(
+            path.join(req.runDir, BASE_RESUME_JSON_FILENAME),
+            "utf8",
+          );
+          await writeFile(
+            path.join(req.runDir, WORKING_RESUME_JSON_FILENAME),
+            JSON.stringify(tailoredDoc),
+            "utf8",
+          );
+          await writeFile(
+            path.join(req.runDir, LAST_PASSING_JSON_FILENAME),
+            JSON.stringify(tailoredDoc),
+            "utf8",
+          );
           await writeFile(
             path.join(req.runDir, LAST_PASSING_PDF_FILENAME),
             Buffer.from("%PDF-1.4\n%override\n"),
@@ -347,9 +421,8 @@ describe("tailorResumeForApplication", () => {
           );
           return {
             provider: "claude",
-            model: "claude-sonnet-4-5",
-            finalText:
-              "Changes:\n- Built real-time TypeScript and React payment dashboards. | TAILOR | Added TypeScript keyword from posting",
+            model: "claude-sonnet-5-5",
+            finalText: "Changes:\n- b1 | TAILOR | Added TypeScript keyword from posting",
             toolTrace: [],
             rawStdout: "",
             rawStderr: "",
@@ -363,12 +436,12 @@ describe("tailorResumeForApplication", () => {
         db: handle.db,
         dataDir,
         applicationId: "app-stripe-staff-fe",
-        baseResumeOverride: customBaseTex,
+        baseResumeOverride: JSON.stringify(customBaseDoc),
         tectonicBin: "/fake/tectonic",
         agenticRunner: mockRunner,
       });
 
-      expect(initialResumeInRunDir).toBe(customBaseTex);
+      expect(JSON.parse(initialBaseInRunDir)).toEqual(customBaseDoc);
       expect(result.latexSource).toBe(tailoredTex);
       expect(result.diffHunks).toHaveLength(1);
       expect(result.diffHunks[0]?.before).toContain("Built internal dashboards");

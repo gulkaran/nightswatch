@@ -89,6 +89,23 @@ describe("validateResumePdf (real pdfjs-dist)", () => {
     expect(metrics.marginIssues.length).toBeGreaterThan(0);
   });
 
+  it("detects tight vertical ascender/descender overlap (> 0.5pt)", async () => {
+    // At fontSize 10pt, box spans [y - 9, y + 1.5] (10.5pt tall).
+    // Two lines 9.5pt apart overlap by 1.0pt (> 0.5pt), which the tightened detector catches.
+    const pdf = buildTestPdf([
+      [
+        { x: 40, y: 740, text: "Header line", fontSize: 10 },
+        { x: 40, y: 400, text: "Upper subheading line", fontSize: 10 },
+        { x: 40, y: 390.5, text: "Tight colliding bullet line", fontSize: 10 },
+        { x: 40, y: 48, text: "Bottom line", fontSize: 10 },
+      ],
+    ]);
+
+    const metrics = await validateResumePdf({ pdf });
+    expect(metrics.ok).toBe(false);
+    expect(metrics.overlappingText).toBe(true);
+  });
+
   it("parses Tectonic log overfull boxes, missing characters, and LaTeX errors", async () => {
     const log = [
       "Overfull \\hbox (12.4pt too wide) in paragraph at lines 42--43",

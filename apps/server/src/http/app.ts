@@ -58,6 +58,7 @@ import {
   UpdateStageModelRouteResponseSchema,
   UpdateStagePromptRequestSchema,
   UpdateStagePromptResponseSchema,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { type Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -89,6 +90,7 @@ import {
   completeOnboarding,
   createSupportingDoc,
   deleteBaseResumeDoc,
+  deleteOnboardingResumeSource,
   deleteSupportingDoc,
   getApplicationDetail,
   getMissionControl,
@@ -99,6 +101,7 @@ import {
   hashResumeContent,
   listApplications,
   markRuntimeVisited,
+  onboardingResumeSourceAsDoc,
   saveBaseResumeDoc,
   saveOnboardingResumeSource,
   updateRuntimeState,
@@ -142,6 +145,7 @@ import {
   logoutCliProvider,
   resolveAgyModelId,
 } from "../providers/index.js";
+import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import {
   ApplicationNotFoundError,
   type FinalResumeValidator,
@@ -459,7 +463,11 @@ export function createApp(deps: CreateAppDependencies): Hono {
       preferences,
     });
     const profile = getCandidateProfile(db);
-    const baseResume = getBaseResumeDoc(db);
+    const resumeSource = getOnboardingResumeSource(db);
+    const baseResume =
+      resumeSource && resumeSource.convertedPdfPath === null
+        ? onboardingResumeSourceAsDoc(db)
+        : (getBaseResumeDoc(db) ?? onboardingResumeSourceAsDoc(db));
     const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
     const agents = onboardingAgents.getState();
     return c.json(
@@ -501,11 +509,16 @@ export function createApp(deps: CreateAppDependencies): Hono {
           storedPath: extracted.storedPath,
           resumeHash,
         });
-        const doc = saveBaseResumeDoc(db, {
-          title: extracted.title,
-          content: extracted.content,
-          sourceUrl: extracted.storedPath,
-        });
+        const doc = tryParseResumeDocumentJson(extracted.content)
+          ? saveBaseResumeDoc(db, {
+              title: extracted.title,
+              content: extracted.content,
+              sourceUrl: extracted.storedPath,
+            })
+          : onboardingResumeSourceAsDoc(db);
+        if (!doc) {
+          return c.json({ error: "Failed to persist uploaded resume source" }, 500);
+        }
         return c.json(KnowledgeDocResponseSchema.parse({ doc }), 200);
       } catch (error) {
         if (error instanceof UploadValidationError) {
@@ -532,7 +545,12 @@ export function createApp(deps: CreateAppDependencies): Hono {
       rawText: parsed.data.content,
       resumeHash,
     });
-    const doc = saveBaseResumeDoc(db, parsed.data);
+    const doc = tryParseResumeDocumentJson(parsed.data.content)
+      ? saveBaseResumeDoc(db, parsed.data)
+      : onboardingResumeSourceAsDoc(db);
+    if (!doc) {
+      return c.json({ error: "Failed to persist uploaded resume source" }, 500);
+    }
     return c.json(KnowledgeDocResponseSchema.parse({ doc }), 200);
   });
 
@@ -575,15 +593,25 @@ export function createApp(deps: CreateAppDependencies): Hono {
   });
 
   app.delete("/api/onboarding/resume", (c) => {
+    const deletedSource = deleteOnboardingResumeSource(db);
     const deletedId = deleteBaseResumeDoc(db);
-    if (!deletedId) {
+    if (!deletedId && !deletedSource) {
       return c.json({ error: "Base resume not found" }, 404);
     }
-    return c.json(DeleteKnowledgeDocResponseSchema.parse({ deleted: true, id: deletedId }), 200);
+    return c.json(
+      DeleteKnowledgeDocResponseSchema.parse({
+        deleted: true,
+        id: deletedId ?? "onboarding-resume-source",
+      }),
+      200,
+    );
   });
 
   app.get("/api/onboarding/resume.pdf", (c) => {
     const source = getOnboardingResumeSource(db);
+    if (source && !source.convertedPdfPath) {
+      return c.json({ error: "Converted base resume PDF not found" }, 404);
+    }
     const candidatePath = source?.convertedPdfPath
       ? path.isAbsolute(source.convertedPdfPath)
         ? source.convertedPdfPath
@@ -624,6 +652,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
           content: extracted.content,
           sourceUrl: extracted.storedPath,
         });
+        ensureCandidateEvidenceBank(db);
         return c.json(KnowledgeDocResponseSchema.parse({ doc }), 201);
       } catch (error) {
         if (error instanceof UploadValidationError) {
@@ -645,6 +674,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       );
     }
     const doc = createSupportingDoc(db, parsed.data);
+    ensureCandidateEvidenceBank(db);
     return c.json(KnowledgeDocResponseSchema.parse({ doc }), 201);
   });
 
@@ -654,6 +684,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     if (!deleted) {
       return c.json({ error: "Supporting document not found" }, 404);
     }
+    ensureCandidateEvidenceBank(db);
     return c.json(DeleteKnowledgeDocResponseSchema.parse({ deleted: true, id }), 200);
   });
 
@@ -668,7 +699,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Invalid onboarding payload", issues: parsed.error.issues }, 400);
     }
 
-    if (!parsed.data.baseResume && !getBaseResumeDoc(db)) {
+    if (!parsed.data.baseResume && !getBaseResumeDoc(db) && !getOnboardingResumeSource(db)) {
       return c.json({ error: "Upload a base resume before completing onboarding." }, 400);
     }
 
@@ -1272,7 +1303,11 @@ export function createApp(deps: CreateAppDependencies): Hono {
     const runtime = getRuntimeState(db);
     const settings = getAppSettings(db);
     const profile = getCandidateProfile(db);
-    const baseResume = getBaseResumeDoc(db);
+    const resumeSource = getOnboardingResumeSource(db);
+    const baseResume =
+      resumeSource && resumeSource.convertedPdfPath === null
+        ? onboardingResumeSourceAsDoc(db)
+        : (getBaseResumeDoc(db) ?? onboardingResumeSourceAsDoc(db));
     const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
     const stories = listKnowledgeDocs(db, "story");
     const providerUsage = getProviderUsageMetrics(db);
@@ -1319,6 +1354,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Invalid profile payload", issues: parsed.error.issues }, 400);
     }
     const profile = updateCandidateProfileSettings(db, parsed.data);
+    ensureCandidateEvidenceBank(db);
     return c.json({ profile }, 200);
   });
 
@@ -1441,6 +1477,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
       return c.json({ error: "Invalid story payload", issues: parsed.error.issues }, 400);
     }
     const doc = createKnowledgeStory(db, parsed.data);
+    ensureCandidateEvidenceBank(db);
     return c.json(KnowledgeDocResponseSchema.parse({ doc }), 201);
   });
 
@@ -1450,6 +1487,7 @@ export function createApp(deps: CreateAppDependencies): Hono {
     if (!deleted) {
       return c.json({ error: "Story not found" }, 404);
     }
+    ensureCandidateEvidenceBank(db);
     return c.json(DeleteKnowledgeDocResponseSchema.parse({ deleted: true, id }), 200);
   });
 

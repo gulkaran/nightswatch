@@ -2,7 +2,12 @@
  * Deterministic match scoring for findings. No model call: skills come from the Freehire
  * dictionary, relevance from SQLite FTS5 BM25, and the rest from the posting's own fields.
  */
-import type { FindingMatch, SkillTag } from "@nightswatch/shared";
+import {
+  type FindingMatch,
+  type SkillTag,
+  extractResumePlainText,
+  tryParseResumeDocumentJson,
+} from "@nightswatch/shared";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
@@ -122,7 +127,10 @@ export function readCandidateSignals(db: AppDatabase): CandidateSignals {
     .from(knowledgeDocs)
     .where(inArray(knowledgeDocs.kind, [...CANDIDATE_DOC_KINDS]))
     .all()
-    .map((doc) => doc.content);
+    .map((doc) => {
+      const parsed = tryParseResumeDocumentJson(doc.content);
+      return parsed ? extractResumePlainText(parsed) : doc.content;
+    });
 
   const skills = new Set<string>();
   for (const entry of listed) {

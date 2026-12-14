@@ -108,21 +108,50 @@ describe("Onboarding resume conversion & profile research agents", () => {
         links: [{ label: "GitHub", url: "https://github.com/jordanlee" }],
       });
 
-      const convertedLatex = RESUME_LATEX_TEMPLATE.replace("Jake Ryan", "Jordan Lee");
+      const convertedDoc = {
+        header: {
+          name: "Jordan Lee",
+          phone: "415-555-0199",
+          email: "jordan@example.com",
+          github: "https://github.com/jordanlee",
+        },
+        experience: [
+          {
+            id: "exp-1",
+            company: "Acme Corp",
+            location: "San Francisco, CA",
+            roles: [
+              {
+                id: "role-1",
+                title: "Senior Engineer",
+                dates: "2022 -- Present",
+                bullets: [{ id: "b1", text: "Reduced p99 latency by **42%**." }],
+              },
+            ],
+          },
+        ],
+        projects: [],
+        education: [],
+        skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript", "Go"] }],
+      };
       const mockPdf = buildTestPdf([
         [{ text: "Jordan Lee - Senior Engineer at Acme Corp", x: 72, y: 720 }],
       ]);
 
       const agenticRunner: AgenticProviderRunner = {
         async runAgentic(req) {
-          expect(fs.existsSync(path.join(req.runDir, "template.tex"))).toBe(true);
-          expect(fs.existsSync(path.join(req.runDir, "uploaded-resume.txt"))).toBe(true);
-          await writeFile(path.join(req.runDir, "resume.tex"), convertedLatex, "utf8");
+          expect(req.strippedHarness).toBe(true);
+          expect(req.mcpServer.approvedTools).toEqual(["apply_resume_document"]);
+          await writeFile(
+            path.join(req.runDir, "resume.json"),
+            JSON.stringify(convertedDoc, null, 2),
+            "utf8",
+          );
           await writeFile(path.join(req.runDir, "resume.pdf"), mockPdf);
           return {
             provider: req.provider,
             model: req.model ?? "claude-sonnet-4-6",
-            finalText: "Converted resume to Jake's LaTeX template. 1 page, 97% fill.",
+            finalText: "Converted resume to structured ResumeDocument. 1 page, 97% fill.",
             toolTrace: [],
             rawStdout: "",
             rawStderr: "",
@@ -172,7 +201,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
       expect(run.doneLabel).toContain("97% fill");
 
       const baseResume = getBaseResumeDoc(handle.db);
-      expect(baseResume?.content).toContain("\\textbf{\\Huge \\scshape Jordan Lee}");
+      expect(baseResume?.content).toContain('"Jordan Lee"');
       expect(fs.existsSync(path.join(dataDir, "resumes", "base-resume.pdf"))).toBe(true);
       expect(events.some((e) => e.type === "onboarding.agent_updated")).toBe(true);
     } finally {
@@ -656,7 +685,17 @@ describe("Onboarding resume conversion & profile research agents", () => {
         providerWhichImpl: () => null,
         agenticRunner: {
           async runAgentic(req) {
-            await writeFile(path.join(req.runDir, "resume.tex"), convertedLatex, "utf8");
+            await writeFile(
+              path.join(req.runDir, "resume.json"),
+              JSON.stringify({
+                header: { name: "Sam Chen", phone: "555-010-2000", email: "sam@example.com" },
+                experience: [],
+                projects: [],
+                education: [],
+                skills: [],
+              }),
+              "utf8",
+            );
             await writeFile(path.join(req.runDir, "resume.pdf"), mockPdf);
             return {
               provider: req.provider,
@@ -841,7 +880,17 @@ describe("Onboarding resume conversion & profile research agents", () => {
       const agenticRunner: AgenticProviderRunner = {
         async runAgentic(req) {
           seenConversionPrompt = req.systemPrompt;
-          await writeFile(path.join(req.runDir, "resume.tex"), convertedLatex, "utf8");
+          await writeFile(
+            path.join(req.runDir, "resume.json"),
+            JSON.stringify({
+              header: { name: "Jordan Lee", phone: "555-010-2000", email: "jordan@example.com" },
+              experience: [],
+              projects: [],
+              education: [],
+              skills: [],
+            }),
+            "utf8",
+          );
           await writeFile(path.join(req.runDir, "resume.pdf"), mockPdf);
           return {
             provider: req.provider,

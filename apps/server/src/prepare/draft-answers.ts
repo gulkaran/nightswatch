@@ -9,7 +9,9 @@ import {
   UNRESOLVED_ANSWER,
   answerKindForField,
   describeAnswerMismatch,
+  extractResumePlainText,
   formatAnswerValue,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -304,7 +306,11 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
         fields: listApplicationFields(input.db, input.applicationId),
         draftKeys,
         profile,
-        resume: getBaseResumeDoc(input.db)?.content ?? "",
+        resume: (() => {
+          const raw = getBaseResumeDoc(input.db)?.content ?? "";
+          const parsed = tryParseResumeDocumentJson(raw);
+          return parsed ? extractResumePlainText(parsed) : raw;
+        })(),
         stories,
         posting: {
           title: row.posting.title,

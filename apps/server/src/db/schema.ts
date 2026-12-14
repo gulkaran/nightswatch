@@ -167,9 +167,22 @@ export const tailoredResumes = sqliteTable("tailored_resumes", {
     .references(() => applications.id, { onDelete: "cascade" }),
   latexSource: text("latex_source").notNull(),
   pdfPath: text("pdf_path"),
+  resumeJson: text("resume_json"),
+  baseResumeJson: text("base_resume_json"),
   diffHunksJson: text("diff_hunks_json").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const candidateEvidenceBank = sqliteTable(
+  "candidate_evidence_bank",
+  {
+    id: integer("id").primaryKey(),
+    bankJson: text("bank_json").notNull(),
+    sourceHash: text("source_hash").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [check("candidate_evidence_bank_single", sql`${table.id} = 1`)],
+);
 
 /** One row per form field of an application, with its typed answer. */
 export const applicationFields = sqliteTable(
@@ -422,6 +435,7 @@ export const schema = {
   jobPostings,
   applications,
   tailoredResumes,
+  candidateEvidenceBank,
   tailorTraces,
   onboardingResumeSources,
   onboardingAgentRuns,
