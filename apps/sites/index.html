@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#0b1320">
+    <title>Nightswatch — Your job search runs while you sleep</title>
+    <meta name="description" content="Find openings on company career pages, tailor your resume and fill out applications with Nightswatch. Open source and free to self-host.">
+    <link rel="icon" href="assets/crow.webp" type="image/webp">
+    <link rel="stylesheet" href="site.css">
+    <link rel="stylesheet" href="workflow.css">
+    <script defer src="site.js"></script>
+    <script defer src="workflow.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">
+      <symbol id="apple" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M17.05 12.54c.03 3.55 3.12 4.73 3.15 4.75-.03.08-.5 1.69-1.63 3.35-.98 1.44-2 2.86-3.61 2.89-1.58.03-2.1-.94-3.91-.94-1.8 0-2.38.91-3.87.97-1.55.06-2.73-1.55-3.72-2.98C1.42 17.64-.14 12.27 1.95 8.65a5.8 5.8 0 0 1 4.91-2.98c1.54-.03 3 1.03 3.94 1.03.94 0 2.7-1.27 4.57-1.08.79.03 2.99.32 4.41 2.39-.11.07-2.63 1.53-2.6 4.53ZM14.12 3.68c.83-1 1.39-2.38 1.24-3.68-1.19.05-2.64.79-3.5 1.79-.77.88-1.45 2.29-1.27 3.61 1.33.1 2.69-.67 3.53-1.72Z" transform="translate(1)"/>
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M12 .5a11.8 11.8 0 0 0-3.73 23c.59.11.81-.26.81-.57v-2.2c-3.29.72-3.98-1.39-3.98-1.39-.54-1.36-1.32-1.73-1.32-1.73-1.07-.73.08-.72.08-.72 1.18.09 1.81 1.22 1.81 1.22 1.05 1.8 2.76 1.28 3.44.98.1-.76.41-1.28.75-1.58-2.62-.3-5.38-1.31-5.38-5.83 0-1.29.46-2.34 1.22-3.17-.12-.3-.52-1.5.12-3.13 0 0 .99-.32 3.25 1.21a11.3 11.3 0 0 1 5.92 0c2.26-1.53 3.25-1.21 3.25-1.21.64 1.63.24 2.83.12 3.13.76.83 1.22 1.88 1.22 3.17 0 4.53-2.76 5.53-5.4 5.82.43.37.81 1.09.81 2.2v3.24c0 .31.21.68.82.57A11.8 11.8 0 0 0 12 .5Z"/>
+      </symbol>
+      <!-- Lucide icons. See assets/lucide-LICENSE.txt. -->
+      <symbol id="paper" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8M8 17h5"/></symbol>
+      <linearGradient id="folder-glass" x2="0" y2="1">
+        <stop stop-color="#91bcf2"/>
+        <stop offset="1" stop-color="#4267a6"/>
+      </linearGradient>
+      <symbol id="folder-back" viewBox="0 0 100 76">
+        <path fill="#6187bd" stroke="#c1dfff" stroke-width=".45" d="M1 9Q1 1 9 1H32Q35 1 37 3L43 9H91Q99 9 99 17V67Q99 75 91 75H9Q1 75 1 67Z"/>
+      </symbol>
+      <symbol id="folder-front" viewBox="0 0 100 76">
+        <rect x="1" y="23" width="98" height="52" rx="8" fill="url(#folder-glass)" stroke="#bdd9ff" stroke-width=".4"/>
+      </symbol>
+      <symbol id="arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+      <symbol id="arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></symbol>
+      <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+      <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+      <symbol id="menu" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/></symbol>
+    </svg>
+
+    <header class="header">
+      <div class="wrap">
+        <a class="brand" href="#top"><img src="assets/crow.webp" width="36" height="36" alt="">nightswatch</a>
+        <nav id="navigation" aria-label="Main">
+          <a href="#workflow">How it works</a>
+          <a href="#app">The app</a>
+          <a href="#integrations">Integrations</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <div class="tools">
+          <a class="repo" href="https://github.com/gulkaran/nightswatch" aria-label="GitHub">
+            <svg width="18" height="18" aria-hidden="true"><use href="#github"/></svg>
+          </a>
+          <a class="button glass" href="#pricing" data-start>Get started</a>
+          <button class="menu" type="button" aria-label="Menu" aria-controls="navigation" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#menu"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div class="opening">
+        <div class="intro">
+          <div class="landscape" aria-hidden="true">
+            <img class="hills" src="assets/dusk.webp" fetchpriority="high" alt="">
+            <div class="stars"></div>
+          </div>
+          <div class="intro-copy">
+            <h1>Your job search<br>runs while you sleep.</h1>
+            <p>Nightswatch finds jobs that fit, tailors your resume,<br class="wide"> and fills out applications for you.</p>
+            <a class="button primary" data-start href="#pricing">
+              <svg width="18" height="18" aria-hidden="true"><use href="#apple"/></svg>
+              Get started free
+            </a>
+          </div>
+        </div>
+
+        <section class="story" aria-label="How Nightswatch works">
+          <div id="workflow"></div>
+          <div class="pin">
+            <div class="foreground" aria-hidden="true">
+              <img class="lookout" src="assets/lookout.webp" alt="">
+              <img class="heather" src="assets/heather.webp" alt="">
+            </div>
+            <div class="dashboard window">
+              <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i></div>
+              <img src="assets/screens/mission.webp" width="2432" height="1520" alt="Nightswatch Mission Control with recent findings and applications waiting for review." fetchpriority="high">
+            </div>
+            <div class="pipeline wrap">
+              <a href="#app" class="skip">Skip the workflow</a>
+              <ol class="steps">
+                <li>
+                  <button type="button" aria-current="step">Find a match</button>
+                  <p>Watch company career pages for new openings that fit your skills, location and salary range.</p>
+                </li>
+                <li>
+                  <button type="button">Pull out the keywords</button>
+                  <p>See which skills the team is looking for and where they show up in your work.</p>
+                </li>
+                <li>
+                  <button type="button">Tailor your resume</button>
+                  <p>Bring the most relevant projects and results forward. Review each edit against your original.</p>
+                </li>
+                <li>
+                  <button type="button"><span class="autofill-word">Autofill</span> the form</button>
+                  <p>Use your saved profile to fill in the details, draft answers and attach your tailored PDF.</p>
+                </li>
+                <li>
+                  <button type="button">Send your application</button>
+                  <p>Give it a final read, submit on the employer’s site and keep track of what you sent.</p>
+                </li>
+              </ol>
+
+              <div class="preview" role="group" aria-label="Sample application">
+                <article class="scene match active">
+                  <div class="row">
+                    <img src="assets/marks/stripe.png" width="34" height="34" alt="">Stripe
+                    <div class="job-status"><span>1 min ago</span><strong>95% match</strong></div>
+                  </div>
+                  <h2>Staff Frontend Engineer</h2>
+                  <div class="job-meta">
+                    <span>San Francisco<span class="region">, CA</span> · Hybrid</span>
+                    <span>$240k–$310k + equity</span>
+                  </div>
+                  <div class="description">
+                    <p>You’ll build payment interfaces in <mark>TypeScript</mark> and <mark>React</mark> for millions of businesses, and lead work on accessible <mark>design systems</mark>.</p>
+                  </div>
+                </article>
+                <div class="folder" aria-hidden="true">
+                  <svg class="pocket" viewBox="0 0 100 76"><use href="#folder-back"/></svg>
+                  <div class="note">
+                    <div class="row"><svg class="icon"><use href="#paper"/></svg>Components.md</div>
+                    <p>Our <mark>TypeScript</mark> and <mark>React</mark> library helped 18 teams build accessible <mark>design systems</mark>.</p>
+                  </div>
+                  <svg class="cover" viewBox="0 0 100 76"><use href="#folder-front"/></svg>
+                </div>
+                <div class="keywords" aria-hidden="true"></div>
+                <article class="scene edit" aria-label="Resume changes">
+                  <del>Maintained a component library for internal teams.</del>
+                  <ins>Built an accessible React design system in TypeScript for 18 teams, cutting UI regressions by 62%.</ins>
+                  <div class="source">
+                    <svg class="source-folder" role="img" viewBox="0 0 100 76"><title>Components.md</title><use href="#folder-back"/><use href="#folder-front"/></svg>
+                    <svg role="img" viewBox="0 0 24 24"><title>GitHub</title><use href="#github"/></svg>
+                    <img src="assets/marks/linkedin.svg" alt="LinkedIn" width="22" height="22">
+                    <span>3 sources</span>
+                  </div>
+                </article>
+                <article class="scene fill">
+                  <img class="typist" src="assets/typist.webp" width="640" height="640" loading="lazy" alt="">
+                  <div class="row"><img src="assets/marks/stripe.png" width="34" height="34" alt="Stripe">Staff Frontend Engineer</div>
+                  <dl>
+                    <div><dt>Name</dt><dd>Alex Rivera</dd></div>
+                    <div><dt>Email</dt><dd>alex.rivera@example.com</dd></div>
+                    <div><dt>Location</dt><dd>San Francisco, CA</dd></div>
+                    <div><dt>Resume</dt><dd><svg class="icon" aria-hidden="true"><use href="#paper"/></svg>Alex_Rivera_Stripe.pdf</dd></div>
+                  </dl>
+                  <button type="button" class="button primary submit" aria-label="Submit sample application">Submit</button>
+                </article>
+                <article class="scene sent">
+                  <img src="assets/messenger.webp" width="840" height="420" alt="The Nightswatch crow carrying a sealed envelope." loading="lazy">
+                  <h2>Application sent</h2>
+                  <p>Opened at <time datetime="14:30">2:30pm</time>, applied at <time datetime="14:33">2:33pm</time></p>
+                </article>
+                <i class="click-ring" aria-hidden="true"></i>
+                <div class="demo-cursor" aria-hidden="true">
+                  <svg viewBox="0 0 100 100">
+                    <path class="outline" d="M96 6 66 94 44 60 4 43Z" fill="white" stroke="#08090d" stroke-width="5" stroke-linejoin="round"/>
+                    <g class="folds">
+                      <path d="M44 60 96 6 66 94Z" fill="#c5dbff"/>
+                      <path d="M44 60 96 6 53 69 42 85Z" fill="#799bdd"/>
+                      <path d="M42 85 53 69 58 81Z" fill="#415b95"/>
+                    </g>
+                  </svg>
+                </div>
+              </div>
+              <div class="step-controls" aria-label="Application steps">
+                <button type="button" class="round previous" aria-label="Previous step"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+                <span>1 / 5</span>
+                <button type="button" class="round next" aria-label="Next step"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="showcase wrap" id="app" aria-labelledby="app-title">
+        <div class="heading">
+          <h2 id="app-title">One place for<br><span>every application.</span></h2>
+          <p>Go from the original posting to the exact resume and answers you sent. It’s all there when you get the interview.</p>
+        </div>
+        <div class="tabs" role="tablist" aria-label="App screens">
+          <button type="button" id="tab-home" role="tab" aria-selected="true" aria-controls="screen-home">Mission Control</button>
+          <button type="button" id="tab-posting" role="tab" aria-selected="false" aria-controls="screen-posting" tabindex="-1">Job posting</button>
+          <button type="button" id="tab-resume" role="tab" aria-selected="false" aria-controls="screen-resume" tabindex="-1">Resume</button>
+          <button type="button" id="tab-answers" role="tab" aria-selected="false" aria-controls="screen-answers" tabindex="-1">Answers</button>
+        </div>
+        <div class="gallery">
+          <figure id="screen-home" role="tabpanel" aria-labelledby="tab-home">
+            <div class="wallpaper">
+              <img src="assets/screens/mission.webp" loading="lazy" width="2432" height="1520" alt="Mission Control showing new job matches, activity and tasks to review.">
+            </div>
+            <figcaption>See your best matches and what needs your attention.</figcaption>
+          </figure>
+          <figure id="screen-posting" role="tabpanel" aria-labelledby="tab-posting" hidden>
+            <div class="wallpaper">
+              <img src="assets/screens/posting.webp" loading="lazy" width="2432" height="1520" alt="The Stripe job description with matched and missing skills highlighted.">
+            </div>
+            <figcaption>Read the posting with key skills highlighted in context.</figcaption>
+          </figure>
+          <figure id="screen-resume" role="tabpanel" aria-labelledby="tab-resume" hidden>
+            <div class="wallpaper">
+              <img src="assets/screens/resume.webp" loading="lazy" width="2432" height="1520" alt="Tailored resume with changes to Alex Rivera’s experience.">
+            </div>
+            <figcaption>Compare your original resume with the version tailored to this role.</figcaption>
+          </figure>
+          <figure id="screen-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
+            <div class="wallpaper">
+              <img src="assets/screens/answers.webp" loading="lazy" width="2432" height="1520" alt="Application answers prepared for review.">
+            </div>
+            <figcaption>Review each answer and make it sound like you.</figcaption>
+          </figure>
+          <button type="button" aria-label="Enlarge screenshot" class="round enlarge"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg></button>
+          <button type="button" aria-label="Previous screen" class="round previous"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+          <button type="button" aria-label="Next screen" class="round next"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+      </section>
+
+      <section id="integrations" class="integrations wrap" aria-labelledby="integrations-title">
+        <div class="heading">
+          <h2 id="integrations-title">Bring the tools<br><span>you already use.</span></h2>
+          <p>Connect your own AI assistant to tailor resumes and draft answers. Gmail and iMessage support is coming soon.</p>
+        </div>
+        <div class="connections">
+          <div class="hub"><img src="assets/crow.webp" alt="Nightswatch" width="86" height="86"></div>
+          <svg class="wires" viewBox="0 0 800 120" aria-hidden="true" preserveAspectRatio="none">
+            <path d="M400 0 C400 87 80 16 80 120"/>
+            <path d="M400 0 C400 78 240 34 240 120"/>
+            <path d="M400 0 V120"/>
+            <path d="M400 0 C400 78 560 34 560 120"/>
+            <path d="M400 0 C400 87 720 16 720 120"/>
+          </svg>
+          <div class="providers" role="group" aria-label="Explore integrations">
+            <button type="button" data-info="Use your Claude subscription to turn project notes into resume bullets for a specific role." aria-pressed="false">
+              <span><img src="assets/marks/claude.svg" alt=""></span>Claude
+            </button>
+            <button type="button" data-info="Connect Codex to find keywords in a posting and draft answers from your experience." aria-pressed="true">
+              <span><img src="assets/marks/openai.svg" alt=""></span>Codex
+            </button>
+            <button type="button" data-info="Use your Antigravity account to match your experience to a role and tailor your PDF." aria-pressed="false">
+              <span><img src="assets/marks/antigravity.webp" alt=""></span>Antigravity
+            </button>
+            <button type="button" data-info="Coming soon. See recruiter replies from Gmail alongside the applications they belong to." aria-pressed="false">
+              <span><img src="assets/marks/gmail.svg" alt=""></span>Gmail
+            </button>
+            <button type="button" data-info="Coming soon. Text your assistant in iMessage to check on an application or hear when a team replies." aria-pressed="false">
+              <span><img src="assets/marks/imessage.svg" alt=""></span>iMessage
+            </button>
+          </div>
+          <p class="provider-info" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section class="pricing wrap" id="pricing" aria-labelledby="pricing-title">
+        <h2 id="pricing-title">Free to run yourself.<br><span>Or leave it on in the cloud.</span></h2>
+        <div class="plans">
+          <article>
+            <h3>Self-hosted</h3>
+            <p class="price">Free <span>forever</span></p>
+            <p>Run the open-source app on your own computer or home server.</p>
+            <a class="button glass" href="https://github.com/gulkaran/nightswatch">
+              <svg width="16" height="16" aria-hidden="true"><use href="#github"/></svg>View on GitHub
+            </a>
+            <ul>
+              <li>Unlimited job discovery and matching</li>
+              <li>Use your own AI subscription</li>
+              <li>Keep your application history locally</li>
+            </ul>
+          </article>
+          <article>
+            <h3>Nightswatch Cloud <span>Coming soon</span></h3>
+            <p class="price">$30 <span>per month</span></p>
+            <p>Keep your search running around the clock, even when your laptop is closed.</p>
+            <a class="button glass" href="https://github.com/gulkaran/nightswatch/releases">Follow releases <svg class="icon" aria-hidden="true"><use href="#arrow-up-right"/></svg></a>
+            <ul>
+              <li>Hosting and updates included</li>
+              <li>No separate AI subscription needed</li>
+              <li>Up to 300 applications per month</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section class="faq wrap" id="faq" aria-labelledby="faq-title">
+        <div class="heading">
+          <h2 id="faq-title">Frequently asked<br><span>questions.</span></h2>
+          <p>Learn where jobs come from, what happens before you apply and how Nightswatch uses your data.</p>
+        </div>
+        <div class="questions">
+          <aside>
+            <div role="tablist" aria-label="Question categories" aria-orientation="vertical">
+              <button type="button" id="tab-general" role="tab" aria-controls="general" aria-selected="true">General</button>
+              <button type="button" id="tab-applying" role="tab" aria-controls="applying" aria-selected="false" tabindex="-1">Applications</button>
+              <button type="button" id="tab-privacy" role="tab" aria-controls="privacy" aria-selected="false" tabindex="-1">Data &amp; privacy</button>
+            </div>
+            <div class="contact">
+              <h3>Still curious?</h3>
+              <p>Ask a question or suggest a feature on GitHub.</p>
+              <a href="https://github.com/gulkaran/nightswatch/issues">Open GitHub <svg class="icon" aria-hidden="true"><use href="#arrow-up-right"/></svg></a>
+            </div>
+          </aside>
+          <div id="general" role="tabpanel" aria-labelledby="tab-general">
+            <details>
+              <summary>What is Nightswatch?</summary>
+              <p>It’s an open-source job search assistant. It checks company career pages, ranks new roles against your profile and helps you prepare an application for each one.</p>
+            </details>
+            <details>
+              <summary>Where do the jobs come from?</summary>
+              <p>Directly from employers. Nightswatch starts with 28 company boards and career sites, including Stripe, Linear and Google. You can add more boards or paste a link to a single opening.</p>
+            </details>
+            <details>
+              <summary>Is it really free?</summary>
+              <p>Yes. Self-hosting is free forever. Your AI provider’s own fees and usage limits still apply. The planned <a href="#pricing">cloud plan</a> will cover both hosting and AI.</p>
+            </details>
+            <details>
+              <summary>Do I need an AI subscription?</summary>
+              <p>Job matching runs locally. To set up your resume and get tailored drafts, connect a signed-in Codex, Claude or Antigravity account.</p>
+            </details>
+            <details>
+              <summary>Does my computer need to stay on?</summary>
+              <p>The computer running Nightswatch needs to be awake to scan for new jobs. You can also run it on a home server and check in from your laptop.</p>
+            </details>
+          </div>
+          <div id="applying" role="tabpanel" aria-labelledby="tab-applying" hidden>
+            <details>
+              <summary>How does the match score work?</summary>
+              <p>It compares your target roles, skills, resume and project notes with each listing. New postings get a small boost. Open a role to see the skills you have and the ones you’re missing.</p>
+            </details>
+            <details>
+              <summary>What changes in my resume?</summary>
+              <p>Your AI assistant uses the job description to choose relevant examples from your resume and saved notes. You can compare the edits with the original and check the details before applying.</p>
+            </details>
+            <details>
+              <summary>Can I choose which jobs to prepare?</summary>
+              <p>Yes. Pick an opening and select Prepare. You can also turn on Auto Prepare in Settings to draft applications for new matches.</p>
+            </details>
+            <details>
+              <summary>Does Nightswatch submit for me?</summary>
+              <p>You make the final submission on the employer’s site. The Chrome extension can fill supported forms and attach your PDF. After you send it, mark the application as submitted in Nightswatch.</p>
+            </details>
+          </div>
+          <div id="privacy" role="tabpanel" aria-labelledby="tab-privacy" hidden>
+            <details>
+              <summary>Where is my information stored?</summary>
+              <p>When you self-host, your profile, documents, application drafts and history live on the computer or server you run Nightswatch on.</p>
+            </details>
+            <details>
+              <summary>What does my AI provider see?</summary>
+              <p>Your chosen provider processes your resume during setup. Preparing an application also shares the posting and relevant parts of your profile and work history with that provider.</p>
+            </details>
+            <details>
+              <summary>Do I need to connect my inbox?</summary>
+              <p>No. You can find jobs, tailor resumes and prepare applications without giving Nightswatch access to your email. Gmail and iMessage integrations are planned.</p>
+            </details>
+            <details>
+              <summary>Can I disconnect my browser?</summary>
+              <p>Yes. Open Connections in Settings and revoke the paired browser. You can pair it again later with a new code.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="night" aria-hidden="true"><img src="assets/watch.webp" width="1942" height="809" loading="lazy" alt=""></div>
+      <div class="wrap">
+        <div class="closing">
+          <h2>Call it a night.<br>We’ll keep watch.</h2>
+          <p>Wake up to new openings and a shortlist that’s ready for you.</p>
+          <a class="button primary" data-start href="#pricing">
+            <svg width="18" height="18" aria-hidden="true"><use href="#apple"/></svg>Get started free
+          </a>
+        </div>
+        <div class="footer-nav">
+          <a class="brand" href="#top"><img src="assets/crow.webp" width="36" height="36" alt="">nightswatch</a>
+          <nav aria-label="Product">
+            <h3>Product</h3>
+            <a href="#workflow">How it works</a>
+            <a href="#app">The app</a>
+            <a href="#integrations">Integrations</a>
+            <a href="#pricing">Pricing</a>
+          </nav>
+          <nav aria-label="Resources">
+            <h3>Resources</h3>
+            <a href="#faq">FAQ</a>
+            <a href="https://github.com/gulkaran/nightswatch">GitHub</a>
+            <a href="https://github.com/gulkaran/nightswatch/releases">Releases</a>
+            <a href="https://github.com/gulkaran/nightswatch/issues">Support</a>
+          </nav>
+        </div>
+        <div class="end">
+          <small>© 2026 Nightswatch</small>
+          <a href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="#arrow-up"/></svg></a>
+        </div>
+      </div>
+    </footer>
+
+    <dialog id="start" aria-labelledby="start-title">
+      <form method="dialog"><button class="round" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#x"/></svg></button></form>
+      <img src="assets/crow.webp" alt="" width="76" height="76">
+      <h2 id="start-title">Get Nightswatch</h2>
+      <p role="status">Checking for a Mac build…</p>
+      <div class="installers"></div>
+      <a href="https://github.com/gulkaran/nightswatch/releases">GitHub releases <svg class="icon" aria-hidden="true"><use href="#arrow-up-right"/></svg></a>
+      <hr>
+      <h3>Host it yourself for free</h3>
+      <p>Get the source on GitHub and run Nightswatch on your own machine with Docker Compose.</p>
+      <a class="button glass" href="https://github.com/gulkaran/nightswatch">
+        <svg width="17" height="17" aria-hidden="true"><use href="#github"/></svg>View on GitHub
+      </a>
+    </dialog>
+
+    <dialog id="viewer" aria-label="Full-size screenshot">
+      <form method="dialog"><button class="round" aria-label="Close screenshot"><svg class="icon" aria-hidden="true"><use href="#x"/></svg></button></form>
+      <div><img alt=""></div>
+    </dialog>
+  </body>
+</html>
