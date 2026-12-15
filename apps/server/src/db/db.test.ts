@@ -1,15 +1,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { getAppSettings } from "../settings/index.js";
 import { listCheckpoints, restoreCheckpoint, saveCheckpoint } from "./checkpoint.js";
-import { getSchemaVersion, openDatabase } from "./client.js";
+import { getSchemaVersion, openDatabase, registerDatabaseFunctions } from "./client.js";
 import { updateFieldAnswerByUser } from "./fields-repo.js";
 import { seedScenario } from "./fixtures/scenarios.js";
 import { searchKnowledgeDocs } from "./knowledge-search.js";
-import { applyMigrations } from "./migrate.js";
+import { applyMigrations, resolveMigrationsFolder } from "./migrate.js";
+import { getPostingDescription } from "./posting-storage.js";
 import {
   getApplicationDetail,
   getMissionControl,
@@ -19,7 +22,7 @@ import {
   saveOnboardingResumeSource,
   upsertOnboardingAgentRun,
 } from "./queries.js";
-import { knowledgeDocs } from "./schema.js";
+import { knowledgeDocs, schema } from "./schema.js";
 
 const tempDirs: string[] = [];
 
@@ -42,10 +45,20 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(23);
+      expect(getSchemaVersion(handle.sqlite)).toBe(24);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(23);
+      expect(getSchemaVersion(handle.sqlite)).toBe(24);
+
+      // Standalone applyMigrations also registers zstd_compress on a fresh raw handle.
+      const standaloneSqlite = new Database(":memory:");
+      try {
+        standaloneSqlite.pragma("foreign_keys = ON");
+        applyMigrations(drizzle(standaloneSqlite, { schema }));
+        expect(getSchemaVersion(standaloneSqlite)).toBe(24);
+      } finally {
+        standaloneSqlite.close();
+      }
 
       const tables = handle.sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -65,6 +78,7 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
           "knowledge_docs",
           "knowledge_docs_fts",
           "job_postings",
+          "job_posting_descriptions",
           "applications",
           "tailored_resumes",
           "tailor_traces",
@@ -120,6 +134,97 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
       expect(searchKnowledgeDocs(handle.sqlite, "GraphQL")).toEqual([]);
     } finally {
       handle.close();
+    }
+  });
+
+  it("migrates legacy v22 job_postings descriptions into zstd sidecar rows and active-only FTS", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      registerDatabaseFunctions(sqlite);
+      const migrationsDir = resolveMigrationsFolder();
+      const sqlFiles = fs
+        .readdirSync(migrationsDir)
+        .filter((name) => name.endsWith(".sql"))
+        .sort();
+      const pre0023 = sqlFiles.filter((name) => !name.startsWith("0023_"));
+      const m0023 = sqlFiles.find((name) => name.startsWith("0023_"));
+      expect(m0023).toBeDefined();
+
+      for (const file of pre0023) {
+        const content = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+        for (const stmt of content.split("--> statement-breakpoint")) {
+          if (stmt.trim().length > 0) {
+            sqlite.exec(stmt);
+          }
+        }
+      }
+
+      sqlite
+        .prepare(
+          `INSERT INTO job_postings
+            (id, source, board_id, external_id, company, title, location, remote_policy, url, description, filter_verdict, keyword_spans_json, discovered_at, last_seen_at, baselined)
+           VALUES
+            ('job-active', 'greenhouse', NULL, 'ext-1', 'Acme', 'Staff Engineer', 'Remote', 'Remote', 'https://example.com/1', 'Build Rust and SQLite engines.', 'passed', '[]', '2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z', 0),
+            ('job-base', 'greenhouse', NULL, 'ext-2', 'Acme', 'Old Engineer', 'Remote', 'Remote', 'https://example.com/2', 'Legacy backlog role.', 'passed', '[]', '2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z', 1),
+            ('job-skipped', 'greenhouse', NULL, 'ext-3', 'Acme', 'Sales Lead', 'Remote', 'Remote', 'https://example.com/3', 'Enterprise quota carrying role.', 'skipped', '[]', '2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z', 0),
+            ('job-empty', 'greenhouse', NULL, 'ext-4', 'Acme', 'Empty Role', 'Remote', 'Remote', 'https://example.com/4', '', 'skipped', '[]', '2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z', 0)`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO applications (id, job_posting_id, status, created_at, updated_at)
+           VALUES ('app-active', 'job-active', 'working', '2026-12-10T00:00:00.000Z', '2026-12-10T00:00:00.000Z')`,
+        )
+        .run();
+
+      const migrationSql = fs.readFileSync(path.join(migrationsDir, m0023 as string), "utf8");
+      sqlite.transaction(() => {
+        for (const stmt of migrationSql.split("--> statement-breakpoint")) {
+          if (stmt.trim().length > 0) {
+            sqlite.exec(stmt);
+          }
+        }
+      })();
+
+      expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+      const cols = (sqlite.pragma("table_info(job_postings)") as Array<{ name: string }>).map(
+        (c) => c.name,
+      );
+      expect(cols).not.toContain("description");
+      expect(cols).not.toContain("last_seen_at");
+      expect(cols).toContain("has_description");
+      expect(cols).toContain("missing_since");
+
+      const db = drizzle(sqlite, { schema });
+      expect(getPostingDescription(db, "job-active")).toBe("Build Rust and SQLite engines.");
+      expect(getPostingDescription(db, "job-skipped")).toBe("Enterprise quota carrying role.");
+      expect(getPostingDescription(db, "job-empty")).toBe("");
+
+      const hasDescRows = sqlite
+        .prepare("SELECT id, has_description FROM job_postings ORDER BY id")
+        .all();
+      expect(hasDescRows).toEqual([
+        { id: "job-active", has_description: 1 },
+        { id: "job-base", has_description: 1 },
+        { id: "job-empty", has_description: 0 },
+        { id: "job-skipped", has_description: 1 },
+      ]);
+
+      const ftsIds = (
+        sqlite.prepare("SELECT posting_id FROM job_postings_fts").all() as Array<{
+          posting_id: string;
+        }>
+      ).map((r) => r.posting_id);
+      expect(ftsIds).toEqual(["job-active"]);
+
+      // Deleting a posting removes both its compressed description and FTS entry.
+      sqlite.prepare("DELETE FROM applications WHERE id = 'app-active'").run();
+      sqlite.prepare("DELETE FROM job_postings WHERE id = 'job-active'").run();
+      expect(getPostingDescription(db, "job-active")).toBe("");
+      expect(sqlite.prepare("SELECT posting_id FROM job_postings_fts").all()).toEqual([]);
+    } finally {
+      sqlite.close();
     }
   });
 });

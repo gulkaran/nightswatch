@@ -3,19 +3,24 @@ import path from "node:path";
 import {
   AppSettingsSchema,
   ConnectionSecretsResponseSchema,
+  MissionControlResponseSchema,
   type SeedScenario,
   SettingsResponseSchema,
+  type SseEvent,
+  UpdateProfileSettingsResponseSchema,
 } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
+import { insertPostingWithDescription } from "../db/posting-storage.js";
 import { EventBus } from "../events/bus.js";
 import { createApp } from "../http/app.js";
 
 function createTestServer(scenario: SeedScenario = "manual-review") {
   const handle = openDatabase(":memory:");
   seedScenario(handle.db, handle.sqlite, scenario);
+  const eventBus = new EventBus();
   const config: ServerConfig = {
     host: "127.0.0.1",
     port: 0,
@@ -31,10 +36,10 @@ function createTestServer(scenario: SeedScenario = "manual-review") {
     db: handle.db,
     sqlite: handle.sqlite,
     config,
-    eventBus: new EventBus(),
+    eventBus,
     providerWhichImpl: () => null,
   });
-  return { app, handle };
+  return { app, handle, eventBus };
 }
 
 describe("Settings HTTP API", () => {
@@ -281,6 +286,105 @@ describe("Settings HTTP API", () => {
       });
       expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: false });
     } finally {
+      await app.scheduler.stop();
+      handle.close();
+    }
+  });
+
+  it("refilters open postings immediately when discovery rules change and skips refiltering for non-filter edits", async () => {
+    const { app, handle, eventBus } = createTestServer("onboarded");
+    const events: SseEvent[] = [];
+    eventBus.subscribe((event) => events.push(event));
+
+    try {
+      const now = new Date().toISOString();
+      insertPostingWithDescription(
+        handle.db,
+        {
+          id: "post-refilter-1",
+          source: "greenhouse",
+          boardId: null,
+          externalId: "ext-refilter-1",
+          company: "SignalCo",
+          companyLogoUrl: null,
+          title: "Senior Backend Engineer",
+          location: "San Francisco, CA",
+          remotePolicy: "Remote",
+          salaryRange: "$230k - $270k",
+          url: "https://boards.greenhouse.io/signalco/jobs/1",
+          filterVerdict: "skipped",
+          filterReason: 'Title "Senior Backend Engineer" does not match target roles',
+          keywordSpansJson: "[]",
+          skillTagsJson: null,
+          skillTagsVersion: null,
+          publishedAt: now,
+          discoveredAt: now,
+          missingSince: null,
+          closedAt: null,
+          closedReason: null,
+          dismissedAt: null,
+          baselined: false,
+        },
+        "Build distributed TypeScript and PostgreSQL services.",
+      );
+
+      const initialMc = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(initialMc.findings.map((f) => f.postingId)).not.toContain("post-refilter-1");
+
+      const baseProfilePayload = {
+        fullName: "Alex Mercer",
+        email: "alex@example.com",
+        location: "San Francisco, CA",
+        workAuthorization: "US Citizen",
+        skills: ["TypeScript", "PostgreSQL"],
+        targetRoles: ["Backend Engineer"],
+        discoveryRules: {
+          targetRoles: ["Backend Engineer"],
+          excludedTitleKeywords: [],
+          requiredSeniority: ["Senior"],
+          allowedRemotePolicies: ["remote"],
+          targetLocations: ["San Francisco", "United States"],
+          minSalaryUsd: 200_000,
+        },
+      };
+
+      const widenRes = await app.request("/api/settings/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(baseProfilePayload),
+      });
+      expect(widenRes.status).toBe(200);
+      const widenData = UpdateProfileSettingsResponseSchema.parse(await widenRes.json());
+      expect(widenData.refiltered).toMatchObject({
+        newlyPassedCount: 1,
+        newlySkippedCount: 0,
+      });
+      expect(events.some((event) => event.type === "postings.updated")).toBe(true);
+
+      const updatedMc = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(updatedMc.findings.map((f) => f.postingId)).toContain("post-refilter-1");
+
+      // Saving only non-filter fields should not re-filter or emit postings.updated.
+      events.length = 0;
+      const nonFilterRes = await app.request("/api/settings/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...baseProfilePayload,
+          fullName: "Alex J. Mercer",
+          summary: "Updated bio without touching discovery rules.",
+        }),
+      });
+      expect(nonFilterRes.status).toBe(200);
+      const nonFilterData = UpdateProfileSettingsResponseSchema.parse(await nonFilterRes.json());
+      expect(nonFilterData.refiltered).toBeNull();
+      expect(events.some((event) => event.type === "postings.updated")).toBe(false);
+    } finally {
+      await app.scheduler.stop();
       handle.close();
     }
   });

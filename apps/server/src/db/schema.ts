@@ -111,7 +111,7 @@ export const jobPostings = sqliteTable(
     remotePolicy: text("remote_policy").notNull(),
     salaryRange: text("salary_range"),
     url: text("url").notNull(),
-    description: text("description").notNull(),
+    hasDescription: integer("has_description", { mode: "boolean" }).notNull().default(false),
     filterVerdict: text("filter_verdict").notNull(),
     filterReason: text("filter_reason"),
     keywordSpansJson: text("keyword_spans_json").notNull(),
@@ -121,7 +121,8 @@ export const jobPostings = sqliteTable(
     skillTagsVersion: text("skill_tags_version"),
     publishedAt: text("published_at"),
     discoveredAt: text("discovered_at").notNull(),
-    lastSeenAt: text("last_seen_at").notNull(),
+    /** First time a proven board poll omitted this open posting. Null while listed or closed. */
+    missingSince: text("missing_since"),
     closedAt: text("closed_at"),
     closedReason: text("closed_reason"),
     /** Set by Dismiss. The posting leaves findings; any application on it is kept. */
@@ -131,21 +132,47 @@ export const jobPostings = sqliteTable(
   },
   (table) => [
     uniqueIndex("idx_job_postings_source_external").on(table.source, table.externalId),
-    index("idx_job_postings_board_closed").on(table.boardId, table.closedAt),
-    index("idx_job_postings_closed_at").on(table.closedAt),
-    index("idx_job_postings_verdict").on(table.filterVerdict),
-    index("idx_job_postings_findings").on(
-      table.filterVerdict,
-      table.closedAt,
-      table.dismissedAt,
-      table.baselined,
-    ),
+    index("idx_job_postings_seen")
+      .on(table.source, table.hasDescription, table.discoveredAt, table.externalId)
+      .where(sql`${table.closedAt} IS NULL`),
+    index("idx_job_postings_board_open")
+      .on(table.boardId, table.externalId, table.missingSince)
+      .where(sql`${table.closedAt} IS NULL`),
+    index("idx_job_postings_closed_at")
+      .on(table.closedAt)
+      .where(sql`${table.closedAt} IS NOT NULL`),
+    index("idx_job_postings_source_closed")
+      .on(table.source, table.externalId)
+      .where(sql`${table.closedAt} IS NOT NULL`),
+    index("idx_job_postings_passed")
+      .on(table.baselined, table.closedAt, table.dismissedAt, table.discoveredAt)
+      .where(sql`${table.filterVerdict} = 'passed'`),
+    index("idx_job_postings_company_open")
+      .on(table.company)
+      .where(sql`${table.closedAt} IS NULL AND ${table.dismissedAt} IS NULL`),
+    index("idx_job_postings_missing_published")
+      .on(table.source, table.externalId, table.id)
+      .where(sql`${table.publishedAt} IS NULL`),
+    index("idx_job_postings_unlinked")
+      .on(table.source, table.externalId)
+      .where(sql`${table.boardId} IS NULL`),
+    index("idx_job_postings_open_unbaselined")
+      .on(table.id)
+      .where(sql`${table.closedAt} IS NULL AND ${table.baselined} = 0`),
     check(
       "job_postings_closure",
       sql`(${table.closedAt} IS NULL) = (${table.closedReason} IS NULL)`,
     ),
   ],
 );
+
+/** Zstd-compressed posting descriptions stored outside `job_postings` to keep metadata rows compact. */
+export const jobPostingDescriptions = sqliteTable("job_posting_descriptions", {
+  postingId: text("posting_id")
+    .primaryKey()
+    .references(() => jobPostings.id, { onDelete: "cascade" }),
+  descriptionZstd: blob("description_zstd", { mode: "buffer" }).notNull(),
+});
 
 export const applications = sqliteTable(
   "applications",
@@ -441,6 +468,7 @@ export const schema = {
   boards,
   boardHarvestRuns,
   jobPostings,
+  jobPostingDescriptions,
   applications,
   tailoredResumes,
   candidateEvidenceBank,

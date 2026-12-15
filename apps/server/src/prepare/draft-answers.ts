@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
 import { listApplicationFields, writeFieldAnswers } from "../db/fields-repo.js";
 import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
+import { getPostingDescription } from "../db/posting-storage.js";
 import { applications, jobPostings } from "../db/schema.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "./draft-prompt.js";
@@ -316,7 +317,7 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
           title: row.posting.title,
           company: row.posting.company,
           location: row.posting.location,
-          description: row.posting.description,
+          description: getPostingDescription(input.db, row.posting.id),
         },
       }),
       schema,

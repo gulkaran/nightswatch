@@ -47,6 +47,7 @@ import {
 import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
+  type CandidateSignals,
   parseSkillTagsJson,
   readCandidateSignals,
   readRelevancePercentiles,
@@ -55,6 +56,7 @@ import {
 import { latestSubmitRun } from "../submit/runs.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
+import { getPostingDescription } from "./posting-storage.js";
 import {
   applications,
   candidateEvidenceBank,
@@ -209,7 +211,26 @@ const latestSubmitStatus = sql<string | null>`(
   LIMIT 1
 )`;
 
-export function listApplications(
+interface ScoringContext {
+  candidate: CandidateSignals;
+  relevance: Map<string, number>;
+}
+
+function createScoringContextLoader(db: AppDatabase): () => ScoringContext {
+  let cached: ScoringContext | null = null;
+  return () => {
+    if (cached === null) {
+      const candidate = readCandidateSignals(db);
+      cached = {
+        candidate,
+        relevance: readRelevancePercentiles(db, candidate.relevanceQuery),
+      };
+    }
+    return cached;
+  };
+}
+
+function listApplicationsWithScoring(
   db: AppDatabase,
   filters: {
     bucket?: ApplicationBucket;
@@ -217,7 +238,9 @@ export function listApplications(
     source?: SourceId;
     company?: string;
     q?: string;
-  } = {},
+  },
+  getScoringContext: () => ScoringContext,
+  nowMs: number,
 ): ApplicationSummary[] {
   const rows = db
     .select({
@@ -250,21 +273,18 @@ export function listApplications(
     .all();
 
   const latestSteps = listLatestSteps(db);
-  const candidate = rows.length > 0 ? readCandidateSignals(db) : null;
-  const relevance =
-    candidate !== null ? readRelevancePercentiles(db, candidate.relevanceQuery) : null;
-  const nowMs = Date.now();
+  const scoring = rows.length > 0 ? getScoringContext() : null;
   const summaries = rows.map(({ publishedAt, discoveredAt, skillTagsJson, ...row }) => {
     const matchScore =
-      candidate !== null
+      scoring !== null
         ? scoreFinding({
             company: row.company,
             title: row.title,
             skillTags: parseSkillTagsJson(skillTagsJson),
-            relevancePercentile: relevance?.get(row.jobPostingId) ?? 0,
+            relevancePercentile: scoring.relevance.get(row.jobPostingId) ?? 0,
             publishedAt,
             discoveredAt,
-            candidate,
+            candidate: scoring.candidate,
             nowMs,
           }).score
         : 0;
@@ -298,6 +318,19 @@ export function listApplications(
   });
 }
 
+export function listApplications(
+  db: AppDatabase,
+  filters: {
+    bucket?: ApplicationBucket;
+    status?: ApplicationStatus;
+    source?: SourceId;
+    company?: string;
+    q?: string;
+  } = {},
+): ApplicationSummary[] {
+  return listApplicationsWithScoring(db, filters, createScoringContextLoader(db), Date.now());
+}
+
 function toUtcDateKey(iso: string | null): string | null {
   if (!iso) {
     return null;
@@ -324,7 +357,11 @@ function toUtcMonthIndex(iso: string | null): number | null {
  * Open, undismissed postings that passed the filter, best match first. Scored now, so profile
  * edits apply.
  */
-function listFindings(db: AppDatabase, nowMs: number): Finding[] {
+function listFindings(
+  db: AppDatabase,
+  nowMs: number,
+  getScoringContext: () => ScoringContext,
+): Finding[] {
   const rows = db
     .select({
       postingId: jobPostings.id,
@@ -356,8 +393,7 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
     .all();
   if (rows.length === 0) return [];
 
-  const candidate = readCandidateSignals(db);
-  const relevance = readRelevancePercentiles(db, candidate.relevanceQuery);
+  const { candidate, relevance } = getScoringContext();
   const findings = rows.map(({ skillTagsJson, ...row }) =>
     FindingSchema.parse({
       ...row,
@@ -379,8 +415,11 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
 }
 
 export function getMissionControl(db: AppDatabase): MissionControlResponse {
+  const now = new Date();
+  const nowMs = now.getTime();
   const runtime = getRuntimeState(db);
-  const allApps = listApplications(db);
+  const getScoringContext = createScoringContextLoader(db);
+  const allApps = listApplicationsWithScoring(db, {}, getScoringContext, nowMs);
   const inBucket = (bucket: ApplicationBucket) =>
     allApps.filter((app) => getApplicationBucket(app) === bucket);
   const needsInput = inBucket("needs_input");
@@ -399,25 +438,39 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     return timestamp > lastVisited;
   };
 
-  const allPostings = db
+  const currentYear = now.getUTCFullYear();
+  const currentMonth = now.getUTCMonth();
+  const currentMonthIndex = currentYear * 12 + currentMonth;
+  const previousMonthIndex = currentMonthIndex - 1;
+  const currentMonthStartIso = new Date(Date.UTC(currentYear, currentMonth, 1)).toISOString();
+  const nextMonthStartIso = new Date(Date.UTC(currentYear, currentMonth + 1, 1)).toISOString();
+  const prevMonthStartIso = new Date(Date.UTC(currentYear, currentMonth - 1, 1)).toISOString();
+
+  const matchedStats = db
     .select({
-      filterVerdict: jobPostings.filterVerdict,
-      discoveredAt: jobPostings.discoveredAt,
+      totalMatched: sql<number>`COUNT(*)`,
+      matchedThisMonth: sql<number>`COALESCE(SUM(CASE WHEN ${jobPostings.discoveredAt} >= ${currentMonthStartIso} AND ${jobPostings.discoveredAt} < ${nextMonthStartIso} THEN 1 ELSE 0 END), 0)`,
+      matchedPrevMonth: sql<number>`COALESCE(SUM(CASE WHEN ${jobPostings.discoveredAt} >= ${prevMonthStartIso} AND ${jobPostings.discoveredAt} < ${currentMonthStartIso} THEN 1 ELSE 0 END), 0)`,
+      sinceLastVisitedMatched:
+        lastVisited !== null
+          ? sql<number>`COALESCE(SUM(CASE WHEN ${jobPostings.discoveredAt} > ${lastVisited} THEN 1 ELSE 0 END), 0)`
+          : runtime.onboarded
+            ? sql<number>`COUNT(*)`
+            : sql<number>`0`,
     })
     .from(jobPostings)
-    .all();
+    .where(eq(jobPostings.filterVerdict, "passed"))
+    .get();
+
+  const totalMatched = matchedStats?.totalMatched ?? 0;
+  const matchedThisMonth = matchedStats?.matchedThisMonth ?? 0;
+  const matchedPrevMonth = matchedStats?.matchedPrevMonth ?? 0;
 
   const sinceLastVisited = {
     submitted: allApps.filter((app) => isSinceLastVisited(app.submittedAt)).length,
     needsInput: needsInput.filter((app) => isSinceLastVisited(app.updatedAt)).length,
-    matched: allPostings.filter(
-      (posting) => posting.filterVerdict === "passed" && isSinceLastVisited(posting.discoveredAt),
-    ).length,
+    matched: matchedStats?.sinceLastVisitedMatched ?? 0,
   };
-
-  const now = new Date();
-  const currentMonthIndex = now.getUTCFullYear() * 12 + now.getUTCMonth();
-  const previousMonthIndex = currentMonthIndex - 1;
 
   const dailyCounts = new Map<string, number>();
   let totalSubmitted = 0;
@@ -436,23 +489,6 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
       submittedThisMonth += 1;
     } else if (monthIndex === previousMonthIndex) {
       submittedPrevMonth += 1;
-    }
-  }
-
-  let totalMatched = 0;
-  let matchedThisMonth = 0;
-  let matchedPrevMonth = 0;
-
-  for (const posting of allPostings) {
-    if (posting.filterVerdict !== "passed") {
-      continue;
-    }
-    totalMatched += 1;
-    const monthIndex = toUtcMonthIndex(posting.discoveredAt);
-    if (monthIndex === currentMonthIndex) {
-      matchedThisMonth += 1;
-    } else if (monthIndex === previousMonthIndex) {
-      matchedPrevMonth += 1;
     }
   }
 
@@ -564,7 +600,7 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     needsInput,
     working,
     submitted,
-    findings: listFindings(db, now.getTime()),
+    findings: listFindings(db, nowMs, getScoringContext),
   });
 }
 
@@ -639,12 +675,12 @@ export function getApplicationDetail(
     remotePolicy: appRow.posting.remotePolicy,
     salaryRange: appRow.posting.salaryRange,
     url: appRow.posting.url,
-    description: appRow.posting.description,
+    description: getPostingDescription(db, appRow.posting.id),
     filterVerdict: appRow.posting.filterVerdict,
     filterReason: appRow.posting.filterReason,
     keywordSpans: parseJsonArray(appRow.posting.keywordSpansJson, KeywordSpanSchema),
     discoveredAt: appRow.posting.discoveredAt,
-    lastSeenAt: appRow.posting.lastSeenAt,
+    missingSince: appRow.posting.missingSince,
     closure:
       appRow.posting.closedAt === null
         ? null

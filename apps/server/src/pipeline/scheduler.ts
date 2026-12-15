@@ -1,6 +1,6 @@
 import { type SourceId, SourceIdSchema } from "@nightswatch/shared";
 import { isPollDue } from "../ats/index.js";
-import { listDueBoards } from "../boards/repo.js";
+import { listActiveBoardPollTimes } from "../boards/repo.js";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getRuntimeState } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
@@ -68,7 +68,7 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
 
     const minIntervalMs = getAppSettings(deps.db).pollingIntervalMinutes * 60_000;
     const currentNow = now();
-    const activeBoards = listDueBoards(deps.db, currentNow);
+    const activeBoards = listActiveBoardPollTimes(deps.db, currentNow);
     const signal = abortController.signal;
 
     for (const source of SourceIdSchema.options) {
@@ -149,7 +149,7 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
     }
 
     const currentNow = now();
-    const dueBoards = listDueBoards(deps.db, currentNow).filter((board) =>
+    const dueBoards = listActiveBoardPollTimes(deps.db, currentNow).filter((board) =>
       isPollDue(board, currentNow, 0),
     );
     const dueSources = [...new Set(dueBoards.map((board) => board.source))];

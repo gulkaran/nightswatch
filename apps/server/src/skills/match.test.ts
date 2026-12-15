@@ -1,6 +1,10 @@
-import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../db/client.js";
+import {
+  insertPostingWithDescription,
+  syncPostingFts,
+  upsertPostingDescription,
+} from "../db/posting-storage.js";
 import { candidateProfiles, jobPostings } from "../db/schema.js";
 import {
   type CandidateSignals,
@@ -20,11 +24,18 @@ function candidate(skills: string[]): CandidateSignals {
 
 function insertPosting(
   handle: ReturnType<typeof openDatabase>,
-  values: { id: string; title: string; description: string; verdict?: "passed" | "skipped" },
+  values: {
+    id: string;
+    title: string;
+    description: string;
+    verdict?: "passed" | "skipped";
+    baselined?: boolean;
+    hasApplication?: boolean;
+  },
 ) {
-  handle.db
-    .insert(jobPostings)
-    .values({
+  insertPostingWithDescription(
+    handle.db,
+    {
       id: values.id,
       source: "greenhouse",
       externalId: values.id,
@@ -33,13 +44,15 @@ function insertPosting(
       location: "Remote",
       remotePolicy: "remote",
       url: `https://example.com/${values.id}`,
-      description: values.description,
       filterVerdict: values.verdict ?? "passed",
       keywordSpansJson: "[]",
       discoveredAt: "2026-12-11T00:00:00.000Z",
-      lastSeenAt: "2026-12-11T00:00:00.000Z",
-    })
-    .run();
+      missingSince: null,
+      baselined: values.baselined ?? false,
+    },
+    values.description,
+    { hasApplication: values.hasApplication },
+  );
 }
 
 describe("scoreFinding", () => {
@@ -153,13 +166,39 @@ describe("tagging and relevance", () => {
       expect(relevance.get("job-body")).toBe(0);
       expect(relevance.has("job-none")).toBe(false);
 
-      // Editing the posting re-indexes it through the update trigger.
-      handle.db
-        .update(jobPostings)
-        .set({ description: "Figma and payments" })
-        .where(eq(jobPostings.id, "job-none"))
-        .run();
+      // Updating the description and syncing FTS re-indexes the posting.
+      upsertPostingDescription(handle.db, "job-none", "Figma and payments");
+      syncPostingFts(handle.db, {
+        postingId: "job-none",
+        title: "Designer",
+        description: "Figma and payments",
+        filterVerdict: "passed",
+        baselined: false,
+      });
       expect(readRelevancePercentiles(handle.db, '"payments"').has("job-none")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("keeps baselined passed postings without an application out of FTS while indexing non-baselined ones", () => {
+    const handle = openDatabase(":memory:");
+    try {
+      insertPosting(handle, {
+        id: "job-active",
+        title: "Payments Engineer",
+        description: "Distributed ledgers",
+        baselined: false,
+      });
+      insertPosting(handle, {
+        id: "job-baselined",
+        title: "Payments Engineer",
+        description: "Distributed ledgers",
+        baselined: true,
+      });
+      const relevance = readRelevancePercentiles(handle.db, '"payments"');
+      expect(relevance.has("job-active")).toBe(true);
+      expect(relevance.has("job-baselined")).toBe(false);
     } finally {
       handle.close();
     }

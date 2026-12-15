@@ -5,6 +5,7 @@ import { addBoard, findBoard, searchBoards, setBoardStatus } from "../boards/rep
 import { STARTER_BOARDS } from "../boards/starter.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
+import { getPostingDescription } from "../db/posting-storage.js";
 import {
   getApplicationDetail,
   getMissionControl,
@@ -12,7 +13,7 @@ import {
   listApplications,
   updateRuntimeState,
 } from "../db/queries.js";
-import { boards, jobPostings } from "../db/schema.js";
+import { boards, candidateProfiles, jobPostings } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { resetStagePrompt, updateAppSettings, upsertStagePrompt } from "../settings/index.js";
@@ -677,7 +678,9 @@ describe("board catalog polling", () => {
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const empty = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1, "")] } });
       await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: empty.fetchImpl });
-      expect(handle.db.select().from(jobPostings).get()?.description).toBe("");
+      const emptyRow = handle.db.select().from(jobPostings).get();
+      expect(emptyRow?.hasDescription).toBe(false);
+      expect(getPostingDescription(handle.db, emptyRow?.id as string)).toBe("");
 
       const full = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } });
       const result = await runBoardPoll({
@@ -687,7 +690,9 @@ describe("board catalog polling", () => {
       });
       expect(result.discoveredCount).toBe(0);
       expect(handle.db.select().from(jobPostings).all()).toHaveLength(1);
-      expect(handle.db.select().from(jobPostings).get()?.description).toBe(
+      const hydratedRow = handle.db.select().from(jobPostings).get();
+      expect(hydratedRow?.hasDescription).toBe(true);
+      expect(getPostingDescription(handle.db, hydratedRow?.id as string)).toBe(
         "Craft TypeScript, React, and GraphQL workflows.",
       );
     } finally {
@@ -828,9 +833,114 @@ describe("board catalog polling", () => {
       jobs = [stripeJob(301)];
       await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
       const row = handle.db.select().from(jobPostings).get();
-      expect(row?.description).not.toBe("");
+      expect(row?.hasDescription).toBe(true);
+      expect(getPostingDescription(handle.db, row?.id as string)).not.toBe("");
       expect(row?.baselined).toBe(true);
       expect(getMissionControl(handle.db).findings).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("refreshes compiled discovery rules when profile changes mid-poll", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      // Complete first sync with an empty listing so the next poll is non-baselined.
+      await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: createMockFetch({ [STRIPE_LISTING_URL]: { jobs: [] } }),
+      });
+
+      const fetchImpl = (async () => {
+        // Update discovery rules to require Designer while the HTTP fetch is in flight.
+        handle.db
+          .update(candidateProfiles)
+          .set({
+            discoveryRulesJson: JSON.stringify({
+              targetRoles: ["Product Designer"],
+              excludedTitleKeywords: [],
+              requiredSeniority: [],
+              allowedRemotePolicies: [],
+              targetLocations: [],
+              minSalaryUsd: null,
+            }),
+            updatedAt: new Date(Date.now() + 5_000).toISOString(),
+          })
+          .run();
+        return new Response(JSON.stringify({ jobs: [stripeJob(401)] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as typeof fetch;
+
+      const result = await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      expect(result.discoveredCount).toBe(1);
+      expect(result.passedCount).toBe(0);
+      expect(result.skippedCount).toBe(1);
+      expect(getMissionControl(handle.db).findings).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("re-evaluates rules and computes skill tags when ingestJobByUrl un-baselines a previously skipped posting", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      const designerJob = {
+        ...stripeJob(501),
+        title: "Senior Product Designer",
+        content: "<p>Design React and TypeScript design systems.</p>",
+      };
+      const { fetchImpl } = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [designerJob] },
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/501?content=true": designerJob,
+      });
+
+      // First sync stores the designer role as baselined + skipped with no skill tags.
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      const before = handle.db.select().from(jobPostings).get();
+      expect(before?.baselined).toBe(true);
+      expect(before?.filterVerdict).toBe("skipped");
+      expect(before?.skillTagsVersion).toBeNull();
+
+      // User widens rules to include Product Designer, then pastes the URL before any sweep runs.
+      handle.db
+        .update(candidateProfiles)
+        .set({
+          discoveryRulesJson: JSON.stringify({
+            targetRoles: ["Product Designer"],
+            excludedTitleKeywords: [],
+            requiredSeniority: [],
+            allowedRemotePolicies: [],
+            targetLocations: [],
+            minSalaryUsd: null,
+          }),
+          updatedAt: new Date(Date.now() + 5_000).toISOString(),
+        })
+        .run();
+
+      const direct = await ingestJobByUrl({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        url: "https://boards.greenhouse.io/stripe/jobs/501",
+        fetchImpl,
+      });
+      expect(direct.detail.application.status).toBe("working");
+      expect(direct.detail.jobPosting.filterVerdict).toBe("passed");
+      const after = handle.db.select().from(jobPostings).get();
+      expect(after?.baselined).toBe(false);
+      expect(after?.skillTagsVersion).not.toBeNull();
+      expect(JSON.parse(after?.skillTagsJson ?? "[]")).toContain("react");
+      expect(getMissionControl(handle.db).findings).toHaveLength(1);
     } finally {
       handle.close();
     }

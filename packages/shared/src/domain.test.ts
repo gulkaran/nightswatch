@@ -227,7 +227,7 @@ describe("API schemas", () => {
           },
         ],
         discoveredAt: NOW,
-        lastSeenAt: NOW,
+        missingSince: null,
         closure: null,
         dismissedAt: null,
       },

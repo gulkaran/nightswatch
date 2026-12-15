@@ -49,6 +49,7 @@ import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
+import { insertPostingWithDescription } from "../posting-storage.js";
 import {
   appSettings,
   applicationFields,
@@ -491,7 +492,7 @@ function buildStripeBundle(): {
       ),
     ],
     discoveredAt: "2026-04-15T18:10:00.000Z",
-    lastSeenAt: "2026-04-15T18:10:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: null,
   });
@@ -773,7 +774,7 @@ function buildLinearBundle(): {
       ),
     ],
     discoveredAt: "2026-04-15T18:40:00.000Z",
-    lastSeenAt: "2026-04-15T18:40:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: null,
   });
@@ -934,7 +935,7 @@ function buildVercelBundle(): {
       ),
     ],
     discoveredAt: "2026-04-15T18:05:00.000Z",
-    lastSeenAt: "2026-04-15T18:05:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: null,
   });
@@ -1077,7 +1078,7 @@ function buildAnthropicBundle(): {
       buildKeywordSpan(description, "kw-anthropic-3", "observability tooling", "matched"),
     ],
     discoveredAt: "2026-04-12T10:00:00.000Z",
-    lastSeenAt: "2026-04-12T10:00:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: null,
   });
@@ -1183,7 +1184,7 @@ function buildFilteredDatadogBundle(): {
       buildKeywordSpan(description, "kw-datadog-2", "eBPF Linux kernel", "missing"),
     ],
     discoveredAt: "2026-04-15T18:20:00.000Z",
-    lastSeenAt: "2026-04-15T18:20:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: null,
   });
@@ -1258,7 +1259,7 @@ function buildClosedAirbnbBundle(): {
       buildKeywordSpan(description, "kw-airbnb-2", "server-driven UI", "stretch"),
     ],
     discoveredAt: "2026-04-08T14:00:00.000Z",
-    lastSeenAt: "2026-04-12T09:00:00.000Z",
+    missingSince: null,
     closure: { closedAt: "2026-04-14T09:30:00.000Z", reason: "unseen" },
     dismissedAt: null,
   });
@@ -1315,7 +1316,7 @@ function buildExpiredFilteredFigmaBundle(): {
     filterReason: "Title matches excluded keyword: Lead",
     keywordSpans: [],
     discoveredAt: "2026-04-01T12:00:00.000Z",
-    lastSeenAt: "2026-04-03T12:00:00.000Z",
+    missingSince: null,
     closure: { closedAt: "2026-04-05T12:00:00.000Z", reason: "unseen" },
     dismissedAt: null,
   });
@@ -1405,7 +1406,7 @@ function buildManualApprovalBundle(options: {
       ),
     ],
     discoveredAt: "2026-04-15T18:15:00.000Z",
-    lastSeenAt: "2026-04-15T18:15:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: null,
   });
@@ -1564,7 +1565,7 @@ function buildNotionFinding(options: {
     filterReason: null,
     keywordSpans: [],
     discoveredAt: "2026-04-15T18:10:00.000Z",
-    lastSeenAt: "2026-04-15T18:10:00.000Z",
+    missingSince: null,
     closure: null,
     dismissedAt: options.dismissedAt,
   });
@@ -2086,8 +2087,9 @@ export function seedScenario(
     }
 
     for (const posting of dataset.jobPostings) {
-      db.insert(jobPostings)
-        .values({
+      insertPostingWithDescription(
+        db,
+        {
           id: posting.id,
           source: posting.source,
           boardId: posting.boardId,
@@ -2099,17 +2101,17 @@ export function seedScenario(
           remotePolicy: posting.remotePolicy,
           salaryRange: posting.salaryRange,
           url: posting.url,
-          description: posting.description,
           filterVerdict: posting.filterVerdict,
           filterReason: posting.filterReason,
           keywordSpansJson: JSON.stringify(posting.keywordSpans),
           discoveredAt: posting.discoveredAt,
-          lastSeenAt: posting.lastSeenAt,
+          missingSince: posting.missingSince,
           closedAt: posting.closure?.closedAt ?? null,
           closedReason: posting.closure?.reason ?? null,
           dismissedAt: posting.dismissedAt,
-        })
-        .run();
+        },
+        posting.description,
+      );
     }
 
     for (const app of dataset.applications) {

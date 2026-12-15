@@ -24,8 +24,6 @@ import {
   type BoardResponse,
   BoardResponseSchema,
   type BoardStatus,
-  type CandidateProfile,
-  CandidateProfileSchema,
   type CliProvider,
   type CompleteOnboardingInput,
   CompleteOnboardingRequestSchema,
@@ -98,6 +96,8 @@ import {
   UpdateFieldAnswerRequestSchema,
   type UpdateProfileSettingsInput,
   UpdateProfileSettingsRequestSchema,
+  type UpdateProfileSettingsResponse,
+  UpdateProfileSettingsResponseSchema,
   type UpdateProviderPreferenceRequest,
   UpdateProviderPreferenceRequestSchema,
   type UpdateStageModelRouteRequest,
@@ -758,7 +758,7 @@ export function revokePairedExtension(
 export function updateProfileSettings(
   input: UpdateProfileSettingsInput,
   fetchImpl?: FetchLike,
-): Promise<{ profile: CandidateProfile | null }> {
+): Promise<UpdateProfileSettingsResponse> {
   const validated = UpdateProfileSettingsRequestSchema.safeParse(input);
   if (!validated.success) {
     return Promise.reject(
@@ -773,20 +773,8 @@ export function updateProfileSettings(
     url: API_ENDPOINTS.settingsProfile,
     method: "PATCH",
     body: validated.data,
-    parse: (payload) => {
-      if (typeof payload === "object" && payload !== null && "profile" in payload) {
-        const raw = (payload as { profile: unknown }).profile;
-        return {
-          profile:
-            raw === null ? null : parseApiResponse(CandidateProfileSchema, raw, "updated profile"),
-        };
-      }
-      throw new ApiError({
-        message: "Invalid profile response",
-        status: 502,
-        code: "INVALID_RESPONSE",
-      });
-    },
+    parse: (payload) =>
+      parseApiResponse(UpdateProfileSettingsResponseSchema, payload, "updated profile"),
     fetchImpl,
   });
 }
@@ -1112,6 +1100,8 @@ const SSE_EVENT_NAMES = [
   "onboarding.agent_updated",
 ] as const;
 
+const POSTINGS_UPDATED_COALESCE_MS = 2_000;
+
 export function useNightswatchEvents(): SseConnectionStatus {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<SseConnectionStatus>("connecting");
@@ -1123,6 +1113,43 @@ export function useNightswatchEvents(): SseConnectionStatus {
     }
 
     const source = new EventSource(API_ENDPOINTS.events);
+    let postingsCooldownTimer: ReturnType<typeof setTimeout> | null = null;
+    let postingsPending = false;
+    let postingsPendingApplications = false;
+
+    const flushPostingsInvalidation = (invalidateApplications: boolean) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boardsSummary });
+      void queryClient.invalidateQueries({ queryKey: ["boards"] });
+      if (invalidateApplications) {
+        void queryClient.invalidateQueries({ queryKey: ["application"] });
+      }
+    };
+
+    const startPostingsCooldown = () => {
+      postingsCooldownTimer = setTimeout(() => {
+        postingsCooldownTimer = null;
+        if (postingsPending) {
+          const invalidateApps = postingsPendingApplications;
+          postingsPending = false;
+          postingsPendingApplications = false;
+          flushPostingsInvalidation(invalidateApps);
+          startPostingsCooldown();
+        }
+      }, POSTINGS_UPDATED_COALESCE_MS);
+    };
+
+    const schedulePostingsInvalidation = (invalidateApplications: boolean) => {
+      if (postingsCooldownTimer === null) {
+        flushPostingsInvalidation(invalidateApplications);
+        startPostingsCooldown();
+        return;
+      }
+      postingsPending = true;
+      if (invalidateApplications) {
+        postingsPendingApplications = true;
+      }
+    };
 
     const handleMessage = (event: Event) => {
       if (!(event instanceof MessageEvent) || typeof event.data !== "string") {
@@ -1160,12 +1187,7 @@ export function useNightswatchEvents(): SseConnectionStatus {
           break;
         case "postings.updated":
           setStatus("connected");
-          void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
-          void queryClient.invalidateQueries({ queryKey: queryKeys.boardsSummary });
-          void queryClient.invalidateQueries({ queryKey: ["boards"] });
-          if (parsed.closedCount > 0 || parsed.reopenedCount > 0) {
-            void queryClient.invalidateQueries({ queryKey: ["application"] });
-          }
+          schedulePostingsInvalidation(parsed.closedCount > 0 || parsed.reopenedCount > 0);
           break;
         case "tailor.trace_updated":
           setStatus("connected");
@@ -1216,6 +1238,10 @@ export function useNightswatchEvents(): SseConnectionStatus {
     }
 
     return () => {
+      if (postingsCooldownTimer !== null) {
+        clearTimeout(postingsCooldownTimer);
+        postingsCooldownTimer = null;
+      }
       source.removeEventListener("open", handleOpen);
       source.removeEventListener("error", handleError);
       for (const eventName of SSE_EVENT_NAMES) {

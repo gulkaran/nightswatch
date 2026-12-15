@@ -7,6 +7,7 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { z } from "zod";
 import { ensureStarterBoards } from "../boards/repo.js";
 import { tagPendingPostings } from "../skills/match.js";
+import { compressDescription } from "./posting-storage.js";
 import { schema } from "./schema.js";
 
 export type SqliteDatabase = Database.Database;
@@ -17,6 +18,10 @@ export function resolveMigrationsFolder(): string {
 }
 
 export function applyMigrations(db: AppDatabase): void {
+  const client = (db as unknown as { $client?: SqliteDatabase }).$client;
+  if (client) {
+    registerDatabaseFunctions(client);
+  }
   migrate(db, { migrationsFolder: resolveMigrationsFolder() });
 }
 
@@ -30,6 +35,12 @@ const MigrationCountRowSchema = z.object({
   count: z.number().int().nonnegative(),
 });
 
+export function registerDatabaseFunctions(sqlite: SqliteDatabase): void {
+  sqlite.function("zstd_compress", { deterministic: true }, (value: unknown) =>
+    compressDescription(typeof value === "string" ? value : String(value ?? "")),
+  );
+}
+
 export function openDatabase(dbPath: string): DatabaseHandle {
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -38,9 +49,14 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   const sqlite = new Database(dbPath);
   if (dbPath !== ":memory:") {
     sqlite.pragma("journal_mode = WAL");
+    sqlite.pragma("synchronous = NORMAL");
+    sqlite.pragma("cache_size = -131072");
+    sqlite.pragma("mmap_size = 536870912");
   }
+  sqlite.pragma("temp_store = MEMORY");
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
+  registerDatabaseFunctions(sqlite);
 
   const db = drizzle(sqlite, { schema });
   applyMigrations(db);

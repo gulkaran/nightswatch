@@ -4,7 +4,7 @@ A posting closes when a healthy board stops listing it for 48 hours, when its bo
 
 ## Sub-features
 
-- `lifecycle-unseen` closes a board's open postings with `last_seen_at` older than 48 hours on a scan that completed, listed something, and read at least 95% of its listing.
+- `lifecycle-unseen` closes a board's open postings with `missing_since` older than 48 hours on a scan that completed, listed something, and read at least 95% of its listing.
 - `lifecycle-withhold` closes nothing on a board whose poll failed or listed nothing.
 - `lifecycle-reopen` reopens a closed posting that its board lists again, with `discoveredCount: 0` and no new applications or trace steps.
 - `lifecycle-retire` closes every open posting of a board retired with `PATCH /api/boards/<id>`, with `closed_reason = 'board_retired'`.
@@ -17,7 +17,7 @@ A posting closes when a healthy board stops listing it for 48 hours, when its bo
 
 - Call `POST /api/scan` and read `reopenedCount`, `closedCount`, and `deletedCount`.
 - Call `PATCH /api/boards/<id>` with `{"status":"retired"}`.
-- Call `GET /api/applications/<id>` and read `jobPosting.lastSeenAt` and `jobPosting.closure`.
+- Call `GET /api/applications/<id>` and read `jobPosting.missingSince` and `jobPosting.closure`.
 - Call `PATCH /api/settings` with `deleteClosedPostingsAfterDays` (1 to 365).
 - Open `/apps/<id>` for an application whose posting is closed or deleted.
 - Open **Settings**, choose **Job Discovery**, and use the spinbutton `Remove closed postings after N days`, then click **Save rules**.
@@ -32,7 +32,7 @@ Preconditions:
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 - The host can reach the public Greenhouse API.
 
-The `active-autopilot` seed carries three lifecycle states. `app-airbnb-staff-infra` is `rejected` on a posting closed in April. `app-figma-ios-lead` is `filtered` on a posting closed in April, so the next scan deletes it. `app-stripe-staff-fe` is `needs_input` on `board-greenhouse-stripe` with a fake external ID and an April `lastSeenAt`, so a live Stripe scan closes it as `unseen`.
+The `active-autopilot` seed carries three lifecycle states. `app-airbnb-staff-infra` is `rejected` on a posting closed in April. `app-figma-ios-lead` is `filtered` on a posting closed in April, so the next scan deletes it. `app-stripe-staff-fe` is `needs_input` on `board-greenhouse-stripe` with a fake external ID whose `missingSince` starts null, so the first live Stripe scan stamps `missing_since` and a scan after 48 hours closes it as `unseen`.
 
 - **Read the seeded closure.** Run `curl -fsS "$BASE_URL/api/applications/app-airbnb-staff-infra"`. `jobPosting.closure` is `{"closedAt":"2026-04-14T09:30:00.000Z","reason":"unseen"}`. `GET /api/mission-control` lists `app-datadog-rust-kernel` under `filtered` and leaves out `app-figma-ios-lead`.
 - **Change the retention setting.** Run `curl -sS -o /dev/null -w "%{http_code}" -X PATCH -H "Content-Type: application/json" -d '{"deleteClosedPostingsAfterDays":0}' "$BASE_URL/api/settings"` and expect `400`. Repeat with `10` and expect `200`. `GET /api/settings` then reports `settings.deleteClosedPostingsAfterDays: 10`.

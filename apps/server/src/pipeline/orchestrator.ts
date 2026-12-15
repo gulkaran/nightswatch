@@ -5,13 +5,14 @@ import {
   type Board,
   type BoardScanError,
   type CliProvider,
+  type DiscoveryFilterRules,
   DiscoveryFilterRulesSchema,
   type KeywordSpan,
   type NormalizedAtsPosting,
   type SourceId,
   type TailorResumeResult,
 } from "@nightswatch/shared";
-import { and, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { type BoardPollAttempt, fetchPostingByUrl, isPollDue, pollBoards } from "../ats/index.js";
 import { type BoardFailure, classifyPollError } from "../boards/health.js";
 import {
@@ -20,21 +21,29 @@ import {
   countCoolingDownBoards,
   findBoard,
   listDueBoards,
+  loadClosedExternalIds,
+  loadMissingPublishedIds,
   loadSeenExternalIds,
+  loadUnlinkedExternalIds,
   recordBoardPoll,
 } from "../boards/repo.js";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getCandidateProfile } from "../db/knowledge-repo.js";
+import {
+  getPostingDescription,
+  insertPostingWithDescription,
+  syncPostingFts,
+  upsertPostingDescription,
+} from "../db/posting-storage.js";
 import { getApplicationDetail, getRuntimeState, updateRuntimeState } from "../db/queries.js";
-import { applications, jobPostings } from "../db/schema.js";
+import { applications, candidateProfiles, jobPostings } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import {
-  closeUnseenPostings,
   deleteExpiredPostings,
   fillPublishedAt,
-  markPostingsListed,
+  markPostingSeen,
   pollProvesCoverage,
-  touchUnreadablePostings,
+  reconcileBoardListing,
 } from "../postings/lifecycle.js";
 import { enqueuePrepare } from "../prepare/jobs.js";
 import {
@@ -47,7 +56,7 @@ import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../set
 import { tagPostingSkills } from "../skills/match.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
 import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
-import { evaluatePostingFilter } from "./filter.js";
+import { type FilterEvaluation, compilePostingFilter, evaluatePostingFilter } from "./filter.js";
 import { recordTraceStep } from "./trace.js";
 
 export interface IngestPostingResult {
@@ -99,18 +108,20 @@ type JobPostingRow = typeof jobPostings.$inferSelect;
 /** Runs the fast keyword model on one posting and caches its spans on the posting row. */
 export async function extractPostingKeywords(input: {
   db: AppDatabase;
-  posting: JobPostingRow;
+  posting: Pick<JobPostingRow, "id" | "title" | "company">;
+  description?: string;
   target: { provider: CliProvider; model?: string };
   runner: StructuredProviderRunner;
   promptOverride?: string;
   timeoutMs?: number;
   maxRetries?: number;
 }): Promise<KeywordExtractionResult> {
+  const description = input.description ?? getPostingDescription(input.db, input.posting.id);
   const extraction = await extractKeywordsForPosting({
     postingId: input.posting.id,
     title: input.posting.title,
     company: input.posting.company,
-    description: input.posting.description,
+    description,
     provider: input.target.provider,
     model: input.target.model,
     promptOverride: input.promptOverride ?? getCustomStagePrompt(input.db, "extract_keywords"),
@@ -244,7 +255,7 @@ export async function runResumeTailoringForApplication(input: {
   });
 }
 
-export async function ingestNormalizedPosting(input: {
+export interface IngestNormalizedPostingInput {
   db: AppDatabase;
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
@@ -255,7 +266,27 @@ export async function ingestNormalizedPosting(input: {
   baselined?: boolean;
   /** Only explicit user actions (such as pasting a URL) clear an existing baseline flag. */
   unbaseline?: boolean;
-}): Promise<IngestPostingResult> {
+  /** Optional hoisted filter evaluator so bulk board polls reuse compiled rules. */
+  evaluateFilter?: (
+    posting: Pick<
+      NormalizedAtsPosting,
+      "title" | "location" | "remotePolicy" | "salaryRange" | "description"
+    >,
+  ) => FilterEvaluation;
+}
+
+interface IngestNormalizedPostingSyncResult extends IngestPostingResult {
+  publishedEvent?: {
+    type: "application.updated";
+    applicationId: string;
+    status: ApplicationStatus;
+    updatedAt: string;
+  };
+}
+
+function ingestNormalizedPostingSync(
+  input: IngestNormalizedPostingInput,
+): IngestNormalizedPostingSyncResult {
   const existingPosting = input.db
     .select()
     .from(jobPostings)
@@ -271,14 +302,11 @@ export async function ingestNormalizedPosting(input: {
     // Fill gaps only: a re-hydrated body for an empty one, a board for an unlinked row, and a
     // publish date the row was ingested without.
     const patch: Partial<typeof jobPostings.$inferInsert> = {};
-    if (existingPosting.description === "" && input.posting.description !== "") {
-      patch.description = input.posting.description;
-      if (existingPosting.filterVerdict === "passed") {
-        patch.skillTagsJson = JSON.stringify(
-          tagPostingSkills({ title: existingPosting.title, description: patch.description }),
-        );
-        patch.skillTagsVersion = SKILL_TAGGER_VERSION;
-      }
+    let rehydratedDescription: string | null = null;
+    if (!existingPosting.hasDescription && input.posting.description !== "") {
+      upsertPostingDescription(input.db, existingPosting.id, input.posting.description);
+      patch.hasDescription = true;
+      rehydratedDescription = input.posting.description;
     }
     if (existingPosting.boardId === null && input.boardId !== null) {
       patch.boardId = input.boardId;
@@ -286,41 +314,125 @@ export async function ingestNormalizedPosting(input: {
     if (existingPosting.publishedAt === null && input.posting.publishedAt !== null) {
       patch.publishedAt = input.posting.publishedAt;
     }
-    if (existingPosting.baselined && input.unbaseline === true) {
+    const unbaselined = existingPosting.baselined && input.unbaseline === true;
+    let effectiveVerdict = existingPosting.filterVerdict as "passed" | "skipped";
+    let effectiveReason = existingPosting.filterReason;
+    let verdictChanged = false;
+    if (unbaselined) {
       patch.baselined = false;
+      // Re-evaluate against current rules so direct URL ingestion never leaves a stale backlog
+      // verdict if a background baselined refilter has not reached this row yet.
+      const reevaluated = input.evaluateFilter
+        ? input.evaluateFilter({
+            title: existingPosting.title,
+            location: existingPosting.location,
+            remotePolicy: existingPosting.remotePolicy,
+            salaryRange: existingPosting.salaryRange,
+            description: rehydratedDescription ?? "",
+          })
+        : evaluatePostingFilter(
+            {
+              title: existingPosting.title,
+              location: existingPosting.location,
+              remotePolicy: existingPosting.remotePolicy,
+              salaryRange: existingPosting.salaryRange,
+              description: rehydratedDescription ?? "",
+            },
+            getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({}),
+          );
+      if (
+        reevaluated.verdict !== existingPosting.filterVerdict ||
+        reevaluated.reason !== existingPosting.filterReason
+      ) {
+        patch.filterVerdict = reevaluated.verdict;
+        patch.filterReason = reevaluated.reason;
+        effectiveVerdict = reevaluated.verdict;
+        effectiveReason = reevaluated.reason;
+        verdictChanged = true;
+      }
     }
+
+    let resolvedDescription: string | null = rehydratedDescription;
+    const readDescription = (): string => {
+      if (resolvedDescription === null) {
+        resolvedDescription = getPostingDescription(input.db, existingPosting.id);
+      }
+      return resolvedDescription;
+    };
+
+    if (
+      effectiveVerdict === "passed" &&
+      (rehydratedDescription !== null ||
+        ((unbaselined || verdictChanged) &&
+          existingPosting.skillTagsVersion !== SKILL_TAGGER_VERSION))
+    ) {
+      patch.skillTagsJson = JSON.stringify(
+        tagPostingSkills({
+          title: existingPosting.title,
+          description: readDescription(),
+        }),
+      );
+      patch.skillTagsVersion = SKILL_TAGGER_VERSION;
+    } else if (rehydratedDescription !== null && effectiveVerdict !== "passed") {
+      patch.skillTagsJson = null;
+      patch.skillTagsVersion = null;
+    }
+
     if (Object.keys(patch).length > 0) {
       input.db.update(jobPostings).set(patch).where(eq(jobPostings.id, existingPosting.id)).run();
     }
 
     const existingApp = input.db
-      .select({ id: applications.id })
+      .select({ id: applications.id, status: applications.status })
       .from(applications)
       .where(eq(applications.jobPostingId, existingPosting.id))
       .get();
+
+    if (effectiveVerdict === "passed" && existingApp?.status === "filtered") {
+      input.db
+        .update(applications)
+        .set({ status: "working", updatedAt: new Date().toISOString() })
+        .where(eq(applications.id, existingApp.id))
+        .run();
+    }
+
+    if (rehydratedDescription !== null || unbaselined || verdictChanged) {
+      const nextBaselined = unbaselined ? false : existingPosting.baselined;
+      syncPostingFts(input.db, {
+        postingId: existingPosting.id,
+        title: existingPosting.title,
+        description: effectiveVerdict === "passed" ? readDescription() : "",
+        filterVerdict: effectiveVerdict,
+        baselined: nextBaselined,
+        hasApplication: existingApp !== undefined,
+      });
+    }
 
     return {
       created: false,
       postingId: existingPosting.id,
       applicationId: existingApp?.id ?? null,
-      filterVerdict: existingPosting.filterVerdict as "passed" | "skipped",
-      filterReason: existingPosting.filterReason,
+      filterVerdict: effectiveVerdict,
+      filterReason: effectiveReason,
     };
   }
 
   const discoveredAt = new Date().toISOString();
-  const profile = getCandidateProfile(input.db);
-  const rules = profile?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({});
   const filterStartMs = performance.now();
   const filterStartIso = new Date(Math.max(Date.now(), Date.parse(discoveredAt) + 1)).toISOString();
-  const filterResult = evaluatePostingFilter(input.posting, rules);
+  const filterResult = input.evaluateFilter
+    ? input.evaluateFilter(input.posting)
+    : evaluatePostingFilter(
+        input.posting,
+        getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({}),
+      );
   const filterDurationMs = Math.max(0, Math.round(performance.now() - filterStartMs));
   const filterEndIso = new Date(Math.max(Date.now(), Date.parse(filterStartIso))).toISOString();
 
   const postingId = makeId("job");
-  input.db
-    .insert(jobPostings)
-    .values({
+  insertPostingWithDescription(
+    input.db,
+    {
       id: postingId,
       source: input.posting.source,
       boardId: input.boardId,
@@ -332,7 +444,6 @@ export async function ingestNormalizedPosting(input: {
       remotePolicy: input.posting.remotePolicy,
       salaryRange: input.posting.salaryRange,
       url: input.posting.url,
-      description: input.posting.description,
       filterVerdict: filterResult.verdict,
       filterReason: filterResult.reason,
       keywordSpansJson: "[]",
@@ -345,10 +456,12 @@ export async function ingestNormalizedPosting(input: {
         : {}),
       publishedAt: input.posting.publishedAt,
       discoveredAt,
-      lastSeenAt: discoveredAt,
+      missingSince: null,
       baselined: input.baselined ?? false,
-    })
-    .run();
+    },
+    input.posting.description,
+    { hasApplication: !input.indexOnly },
+  );
 
   if (input.indexOnly) {
     return {
@@ -394,20 +507,44 @@ export async function ingestNormalizedPosting(input: {
     finishedAt: filterEndIso,
   });
 
-  input.eventBus?.publish({
-    type: "application.updated",
-    applicationId,
-    status,
-    updatedAt: filterEndIso,
-  });
-
   return {
     created: true,
     postingId,
     applicationId,
     filterVerdict: filterResult.verdict,
     filterReason: filterResult.reason,
+    publishedEvent: {
+      type: "application.updated" as const,
+      applicationId,
+      status,
+      updatedAt: filterEndIso,
+    },
   };
+}
+
+export async function ingestNormalizedPosting(
+  input: IngestNormalizedPostingInput,
+): Promise<IngestPostingResult> {
+  const { publishedEvent, ...result } = input.db.transaction(() =>
+    ingestNormalizedPostingSync(input),
+  );
+  if (publishedEvent) {
+    input.eventBus?.publish(publishedEvent);
+  }
+  return result;
+}
+
+const INGEST_CHUNK_SIZE = 200;
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+interface SourcePollState {
+  seenExternalIds: Set<string>;
+  closedExternalIds: Set<string>;
+  unlinkedExternalIds: Set<string>;
+  missingPublishedIds: Map<string, string>;
 }
 
 export async function runBoardPoll(input: {
@@ -422,15 +559,56 @@ export async function runBoardPoll(input: {
 }): Promise<PollRunResult> {
   const isFirstSync = !getRuntimeState(input.db).firstSyncCompleted;
   const autoPrepare = getAppSettings(input.db).autoPrepare;
+  let cachedProfileUpdatedAt: string | null | undefined = undefined;
+  let evaluateFilter = compilePostingFilter(DiscoveryFilterRulesSchema.parse({}));
+  const getCurrentEvaluator = () => {
+    const stamp =
+      input.db
+        .select({ updatedAt: candidateProfiles.updatedAt })
+        .from(candidateProfiles)
+        .orderBy(desc(candidateProfiles.updatedAt), asc(candidateProfiles.id))
+        .limit(1)
+        .get()?.updatedAt ?? null;
+    if (stamp !== cachedProfileUpdatedAt) {
+      cachedProfileUpdatedAt = stamp;
+      const rules =
+        getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({});
+      evaluateFilter = compilePostingFilter(rules);
+    }
+    return evaluateFilter;
+  };
+  getCurrentEvaluator();
   const startedAt = new Date();
   const sourceSet = input.sources ? new Set(input.sources) : null;
   const minIntervalMs = input.minIntervalMs ?? 0;
-  const dueBoards = listDueBoards(input.db, startedAt).filter(
-    (board) =>
-      (sourceSet === null || sourceSet.has(board.source)) &&
-      isPollDue(board, startedAt, minIntervalMs),
-  );
+  const dueBoards =
+    input.sources !== undefined && input.sources.length === 0
+      ? []
+      : listDueBoards(
+          input.db,
+          startedAt,
+          input.sources?.length === 1 ? input.sources[0] : undefined,
+        ).filter(
+          (board) =>
+            (sourceSet === null || sourceSet.has(board.source)) &&
+            isPollDue(board, startedAt, minIntervalMs),
+        );
   const boardsCoolingDown = countCoolingDownBoards(input.db, startedAt);
+
+  const sourceStates = new Map<SourceId, SourcePollState>();
+  const getSourceState = (source: SourceId): SourcePollState => {
+    let state = sourceStates.get(source);
+    if (!state) {
+      state = {
+        seenExternalIds: loadSeenExternalIds(input.db, source, startedAt),
+        closedExternalIds: loadClosedExternalIds(input.db, source),
+        unlinkedExternalIds: loadUnlinkedExternalIds(input.db, source),
+        missingPublishedIds: loadMissingPublishedIds(input.db, source),
+      };
+      sourceStates.set(source, state);
+    }
+    return state;
+  };
 
   let discoveredCount = 0;
   let existingCount = 0;
@@ -469,9 +647,20 @@ export async function runBoardPoll(input: {
     }
 
     const { outcome } = attempt;
+    const sourceState = getSourceState(board.source);
     existingCount += outcome.seenExternalIds.length;
     unreadableCount += outcome.unreadableExternalIds.length;
-    claimPostingsForBoard(input.db, board, outcome.seenExternalIds);
+    claimPostingsForBoard(
+      input.db,
+      board,
+      outcome.seenExternalIds,
+      sourceState.unlinkedExternalIds,
+    );
+    if (sourceState.unlinkedExternalIds.size > 0) {
+      for (const externalId of outcome.seenExternalIds) {
+        sourceState.unlinkedExternalIds.delete(externalId);
+      }
+    }
 
     // A board's backlog is baselined and indexed without queueing until its first successful
     // poll, the same way the first sync is, so initial backlogs stay in the seen-set without
@@ -480,55 +669,100 @@ export async function runBoardPoll(input: {
     const boardIndexOnly = boardBaselined || !autoPrepare;
     let boardDiscoveredCount = 0;
 
-    for (const posting of outcome.postings) {
-      const ingested = await ingestNormalizedPosting({
-        db: input.db,
-        sqlite: input.sqlite,
-        eventBus: input.eventBus,
-        posting,
-        boardId: board.id,
-        indexOnly: boardIndexOnly,
-        baselined: boardBaselined,
-      });
+    for (let start = 0; start < outcome.postings.length; start += INGEST_CHUNK_SIZE) {
+      const chunk = outcome.postings.slice(start, start + INGEST_CHUNK_SIZE);
+      const currentEvaluator = getCurrentEvaluator();
+      const pendingAppEvents: Array<{
+        type: "application.updated";
+        applicationId: string;
+        status: ApplicationStatus;
+        updatedAt: string;
+      }> = [];
+      input.db.transaction(() => {
+        for (const posting of chunk) {
+          const ingested = ingestNormalizedPostingSync({
+            db: input.db,
+            sqlite: input.sqlite,
+            eventBus: input.eventBus,
+            posting,
+            boardId: board.id,
+            indexOnly: boardIndexOnly,
+            baselined: boardBaselined,
+            evaluateFilter: currentEvaluator,
+          });
+          if (ingested.publishedEvent) {
+            pendingAppEvents.push(ingested.publishedEvent);
+          }
 
-      if (!ingested.created) {
-        existingCount += 1;
-        continue;
-      }
+          if (!ingested.created) {
+            existingCount += 1;
+            continue;
+          }
 
-      discoveredCount += 1;
-      boardDiscoveredCount += 1;
-      if (ingested.filterVerdict === "passed") {
-        passedCount += 1;
-      } else {
-        skippedCount += 1;
-      }
-      if (ingested.applicationId) {
-        createdApplicationIds.push(ingested.applicationId);
-        // Applications exist for new postings only while Auto Prepare is on.
-        if (
-          ingested.filterVerdict === "passed" &&
-          enqueuePrepare(input.db, ingested.applicationId).kind === "enqueued"
-        ) {
-          queuedPrepareIds.push(ingested.applicationId);
+          discoveredCount += 1;
+          boardDiscoveredCount += 1;
+          if (ingested.filterVerdict === "passed") {
+            passedCount += 1;
+          } else {
+            skippedCount += 1;
+          }
+          if (ingested.applicationId) {
+            createdApplicationIds.push(ingested.applicationId);
+            // Applications exist for new postings only while Auto Prepare is on.
+            if (
+              ingested.filterVerdict === "passed" &&
+              enqueuePrepare(input.db, ingested.applicationId).kind === "enqueued"
+            ) {
+              queuedPrepareIds.push(ingested.applicationId);
+            }
+          }
         }
+      });
+      for (const event of pendingAppEvents) {
+        input.eventBus?.publish(event);
+      }
+      if (start + INGEST_CHUNK_SIZE < outcome.postings.length) {
+        await yieldToEventLoop();
       }
     }
 
     const listedAt = new Date();
-    const boardReopenedCount = markPostingsListed(
+    const {
+      reopenedCount: boardReopenedCount,
+      closedCount: boardClosedCount,
+      reopenedExternalIds,
+      closedExternalIds,
+    } = reconcileBoardListing(input.db, {
+      boardId: board.id,
+      source: board.source,
+      listedExternalIds: [
+        ...outcome.postings.map((posting) => posting.externalId),
+        ...outcome.seenExternalIds,
+      ],
+      unreadableExternalIds: outcome.unreadableExternalIds,
+      provesCoverage: pollProvesCoverage(outcome),
+      closedExternalIds: sourceState.closedExternalIds,
+      now: listedAt,
+    });
+    for (const id of reopenedExternalIds) {
+      sourceState.closedExternalIds.delete(id);
+    }
+    for (const id of closedExternalIds) {
+      sourceState.closedExternalIds.add(id);
+    }
+    reopenedCount += boardReopenedCount;
+    closedCount += boardClosedCount;
+    fillPublishedAt(
       input.db,
       board.source,
-      [...outcome.postings.map((posting) => posting.externalId), ...outcome.seenExternalIds],
-      listedAt,
+      outcome.seenPublishedAt,
+      sourceState.missingPublishedIds,
     );
-    reopenedCount += boardReopenedCount;
-    fillPublishedAt(input.db, board.source, outcome.seenPublishedAt);
-    touchUnreadablePostings(input.db, board.source, outcome.unreadableExternalIds, listedAt);
-    const boardClosedCount = pollProvesCoverage(outcome)
-      ? closeUnseenPostings(input.db, board.id, listedAt)
-      : 0;
-    closedCount += boardClosedCount;
+    if (sourceState.missingPublishedIds.size > 0 && outcome.seenPublishedAt.size > 0) {
+      for (const externalId of outcome.seenPublishedAt.keys()) {
+        sourceState.missingPublishedIds.delete(externalId);
+      }
+    }
 
     if (outcome.completedCleanly) {
       recordBoardPoll(input.db, board, {
@@ -552,12 +786,14 @@ export async function runBoardPoll(input: {
         updatedAt: listedAt.toISOString(),
       });
     }
+
+    await yieldToEventLoop();
   };
 
   await pollBoards(dueBoards, {
     fetchImpl: input.fetchImpl,
     signal: input.signal,
-    seenExternalIdsFor: (source: SourceId) => loadSeenExternalIds(input.db, source, startedAt),
+    seenExternalIdsFor: (source: SourceId) => getSourceState(source).seenExternalIds,
     onAttempt: handleAttempt,
   });
 
@@ -642,7 +878,13 @@ export function ensureApplicationForPosting(input: {
   postingId: string;
 }): { applicationId: string; created: boolean } | null {
   const posting = input.db
-    .select({ filterVerdict: jobPostings.filterVerdict, filterReason: jobPostings.filterReason })
+    .select({
+      title: jobPostings.title,
+      filterVerdict: jobPostings.filterVerdict,
+      filterReason: jobPostings.filterReason,
+      baselined: jobPostings.baselined,
+      skillTagsVersion: jobPostings.skillTagsVersion,
+    })
     .from(jobPostings)
     .where(eq(jobPostings.id, input.postingId))
     .get();
@@ -662,34 +904,65 @@ export function ensureApplicationForPosting(input: {
   const passed = posting.filterVerdict === "passed";
   const status: ApplicationStatus = passed ? "working" : "filtered";
   const applicationId = makeId("app");
-  input.db
-    .insert(applications)
-    .values({
-      id: applicationId,
-      jobPostingId: input.postingId,
-      status,
-      needsInputReason: null,
-      submittedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
-  recordTraceStep(input.db, {
-    applicationId,
-    stage: "discover",
-    status: "succeeded",
-    durationMs: 0,
-    startedAt: now,
-    finishedAt: now,
-  });
-  recordTraceStep(input.db, {
-    applicationId,
-    stage: "filter",
-    status: passed ? "succeeded" : "skipped",
-    durationMs: 0,
-    error: posting.filterReason,
-    startedAt: now,
-    finishedAt: now,
+  input.db.transaction(() => {
+    input.db
+      .insert(applications)
+      .values({
+        id: applicationId,
+        jobPostingId: input.postingId,
+        status,
+        needsInputReason: null,
+        submittedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    if (passed) {
+      const needsTags = posting.skillTagsVersion !== SKILL_TAGGER_VERSION;
+      const needsFts = posting.baselined;
+      if (needsTags || needsFts) {
+        const description = getPostingDescription(input.db, input.postingId);
+        if (needsTags) {
+          input.db
+            .update(jobPostings)
+            .set({
+              skillTagsJson: JSON.stringify(
+                tagPostingSkills({ title: posting.title, description }),
+              ),
+              skillTagsVersion: SKILL_TAGGER_VERSION,
+            })
+            .where(eq(jobPostings.id, input.postingId))
+            .run();
+        }
+        if (needsFts) {
+          syncPostingFts(input.db, {
+            postingId: input.postingId,
+            title: posting.title,
+            description,
+            filterVerdict: posting.filterVerdict,
+            baselined: posting.baselined,
+            hasApplication: true,
+          });
+        }
+      }
+    }
+    recordTraceStep(input.db, {
+      applicationId,
+      stage: "discover",
+      status: "succeeded",
+      durationMs: 0,
+      startedAt: now,
+      finishedAt: now,
+    });
+    recordTraceStep(input.db, {
+      applicationId,
+      stage: "filter",
+      status: passed ? "succeeded" : "skipped",
+      durationMs: 0,
+      error: posting.filterReason,
+      startedAt: now,
+      finishedAt: now,
+    });
   });
   input.eventBus?.publish({
     type: "application.updated",
@@ -722,7 +995,7 @@ export async function ingestJobByUrl(input: {
     unbaseline: true,
   });
   // A successful direct fetch is evidence the posting is live.
-  markPostingsListed(input.db, posting.source, [posting.externalId], new Date());
+  markPostingSeen(input.db, posting.source, posting.externalId);
 
   const ensured = ensureApplicationForPosting({
     db: input.db,

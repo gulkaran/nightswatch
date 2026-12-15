@@ -26,6 +26,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
 import { getBaseResumeDocument } from "../db/knowledge-repo.js";
+import { getPostingDescription } from "../db/posting-storage.js";
 import { upsertTailorTrace } from "../db/queries.js";
 import { applications, jobPostings, tailoredResumes, traceSteps } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
@@ -277,12 +278,13 @@ export async function tailorResumeForApplication(
       importance: span.importance,
     }));
 
+    const postingDescription = getPostingDescription(input.db, row.posting.id);
     const evidenceBank = ensureCandidateEvidenceBank(input.db);
     const evidenceMatch = matchEvidenceForJob({
       job: {
         company: row.posting.company,
         title: row.posting.title,
-        description: row.posting.description,
+        description: postingDescription,
         extractedKeywords: keywords.map((k) => k.keyword),
         dictionarySkills: parseSkillTagsJson(row.posting.skillTagsJson),
       },
@@ -300,7 +302,7 @@ export async function tailorResumeForApplication(
       location: row.posting.location,
       remotePolicy: row.posting.remotePolicy,
       url: row.posting.url,
-      description: row.posting.description,
+      description: postingDescription,
       keywords,
       baseResume: baseResumeDoc,
       verifiedHardSkills: evidenceBank.verifiedHardSkills,

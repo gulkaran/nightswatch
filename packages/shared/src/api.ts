@@ -596,6 +596,19 @@ export const UpdateProfileSettingsRequestSchema = z.object({
 export type UpdateProfileSettingsInput = z.input<typeof UpdateProfileSettingsRequestSchema>;
 export type UpdateProfileSettingsRequest = z.infer<typeof UpdateProfileSettingsRequestSchema>;
 
+export const RefilterSummarySchema = z.object({
+  evaluatedCount: z.number().int().nonnegative(),
+  newlyPassedCount: z.number().int().nonnegative(),
+  newlySkippedCount: z.number().int().nonnegative(),
+});
+export type RefilterSummary = z.infer<typeof RefilterSummarySchema>;
+
+export const UpdateProfileSettingsResponseSchema = z.object({
+  profile: CandidateProfileSchema.nullable(),
+  refiltered: RefilterSummarySchema.nullable().default(null),
+});
+export type UpdateProfileSettingsResponse = z.infer<typeof UpdateProfileSettingsResponseSchema>;
+
 export const UpdateStageModelRouteRequestSchema = z.object({
   provider: CliProviderSchema,
   model: z.string().trim().min(1),

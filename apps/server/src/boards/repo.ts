@@ -10,8 +10,8 @@ import {
   type SourceId,
   SourceIdSchema,
 } from "@nightswatch/shared";
-import { type SQL, and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
-import type { AppDatabase } from "../db/client.js";
+import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { boards, jobPostings } from "../db/schema.js";
 import {
   SIBLING_HEALTHY_WINDOW_MS,
@@ -124,9 +124,33 @@ export function findBoard(db: AppDatabase, source: SourceId, boardToken: string)
 }
 
 /** Active boards whose cooldown is absent or expired. */
-export function listDueBoards(db: AppDatabase, now: Date): Board[] {
+export function listDueBoards(db: AppDatabase, now: Date, source?: SourceId): Board[] {
+  const conditions: SQL[] = [
+    eq(boards.status, "active"),
+    or(isNull(boards.cooldownUntil), lte(boards.cooldownUntil, now.toISOString())) as SQL,
+  ];
+  if (source !== undefined) {
+    conditions.push(eq(boards.source, source));
+  }
   return db
     .select()
+    .from(boards)
+    .where(and(...conditions))
+    .orderBy(boards.source, boards.boardToken)
+    .all()
+    .map(rowToBoard);
+}
+
+/** Lightweight poll-time projection for scheduler ticks without full Zod board parsing. */
+export function listActiveBoardPollTimes(
+  db: AppDatabase,
+  now: Date,
+): Array<{ source: SourceId; lastPolledAt: string | null }> {
+  const rows = db
+    .select({
+      source: boards.source,
+      lastPolledAt: boards.lastPolledAt,
+    })
     .from(boards)
     .where(
       and(
@@ -134,9 +158,11 @@ export function listDueBoards(db: AppDatabase, now: Date): Board[] {
         or(isNull(boards.cooldownUntil), lte(boards.cooldownUntil, now.toISOString())),
       ),
     )
-    .orderBy(boards.source, boards.boardToken)
-    .all()
-    .map(rowToBoard);
+    .all();
+  return rows.map((row) => ({
+    source: row.source as SourceId,
+    lastPolledAt: row.lastPolledAt,
+  }));
 }
 
 export function countCoolingDownBoards(db: AppDatabase, now: Date): number {
@@ -288,16 +314,91 @@ export function recordBoardPoll(
  */
 export function loadSeenExternalIds(db: AppDatabase, source: SourceId, now: Date): Set<string> {
   const retryCutoff = new Date(now.getTime() - HYDRATION_RETRY_WINDOW_MS).toISOString();
-  const rows = db
+  const sqlite = (db as unknown as { $client?: SqliteDatabase }).$client;
+  if (sqlite) {
+    // Use raw .pluck() to skip per-row object allocation across 100k-400k external IDs.
+    const hydrated = sqlite
+      .prepare<[string], string>(
+        "SELECT external_id FROM job_postings WHERE source = ? AND closed_at IS NULL AND has_description = 1",
+      )
+      .pluck()
+      .all(source);
+    const seen = new Set<string>(hydrated);
+    const staleEmpty = sqlite
+      .prepare<[string, string], string>(
+        "SELECT external_id FROM job_postings WHERE source = ? AND closed_at IS NULL AND has_description = 0 AND discovered_at <= ?",
+      )
+      .pluck()
+      .all(source, retryCutoff);
+    for (const id of staleEmpty) {
+      seen.add(id);
+    }
+    return seen;
+  }
+
+  const seen = new Set<string>();
+  const hydratedRows = db
     .select({ externalId: jobPostings.externalId })
     .from(jobPostings)
     .where(
       and(
         eq(jobPostings.source, source),
         isNull(jobPostings.closedAt),
-        or(ne(jobPostings.description, ""), lte(jobPostings.discoveredAt, retryCutoff)),
+        eq(jobPostings.hasDescription, true),
       ),
     )
+    .all();
+  for (const row of hydratedRows) {
+    seen.add(row.externalId);
+  }
+  const staleEmptyRows = db
+    .select({ externalId: jobPostings.externalId })
+    .from(jobPostings)
+    .where(
+      and(
+        eq(jobPostings.source, source),
+        isNull(jobPostings.closedAt),
+        eq(jobPostings.hasDescription, false),
+        lte(jobPostings.discoveredAt, retryCutoff),
+      ),
+    )
+    .all();
+  for (const row of staleEmptyRows) {
+    seen.add(row.externalId);
+  }
+  return seen;
+}
+
+/** External IDs of closed postings for one source (index-only via `idx_job_postings_source_closed`). */
+export function loadClosedExternalIds(db: AppDatabase, source: SourceId): Set<string> {
+  const rows = db
+    .select({ externalId: jobPostings.externalId })
+    .from(jobPostings)
+    .where(and(eq(jobPostings.source, source), isNotNull(jobPostings.closedAt)))
+    .all();
+  return new Set(rows.map((row) => row.externalId));
+}
+
+/** `externalId -> id` for postings missing `publishedAt` (index-only via `idx_job_postings_missing_published`). */
+export function loadMissingPublishedIds(db: AppDatabase, source: SourceId): Map<string, string> {
+  const rows = db
+    .select({ externalId: jobPostings.externalId, id: jobPostings.id })
+    .from(jobPostings)
+    .where(and(eq(jobPostings.source, source), isNull(jobPostings.publishedAt)))
+    .all();
+  const result = new Map<string, string>();
+  for (const row of rows) {
+    result.set(row.externalId, row.id);
+  }
+  return result;
+}
+
+/** External IDs of postings without a `boardId` (index-only via `idx_job_postings_unlinked`). */
+export function loadUnlinkedExternalIds(db: AppDatabase, source: SourceId): Set<string> {
+  const rows = db
+    .select({ externalId: jobPostings.externalId })
+    .from(jobPostings)
+    .where(and(eq(jobPostings.source, source), isNull(jobPostings.boardId)))
     .all();
   return new Set(rows.map((row) => row.externalId));
 }
@@ -312,17 +413,24 @@ export function claimPostingsForBoard(
   db: AppDatabase,
   board: Pick<Board, "id" | "source">,
   externalIds: readonly string[],
+  unlinkedIds?: ReadonlySet<string>,
 ): void {
-  for (let start = 0; start < externalIds.length; start += CLAIM_CHUNK_SIZE) {
-    db.update(jobPostings)
-      .set({ boardId: board.id })
-      .where(
-        and(
-          eq(jobPostings.source, board.source),
-          inArray(jobPostings.externalId, externalIds.slice(start, start + CLAIM_CHUNK_SIZE)),
-          isNull(jobPostings.boardId),
-        ),
-      )
-      .run();
+  const toClaim = unlinkedIds ? externalIds.filter((id) => unlinkedIds.has(id)) : externalIds;
+  if (toClaim.length === 0) {
+    return;
   }
+  db.transaction((tx) => {
+    for (let start = 0; start < toClaim.length; start += CLAIM_CHUNK_SIZE) {
+      tx.update(jobPostings)
+        .set({ boardId: board.id })
+        .where(
+          and(
+            eq(jobPostings.source, board.source),
+            inArray(jobPostings.externalId, toClaim.slice(start, start + CLAIM_CHUNK_SIZE)),
+            isNull(jobPostings.boardId),
+          ),
+        )
+        .run();
+    }
+  });
 }

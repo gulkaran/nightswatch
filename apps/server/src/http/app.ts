@@ -53,6 +53,7 @@ import {
   UpdateDaemonStateRequestSchema,
   UpdateFieldAnswerRequestSchema,
   UpdateProfileSettingsRequestSchema,
+  UpdateProfileSettingsResponseSchema,
   UpdateProviderPreferenceRequestSchema,
   UpdateStageModelRouteRequestSchema,
   UpdateStageModelRouteResponseSchema,
@@ -112,12 +113,14 @@ import { createPairingCode, listPairedExtensions, revokeExtension } from "../ext
 import { type JobQueue, createJobQueue } from "../jobs/queue.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
+import { discoveryRulesEqual } from "../pipeline/filter.js";
 import {
   ensureApplicationForPosting,
   ingestJobByUrl,
   runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
+import { refilterActiveOpenPostings, startBaselinedRefilter } from "../pipeline/refilter.js";
 import { type PollScheduler, createPollScheduler } from "../pipeline/scheduler.js";
 import { dismissCompany, dismissPosting, restorePostings } from "../postings/dismissal.js";
 import {
@@ -299,6 +302,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
 
   const app = new Hono();
   let harvestInFlight: Promise<unknown> | null = null;
+  let baselinedRefilterAbort: AbortController | null = null;
+  let baselinedRefilterPromise: Promise<unknown> | null = null;
   failInterruptedHarvestRuns(db, "settings");
 
   const prepareDeps = {
@@ -353,7 +358,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   prepareQueue.kick();
   submitQueue.kick();
 
-  const scheduler = createPollScheduler({
+  const rawScheduler = createPollScheduler({
     db,
     sqlite,
     eventBus,
@@ -361,6 +366,18 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     onPollComplete: () => prepareQueue.kick(),
     checkIntervalMs: deps.schedulerCheckIntervalMs,
   });
+  const scheduler: PollScheduler = {
+    ...rawScheduler,
+    stop: async () => {
+      baselinedRefilterAbort?.abort();
+      baselinedRefilterAbort = null;
+      await Promise.allSettled([
+        rawScheduler.stop(),
+        baselinedRefilterPromise ?? Promise.resolve(),
+      ]);
+      baselinedRefilterPromise = null;
+    },
+  };
   if (deps.startScheduler) {
     scheduler.start();
   }
@@ -1362,9 +1379,61 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!parsed.success) {
       return c.json({ error: "Invalid profile payload", issues: parsed.error.issues }, 400);
     }
-    const profile = updateCandidateProfileSettings(db, parsed.data);
-    ensureCandidateEvidenceBank(db);
-    return c.json({ profile }, 200);
+    const { profile, refiltered, rulesChanged } = db.transaction(() => {
+      const previousRules = getCandidateProfile(db)?.discoveryRules ?? null;
+      const savedProfile = updateCandidateProfileSettings(db, parsed.data);
+      ensureCandidateEvidenceBank(db);
+      const changed =
+        savedProfile !== null &&
+        (previousRules === null ||
+          !discoveryRulesEqual(previousRules, savedProfile.discoveryRules));
+      const summary = changed ? refilterActiveOpenPostings(db, savedProfile.discoveryRules) : null;
+      return { profile: savedProfile, refiltered: summary, rulesChanged: changed };
+    });
+
+    if (rulesChanged && profile !== null) {
+      if (refiltered && (refiltered.newlyPassedCount > 0 || refiltered.newlySkippedCount > 0)) {
+        eventBus.publish({
+          type: "postings.updated",
+          discoveredCount: refiltered.newlyPassedCount,
+          reopenedCount: 0,
+          closedCount: refiltered.newlySkippedCount,
+          deletedCount: 0,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      baselinedRefilterAbort?.abort();
+      const controller = new AbortController();
+      baselinedRefilterAbort = controller;
+      const run = startBaselinedRefilter({
+        db,
+        sqlite,
+        rules: profile.discoveryRules,
+        signal: controller.signal,
+      })
+        .catch((error) => {
+          if (!controller.signal.aborted && sqlite.open) {
+            process.stderr.write(
+              `${JSON.stringify({
+                level: "error",
+                event: "refilter.baselined_failed",
+                error: error instanceof Error ? error.message : String(error),
+              })}\n`,
+            );
+          }
+        })
+        .finally(() => {
+          if (baselinedRefilterAbort === controller) {
+            baselinedRefilterAbort = null;
+          }
+          if (baselinedRefilterPromise === run) {
+            baselinedRefilterPromise = null;
+          }
+        });
+      baselinedRefilterPromise = run;
+    }
+
+    return c.json(UpdateProfileSettingsResponseSchema.parse({ profile, refiltered }), 200);
   });
 
   app.put("/api/settings/model-routes/:stage", async (c) => {

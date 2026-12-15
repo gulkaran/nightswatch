@@ -5,6 +5,13 @@ import type {
   RemotePolicyKind,
 } from "@nightswatch/shared";
 
+export type FilterablePosting = Pick<
+  NormalizedAtsPosting,
+  "title" | "location" | "remotePolicy" | "salaryRange"
+> & {
+  description?: string;
+};
+
 export interface FilterEvaluation {
   verdict: FilterVerdict;
   reason: string | null;
@@ -110,30 +117,26 @@ function tokenizeWords(input: string): string[] {
   return tokens ?? [];
 }
 
-function containsNormalizedTerm(normalizedHaystack: string, normalizedNeedle: string): boolean {
-  if (normalizedHaystack.length === 0 || normalizedNeedle.length === 0) {
-    return false;
+function compilePhraseBoundaryPattern(normalizedNeedle: string): RegExp | null {
+  if (normalizedNeedle.length === 0) {
+    return null;
   }
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}])${escapeRegExp(normalizedNeedle)}(?![\\p{L}\\p{N}])`,
-    "u",
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(normalizedNeedle)}(?![\\p{L}\\p{N}])`, "u");
+}
+
+const UNRESTRICTED_OR_US_INCLUSIVE_PATTERNS: readonly RegExp[] =
+  UNRESTRICTED_OR_US_INCLUSIVE_TERMS.map((term) => compilePhraseBoundaryPattern(term)).filter(
+    (pattern): pattern is RegExp => pattern !== null,
   );
-  return pattern.test(normalizedHaystack);
-}
 
-function containsPhraseBoundary(text: string, phrase: string): boolean {
-  return containsNormalizedTerm(normalizePhrase(text), normalizePhrase(phrase));
-}
+const NON_US_RESTRICTION_PATTERNS: readonly RegExp[] = NON_US_RESTRICTION_TERMS.map((term) =>
+  compilePhraseBoundaryPattern(term),
+).filter((pattern): pattern is RegExp => pattern !== null);
 
-function matchesTargetRole(title: string, targetRole: string): boolean {
-  const roleTokens = tokenizeWords(targetRole);
-  if (roleTokens.length === 0) {
-    return false;
-  }
-
+function buildTitleTerms(title: string): Set<string> | null {
   const titleTokens = tokenizeWords(title);
   if (titleTokens.length === 0) {
-    return false;
+    return null;
   }
 
   const titleTerms = new Set<string>(titleTokens);
@@ -143,6 +146,16 @@ function matchesTargetRole(title: string, targetRole: string): boolean {
     if (left && right) {
       titleTerms.add(`${left}${right}`);
     }
+  }
+  return titleTerms;
+}
+
+function matchesCompiledTargetRole(
+  titleTerms: ReadonlySet<string>,
+  roleTokens: readonly string[],
+): boolean {
+  if (roleTokens.length === 0) {
+    return false;
   }
 
   let index = 0;
@@ -217,34 +230,18 @@ function expandLocationAliases(normalizedTarget: string): string[] {
   return [...candidates];
 }
 
-function matchesTargetLocation(postingLocation: string, targetLocation: string): boolean {
-  const normalizedLocation = normalizeLocationText(postingLocation);
-  const normalizedTarget = normalizeLocationText(targetLocation);
-  if (normalizedLocation.length === 0 || normalizedTarget.length === 0) {
-    return false;
-  }
-
-  const candidates = expandLocationAliases(normalizedTarget);
-  return candidates.some((candidate) => containsNormalizedTerm(normalizedLocation, candidate));
-}
-
 function includesUsTarget(targetLocations: readonly string[]): boolean {
   return targetLocations.some((target) => US_LOCATION_ALIASES.has(normalizeLocationText(target)));
 }
 
-function hasExplicitNonUsRestriction(postingLocation: string): boolean {
-  const normalizedLocation = normalizeLocationText(postingLocation);
+function hasExplicitNonUsRestrictionNormalized(normalizedLocation: string): boolean {
   if (normalizedLocation.length === 0) {
     return false;
   }
-  if (
-    UNRESTRICTED_OR_US_INCLUSIVE_TERMS.some((term) =>
-      containsNormalizedTerm(normalizedLocation, term),
-    )
-  ) {
+  if (UNRESTRICTED_OR_US_INCLUSIVE_PATTERNS.some((pattern) => pattern.test(normalizedLocation))) {
     return false;
   }
-  return NON_US_RESTRICTION_TERMS.some((term) => containsNormalizedTerm(normalizedLocation, term));
+  return NON_US_RESTRICTION_PATTERNS.some((pattern) => pattern.test(normalizedLocation));
 }
 
 function extractUsdSegment(input: string): string | null {
@@ -331,95 +328,188 @@ export function parseSalaryUpperBoundUsd(salaryRange: string | null): number | n
   return Math.max(...amounts);
 }
 
-export function evaluatePostingFilter(
-  posting: Pick<
-    NormalizedAtsPosting,
-    "title" | "location" | "remotePolicy" | "salaryRange" | "description"
-  >,
-  rules: DiscoveryFilterRules,
-): FilterEvaluation {
-  for (const keyword of rules.excludedTitleKeywords) {
-    if (containsPhraseBoundary(posting.title, keyword)) {
-      return {
-        verdict: "skipped",
-        reason: `Title matches excluded keyword "${keyword}"`,
-      };
+function stringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) {
+      return false;
     }
   }
+  return true;
+}
 
-  if (
-    rules.targetRoles.length > 0 &&
-    !rules.targetRoles.some((role) => matchesTargetRole(posting.title, role))
-  ) {
-    return {
-      verdict: "skipped",
-      reason: `Title "${posting.title}" does not match target roles (${rules.targetRoles.join(", ")})`,
-    };
+export function discoveryRulesEqual(a: DiscoveryFilterRules, b: DiscoveryFilterRules): boolean {
+  return (
+    a.minSalaryUsd === b.minSalaryUsd &&
+    stringArraysEqual(a.targetRoles, b.targetRoles) &&
+    stringArraysEqual(a.excludedTitleKeywords, b.excludedTitleKeywords) &&
+    stringArraysEqual(a.requiredSeniority, b.requiredSeniority) &&
+    stringArraysEqual(a.allowedRemotePolicies, b.allowedRemotePolicies) &&
+    stringArraysEqual(a.targetLocations, b.targetLocations)
+  );
+}
+
+const PASSED_EVALUATION: FilterEvaluation = {
+  verdict: "passed",
+  reason: null,
+};
+
+export function compilePostingFilter(
+  rules: DiscoveryFilterRules,
+): (posting: FilterablePosting) => FilterEvaluation {
+  const excludedKeywords = rules.excludedTitleKeywords.map((keyword) => ({
+    pattern: compilePhraseBoundaryPattern(normalizePhrase(keyword)),
+    reason: `Title matches excluded keyword "${keyword}"`,
+  }));
+
+  const hasTargetRoles = rules.targetRoles.length > 0;
+  const compiledTargetRoles = rules.targetRoles.map((role) => tokenizeWords(role));
+  const targetRolesLabel = rules.targetRoles.join(", ");
+
+  const hasRequiredSeniority = rules.requiredSeniority.length > 0;
+  const seniorityPatterns = rules.requiredSeniority
+    .map((level) => compilePhraseBoundaryPattern(normalizePhrase(level)))
+    .filter((pattern): pattern is RegExp => pattern !== null);
+  const requiredSeniorityLabel = rules.requiredSeniority.join(", ");
+
+  const hasAllowedRemotePolicies = rules.allowedRemotePolicies.length > 0;
+  const allowedRemotePolicySet = new Set<RemotePolicyKind>(rules.allowedRemotePolicies);
+  const allowedRemotePoliciesLabel = rules.allowedRemotePolicies.join(", ");
+
+  const hasTargetLocations = rules.targetLocations.length > 0;
+  const targetLocationCandidates = new Set<string>();
+  for (const target of rules.targetLocations) {
+    const normalizedTarget = normalizeLocationText(target);
+    if (normalizedTarget.length === 0) {
+      continue;
+    }
+    for (const candidate of expandLocationAliases(normalizedTarget)) {
+      targetLocationCandidates.add(candidate);
+    }
   }
-
-  if (
-    rules.requiredSeniority.length > 0 &&
-    !rules.requiredSeniority.some((level) => containsPhraseBoundary(posting.title, level))
-  ) {
-    return {
-      verdict: "skipped",
-      reason: `Title "${posting.title}" does not match required seniority (${rules.requiredSeniority.join(", ")})`,
-    };
+  const targetLocationPatterns: RegExp[] = [];
+  for (const candidate of targetLocationCandidates) {
+    const pattern = compilePhraseBoundaryPattern(candidate);
+    if (pattern !== null) {
+      targetLocationPatterns.push(pattern);
+    }
   }
+  const targetLocationsLabel = rules.targetLocations.join(", ");
+  const remoteAllowed = !hasAllowedRemotePolicies || allowedRemotePolicySet.has("remote");
+  const includesUs = hasTargetLocations && includesUsTarget(rules.targetLocations);
 
-  const normalizedPolicy = normalizeRemotePolicy(posting.remotePolicy);
-  if (
-    rules.allowedRemotePolicies.length > 0 &&
-    normalizedPolicy !== null &&
-    !rules.allowedRemotePolicies.includes(normalizedPolicy)
-  ) {
-    return {
-      verdict: "skipped",
-      reason: `Remote policy "${posting.remotePolicy}" is not allowed (allowed: ${rules.allowedRemotePolicies.join(", ")})`,
-    };
-  }
+  const minSalaryUsd = rules.minSalaryUsd;
+  const minSalaryLabel = minSalaryUsd !== null ? minSalaryUsd.toLocaleString("en-US") : "";
 
-  if (rules.targetLocations.length > 0) {
-    const locationMatched = rules.targetLocations.some((target) =>
-      matchesTargetLocation(posting.location, target),
-    );
-
-    if (!locationMatched) {
-      const remoteAllowed =
-        rules.allowedRemotePolicies.length === 0 || rules.allowedRemotePolicies.includes("remote");
-      const canPassAsRemote = normalizedPolicy === "remote" && remoteAllowed;
-
-      if (!canPassAsRemote) {
-        return {
-          verdict: "skipped",
-          reason: `Location "${posting.location}" does not match target locations (${rules.targetLocations.join(", ")})`,
-        };
+  return (posting: FilterablePosting): FilterEvaluation => {
+    let normalizedTitle: string | null = null;
+    const getNormalizedTitle = (): string => {
+      if (normalizedTitle === null) {
+        normalizedTitle = normalizePhrase(posting.title);
       }
+      return normalizedTitle;
+    };
 
+    if (excludedKeywords.length > 0) {
+      const titlePhrase = getNormalizedTitle();
+      if (titlePhrase.length > 0) {
+        for (const entry of excludedKeywords) {
+          if (entry.pattern?.test(titlePhrase)) {
+            return {
+              verdict: "skipped",
+              reason: entry.reason,
+            };
+          }
+        }
+      }
+    }
+
+    if (hasTargetRoles) {
+      const titleTerms = buildTitleTerms(posting.title);
       if (
-        includesUsTarget(rules.targetLocations) &&
-        hasExplicitNonUsRestriction(posting.location)
+        titleTerms === null ||
+        !compiledTargetRoles.some((roleTokens) => matchesCompiledTargetRole(titleTerms, roleTokens))
       ) {
         return {
           verdict: "skipped",
-          reason: `Remote location "${posting.location}" restricts outside target locations (${rules.targetLocations.join(", ")})`,
+          reason: `Title "${posting.title}" does not match target roles (${targetRolesLabel})`,
         };
       }
     }
-  }
 
-  if (rules.minSalaryUsd !== null) {
-    const upperBoundUsd = parseSalaryUpperBoundUsd(posting.salaryRange);
-    if (upperBoundUsd !== null && upperBoundUsd < rules.minSalaryUsd) {
+    if (hasRequiredSeniority) {
+      const titlePhrase = getNormalizedTitle();
+      if (
+        titlePhrase.length === 0 ||
+        !seniorityPatterns.some((pattern) => pattern.test(titlePhrase))
+      ) {
+        return {
+          verdict: "skipped",
+          reason: `Title "${posting.title}" does not match required seniority (${requiredSeniorityLabel})`,
+        };
+      }
+    }
+
+    const normalizedPolicy =
+      hasAllowedRemotePolicies || hasTargetLocations
+        ? normalizeRemotePolicy(posting.remotePolicy)
+        : null;
+
+    if (
+      hasAllowedRemotePolicies &&
+      normalizedPolicy !== null &&
+      !allowedRemotePolicySet.has(normalizedPolicy)
+    ) {
       return {
         verdict: "skipped",
-        reason: `Salary upper bound $${upperBoundUsd.toLocaleString("en-US")} is below minimum $${rules.minSalaryUsd.toLocaleString("en-US")}`,
+        reason: `Remote policy "${posting.remotePolicy}" is not allowed (allowed: ${allowedRemotePoliciesLabel})`,
       };
     }
-  }
 
-  return {
-    verdict: "passed",
-    reason: null,
+    if (hasTargetLocations) {
+      const normalizedLocation = normalizeLocationText(posting.location);
+      const locationMatched =
+        normalizedLocation.length > 0 &&
+        targetLocationPatterns.some((pattern) => pattern.test(normalizedLocation));
+
+      if (!locationMatched) {
+        const canPassAsRemote = normalizedPolicy === "remote" && remoteAllowed;
+
+        if (!canPassAsRemote) {
+          return {
+            verdict: "skipped",
+            reason: `Location "${posting.location}" does not match target locations (${targetLocationsLabel})`,
+          };
+        }
+
+        if (includesUs && hasExplicitNonUsRestrictionNormalized(normalizedLocation)) {
+          return {
+            verdict: "skipped",
+            reason: `Remote location "${posting.location}" restricts outside target locations (${targetLocationsLabel})`,
+          };
+        }
+      }
+    }
+
+    if (minSalaryUsd !== null) {
+      const upperBoundUsd = parseSalaryUpperBoundUsd(posting.salaryRange);
+      if (upperBoundUsd !== null && upperBoundUsd < minSalaryUsd) {
+        return {
+          verdict: "skipped",
+          reason: `Salary upper bound $${upperBoundUsd.toLocaleString("en-US")} is below minimum $${minSalaryLabel}`,
+        };
+      }
+    }
+
+    return PASSED_EVALUATION;
   };
+}
+
+export function evaluatePostingFilter(
+  posting: FilterablePosting,
+  rules: DiscoveryFilterRules,
+): FilterEvaluation {
+  return compilePostingFilter(rules)(posting);
 }

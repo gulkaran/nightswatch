@@ -2,6 +2,11 @@ import type { Board, PostingClosedReason, SourceId } from "@nightswatch/shared";
 import { and, eq, inArray, isNotNull, isNull, lt, ne, notExists, sql } from "drizzle-orm";
 import type { BoardPollOutcome } from "../ats/client.js";
 import type { AppDatabase } from "../db/client.js";
+import {
+  getPostingDescription,
+  getPostingDescriptions,
+  syncPostingFts,
+} from "../db/posting-storage.js";
 import { applications, jobPostings } from "../db/schema.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -79,38 +84,273 @@ function forEachChunk(ids: readonly string[], apply: (chunk: string[]) => void):
   }
 }
 
-/** Stamps listed postings as seen and reopens closed ones. Returns how many reopened. */
-export function markPostingsListed(
+/**
+ * Marks a single directly fetched posting as live. Writes nothing when it is already open
+ * with `missingSince === null`. Returns `1` if a closed posting was reopened, else `0`.
+ */
+export function markPostingSeen(db: AppDatabase, source: SourceId, externalId: string): number {
+  const row = db
+    .select({
+      id: jobPostings.id,
+      title: jobPostings.title,
+      filterVerdict: jobPostings.filterVerdict,
+      baselined: jobPostings.baselined,
+      closedAt: jobPostings.closedAt,
+      missingSince: jobPostings.missingSince,
+    })
+    .from(jobPostings)
+    .where(and(eq(jobPostings.source, source), eq(jobPostings.externalId, externalId)))
+    .get();
+  if (!row || (row.closedAt === null && row.missingSince === null)) {
+    return 0;
+  }
+
+  const wasClosed = row.closedAt !== null;
+  db.update(jobPostings)
+    .set({ closedAt: null, closedReason: null, missingSince: null })
+    .where(eq(jobPostings.id, row.id))
+    .run();
+
+  if (wasClosed && row.filterVerdict === "passed") {
+    const hasApplication = row.baselined
+      ? db
+          .select({ id: applications.id })
+          .from(applications)
+          .where(eq(applications.jobPostingId, row.id))
+          .get() !== undefined
+      : false;
+    syncPostingFts(db, {
+      postingId: row.id,
+      title: row.title,
+      description: getPostingDescription(db, row.id),
+      filterVerdict: row.filterVerdict,
+      baselined: row.baselined,
+      hasApplication,
+    });
+  }
+
+  return wasClosed ? 1 : 0;
+}
+
+export interface ReconcileBoardListingInput {
+  boardId: string;
+  source: SourceId;
+  listedExternalIds: readonly string[];
+  unreadableExternalIds: readonly string[];
+  provesCoverage: boolean;
+  closedExternalIds?: ReadonlySet<string>;
+  now: Date;
+}
+
+export interface ReconcileBoardListingResult {
+  reopenedCount: number;
+  closedCount: number;
+  reopenedExternalIds: string[];
+  closedExternalIds: string[];
+}
+
+/**
+ * Reconciles one board's listing against its open and closed postings with zero writes
+ * on unchanged open rows. Unreadable postings keep open rows alive (clearing `missingSince`)
+ * without reopening closed rows.
+ */
+export function reconcileBoardListing(
   db: AppDatabase,
-  source: SourceId,
-  externalIds: readonly string[],
-  now: Date,
-): number {
-  let reopened = 0;
-  forEachChunk(externalIds, (chunk) => {
-    const listed = and(eq(jobPostings.source, source), inArray(jobPostings.externalId, chunk));
-    reopened += db
-      .update(jobPostings)
-      .set({ closedAt: null, closedReason: null })
-      .where(and(listed, isNotNull(jobPostings.closedAt)))
-      .run().changes;
-    db.update(jobPostings).set({ lastSeenAt: now.toISOString() }).where(listed).run();
-  });
-  return reopened;
+  input: ReconcileBoardListingInput,
+): ReconcileBoardListingResult {
+  let reopenedCount = 0;
+  const reopenedExternalIds: string[] = [];
+
+  const reopenCandidates = input.closedExternalIds
+    ? input.listedExternalIds.filter((id) => input.closedExternalIds?.has(id))
+    : input.listedExternalIds;
+
+  if (reopenCandidates.length > 0) {
+    const closedRows: Array<{
+      id: string;
+      externalId: string;
+      title: string;
+      filterVerdict: string;
+      baselined: boolean;
+    }> = [];
+    forEachChunk(reopenCandidates, (chunk) => {
+      const rows = db
+        .select({
+          id: jobPostings.id,
+          externalId: jobPostings.externalId,
+          title: jobPostings.title,
+          filterVerdict: jobPostings.filterVerdict,
+          baselined: jobPostings.baselined,
+        })
+        .from(jobPostings)
+        .where(
+          and(
+            eq(jobPostings.source, input.source),
+            inArray(jobPostings.externalId, chunk),
+            isNotNull(jobPostings.closedAt),
+          ),
+        )
+        .all();
+      closedRows.push(...rows);
+    });
+
+    if (closedRows.length > 0) {
+      db.transaction(() => {
+        forEachChunk(
+          closedRows.map((row) => row.id),
+          (chunk) => {
+            reopenedCount += db
+              .update(jobPostings)
+              .set({ closedAt: null, closedReason: null, missingSince: null })
+              .where(inArray(jobPostings.id, chunk))
+              .run().changes;
+          },
+        );
+        for (const row of closedRows) {
+          reopenedExternalIds.push(row.externalId);
+        }
+        const ftsRows = closedRows.filter(
+          (row) => row.filterVerdict === "passed" && !row.baselined,
+        );
+        if (ftsRows.length > 0) {
+          const descriptions = getPostingDescriptions(
+            db,
+            ftsRows.map((row) => row.id),
+          );
+          for (const row of ftsRows) {
+            syncPostingFts(db, {
+              postingId: row.id,
+              title: row.title,
+              description: descriptions.get(row.id) ?? "",
+              filterVerdict: row.filterVerdict,
+              baselined: row.baselined,
+            });
+          }
+        }
+      });
+    }
+  }
+
+  // Index-only scan via `idx_job_postings_board_open (board_id, external_id, missing_since) WHERE closed_at IS NULL`.
+  const openRows = db
+    .select({
+      externalId: jobPostings.externalId,
+      missingSince: jobPostings.missingSince,
+    })
+    .from(jobPostings)
+    .where(and(eq(jobPostings.boardId, input.boardId), isNull(jobPostings.closedAt)))
+    .all();
+
+  const presentSet = new Set<string>([...input.listedExternalIds, ...input.unreadableExternalIds]);
+  const nowIso = input.now.toISOString();
+  const cutoff = new Date(input.now.getTime() - UNSEEN_GRACE_MS).toISOString();
+
+  const toClearMissing: string[] = [];
+  const toMarkMissing: string[] = [];
+  const toClose: string[] = [];
+
+  for (const row of openRows) {
+    if (presentSet.has(row.externalId)) {
+      if (row.missingSince !== null) {
+        toClearMissing.push(row.externalId);
+      }
+    } else if (input.provesCoverage) {
+      if (row.missingSince === null) {
+        toMarkMissing.push(row.externalId);
+      } else if (row.missingSince < cutoff) {
+        toClose.push(row.externalId);
+      }
+    }
+  }
+
+  let closedCount = 0;
+  if (toClearMissing.length > 0 || toMarkMissing.length > 0 || toClose.length > 0) {
+    db.transaction(() => {
+      forEachChunk(toClearMissing, (chunk) => {
+        db.update(jobPostings)
+          .set({ missingSince: null })
+          .where(
+            and(
+              eq(jobPostings.boardId, input.boardId),
+              isNull(jobPostings.closedAt),
+              inArray(jobPostings.externalId, chunk),
+            ),
+          )
+          .run();
+      });
+      forEachChunk(toMarkMissing, (chunk) => {
+        db.update(jobPostings)
+          .set({ missingSince: nowIso })
+          .where(
+            and(
+              eq(jobPostings.boardId, input.boardId),
+              isNull(jobPostings.closedAt),
+              inArray(jobPostings.externalId, chunk),
+            ),
+          )
+          .run();
+      });
+      forEachChunk(toClose, (chunk) => {
+        closedCount += db
+          .update(jobPostings)
+          .set({ closedAt: nowIso, closedReason: "unseen", missingSince: null })
+          .where(
+            and(
+              eq(jobPostings.boardId, input.boardId),
+              isNull(jobPostings.closedAt),
+              inArray(jobPostings.externalId, chunk),
+            ),
+          )
+          .run().changes;
+      });
+    });
+  }
+
+  return { reopenedCount, closedCount, reopenedExternalIds, closedExternalIds: toClose };
 }
 
 /**
  * Stores the publish date of each stored posting that has none, from a listing's dates.
- * Reads first, so a poll whose postings already carry dates writes nothing.
+ * When `missingPublishedIds` is provided, intersects in JS first so polls with no gaps run
+ * zero SQL queries.
  */
 export function fillPublishedAt(
   db: AppDatabase,
   source: SourceId,
   publishedAt: ReadonlyMap<string, string>,
+  missingPublishedIds?: ReadonlyMap<string, string>,
 ): number {
-  let filled = 0;
+  if (publishedAt.size === 0) {
+    return 0;
+  }
+
+  if (missingPublishedIds !== undefined) {
+    const matches: Array<{ id: string; publishedAt: string }> = [];
+    for (const [externalId, publishedAtIso] of publishedAt) {
+      const id = missingPublishedIds.get(externalId);
+      if (id !== undefined) {
+        matches.push({ id, publishedAt: publishedAtIso });
+      }
+    }
+    if (matches.length === 0) {
+      return 0;
+    }
+    let filled = 0;
+    db.transaction(() => {
+      for (const match of matches) {
+        filled += db
+          .update(jobPostings)
+          .set({ publishedAt: match.publishedAt })
+          .where(and(eq(jobPostings.id, match.id), isNull(jobPostings.publishedAt)))
+          .run().changes;
+      }
+    });
+    return filled;
+  }
+
+  const missing: Array<{ id: string; publishedAt: string }> = [];
   forEachChunk([...publishedAt.keys()], (chunk) => {
-    const missing = db
+    const rows = db
       .select({ id: jobPostings.id, externalId: jobPostings.externalId })
       .from(jobPostings)
       .where(
@@ -121,55 +361,25 @@ export function fillPublishedAt(
         ),
       )
       .all();
-    for (const row of missing) {
-      db.update(jobPostings)
-        .set({ publishedAt: publishedAt.get(row.externalId) })
-        .where(eq(jobPostings.id, row.id))
-        .run();
-      filled += 1;
+    for (const row of rows) {
+      const publishedAtIso = publishedAt.get(row.externalId);
+      if (publishedAtIso !== undefined) {
+        missing.push({ id: row.id, publishedAt: publishedAtIso });
+      }
     }
   });
-  return filled;
-}
-
-/**
- * Listed postings whose detail could not be read. A transient read failure must not age an
- * open posting out, but it is not enough to reopen a closed one.
- */
-export function touchUnreadablePostings(
-  db: AppDatabase,
-  source: SourceId,
-  externalIds: readonly string[],
-  now: Date,
-): void {
-  forEachChunk(externalIds, (chunk) => {
-    db.update(jobPostings)
-      .set({ lastSeenAt: now.toISOString() })
-      .where(
-        and(
-          eq(jobPostings.source, source),
-          inArray(jobPostings.externalId, chunk),
-          isNull(jobPostings.closedAt),
-        ),
-      )
-      .run();
+  if (missing.length === 0) {
+    return 0;
+  }
+  db.transaction(() => {
+    for (const match of missing) {
+      db.update(jobPostings)
+        .set({ publishedAt: match.publishedAt })
+        .where(eq(jobPostings.id, match.id))
+        .run();
+    }
   });
-}
-
-/** Closes a board's open postings unseen for the grace window. Call only on a proven poll. */
-export function closeUnseenPostings(db: AppDatabase, boardId: string, now: Date): number {
-  const cutoff = new Date(now.getTime() - UNSEEN_GRACE_MS).toISOString();
-  return db
-    .update(jobPostings)
-    .set({ closedAt: now.toISOString(), closedReason: "unseen" })
-    .where(
-      and(
-        eq(jobPostings.boardId, boardId),
-        isNull(jobPostings.closedAt),
-        lt(jobPostings.lastSeenAt, cutoff),
-      ),
-    )
-    .run().changes;
+  return missing.length;
 }
 
 export function closeBoardPostings(
@@ -180,7 +390,7 @@ export function closeBoardPostings(
 ): number {
   return db
     .update(jobPostings)
-    .set({ closedAt: now.toISOString(), closedReason: reason })
+    .set({ closedAt: now.toISOString(), closedReason: reason, missingSince: null })
     .where(and(eq(jobPostings.boardId, boardId), isNull(jobPostings.closedAt)))
     .run().changes;
 }

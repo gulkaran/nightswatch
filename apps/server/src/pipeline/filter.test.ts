@@ -1,6 +1,11 @@
 import { type DiscoveryFilterRules, DiscoveryFilterRulesSchema } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { evaluatePostingFilter, parseSalaryUpperBoundUsd } from "./filter.js";
+import {
+  compilePostingFilter,
+  discoveryRulesEqual,
+  evaluatePostingFilter,
+  parseSalaryUpperBoundUsd,
+} from "./filter.js";
 
 function makePosting(
   overrides: Partial<{
@@ -326,5 +331,92 @@ describe("evaluatePostingFilter", () => {
 
     expect(result.verdict).toBe("skipped");
     expect(result.reason).toContain("excluded keyword");
+  });
+});
+
+describe("compilePostingFilter", () => {
+  it("matches evaluatePostingFilter across rule combinations and postings without descriptions", () => {
+    const ruleSets = [
+      DiscoveryFilterRulesSchema.parse({}),
+      makeRules(),
+      makeRules({
+        targetRoles: ["Frontend Engineer", "Full-Stack Engineer"],
+        requiredSeniority: [],
+        allowedRemotePolicies: ["remote"],
+        targetLocations: ["United States"],
+        minSalaryUsd: 200_000,
+      }),
+      makeRules({
+        excludedTitleKeywords: ["Machine Learning", "Intern"],
+        targetLocations: ["SF", "NYC"],
+        allowedRemotePolicies: ["hybrid"],
+        minSalaryUsd: null,
+      }),
+    ];
+
+    const postings = [
+      makePosting(),
+      {
+        title: "Senior Full-Stack Engineer",
+        location: "SF, CA",
+        remotePolicy: "Hybrid",
+        salaryRange: "$210k - $250k",
+      },
+      {
+        title: "Staff Frontend Engineer",
+        location: "Remote - Europe Only",
+        remotePolicy: "Remote",
+        salaryRange: "$240k - $290k",
+      },
+      {
+        title: "Senior Machine-Learning Frontend Engineer",
+        location: "San Francisco, CA",
+        remotePolicy: "Remote",
+        salaryRange: "$260k",
+      },
+      {
+        title: "Frontend Engineer",
+        location: "Austin, TX",
+        remotePolicy: "Onsite",
+        salaryRange: "$140k - $160k",
+      },
+      {
+        title: "Staff Backend Engineer",
+        location: "Remote - US",
+        remotePolicy: "Remote",
+        salaryRange: null,
+      },
+    ];
+
+    for (const rules of ruleSets) {
+      const compiled = compilePostingFilter(rules);
+      for (const posting of postings) {
+        expect(compiled(posting)).toEqual(evaluatePostingFilter(posting, rules));
+      }
+    }
+  });
+});
+
+describe("discoveryRulesEqual", () => {
+  it("returns true for equal rules and false when any field differs", () => {
+    const base = makeRules();
+    const identical = makeRules();
+
+    expect(discoveryRulesEqual(base, identical)).toBe(true);
+    expect(discoveryRulesEqual(base, makeRules({ minSalaryUsd: 200_000 }))).toBe(false);
+    expect(discoveryRulesEqual(base, makeRules({ minSalaryUsd: null }))).toBe(false);
+    expect(discoveryRulesEqual(base, makeRules({ targetRoles: ["Frontend Engineer"] }))).toBe(
+      false,
+    );
+    expect(
+      discoveryRulesEqual(base, makeRules({ excludedTitleKeywords: ["Intern", "Sales"] })),
+    ).toBe(false);
+    expect(
+      discoveryRulesEqual(base, makeRules({ requiredSeniority: ["Senior", "Lead", "Staff"] })),
+    ).toBe(false);
+    expect(discoveryRulesEqual(base, makeRules({ allowedRemotePolicies: ["remote"] }))).toBe(false);
+    expect(discoveryRulesEqual(base, makeRules({ targetLocations: ["San Francisco"] }))).toBe(
+      false,
+    );
   });
 });

@@ -24,6 +24,7 @@ import {
   triggerBoardScan,
   updateApplicationField,
   updateDaemonState,
+  updateProfileSettings,
 } from "@/lib/api";
 import { buildHighlightSegments } from "@/lib/highlight";
 import type {
@@ -299,7 +300,7 @@ describe("API boundary validation", () => {
         filterReason: null,
         keywordSpans: [],
         discoveredAt: "2026-12-04T19:00:00Z",
-        lastSeenAt: "2026-12-04T19:00:00Z",
+        missingSince: null,
         closure: null,
         dismissedAt: null,
       },
@@ -382,6 +383,83 @@ describe("API boundary validation", () => {
     expect(seenMethod).toBe("PATCH");
     expect(JSON.parse(seenBody)).toEqual({ daemonState: "paused" });
     expect(result.daemonState).toBe("paused");
+  });
+
+  it("sends PATCH /api/settings/profile and parses profile and refiltered summary", async () => {
+    let seenUrl = "";
+    let seenMethod = "";
+    const responsePayload = {
+      profile: {
+        id: "profile-1",
+        fullName: "Jordan Lee",
+        email: "jordan@example.com",
+        phone: "",
+        location: "San Francisco, CA",
+        linkedin: "",
+        github: "",
+        website: "",
+        summary: "Staff engineer",
+        yearsExperience: 8,
+        experienceMinYears: 5,
+        experienceMaxYears: 12,
+        salaryCurrency: "USD",
+        workAuthorization: "US Citizen",
+        authorizedCountries: ["US"],
+        sponsorshipNow: "no",
+        sponsorshipLater: "no",
+        willingToRelocate: "no",
+        noticePeriod: "",
+        education: [],
+        skills: ["TypeScript", "React"],
+        targetRoles: ["Staff Frontend Engineer"],
+        discoveryRules: {
+          targetRoles: ["Staff Frontend Engineer"],
+          excludedTitleKeywords: ["Intern"],
+          requiredSeniority: ["Staff"],
+          allowedRemotePolicies: ["remote"],
+          targetLocations: ["United States"],
+          minSalaryUsd: 200000,
+        },
+        updatedAt: "2026-12-15T12:00:00.000Z",
+      },
+      refiltered: {
+        evaluatedCount: 42,
+        newlyPassedCount: 5,
+        newlySkippedCount: 3,
+      },
+    };
+
+    const result = await updateProfileSettings(
+      {
+        fullName: "Jordan Lee",
+        email: "jordan@example.com",
+        location: "San Francisco, CA",
+        workAuthorization: "US Citizen",
+        skills: ["TypeScript", "React"],
+        targetRoles: ["Staff Frontend Engineer"],
+        discoveryRules: {
+          targetRoles: ["Staff Frontend Engineer"],
+          excludedTitleKeywords: ["Intern"],
+          requiredSeniority: ["Staff"],
+          allowedRemotePolicies: ["remote"],
+          targetLocations: ["United States"],
+          minSalaryUsd: 200000,
+        },
+      },
+      createJsonFetch(200, responsePayload, (url, init) => {
+        seenUrl = url;
+        seenMethod = init?.method ?? "";
+      }),
+    );
+
+    expect(seenUrl).toBe("/api/settings/profile");
+    expect(seenMethod).toBe("PATCH");
+    expect(result.profile?.fullName).toBe("Jordan Lee");
+    expect(result.refiltered).toEqual({
+      evaluatedCount: 42,
+      newlyPassedCount: 5,
+      newlySkippedCount: 3,
+    });
   });
 
   it("sends PATCH /api/applications/:id/fields/:fieldKey with a typed answer", async () => {

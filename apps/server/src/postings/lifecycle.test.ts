@@ -1,5 +1,5 @@
 import type { BoardTarget } from "@nightswatch/shared";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, isNotNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { addBoard, applyBoardSafetyNets, findBoard, setBoardStatus } from "../boards/repo.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
@@ -9,7 +9,7 @@ import { applications, boards, jobPostings, traceSteps } from "../db/schema.js";
 import { runBoardPoll } from "../pipeline/orchestrator.js";
 import { updateAppSettings } from "../settings/index.js";
 import { dismissPosting } from "./dismissal.js";
-import { deleteExpiredPostings, pollProvesCoverage } from "./lifecycle.js";
+import { deleteExpiredPostings, pollProvesCoverage, reconcileBoardListing } from "./lifecycle.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STRIPE_BOARD: BoardTarget = {
@@ -56,9 +56,10 @@ function posting(db: AppDatabase, externalId: string) {
   return db.select().from(jobPostings).where(eq(jobPostings.externalId, externalId)).get();
 }
 
-function ageEveryPosting(db: AppDatabase, days: number): void {
+function ageMissingPostings(db: AppDatabase, days: number): void {
   db.update(jobPostings)
-    .set({ lastSeenAt: new Date(Date.now() - days * DAY_MS).toISOString() })
+    .set({ missingSince: new Date(Date.now() - days * DAY_MS).toISOString() })
+    .where(isNotNull(jobPostings.missingSince))
     .run();
 }
 
@@ -67,21 +68,122 @@ describe("unseen sweep", () => {
     const { handle, poll } = openStripeOnly();
     try {
       await poll([1, 2]);
+      expect(posting(handle.db, "1")?.missingSince).toBeNull();
+      expect(posting(handle.db, "2")?.missingSince).toBeNull();
 
-      // Within the 48h grace window, a missing posting stays open.
+      // First proven poll omitting posting 2 records missingSince and leaves it open.
       expect((await poll([1])).closedCount).toBe(0);
+      expect(posting(handle.db, "1")?.missingSince).toBeNull();
       expect(posting(handle.db, "2")?.closedAt).toBeNull();
+      expect(posting(handle.db, "2")?.missingSince).not.toBeNull();
 
-      ageEveryPosting(handle.db, 3);
+      ageMissingPostings(handle.db, 3);
       const sweep = await poll([1]);
       expect(sweep.closedCount).toBe(1);
-      expect(posting(handle.db, "2")).toMatchObject({ closedReason: "unseen" });
-      expect(posting(handle.db, "1")).toMatchObject({ closedAt: null, closedReason: null });
+      expect(posting(handle.db, "2")).toMatchObject({
+        closedReason: "unseen",
+        missingSince: null,
+      });
+      expect(posting(handle.db, "1")).toMatchObject({
+        closedAt: null,
+        closedReason: null,
+        missingSince: null,
+      });
 
       const back = await poll([1, 2]);
       expect(back).toMatchObject({ reopenedCount: 1, discoveredCount: 0 });
-      expect(posting(handle.db, "2")).toMatchObject({ closedAt: null, closedReason: null });
+      expect(posting(handle.db, "2")).toMatchObject({
+        closedAt: null,
+        closedReason: null,
+        missingSince: null,
+      });
       expect(handle.db.select().from(jobPostings).all()).toHaveLength(2);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("clears missingSince when a transiently omitted posting reappears before the grace window", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1, 2]);
+
+      expect((await poll([1])).closedCount).toBe(0);
+      expect(posting(handle.db, "2")?.missingSince).not.toBeNull();
+
+      const recovered = await poll([1, 2]);
+      expect(recovered).toMatchObject({ reopenedCount: 0, closedCount: 0 });
+      expect(posting(handle.db, "2")).toMatchObject({
+        closedAt: null,
+        closedReason: null,
+        missingSince: null,
+      });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("clears missingSince for unreadable open postings without reopening closed rows", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1, 2, 3]);
+      const stripe = findBoard(handle.db, "greenhouse", "stripe");
+      const boardId = stripe?.id as string;
+      const now = new Date();
+      const oneDayAgo = new Date(now.getTime() - DAY_MS).toISOString();
+
+      handle.db
+        .update(jobPostings)
+        .set({ missingSince: oneDayAgo })
+        .where(eq(jobPostings.externalId, "2"))
+        .run();
+      handle.db
+        .update(jobPostings)
+        .set({ closedAt: oneDayAgo, closedReason: "unseen", missingSince: null })
+        .where(eq(jobPostings.externalId, "3"))
+        .run();
+
+      const result = reconcileBoardListing(handle.db, {
+        boardId,
+        source: "greenhouse",
+        listedExternalIds: ["1"],
+        unreadableExternalIds: ["2", "3"],
+        provesCoverage: true,
+        closedExternalIds: new Set(["3"]),
+        now,
+      });
+      expect(result).toMatchObject({ reopenedCount: 0, closedCount: 0 });
+      expect(posting(handle.db, "2")).toMatchObject({ closedAt: null, missingSince: null });
+      expect(posting(handle.db, "3")).toMatchObject({ closedReason: "unseen" });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("performs zero SQLite writes on a steady-state reconcile with unchanged open postings", async () => {
+    const { handle, poll } = openStripeOnly();
+    try {
+      await poll([1, 2]);
+      const stripe = findBoard(handle.db, "greenhouse", "stripe");
+      const boardId = stripe?.id as string;
+
+      const totalChanges = () =>
+        (handle.sqlite.prepare("SELECT total_changes() AS count").get() as { count: number }).count;
+
+      const before = totalChanges();
+      const result = reconcileBoardListing(handle.db, {
+        boardId,
+        source: "greenhouse",
+        listedExternalIds: ["1", "2"],
+        unreadableExternalIds: [],
+        provesCoverage: true,
+        closedExternalIds: new Set(),
+        now: new Date(),
+      });
+      const after = totalChanges();
+
+      expect(result).toMatchObject({ reopenedCount: 0, closedCount: 0 });
+      expect(after - before).toBe(0);
     } finally {
       handle.close();
     }
@@ -91,7 +193,8 @@ describe("unseen sweep", () => {
     const { handle, poll } = openStripeOnly();
     try {
       await poll([1, 2]);
-      ageEveryPosting(handle.db, 3);
+      await poll([1]);
+      ageMissingPostings(handle.db, 3);
 
       const failed = await poll(null);
       expect(failed.boardErrors).toHaveLength(1);
@@ -321,7 +424,8 @@ it("requires readable details to reopen a previously closed tenant job", async (
         },
       });
     await poll(["one", "two"]);
-    ageEveryPosting(handle.db, 3);
+    expect((await poll(["one"])).closedCount).toBe(0);
+    ageMissingPostings(handle.db, 3);
     expect((await poll(["one"])).closedCount).toBe(1);
     expect(await poll(["one", "two"], true)).toMatchObject({
       unreadableCount: 1,

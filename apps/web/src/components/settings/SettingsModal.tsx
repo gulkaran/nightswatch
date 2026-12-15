@@ -270,7 +270,17 @@ export function SettingsModal({
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev ? { ...prev, profile: result.profile } : prev,
       );
-      flashSaved("Profile saved");
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      if (
+        result.refiltered &&
+        (result.refiltered.newlyPassedCount > 0 || result.refiltered.newlySkippedCount > 0)
+      ) {
+        flashSaved(
+          `Rules saved (+${result.refiltered.newlyPassedCount} / -${result.refiltered.newlySkippedCount} matches)`,
+        );
+      } else {
+        flashSaved("Profile saved");
+      }
     },
   });
 

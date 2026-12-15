@@ -35,7 +35,8 @@ import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import { getBaseResumeDoc } from "../db/knowledge-repo.js";
-import { boards, jobPostings } from "../db/schema.js";
+import { insertPostingWithDescription } from "../db/posting-storage.js";
+import { boards } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
@@ -132,7 +133,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(23);
+      expect(health.schemaVersion).toBe(24);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -798,10 +799,11 @@ describe("HTTP API & SSE", () => {
   it("opens a finding as an application once via POST /api/postings/:id/application", async () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {
-      const posting = handle.db
-        .insert(jobPostings)
-        .values({
-          id: "job-unopened",
+      const postingId = "job-unopened";
+      insertPostingWithDescription(
+        handle.db,
+        {
+          id: postingId,
           source: "greenhouse",
           boardId: null,
           externalId: "acme:9001",
@@ -812,31 +814,30 @@ describe("HTTP API & SSE", () => {
           remotePolicy: "remote",
           salaryRange: "$180k - $220k",
           url: "https://boards.greenhouse.io/acme/jobs/9001",
-          description: "Build TypeScript services.",
           filterVerdict: "passed",
           filterReason: null,
           keywordSpansJson: "[]",
           discoveredAt: "2026-04-15T18:00:00.000Z",
-          lastSeenAt: "2026-04-15T18:00:00.000Z",
-        })
-        .returning()
-        .get();
+          missingSince: null,
+        },
+        "Build TypeScript services.",
+      );
 
       const readFinding = async () => {
         const control = MissionControlResponseSchema.parse(
           await (await app.request("/api/mission-control")).json(),
         );
-        return control.findings.find((finding) => finding.postingId === posting.id);
+        return control.findings.find((finding) => finding.postingId === postingId);
       };
       expect((await readFinding())?.applicationId).toBeNull();
 
-      const first = await app.request(`/api/postings/${posting.id}/application`, {
+      const first = await app.request(`/api/postings/${postingId}/application`, {
         method: "POST",
       });
       expect(first.status).toBe(201);
       const { applicationId } = OpenFindingResponseSchema.parse(await first.json());
 
-      const again = await app.request(`/api/postings/${posting.id}/application`, {
+      const again = await app.request(`/api/postings/${postingId}/application`, {
         method: "POST",
       });
       expect(again.status).toBe(200);
@@ -867,49 +868,50 @@ describe("HTTP API & SSE", () => {
   it("prepares all open preparable findings for a company via POST /api/companies/prepare", async () => {
     const { app, handle } = createTestHarness({ scenario: "onboarded" });
     try {
-      handle.db
-        .insert(jobPostings)
-        .values([
-          {
-            id: "job-acme-1",
-            source: "greenhouse",
-            boardId: null,
-            externalId: "acme:1",
-            company: "Acme Corp",
-            companyLogoUrl: null,
-            title: "Staff Engineer",
-            location: "San Francisco, CA",
-            remotePolicy: "Hybrid",
-            salaryRange: "$220k - $260k",
-            url: "https://boards.greenhouse.io/acme/jobs/1",
-            description: "Build TypeScript systems.",
-            filterVerdict: "passed",
-            filterReason: null,
-            keywordSpansJson: "[]",
-            discoveredAt: "2026-04-15T18:00:00.000Z",
-            lastSeenAt: "2026-04-15T18:00:00.000Z",
-          },
-          {
-            id: "job-acme-2",
-            source: "greenhouse",
-            boardId: null,
-            externalId: "acme:2",
-            company: "Acme Corp",
-            companyLogoUrl: null,
-            title: "Senior Engineer",
-            location: "New York, NY",
-            remotePolicy: "Hybrid",
-            salaryRange: "$190k - $230k",
-            url: "https://boards.greenhouse.io/acme/jobs/2",
-            description: "Build React apps.",
-            filterVerdict: "passed",
-            filterReason: null,
-            keywordSpansJson: "[]",
-            discoveredAt: "2026-04-15T18:05:00.000Z",
-            lastSeenAt: "2026-04-15T18:05:00.000Z",
-          },
-        ])
-        .run();
+      insertPostingWithDescription(
+        handle.db,
+        {
+          id: "job-acme-1",
+          source: "greenhouse",
+          boardId: null,
+          externalId: "acme:1",
+          company: "Acme Corp",
+          companyLogoUrl: null,
+          title: "Staff Engineer",
+          location: "San Francisco, CA",
+          remotePolicy: "Hybrid",
+          salaryRange: "$220k - $260k",
+          url: "https://boards.greenhouse.io/acme/jobs/1",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpansJson: "[]",
+          discoveredAt: "2026-04-15T18:00:00.000Z",
+          missingSince: null,
+        },
+        "Build TypeScript systems.",
+      );
+      insertPostingWithDescription(
+        handle.db,
+        {
+          id: "job-acme-2",
+          source: "greenhouse",
+          boardId: null,
+          externalId: "acme:2",
+          company: "Acme Corp",
+          companyLogoUrl: null,
+          title: "Senior Engineer",
+          location: "New York, NY",
+          remotePolicy: "Hybrid",
+          salaryRange: "$190k - $230k",
+          url: "https://boards.greenhouse.io/acme/jobs/2",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpansJson: "[]",
+          discoveredAt: "2026-04-15T18:05:00.000Z",
+          missingSince: null,
+        },
+        "Build React apps.",
+      );
 
       const res = await app.request("/api/companies/prepare", {
         method: "POST",
@@ -1065,9 +1067,9 @@ describe("HTTP API & SSE", () => {
 
     it("dismisses every open posting of a company, and undo restores exactly those", async () => {
       const { app, handle, eventBus } = createTestHarness({ scenario: "manual-review" });
-      handle.db
-        .insert(jobPostings)
-        .values({
+      insertPostingWithDescription(
+        handle.db,
+        {
           id: "job-notion-closed",
           source: "ashby",
           boardId: null,
@@ -1079,16 +1081,16 @@ describe("HTTP API & SSE", () => {
           remotePolicy: "remote",
           salaryRange: null,
           url: "https://jobs.ashbyhq.com/notion/8000",
-          description: "Help Notion customers.",
           filterVerdict: "passed",
           filterReason: null,
           keywordSpansJson: "[]",
           discoveredAt: "2026-04-01T18:00:00.000Z",
-          lastSeenAt: "2026-04-01T18:00:00.000Z",
+          missingSince: null,
           closedAt: "2026-04-05T18:00:00.000Z",
           closedReason: "unseen",
-        })
-        .run();
+        },
+        "Help Notion customers.",
+      );
       const events: SseEvent[] = [];
       const unsubscribe = eventBus.subscribe((event) => events.push(event));
       const openNotion = ["job-notion-ai-pe", "job-notion-editor-swe", "job-notion-staff-pe"];

@@ -11,6 +11,7 @@ import {
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
+import { getPostingDescriptions } from "../db/posting-storage.js";
 import { candidateProfiles, jobPostings, knowledgeDocs } from "../db/schema.js";
 import {
   SKILL_TAGGER_VERSION,
@@ -68,7 +69,6 @@ export function tagPendingPostings(db: AppDatabase): number {
     .select({
       id: jobPostings.id,
       title: jobPostings.title,
-      description: jobPostings.description,
     })
     .from(jobPostings)
     .where(
@@ -82,11 +82,16 @@ export function tagPendingPostings(db: AppDatabase): number {
     )
     .all();
   if (pending.length === 0) return 0;
+  const descriptions = getPostingDescriptions(
+    db,
+    pending.map((posting) => posting.id),
+  );
   db.transaction((tx) => {
     for (const posting of pending) {
+      const description = descriptions.get(posting.id) ?? "";
       tx.update(jobPostings)
         .set({
-          skillTagsJson: JSON.stringify(tagPostingSkills(posting)),
+          skillTagsJson: JSON.stringify(tagPostingSkills({ title: posting.title, description })),
           skillTagsVersion: SKILL_TAGGER_VERSION,
         })
         .where(eq(jobPostings.id, posting.id))

@@ -431,8 +431,8 @@ export const JobPostingSchema = z.object({
   filterReason: z.string().nullable(),
   keywordSpans: z.array(KeywordSpanSchema),
   discoveredAt: z.string().datetime({ offset: true }),
-  /** Last time a board listing or direct fetch showed the posting. */
-  lastSeenAt: z.string().datetime({ offset: true }),
+  /** First time a proven poll omitted this open posting. Null while listed or closed. */
+  missingSince: z.string().datetime({ offset: true }).nullable(),
   /** Null while the posting is open. */
   closure: PostingClosureSchema.nullable(),
   /** When the user dismissed the posting, which keeps it out of findings. Null until then. */
