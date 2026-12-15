@@ -115,7 +115,7 @@ export const smartrecruitersAdapter: TenantAdapter = {
   ...pathBoard(hosts, /^\/(\d+)(?:-[^/]+)?(?:\/apply)?\/?$/),
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: 0,
+  pollIntervalMs: 60 * 60_000,
   async probeListing(boardToken, options) {
     const { content } = await listPage(boardToken, 0, options);
     return {

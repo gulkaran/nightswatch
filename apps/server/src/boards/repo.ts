@@ -197,13 +197,27 @@ export function insertHarvestedBoard(
   return result.changes > 0;
 }
 
-/** Idempotent: inserts missing starter boards and leaves existing rows untouched. */
-export function ensureStarterBoards(db: AppDatabase, now: Date = new Date()): void {
+export const BOARD_INSERT_BATCH_SIZE = 200;
+
+/** Idempotent: inserts missing starter boards in batches and leaves existing rows untouched. */
+export function ensureStarterBoards(
+  db: AppDatabase,
+  now: Date = new Date(),
+  starterBoards: readonly BoardTarget[] = STARTER_BOARDS,
+): void {
+  if (starterBoards.length === 0) {
+    return;
+  }
   const nowIso = now.toISOString();
-  db.insert(boards)
-    .values(STARTER_BOARDS.map((target) => insertValues(target, "seed", nowIso)))
-    .onConflictDoNothing()
-    .run();
+  db.transaction((tx) => {
+    for (let start = 0; start < starterBoards.length; start += BOARD_INSERT_BATCH_SIZE) {
+      const chunk = starterBoards.slice(start, start + BOARD_INSERT_BATCH_SIZE);
+      tx.insert(boards)
+        .values(chunk.map((target) => insertValues(target, "seed", nowIso)))
+        .onConflictDoNothing()
+        .run();
+    }
+  });
 }
 
 /**

@@ -2,10 +2,12 @@ import type { BoardTarget, ExtractedKeyword } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { addBoard, findBoard, searchBoards, setBoardStatus } from "../boards/repo.js";
+import { STARTER_BOARDS } from "../boards/starter.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import {
   getApplicationDetail,
+  getMissionControl,
   getRuntimeState,
   listApplications,
   updateRuntimeState,
@@ -358,19 +360,9 @@ describe("board catalog polling", () => {
     const handle = openDatabase(":memory:");
     try {
       const catalog = searchBoards(handle.db, {}).boards;
-      expect(catalog).toHaveLength(28);
+      expect(catalog).toHaveLength(STARTER_BOARDS.length);
       expect(new Set(catalog.map((board) => board.source))).toEqual(
-        new Set([
-          "greenhouse",
-          "ashby",
-          "lever",
-          "amazon",
-          "google",
-          "apple",
-          "ibm",
-          "uber",
-          "meta",
-        ]),
+        new Set(STARTER_BOARDS.map((board) => board.source)),
       );
       expect(catalog.find((board) => board.source === "ibm")).toMatchObject({
         boardToken: "ibm",
@@ -698,6 +690,147 @@ describe("board catalog polling", () => {
       expect(handle.db.select().from(jobPostings).get()?.description).toBe(
         "Craft TypeScript, React, and GraphQL workflows.",
       );
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("baselines first-sync and new-board backlogs out of Recent Findings while surfacing genuinely new postings", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      const payloads: Record<string, unknown> = {
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(101), stripeJob(102)] },
+        [LINEAR_LISTING_URL]: {
+          jobs: [
+            {
+              id: "lin-1",
+              title: "Senior Frontend Engineer",
+              location: "Remote",
+              isRemote: true,
+              jobUrl: "https://jobs.ashbyhq.com/linear/lin-1",
+              descriptionHtml: "<p>Build TypeScript and React interfaces.</p>",
+              publishedAt: "2026-04-15T18:00:00Z",
+            },
+          ],
+        },
+      };
+      const { fetchImpl } = createCountingFetch(payloads);
+      const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+
+      // First sync: postings are stored as baselined, hidden from Recent Findings, and not queued.
+      const first = await poll();
+      expect(first.isFirstSync).toBe(true);
+      expect(first.discoveredCount).toBe(2);
+      expect(first.queuedPrepareIds).toEqual([]);
+      expect(
+        handle.db
+          .select()
+          .from(jobPostings)
+          .all()
+          .every((row) => row.baselined),
+      ).toBe(true);
+      expect(getMissionControl(handle.db).findings).toEqual([]);
+
+      // Subsequent poll with autoPrepare = false: genuinely new posting surfaces in Recent Findings
+      // while the initial backlog stays hidden and counted as already seen.
+      payloads[STRIPE_LISTING_URL] = { jobs: [stripeJob(101), stripeJob(102), stripeJob(103)] };
+      const second = await poll();
+      expect(second.isFirstSync).toBe(false);
+      expect(second.existingCount).toBe(2);
+      expect(second.discoveredCount).toBe(1);
+      expect(second.queuedPrepareIds).toEqual([]);
+
+      const findingsAfterSecond = getMissionControl(handle.db).findings;
+      expect(findingsAfterSecond).toHaveLength(1);
+      expect(findingsAfterSecond[0]?.title).toBe("Senior Product Engineer");
+
+      const rowsAfterSecond = handle.db.select().from(jobPostings).all();
+      expect(rowsAfterSecond.find((r) => r.externalId === "101")?.baselined).toBe(true);
+      expect(rowsAfterSecond.find((r) => r.externalId === "102")?.baselined).toBe(true);
+      expect(rowsAfterSecond.find((r) => r.externalId === "103")?.baselined).toBe(false);
+
+      // Adding a new board after first sync baselines its initial backlog too.
+      addBoard(handle.db, {
+        source: "ashby",
+        boardToken: "linear",
+        company: "Linear",
+        companyLogoUrl: null,
+      });
+      const third = await poll();
+      expect(third.discoveredCount).toBe(1);
+      expect(third.queuedPrepareIds).toEqual([]);
+      const linearRow = handle.db
+        .select()
+        .from(jobPostings)
+        .where(eq(jobPostings.source, "ashby"))
+        .get();
+      expect(linearRow?.baselined).toBe(true);
+      // Only the non-baselined Stripe posting appears in Recent Findings.
+      expect(getMissionControl(handle.db).findings).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("un-baselines a baselined posting when ingested directly via ingestJobByUrl", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      const { fetchImpl } = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(201)] },
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/201?content=true": stripeJob(201),
+      });
+
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      expect(handle.db.select().from(jobPostings).get()?.baselined).toBe(true);
+      expect(getMissionControl(handle.db).findings).toEqual([]);
+
+      const direct = await ingestJobByUrl({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        url: "https://boards.greenhouse.io/stripe/jobs/201",
+        fetchImpl,
+      });
+      expect(direct.created).toBe(true);
+      expect(handle.db.select().from(jobPostings).get()?.baselined).toBe(false);
+      expect(getMissionControl(handle.db).findings).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("keeps a baselined posting hidden when re-hydrated on a later routine poll", async () => {
+    const handle = openDatabase(":memory:");
+    try {
+      seedScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      let jobs = [{ ...stripeJob(301), content: "" }];
+      const fetchImpl = (async () =>
+        new Response(JSON.stringify({ jobs }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      expect(handle.db.select().from(jobPostings).get()?.baselined).toBe(true);
+      expect(getMissionControl(handle.db).findings).toEqual([]);
+
+      // Second routine poll re-hydrates the empty description; must stay baselined.
+      jobs = [stripeJob(301)];
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      const row = handle.db.select().from(jobPostings).get();
+      expect(row?.description).not.toBe("");
+      expect(row?.baselined).toBe(true);
+      expect(getMissionControl(handle.db).findings).toEqual([]);
     } finally {
       handle.close();
     }

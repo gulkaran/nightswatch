@@ -350,6 +350,7 @@ function listFindings(db: AppDatabase, nowMs: number): Finding[] {
         isNull(jobPostings.closedAt),
         isNull(jobPostings.dismissedAt),
         eq(jobPostings.filterVerdict, "passed"),
+        eq(jobPostings.baselined, false),
       ),
     )
     .all();

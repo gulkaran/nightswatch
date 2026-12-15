@@ -42,7 +42,7 @@ import {
   preparedNeedsInputReason,
 } from "@nightswatch/shared";
 import { z } from "zod";
-import { boardIdFor } from "../../boards/repo.js";
+import { BOARD_INSERT_BATCH_SIZE, boardIdFor } from "../../boards/repo.js";
 import { STARTER_BOARDS } from "../../boards/starter.js";
 import { standardProfileFields } from "../../prepare/capture-form.js";
 import { renderResumeTex } from "../../resume/renderer.js";
@@ -1934,29 +1934,36 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         // the profile without a model call.
         profiles: [{ ...createBaseProfile(), phone: "+1 415 555 0134" }],
         knowledgeDocs: createBaseKnowledgeDocs(),
-        boards: [
-          ...buildStarterBoards(createdAt),
-          BoardSchema.parse({
-            id: boardIdFor("workable", "huggingface"),
-            source: "workable",
-            boardToken: "huggingface",
-            company: "Hugging Face",
-            status: "active",
-            discoverySource: "seed",
-            consecutiveFailures: 0,
-            cooldownUntil: null,
-            lastPolledAt: null,
-            lastSuccessAt: null,
-            lastYieldAt: null,
-            lastPostingCount: null,
-            lastError: null,
-            lastFailureKind: null,
-            goneFailures: 0,
-            goneSince: null,
-            createdAt,
-            updatedAt: createdAt,
-          }),
-        ],
+        boards: (() => {
+          const starter = buildStarterBoards(createdAt);
+          const hfId = boardIdFor("workable", "huggingface");
+          if (starter.some((board) => board.id === hfId)) {
+            return starter;
+          }
+          return [
+            ...starter,
+            BoardSchema.parse({
+              id: hfId,
+              source: "workable",
+              boardToken: "huggingface",
+              company: "Hugging Face",
+              status: "active",
+              discoverySource: "seed",
+              consecutiveFailures: 0,
+              cooldownUntil: null,
+              lastPolledAt: null,
+              lastSuccessAt: null,
+              lastYieldAt: null,
+              lastPostingCount: null,
+              lastError: null,
+              lastFailureKind: null,
+              goneFailures: 0,
+              goneSince: null,
+              createdAt,
+              updatedAt: createdAt,
+            }),
+          ];
+        })(),
         jobPostings: bundles.map((bundle) => bundle.posting),
         applications: bundles.map((bundle) => bundle.application),
         tailoredResumes: bundles.map((bundle) => bundle.resume),
@@ -2072,8 +2079,10 @@ export function seedScenario(
         .run();
     }
 
-    for (const board of dataset.boards) {
-      db.insert(boards).values(board).run();
+    for (let start = 0; start < dataset.boards.length; start += BOARD_INSERT_BATCH_SIZE) {
+      db.insert(boards)
+        .values(dataset.boards.slice(start, start + BOARD_INSERT_BATCH_SIZE))
+        .run();
     }
 
     for (const posting of dataset.jobPostings) {

@@ -21,6 +21,7 @@ import {
   ProvidersHealthResponseSchema,
   RestorePostingsResponseSchema,
   ScanNowResponseSchema,
+  SourceIdSchema,
   type SseEvent,
   SseEventSchema,
   TailorResumeResponseSchema,
@@ -29,6 +30,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs } from "../ats/harvest/test-web.js";
 import { addBoard } from "../boards/repo.js";
+import { STARTER_BOARDS } from "../boards/starter.js";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
@@ -130,7 +132,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(22);
+      expect(health.schemaVersion).toBe(23);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -1220,7 +1222,7 @@ describe("HTTP API & SSE", () => {
       const listRes = await app.request("/api/boards");
       expect(listRes.status).toBe(200);
       const listed = BoardListResponseSchema.parse(await listRes.json());
-      expect(listed.boards).toHaveLength(28);
+      expect(listed.boards).toHaveLength(STARTER_BOARDS.length);
 
       const companyRes = await app.request("/api/boards", {
         method: "POST",
@@ -1268,39 +1270,34 @@ describe("HTTP API & SSE", () => {
       });
       expect(missingRes.status).toBe(404);
 
+      const expectedCounts = new Map<string, number>();
+      for (const board of STARTER_BOARDS) {
+        expectedCounts.set(board.source, (expectedCounts.get(board.source) ?? 0) + 1);
+      }
       const summaryRes = await app.request("/api/boards/summary");
       expect(summaryRes.status).toBe(200);
       expect(BoardCatalogSummarySchema.parse(await summaryRes.json())).toEqual({
-        sources: [
-          { source: "greenhouse", active: 10, coolingDown: 0, paused: 0, retired: 0 },
-          { source: "ashby", active: 8, coolingDown: 0, paused: 0, retired: 0 },
-          { source: "lever", active: 4, coolingDown: 0, paused: 0, retired: 1 },
-          ...[
-            "workable",
-            "rippling",
-            "gem",
-            "smartrecruiters",
-            "workday",
-            "oracle",
-            "icims",
-            "jobvite",
-            "jazzhr",
-          ].map((source) => ({ source, active: 0, coolingDown: 0, paused: 0, retired: 0 })),
-          ...["amazon", "google", "apple", "ibm", "uber", "meta"].map((source) => ({
-            source,
-            active: 1,
-            coolingDown: 0,
-            paused: 0,
-            retired: 0,
-          })),
-        ],
+        sources: SourceIdSchema.options.map((source) => ({
+          source,
+          active: expectedCounts.get(source) ?? 0,
+          coolingDown: 0,
+          paused: 0,
+          retired: source === "lever" ? 1 : 0,
+        })),
         latestHarvest: null,
       });
 
-      // Matches apple "apple", ashby "replit", and lever "plaid", case-insensitively.
+      // Case-insensitive search across boardToken and company (including the newly created "plaid").
+      const expectedPlCount =
+        STARTER_BOARDS.filter(
+          (board) =>
+            board.boardToken.toLowerCase().includes("pl") ||
+            board.company.toLowerCase().includes("pl"),
+        ).length + 1;
       const searchRes = await app.request("/api/boards?q=PL&limit=1");
       const searched = BoardListResponseSchema.parse(await searchRes.json());
-      expect(searched.total).toBe(3);
+      expect(searched.total).toBe(expectedPlCount);
+      expect(searched.boards).toHaveLength(1);
       expect(searched.boards.map((board) => board.boardToken)).toEqual(["apple"]);
       const retiredRes = await app.request("/api/boards?status=retired");
       expect(BoardListResponseSchema.parse(await retiredRes.json()).boards).toHaveLength(1);
@@ -1385,7 +1382,13 @@ describe("HTTP API & SSE", () => {
         knownCount: 1,
         insertedCount: 1,
       });
-      expect(summary.sources[0]).toMatchObject({ source: "greenhouse", active: 11 });
+      const starterGreenhouseCount = STARTER_BOARDS.filter(
+        (board) => board.source === "greenhouse",
+      ).length;
+      expect(summary.sources[0]).toMatchObject({
+        source: "greenhouse",
+        active: starterGreenhouseCount + 1,
+      });
     } finally {
       handle.close();
     }

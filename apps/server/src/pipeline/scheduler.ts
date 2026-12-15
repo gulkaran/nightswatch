@@ -1,0 +1,250 @@
+import { type SourceId, SourceIdSchema } from "@nightswatch/shared";
+import { isPollDue } from "../ats/index.js";
+import { listDueBoards } from "../boards/repo.js";
+import type { AppDatabase, SqliteDatabase } from "../db/client.js";
+import { getRuntimeState } from "../db/queries.js";
+import type { EventBus } from "../events/bus.js";
+import { getAppSettings } from "../settings/index.js";
+import { type PollRunResult, runBoardPoll, runCatalogMaintenance } from "./orchestrator.js";
+
+const DEFAULT_CHECK_INTERVAL_MS = 30_000;
+
+export interface PollSchedulerDependencies {
+  db: AppDatabase;
+  sqlite: SqliteDatabase;
+  eventBus?: EventBus;
+  fetchImpl?: typeof fetch;
+  onPollComplete?: (result: PollRunResult) => void;
+  /** How often the scheduler checks for due sources. Defaults to 30_000 ms. */
+  checkIntervalMs?: number;
+  /** Optional clock override for tests. */
+  now?: () => Date;
+  /** Optional structured logger for tests; defaults to stdout/stderr JSON lines. */
+  log?: (level: "info" | "error", entry: Record<string, unknown>) => void;
+}
+
+export interface PollScheduler {
+  start(): void;
+  stop(): Promise<void>;
+  tick(): void;
+  kick(): void;
+  scanNow(fetchImpl?: typeof fetch): Promise<PollRunResult | null>;
+  getRunningSources(): ReadonlySet<SourceId>;
+}
+
+function defaultLog(level: "info" | "error", entry: Record<string, unknown>): void {
+  const stream = level === "error" ? process.stderr : process.stdout;
+  stream.write(`${JSON.stringify({ level, ...entry })}\n`);
+}
+
+export function createPollScheduler(deps: PollSchedulerDependencies): PollScheduler {
+  const checkIntervalMs = deps.checkIntervalMs ?? DEFAULT_CHECK_INTERVAL_MS;
+  const now = deps.now ?? (() => new Date());
+  const log = deps.log ?? defaultLog;
+
+  const runningSources = new Set<SourceId>();
+  const activePromises = new Set<Promise<unknown>>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let abortController = new AbortController();
+  let started = false;
+  let stopping = false;
+
+  const maybeRunMaintenance = (): { closedCount: number; deletedCount: number } => {
+    if (runningSources.size > 0 || stopping || abortController.signal.aborted) {
+      return { closedCount: 0, deletedCount: 0 };
+    }
+    return runCatalogMaintenance(deps.db, deps.eventBus, now());
+  };
+
+  const tick = (): void => {
+    if (stopping || abortController.signal.aborted) {
+      return;
+    }
+
+    const runtime = getRuntimeState(deps.db);
+    if (!runtime.onboarded || runtime.daemonState !== "running") {
+      return;
+    }
+
+    const minIntervalMs = getAppSettings(deps.db).pollingIntervalMinutes * 60_000;
+    const currentNow = now();
+    const activeBoards = listDueBoards(deps.db, currentNow);
+    const signal = abortController.signal;
+
+    for (const source of SourceIdSchema.options) {
+      if (runningSources.has(source)) {
+        continue;
+      }
+      const hasDueBoard = activeBoards.some(
+        (board) => board.source === source && isPollDue(board, currentNow, minIntervalMs),
+      );
+      if (!hasDueBoard) {
+        continue;
+      }
+
+      runningSources.add(source);
+      const runPromise = runBoardPoll({
+        db: deps.db,
+        sqlite: deps.sqlite,
+        eventBus: deps.eventBus,
+        fetchImpl: deps.fetchImpl,
+        sources: [source],
+        minIntervalMs,
+        signal,
+        skipMaintenance: true,
+      })
+        .then((result) => {
+          deps.onPollComplete?.(result);
+          log("info", {
+            event: "poll.source_completed",
+            source,
+            boardsPolled: result.boardsPolled,
+            discoveredCount: result.discoveredCount,
+            boardErrors: result.boardErrors.length,
+          });
+        })
+        .catch((error) => {
+          if (signal.aborted) {
+            return;
+          }
+          log("error", {
+            event: "poll.source_failed",
+            source,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        })
+        .finally(() => {
+          runningSources.delete(source);
+          activePromises.delete(runPromise);
+          maybeRunMaintenance();
+        });
+      activePromises.add(runPromise);
+    }
+  };
+
+  const start = (): void => {
+    if (started) {
+      return;
+    }
+    stopping = false;
+    if (abortController.signal.aborted) {
+      abortController = new AbortController();
+    }
+    started = true;
+    timer = setInterval(tick, checkIntervalMs);
+    timer.unref();
+    tick();
+  };
+
+  const kick = (): void => {
+    if (!started || stopping) {
+      return;
+    }
+    tick();
+  };
+
+  const scanNow = async (overrideFetchImpl?: typeof fetch): Promise<PollRunResult | null> => {
+    if (stopping) {
+      return null;
+    }
+
+    const currentNow = now();
+    const dueBoards = listDueBoards(deps.db, currentNow).filter((board) =>
+      isPollDue(board, currentNow, 0),
+    );
+    const dueSources = [...new Set(dueBoards.map((board) => board.source))];
+    const availableDueSources = dueSources.filter((source) => !runningSources.has(source));
+
+    if (dueSources.length > 0 && availableDueSources.length === 0) {
+      return null;
+    }
+    if (dueSources.length === 0 && runningSources.size === SourceIdSchema.options.length) {
+      return null;
+    }
+
+    // No due boards: still run a zero-board poll once to report cooling-down counts and
+    // run catalog maintenance when nothing else is in flight.
+    if (availableDueSources.length === 0) {
+      const result = await runBoardPoll({
+        db: deps.db,
+        sqlite: deps.sqlite,
+        eventBus: deps.eventBus,
+        fetchImpl: overrideFetchImpl ?? deps.fetchImpl,
+        sources: [],
+        minIntervalMs: 0,
+        signal: started ? abortController.signal : undefined,
+        skipMaintenance: runningSources.size > 0,
+      });
+      deps.onPollComplete?.(result);
+      return result;
+    }
+
+    const signal = started ? abortController.signal : undefined;
+    const isFirstSync = !getRuntimeState(deps.db).firstSyncCompleted;
+
+    // Release each source as soon as it finishes so a slow source never blocks fast ones.
+    const perSourcePromises = availableDueSources.map((source) => {
+      runningSources.add(source);
+      const sourcePromise = runBoardPoll({
+        db: deps.db,
+        sqlite: deps.sqlite,
+        eventBus: deps.eventBus,
+        fetchImpl: overrideFetchImpl ?? deps.fetchImpl,
+        sources: [source],
+        minIntervalMs: 0,
+        signal,
+        skipMaintenance: true,
+      }).finally(() => {
+        runningSources.delete(source);
+        activePromises.delete(sourcePromise);
+      });
+      activePromises.add(sourcePromise);
+      return sourcePromise;
+    });
+
+    const results = await Promise.all(perSourcePromises);
+    const maintenance = maybeRunMaintenance();
+
+    const combined: PollRunResult = {
+      isFirstSync,
+      boardsPolled: results.reduce((sum, item) => sum + item.boardsPolled, 0),
+      boardsCoolingDown: results[0]?.boardsCoolingDown ?? 0,
+      discoveredCount: results.reduce((sum, item) => sum + item.discoveredCount, 0),
+      existingCount: results.reduce((sum, item) => sum + item.existingCount, 0),
+      unreadableCount: results.reduce((sum, item) => sum + item.unreadableCount, 0),
+      passedCount: results.reduce((sum, item) => sum + item.passedCount, 0),
+      skippedCount: results.reduce((sum, item) => sum + item.skippedCount, 0),
+      createdApplicationIds: results.flatMap((item) => item.createdApplicationIds),
+      queuedPrepareIds: results.flatMap((item) => item.queuedPrepareIds),
+      boardErrors: results.flatMap((item) => item.boardErrors),
+      reopenedCount: results.reduce((sum, item) => sum + item.reopenedCount, 0),
+      closedCount:
+        results.reduce((sum, item) => sum + item.closedCount, 0) + maintenance.closedCount,
+      deletedCount:
+        results.reduce((sum, item) => sum + item.deletedCount, 0) + maintenance.deletedCount,
+    };
+
+    deps.onPollComplete?.(combined);
+    return combined;
+  };
+
+  const stop = async (): Promise<void> => {
+    stopping = true;
+    started = false;
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    abortController.abort();
+    await Promise.allSettled([...activePromises]);
+  };
+
+  return {
+    start,
+    stop,
+    tick,
+    kick,
+    scanNow,
+    getRunningSources: () => new Set(runningSources),
+  };
+}

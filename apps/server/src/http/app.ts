@@ -115,10 +115,10 @@ import { createOnboardingAgentsManager, type readResearchPage } from "../onboard
 import {
   ensureApplicationForPosting,
   ingestJobByUrl,
-  runBoardPoll,
   runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
+import { type PollScheduler, createPollScheduler } from "../pipeline/scheduler.js";
 import { dismissCompany, dismissPosting, restorePostings } from "../postings/dismissal.js";
 import {
   claimNextPrepareJob,
@@ -231,7 +231,13 @@ export interface CreateAppDependencies {
   /** Opens a posting's page for the Submit Runner. Defaults to headless Google Chrome. */
   openSubmitPage?: OpenSubmitPage;
   submitTiming?: Partial<SubmitTiming>;
+  /** Start the background per-source polling scheduler on app creation. Defaults to false. */
+  startScheduler?: boolean;
+  /** Override the background scheduler check interval in milliseconds. */
+  schedulerCheckIntervalMs?: number;
 }
+
+export type NightswatchApp = Hono & { scheduler: PollScheduler };
 
 async function readOptionalJsonBody(c: Context): Promise<JsonParseResult> {
   const raw = await c.req.text();
@@ -286,13 +292,12 @@ function serveStaticOrSpa(webDistDir: string, requestPathname: string): Response
   });
 }
 
-export function createApp(deps: CreateAppDependencies): Hono {
+export function createApp(deps: CreateAppDependencies): NightswatchApp {
   const { db, sqlite, config, eventBus } = deps;
   const startedAtMs = deps.startedAtMs ?? Date.now();
   const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
 
   const app = new Hono();
-  let scanInFlight = false;
   let harvestInFlight: Promise<unknown> | null = null;
   failInterruptedHarvestRuns(db, "settings");
 
@@ -347,6 +352,18 @@ export function createApp(deps: CreateAppDependencies): Hono {
   recoverInterruptedSubmitRuns(db);
   prepareQueue.kick();
   submitQueue.kick();
+
+  const scheduler = createPollScheduler({
+    db,
+    sqlite,
+    eventBus,
+    fetchImpl: deps.fetchImpl,
+    onPollComplete: () => prepareQueue.kick(),
+    checkIntervalMs: deps.schedulerCheckIntervalMs,
+  });
+  if (deps.startScheduler) {
+    scheduler.start();
+  }
   const PROVIDER_CACHE_TTL_MS = 60_000;
   let cachedProviders: {
     data: z.infer<typeof ProvidersHealthResponseSchema>["providers"];
@@ -435,6 +452,9 @@ export function createApp(deps: CreateAppDependencies): Hono {
       daemonState: updated.daemonState,
       updatedAt: updated.updatedAt,
     });
+    if (updated.daemonState === "running") {
+      scheduler.kick();
+    }
 
     return c.json(getMissionControl(db), 200);
   });
@@ -709,27 +729,16 @@ export function createApp(deps: CreateAppDependencies): Hono {
       daemonState: runtime.daemonState,
       updatedAt: runtime.updatedAt,
     });
+    scheduler.kick();
     return c.json(missionControl, 200);
   });
 
   app.post("/api/scan", async (c) => {
-    if (scanInFlight) {
+    const result = await scheduler.scanNow();
+    if (result === null) {
       return c.json({ error: "A board scan is already in progress" }, 409);
     }
-
-    scanInFlight = true;
-    try {
-      const result = await runBoardPoll({
-        db,
-        sqlite,
-        eventBus,
-        fetchImpl: deps.fetchImpl,
-      });
-      prepareQueue.kick();
-      return c.json(ScanNowResponseSchema.parse(result), 200);
-    } finally {
-      scanInFlight = false;
-    }
+    return c.json(ScanNowResponseSchema.parse(result), 200);
   });
 
   app.get("/api/boards", (c) => {
@@ -1600,5 +1609,5 @@ export function createApp(deps: CreateAppDependencies): Hono {
     return c.json({ error: "Not found" }, 404);
   });
 
-  return app;
+  return Object.assign(app, { scheduler });
 }

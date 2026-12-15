@@ -126,12 +126,20 @@ export const jobPostings = sqliteTable(
     closedReason: text("closed_reason"),
     /** Set by Dismiss. The posting leaves findings; any application on it is kept. */
     dismissedAt: text("dismissed_at"),
+    /** Set on initial-sync / first-board-poll backlog postings so they stay in the seen-set without surfacing in Recent Findings. */
+    baselined: integer("baselined", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
     uniqueIndex("idx_job_postings_source_external").on(table.source, table.externalId),
     index("idx_job_postings_board_closed").on(table.boardId, table.closedAt),
     index("idx_job_postings_closed_at").on(table.closedAt),
     index("idx_job_postings_verdict").on(table.filterVerdict),
+    index("idx_job_postings_findings").on(
+      table.filterVerdict,
+      table.closedAt,
+      table.dismissedAt,
+      table.baselined,
+    ),
     check(
       "job_postings_closure",
       sql`(${table.closedAt} IS NULL) = (${table.closedReason} IS NULL)`,

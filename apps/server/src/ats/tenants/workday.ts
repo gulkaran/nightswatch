@@ -198,7 +198,7 @@ export const workdayAdapter: TenantAdapter = {
   source: "workday",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: 0,
+  pollIntervalMs: 60 * 60_000,
   crawlPatterns: [{ kind: "subdomain", domain: "myworkdayjobs.com" }],
   parseUrl(url) {
     if (!HOST.test(url.host)) return null;

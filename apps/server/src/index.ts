@@ -14,6 +14,7 @@ const app = createApp({
   config,
   eventBus,
   startedAtMs,
+  startScheduler: true,
 });
 
 const server = serve(
@@ -42,7 +43,10 @@ function shutdown(signal: string): void {
   }
   shuttingDown = true;
   process.stdout.write(`${JSON.stringify({ event: "server.stopping", signal })}\n`);
-  server.close(() => {
+  const serverClosed = new Promise<void>((resolve) => {
+    server.close(() => resolve());
+  });
+  void Promise.all([app.scheduler.stop(), serverClosed]).finally(() => {
     dbHandle.close();
     process.exit(0);
   });

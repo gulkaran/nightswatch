@@ -157,9 +157,9 @@ describe("harvestBoards", () => {
     expect(report?.candidateCount).toBe(3);
     expect(report?.error).toBeNull();
     expect(report?.crawlFailures).toEqual([
-      "CC-MAIN-2026-47-index page 0: body cut, kept the complete records before it",
-      "CC-MAIN-2026-39-index: page count: HTTP 504",
-      "CC-MAIN-2026-47-index page 1: HTTP 504",
+      "CC-MAIN-2026-47 block 0: body cut, kept the complete records before it",
+      "CC-MAIN-2026-39: cluster.idx: HTTP 504",
+      "CC-MAIN-2026-47 block 1: HTTP 504",
     ]);
     expect(inserted.map((board) => [board.boardToken, board.company])).toEqual([
       ["kept", "Kept"],

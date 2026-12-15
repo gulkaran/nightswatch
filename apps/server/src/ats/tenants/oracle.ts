@@ -195,7 +195,7 @@ export const oracleAdapter: TenantAdapter = {
   source: "oracle",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: 0,
+  pollIntervalMs: 60 * 60_000,
   crawlPatterns: [{ kind: "subdomain", domain: "oraclecloud.com" }],
   parseUrl(url) {
     if (!HOST.test(url.host)) return null;

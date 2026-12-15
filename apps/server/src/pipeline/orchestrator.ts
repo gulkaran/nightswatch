@@ -252,6 +252,9 @@ export async function ingestNormalizedPosting(input: {
   /** Catalog board that listed or owns the posting, or null when the catalog has none. */
   boardId: string | null;
   indexOnly: boolean;
+  baselined?: boolean;
+  /** Only explicit user actions (such as pasting a URL) clear an existing baseline flag. */
+  unbaseline?: boolean;
 }): Promise<IngestPostingResult> {
   const existingPosting = input.db
     .select()
@@ -282,6 +285,9 @@ export async function ingestNormalizedPosting(input: {
     }
     if (existingPosting.publishedAt === null && input.posting.publishedAt !== null) {
       patch.publishedAt = input.posting.publishedAt;
+    }
+    if (existingPosting.baselined && input.unbaseline === true) {
+      patch.baselined = false;
     }
     if (Object.keys(patch).length > 0) {
       input.db.update(jobPostings).set(patch).where(eq(jobPostings.id, existingPosting.id)).run();
@@ -340,6 +346,7 @@ export async function ingestNormalizedPosting(input: {
       publishedAt: input.posting.publishedAt,
       discoveredAt,
       lastSeenAt: discoveredAt,
+      baselined: input.baselined ?? false,
     })
     .run();
 
@@ -408,13 +415,20 @@ export async function runBoardPoll(input: {
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
   fetchImpl?: typeof fetch;
+  sources?: readonly SourceId[];
+  minIntervalMs?: number;
+  signal?: AbortSignal;
+  skipMaintenance?: boolean;
 }): Promise<PollRunResult> {
   const isFirstSync = !getRuntimeState(input.db).firstSyncCompleted;
-  // With Auto Prepare off, new postings wait as findings until the user acts on them.
-  const indexOnly = isFirstSync || !getAppSettings(input.db).autoPrepare;
+  const autoPrepare = getAppSettings(input.db).autoPrepare;
   const startedAt = new Date();
-  const dueBoards = listDueBoards(input.db, startedAt).filter((board) =>
-    isPollDue(board, startedAt),
+  const sourceSet = input.sources ? new Set(input.sources) : null;
+  const minIntervalMs = input.minIntervalMs ?? 0;
+  const dueBoards = listDueBoards(input.db, startedAt).filter(
+    (board) =>
+      (sourceSet === null || sourceSet.has(board.source)) &&
+      isPollDue(board, startedAt, minIntervalMs),
   );
   const boardsCoolingDown = countCoolingDownBoards(input.db, startedAt);
 
@@ -430,6 +444,12 @@ export async function runBoardPoll(input: {
   const boardErrors: BoardScanError[] = [];
 
   const handleAttempt = async (attempt: BoardPollAttempt<Board>) => {
+    // Intentional cancellation (such as daemon shutdown) must never mutate board health or
+    // record partial/unclean outcomes as failures.
+    if (input.signal?.aborted) {
+      return;
+    }
+
     const { board } = attempt;
     const reportFailure = (failure: BoardFailure) => {
       recordBoardPoll(input.db, board, { kind: "failed", failure });
@@ -453,9 +473,11 @@ export async function runBoardPoll(input: {
     unreadableCount += outcome.unreadableExternalIds.length;
     claimPostingsForBoard(input.db, board, outcome.seenExternalIds);
 
-    // A board's backlog is indexed, not queued, until its first successful poll, the same way
-    // the first sync is, so a new board never floods the pipeline with old postings.
-    const boardIndexOnly = indexOnly || board.lastSuccessAt === null;
+    // A board's backlog is baselined and indexed without queueing until its first successful
+    // poll, the same way the first sync is, so initial backlogs stay in the seen-set without
+    // flooding Recent Findings or the Prepare queue.
+    const boardBaselined = isFirstSync || board.lastSuccessAt === null;
+    const boardIndexOnly = boardBaselined || !autoPrepare;
     let boardDiscoveredCount = 0;
 
     for (const posting of outcome.postings) {
@@ -466,6 +488,7 @@ export async function runBoardPoll(input: {
         posting,
         boardId: board.id,
         indexOnly: boardIndexOnly,
+        baselined: boardBaselined,
       });
 
       if (!ingested.created) {
@@ -533,30 +556,32 @@ export async function runBoardPoll(input: {
 
   await pollBoards(dueBoards, {
     fetchImpl: input.fetchImpl,
+    signal: input.signal,
     seenExternalIdsFor: (source: SourceId) => loadSeenExternalIds(input.db, source, startedAt),
     onAttempt: handleAttempt,
   });
 
-  if (isFirstSync) {
+  if (isFirstSync && !input.signal?.aborted) {
     updateRuntimeState(input.db, { firstSyncCompleted: true });
   }
 
   const finishedAt = new Date();
-  const safetyClosedCount = applyBoardSafetyNets(input.db, finishedAt);
-  closedCount += safetyClosedCount;
-  const deletedCount = deleteExpiredPostings(
-    input.db,
-    getAppSettings(input.db).deleteClosedPostingsAfterDays,
-    finishedAt,
-  );
+  let safetyClosedCount = 0;
+  let deletedCount = 0;
+  if (!input.skipMaintenance && !input.signal?.aborted) {
+    const maintenance = runCatalogMaintenance(input.db, input.eventBus, finishedAt);
+    safetyClosedCount = maintenance.closedCount;
+    deletedCount = maintenance.deletedCount;
+    closedCount += safetyClosedCount;
+  }
 
-  if (safetyClosedCount > 0 || deletedCount > 0 || isFirstSync) {
+  if (isFirstSync && !input.signal?.aborted && safetyClosedCount === 0 && deletedCount === 0) {
     input.eventBus?.publish({
       type: "postings.updated",
       discoveredCount: 0,
       reopenedCount: 0,
-      closedCount: safetyClosedCount,
-      deletedCount,
+      closedCount: 0,
+      deletedCount: 0,
       updatedAt: finishedAt.toISOString(),
     });
   }
@@ -577,6 +602,34 @@ export async function runBoardPoll(input: {
     closedCount,
     deletedCount,
   };
+}
+
+/**
+ * Runs catalog-wide board safety nets and closed-posting retention cleanup. Call only when no
+ * board polls are active so safety nets never race with an in-flight poll.
+ */
+export function runCatalogMaintenance(
+  db: AppDatabase,
+  eventBus?: EventBus,
+  now: Date = new Date(),
+): { closedCount: number; deletedCount: number } {
+  const closedCount = applyBoardSafetyNets(db, now);
+  const deletedCount = deleteExpiredPostings(
+    db,
+    getAppSettings(db).deleteClosedPostingsAfterDays,
+    now,
+  );
+  if (closedCount > 0 || deletedCount > 0) {
+    eventBus?.publish({
+      type: "postings.updated",
+      discoveredCount: 0,
+      reopenedCount: 0,
+      closedCount,
+      deletedCount,
+      updatedAt: now.toISOString(),
+    });
+  }
+  return { closedCount, deletedCount };
 }
 
 /**
@@ -665,6 +718,8 @@ export async function ingestJobByUrl(input: {
     posting,
     boardId: board?.id ?? null,
     indexOnly: false,
+    baselined: false,
+    unbaseline: true,
   });
   // A successful direct fetch is evidence the posting is live.
   markPostingsListed(input.db, posting.source, [posting.externalId], new Date());

@@ -9,6 +9,7 @@
       ".nightswatch/**",
       "apps/server/drizzle/**",
       "apps/server/src/skills/freehire-dictionary.ts",
+      "apps/server/boards-snapshot.json",
       "artifacts/**"
     ]
   },

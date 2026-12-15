@@ -43,7 +43,10 @@ export interface HarvestOptions {
   probeConcurrency?: number;
   probeIntervalMs?: number;
   probeTimeoutMs?: number;
-  crawl?: Pick<CrawlClientOptions, "retryDelaysMs" | "requestTimeoutMs">;
+  crawl?: Pick<
+    CrawlClientOptions,
+    "retryDelaysMs" | "requestTimeoutMs" | "snapshotCount" | "maxPagesPerSnapshot"
+  >;
   log?: (line: string) => void;
   onSourceReport?: (report: BoardHarvestSourceReport) => void;
 }

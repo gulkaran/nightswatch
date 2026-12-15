@@ -92,7 +92,7 @@ export const icimsAdapter: TenantAdapter = {
   crawlPatterns: [{ kind: "subdomain", domain: "icims.com" }],
   maxConcurrentBoards: 2,
   boardTimeoutMs: 30 * 60_000,
-  pollIntervalMs: 0,
+  pollIntervalMs: 30 * 60_000,
   parseUrl,
   async probeListing(boardToken, options) {
     return probeDetails(await listing(boardToken, options), ({ externalId, url }) =>

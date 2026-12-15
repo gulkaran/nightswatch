@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { cdxUrlPattern, sweepCommonCrawl } from "./commoncrawl.js";
+import { cdxUrlPattern, surtPrefix, sweepCommonCrawl } from "./commoncrawl.js";
 import { BOARD_PROBERS, parseBoardUrl } from "./probers.js";
 import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs, json } from "./test-web.js";
 
 describe("Common Crawl sweep", () => {
+  it("converts path and subdomain patterns to SURT prefixes", () => {
+    expect(surtPrefix({ kind: "path", host: "job-boards.greenhouse.io" })).toBe(
+      "io,greenhouse,job-boards)/",
+    );
+    expect(surtPrefix({ kind: "path", host: "Jobs.Lever.Co" })).toBe("co,lever,jobs)/");
+    expect(surtPrefix({ kind: "subdomain", domain: "myworkdayjobs.com" })).toBe(
+      "com,myworkdayjobs,",
+    );
+  });
+
   it("globs a subdomain platform by host only, never with a trailing path glob", () => {
     expect(cdxUrlPattern({ kind: "path", host: "jobs.lever.co" })).toBe("jobs.lever.co/*");
     expect(cdxUrlPattern({ kind: "subdomain", domain: "myworkdayjobs.com" })).toBe(
@@ -33,7 +43,60 @@ describe("Common Crawl sweep", () => {
     expect(sweep.snapshotsFailed).toBe(2);
   });
 
-  it("retries a 504 from the index before giving up on a page", async () => {
+  it("binary-searches a large cluster.idx and filters boundary blocks by SURT prefix", async () => {
+    // Build >100 KB of cluster.idx entries so binary search is exercised.
+    const fillerBefore = Array.from({ length: 1_100 }, (_, i) => ({
+      surtKey: `com,aaa${String(i).padStart(4, "0")})/page`,
+      body: cdxLines([`https://aaa${String(i).padStart(4, "0")}.com/page`]),
+    }));
+    const fillerAfter = Array.from({ length: 1_100 }, (_, i) => ({
+      surtKey: `org,zzz${String(i).padStart(4, "0")})/page`,
+      body: cdxLines([`https://zzz${String(i).padStart(4, "0")}.org/page`]),
+    }));
+
+    const web = createFakeWeb({
+      rawSnapshots: {
+        "CC-MAIN-2026-47": [
+          ...fillerBefore,
+          // Preceding block starts before io,greenhouse,boards)/ but ends with a matching record.
+          {
+            surtKey: "io,greenhouse,api)/v1/status",
+            body: cdxLines([
+              "https://api.greenhouse.io/v1/status",
+              "https://boards.greenhouse.io/in-leading-block/jobs/1",
+            ]),
+          },
+          // Matching block ends with records from a later host that must be filtered out.
+          {
+            surtKey: "io,greenhouse,boards)/middle/jobs/2",
+            body: cdxLines([
+              "https://boards.greenhouse.io/middle/jobs/2",
+              "https://careers.greenhouse.io/should-be-ignored",
+            ]),
+          },
+          {
+            surtKey: "io,greenhouse,careers)/other",
+            body: cdxLines(["https://careers.greenhouse.io/other"]),
+          },
+          ...fillerAfter,
+        ],
+      },
+    });
+
+    const sweep = await sweepCommonCrawl(
+      { kind: "path", host: "boards.greenhouse.io" },
+      (url) => url.pathname.split("/")[1] ?? null,
+      { fetchImpl: web.fetch, retryDelaysMs: [], snapshotCount: 1 },
+    );
+
+    expect([...sweep.tokens].sort()).toEqual(["in-leading-block", "middle"]);
+    expect(sweep.snapshotsFailed).toBe(0);
+    // Binary search should fetch cluster.idx in O(log N) range requests, not read all 2,200 blocks.
+    const shardRequests = web.requests.filter((u) => u.endsWith("cdx-00000.gz"));
+    expect(shardRequests).toHaveLength(2);
+  });
+
+  it("retries a 504 from the index before giving up on a block", async () => {
     let calls = 0;
     const web = createFakeWeb({
       cdx: {
@@ -88,8 +151,8 @@ describe("Common Crawl sweep", () => {
     expect([...sweep.tokens].sort()).toEqual(["recovered", "steady"]);
     expect(order).toEqual(["flaky#1", "steady", "flaky#2"]);
     expect(sweep.failures).toEqual([
-      "CC-MAIN-2026-43-index: page count: HTTP 504",
-      "CC-MAIN-2026-39-index: page count: HTTP 504",
+      "CC-MAIN-2026-43: cluster.idx: HTTP 504",
+      "CC-MAIN-2026-39: cluster.idx: HTTP 504",
     ]);
   });
 });
