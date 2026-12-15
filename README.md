@@ -5,19 +5,19 @@
 <h1 align="center">Nightswatch</h1>
 
 <p align="center">
-  Self-hosted job search app that polls company boards directly, tailors your LaTeX resume, and fills applications in Chrome.
+  Self-hosted job search app that finds roles on company boards, tailors your resume, and helps you apply.
 </p>
 
 ![Nightswatch Mission Control](./.github/readme/hero.png)
 
-Nightswatch checks company job boards on a schedule and filters postings against your profile. It uses the local `claude`, `codex`, or `agy` CLI you already pay for, so it needs no API keys. Everything lives in SQLite on your machine.
+Nightswatch checks company job boards for you and shows roles that match your profile. It runs on your own machine using the Claude, Codex, or Antigravity subscription you already pay for. You do not need API keys or another subscription.
 
 ## How it works
 
-1. **Poll.** Nightswatch reads employer boards like Greenhouse, Ashby, Lever, and Workday directly instead of scraping job aggregators.
-2. **Score.** Nightswatch filters and scores each posting from 0 to 100 against your profile without an AI call.
-3. **Prepare.** Pick a role to capture its form, tailor your LaTeX resume with Tectonic, and draft each answer.
-4. **Submit.** Review the resume diff and answers, then submit in headless Chrome on supported boards or autofill in your own browser with the Chrome extension.
+1. **Find roles.** Nightswatch pulls open roles straight from company boards like Greenhouse, Ashby, Lever, and Workday instead of job aggregators.
+2. **Match to your profile.** Nightswatch filters and scores each posting from 0 to 100 against your skills, experience, and target roles.
+3. **Prepare applications.** Pick a role and Nightswatch tailors your resume, shows you every edit, and drafts answers to the application questions.
+4. **Review and submit.** Approve what looks right, then submit in one click on supported boards or autofill the page with the Chrome extension.
 
 ![Nightswatch inline resume diff](./.github/readme/application-view.png)
 
