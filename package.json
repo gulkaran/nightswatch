@@ -1,5 +1,5 @@
 {
-  "name": "nightswatch-v2",
+  "name": "nightswatch",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.26.0",
