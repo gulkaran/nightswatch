@@ -13,25 +13,29 @@ import {
   FileText,
   GitCompare,
   Lock,
+  Redo2,
   RotateCw,
   Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-type ResumeViewTab = "diff" | "pdf";
+const resumeTabs = [
+  { id: "diff", label: "Diff", icon: GitCompare },
+  { id: "pdf", label: "PDF", icon: FileText },
+  { id: "trace", label: "Trace", icon: Activity },
+] as const;
+type ResumeViewTab = (typeof resumeTabs)[number]["id"];
 
 export function ResumeSection() {
   const { application, tailoredResume, readOnly } = useApplicationDetail();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<ResumeViewTab>("diff");
-  const [showCompletedTrace, setShowCompletedTrace] = useState(false);
   const [optimisticStartedAt, setOptimisticStartedAt] = useState<string | null>(null);
   const [tailorError, setTailorError] = useState<string | null>(null);
   const prevAppIdRef = useRef(application.id);
   if (prevAppIdRef.current !== application.id) {
     prevAppIdRef.current = application.id;
     setActiveTab("diff");
-    setShowCompletedTrace(false);
     setOptimisticStartedAt(null);
     setTailorError(null);
   }
@@ -53,7 +57,7 @@ export function ResumeSection() {
   const tailorMutation = useMutation({
     mutationFn: () => tailorApplicationResume(application.id),
     onMutate: () => {
-      setShowCompletedTrace(false);
+      if (activeTab === "trace") setActiveTab("diff");
       setTailorError(null);
       setOptimisticStartedAt(new Date().toISOString());
     },
@@ -111,71 +115,45 @@ export function ResumeSection() {
     return liveTrace;
   }, [application.id, liveTrace, optimisticStartedAt, tailorMutation.isPending]);
 
-  const showTraceInsteadOfResume =
-    isTailoringRunning ||
-    (activeTrace?.status === "failed" && tailoredResume === null) ||
-    (showCompletedTrace && activeTrace !== null);
-
+  const showLiveTrace = isTailoringRunning || (activeTrace?.status === "failed" && !tailoredResume);
+  const view = activeTab === "trace" && !activeTrace ? "diff" : activeTab;
   const traceShowsFailureBanner =
-    showTraceInsteadOfResume && activeTrace?.status === "failed" && Boolean(activeTrace.error);
-
-  const hasStructuredDiff = Boolean(tailoredResume?.resumeJson && tailoredResume?.baseResumeJson);
+    (showLiveTrace || view === "trace") &&
+    activeTrace?.status === "failed" &&
+    Boolean(activeTrace.error);
+  const TailorIcon = tailoredResume ? Redo2 : Sparkles;
 
   return (
     <div className="space-y-5 py-2">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
-            Tailored Resume
-          </h1>
-          <p className="mt-0.5 text-xs text-secondary-label">
-            {isTailoringRunning
-              ? "Following live agent trace while tailoring your resume."
-              : "Inline diff against your base resume and compiled 1-page PDF."}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {!isTailoringRunning && activeTrace !== null && tailoredResume !== null ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowCompletedTrace((prev) => !prev)}
-            >
-              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-              {showCompletedTrace ? "View resume" : "View trace"}
-            </Button>
-          ) : null}
-
-          {readOnly ? (
-            <Badge variant="secondary" className="gap-1">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              Read-only
-            </Badge>
-          ) : (
-            <>
-              <Button
-                variant={tailoredResume === null ? "default" : "outline"}
-                size="sm"
-                disabled={isTailoringRunning}
-                onClick={() => tailorMutation.mutate()}
-              >
-                {isTailoringRunning ? (
-                  <>
-                    <RotateCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    Tailoring…
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    {tailoredResume === null ? "Tailor resume" : "Re-tailor"}
-                  </>
-                )}
-              </Button>
-              <Badge variant="info">Editable draft</Badge>
-            </>
-          )}
-        </div>
+        <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
+          Tailored Resume
+        </h1>
+        {readOnly ? (
+          <Badge variant="secondary" className="gap-1">
+            <Lock className="h-3 w-3" aria-hidden="true" />
+            Read-only
+          </Badge>
+        ) : (
+          <Button
+            variant={tailoredResume === null ? "default" : "outline"}
+            size="sm"
+            disabled={isTailoringRunning}
+            onClick={() => tailorMutation.mutate()}
+          >
+            {isTailoringRunning ? (
+              <>
+                <RotateCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                Tailoring…
+              </>
+            ) : (
+              <>
+                <TailorIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                {tailoredResume === null ? "Tailor resume" : "Re-tailor"}
+              </>
+            )}
+          </Button>
+        )}
       </header>
 
       {tailorError && !traceShowsFailureBanner ? (
@@ -190,7 +168,7 @@ export function ResumeSection() {
         </div>
       ) : null}
 
-      {showTraceInsteadOfResume && activeTrace ? (
+      {showLiveTrace && activeTrace ? (
         <TailorTraceWaterfall trace={activeTrace} />
       ) : tailoredResume === null ? (
         <div className="rounded-xl border border-dashed border-border bg-muted/30 px-5 py-8 text-center">
@@ -217,51 +195,37 @@ export function ResumeSection() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="tablist"
-              aria-label="Resume view mode"
-              className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "diff"}
-                onClick={() => setActiveTab("diff")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeTab === "diff"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <GitCompare className="h-3.5 w-3.5" aria-hidden="true" />
-                Diff
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "pdf"}
-                onClick={() => setActiveTab("pdf")}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeTab === "pdf"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                PDF
-              </button>
-            </div>
-
-            <Badge variant="secondary">
-              <span className="tabular-nums">{tailoredResume.diffHunks.length}</span>{" "}
-              {tailoredResume.diffHunks.length === 1 ? "change" : "changes"}
-            </Badge>
+          <div
+            role="tablist"
+            aria-label="Resume view mode"
+            className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5"
+          >
+            {resumeTabs.map(({ id, label, icon: Icon }) =>
+              id === "trace" && !activeTrace ? null : (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === id}
+                  onClick={() => setActiveTab(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    view === id
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {label}
+                </button>
+              ),
+            )}
           </div>
 
-          {activeTab === "diff" ? (
+          {view === "trace" && activeTrace ? (
+            <TailorTraceWaterfall trace={activeTrace} />
+          ) : view === "diff" ? (
             <section aria-label="Inline resume diff">
-              {hasStructuredDiff && tailoredResume.baseResumeJson && tailoredResume.resumeJson ? (
+              {tailoredResume.baseResumeJson && tailoredResume.resumeJson ? (
                 <ResumeDiffSheet
                   baseResume={tailoredResume.baseResumeJson}
                   tailoredResume={tailoredResume.resumeJson}
