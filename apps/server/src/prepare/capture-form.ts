@@ -155,6 +155,8 @@ const GreenhouseFormSchema = z.object({
     })
     .nullish(),
   location_questions: GreenhouseQuestionListSchema,
+  /** `employment_required` or `employment_optional` when the form asks for the latest job. */
+  employment: z.string().nullish(),
   /** `education_required` or `education_optional` when the form asks for school and degree. */
   education: z.string().nullish(),
 });
@@ -212,6 +214,53 @@ function greenhouseQuestionFields(questions: readonly GreenhouseQuestion[]): For
     }
   }
   return fields;
+}
+
+const MONTH_OPTIONS: FieldOption[] = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+].map((label, index) => ({ id: String(index + 1), label }));
+
+/**
+ * The board's Employment section, in page order. A current role has no end date, so the end
+ * fields are stored optional; the page marks them required while it renders them.
+ */
+function greenhouseEmploymentFields(required: boolean): FormField[] {
+  const text = (label: string, isRequired: boolean) =>
+    hashedField({ label, kind: "text", required: isRequired, source: "api", options: null });
+  const month = (label: string, isRequired: boolean) =>
+    hashedField({
+      label,
+      kind: "single_choice",
+      required: isRequired,
+      source: "api",
+      options: { mode: "static", options: MONTH_OPTIONS },
+    });
+  return [
+    text("Company name", required),
+    text("Title", required),
+    month("Start date month", required),
+    text("Start date year", required),
+    month("End date month", false),
+    text("End date year", false),
+    hashedField({
+      label: "Current role",
+      kind: "boolean",
+      required: false,
+      source: "api",
+      options: null,
+    }),
+  ];
 }
 
 async function greenhouseEducationFields(
@@ -286,6 +335,9 @@ async function captureGreenhouseForm(
           }
         : field,
     );
+  }
+  if (form.employment === "employment_required" || form.employment === "employment_optional") {
+    fields.push(...greenhouseEmploymentFields(form.employment === "employment_required"));
   }
   if (form.education === "education_required" || form.education === "education_optional") {
     fields.push(

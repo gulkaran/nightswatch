@@ -140,6 +140,99 @@ describe("captureFormSchema", () => {
     expect(requested).toHaveLength(3);
   });
 
+  describe("Greenhouse employment", () => {
+    const COINBASE_JOB =
+      "https://boards-api.greenhouse.io/v1/boards/coinbase/jobs/8401028?questions=true";
+    const coinbaseJob = readTestdata("greenhouse-coinbase-8401028.json") as Record<string, unknown>;
+
+    async function captureCoinbase(job: Record<string, unknown>): Promise<FormField[]> {
+      const captured = await captureFormSchema(
+        { source: "greenhouse", boardToken: "coinbase", externalId: "8401028" },
+        {
+          fetchImpl: routeFetch({
+            [COINBASE_JOB]: job,
+            "https://boards-api.greenhouse.io/v1/boards/coinbase/education/degrees": { items: [] },
+            "https://boards-api.greenhouse.io/v1/boards/coinbase/education/disciplines": {
+              items: [],
+            },
+          }),
+        },
+      );
+      return captured.fields;
+    }
+
+    /** Label, kind, and required for the Employment section and the education field after it. */
+    function employmentSection(fields: readonly FormField[]) {
+      const start = fields.findIndex((field) => field.label === "Company name");
+      return fields
+        .slice(start, start + 8)
+        .map((field) => [field.label, field.kind, field.required, field.source]);
+    }
+
+    it("adds the Employment section before education", async () => {
+      const fields = await captureCoinbase(coinbaseJob);
+
+      for (const field of fields) {
+        expect(FormFieldSchema.parse(field)).toEqual(field);
+      }
+      // A current role has no end date, so End date stays optional.
+      expect(employmentSection(fields)).toEqual([
+        ["Company name", "text", true, "api"],
+        ["Title", "text", true, "api"],
+        ["Start date month", "single_choice", true, "api"],
+        ["Start date year", "text", true, "api"],
+        ["End date month", "single_choice", false, "api"],
+        ["End date year", "text", false, "api"],
+        ["Current role", "boolean", false, "api"],
+        ["School", "single_choice", true, "api"],
+      ]);
+      for (const label of ["Start date month", "End date month"]) {
+        const month = fields.find((field) => field.label === label) as FormField;
+        expect(month.options).toEqual({
+          mode: "static",
+          options: [
+            { id: "1", label: "January" },
+            { id: "2", label: "February" },
+            { id: "3", label: "March" },
+            { id: "4", label: "April" },
+            { id: "5", label: "May" },
+            { id: "6", label: "June" },
+            { id: "7", label: "July" },
+            { id: "8", label: "August" },
+            { id: "9", label: "September" },
+            { id: "10", label: "October" },
+            { id: "11", label: "November" },
+            { id: "12", label: "December" },
+          ],
+        });
+      }
+    });
+
+    it("marks no employment field required when the posting makes it optional", async () => {
+      const fields = await captureCoinbase({ ...coinbaseJob, employment: "employment_optional" });
+
+      expect(employmentSection(fields).slice(0, 7)).toEqual([
+        ["Company name", "text", false, "api"],
+        ["Title", "text", false, "api"],
+        ["Start date month", "single_choice", false, "api"],
+        ["Start date year", "text", false, "api"],
+        ["End date month", "single_choice", false, "api"],
+        ["End date year", "text", false, "api"],
+        ["Current role", "boolean", false, "api"],
+      ]);
+    });
+
+    it("adds no employment fields when the posting doesn't ask", async () => {
+      const { employment: _, ...withoutEmployment } = coinbaseJob;
+      const labels = (await captureCoinbase(withoutEmployment)).map((field) => field.label);
+
+      expect(labels).toContain("School");
+      for (const label of ["Company name", "Title", "Start date month", "Current role"]) {
+        expect(labels).not.toContain(label);
+      }
+    });
+  });
+
   it("reads the Ashby application form and its surveys", async () => {
     const captured = await captureFormSchema(
       { source: "ashby", boardToken: "openai", externalId: "240d459b-696d-43eb-8497-fab3e56ecd9b" },
