@@ -113,6 +113,9 @@ import {
   UpdateStagePromptRequestSchema,
   type UpdateStagePromptResponse,
   UpdateStagePromptResponseSchema,
+  UsagePlansResponseSchema,
+  type UsageRange,
+  UsageResponseSchema,
 } from "@nightswatch/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -121,6 +124,8 @@ export const API_ENDPOINTS = {
   authLogin: "/api/auth/login",
   health: "/api/health",
   missionControl: "/api/mission-control",
+  usage: (range: UsageRange) => `/api/usage?range=${range}`,
+  usagePlans: "/api/usage/plans",
   runtime: "/api/runtime",
   runtimeVisit: "/api/runtime/visit",
   onboarding: "/api/onboarding",
@@ -181,6 +186,8 @@ export const API_ENDPOINTS = {
 export const queryKeys = {
   health: ["health"] as const,
   missionControl: ["mission-control"] as const,
+  usage: (range: UsageRange) => ["usage", range] as const,
+  usagePlans: ["usage-plans"] as const,
   onboarding: ["onboarding"] as const,
   providers: ["providers"] as const,
   settings: ["settings"] as const,
@@ -315,6 +322,22 @@ export function fetchMissionControl(fetchImpl?: FetchLike): Promise<MissionContr
   return requestJson({
     url: API_ENDPOINTS.missionControl,
     parse: (payload) => parseApiResponse(MissionControlResponseSchema, payload, "mission control"),
+    fetchImpl,
+  });
+}
+
+export function fetchUsage(range: UsageRange, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.usage(range),
+    parse: (payload) => parseApiResponse(UsageResponseSchema, payload, "usage"),
+    fetchImpl,
+  });
+}
+
+export function fetchUsagePlans(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.usagePlans,
+    parse: (payload) => parseApiResponse(UsagePlansResponseSchema, payload, "usage plans"),
     fetchImpl,
   });
 }
@@ -1226,6 +1249,7 @@ export function useNightswatchEvents(): SseConnectionStatus {
           break;
         case "application.updated":
           setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: ["usage"] });
           void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
           void queryClient.invalidateQueries({
             queryKey: queryKeys.application(parsed.applicationId),

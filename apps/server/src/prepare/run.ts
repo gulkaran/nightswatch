@@ -28,6 +28,7 @@ import {
 import type { FinalResumeValidator } from "../resume/index.js";
 import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
 import { enqueueSubmit } from "../submit/runs.js";
+import { usageRecorder } from "../usage/record.js";
 import { type CapturablePosting, captureFormSchema } from "./capture-form.js";
 import { draftAnswers } from "./draft-answers.js";
 import { type EnqueuePrepareResult, enqueuePrepare } from "./jobs.js";
@@ -170,7 +171,9 @@ export async function draftApplicationAnswers(
       db: deps.db,
       applicationId,
       ...(fieldKeys ? { fieldKeys } : {}),
-      runner: deps.structuredRunner ?? createCliProviderRunner(),
+      runner:
+        deps.structuredRunner ??
+        createCliProviderRunner({ onUsage: usageRecorder(deps.db, "draft_answers") }),
       target,
       promptOverride: getCustomStagePrompt(deps.db, "draft_answers"),
     });

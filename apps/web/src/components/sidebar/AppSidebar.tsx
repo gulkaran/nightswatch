@@ -2,8 +2,8 @@ import { fetchMissionControl, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { ApplicationSummary } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import { ApplicationCardRow, ApplicationCompactRow } from "./ApplicationRow";
 import { SidebarDock } from "./SidebarDock";
 import { SidebarGroup, SidebarList } from "./SidebarGroup";
@@ -48,12 +48,24 @@ export function AppSidebar({
   onOpenSettings?: () => void;
   onOpenGmail?: () => void;
 } = {}) {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const navigate = useNavigate();
+  const usageActive = pathname === "/usage";
   const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (!usageActive) return;
+    const narrow = window.matchMedia("(max-width: 640px)");
+    const collapseIfNarrow = () => {
+      if (narrow.matches) setCollapsed(true);
+    };
+    collapseIfNarrow();
+    narrow.addEventListener("change", collapseIfNarrow);
+    return () => narrow.removeEventListener("change", collapseIfNarrow);
+  }, [usageActive]);
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
   const [searchTerm, setSearchTerm] = useState("");
   const [filters, setFilters] = useState<SidebarFilterState>(EMPTY_SIDEBAR_FILTERS);
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
 
   const missionQuery = useQuery({
     queryKey: queryKeys.missionControl,
@@ -173,6 +185,8 @@ export function AppSidebar({
         collapsed={collapsed}
         onOpenSettings={onOpenSettings}
         onOpenGmail={onOpenGmail}
+        usageActive={usageActive}
+        onOpenUsage={() => void navigate({ to: "/usage" })}
       />
 
       {collapsed ? null : (

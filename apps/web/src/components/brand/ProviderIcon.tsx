@@ -1,7 +1,7 @@
 import { cn } from "@/lib/cn";
 import type { CliProvider } from "@nightswatch/shared";
 
-const PROVIDER_LABELS: Record<CliProvider, string> = {
+export const PROVIDER_LABELS: Record<CliProvider, string> = {
   claude: "Claude",
   codex: "Codex",
   agy: "Antigravity",

@@ -51,6 +51,7 @@ import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import { insertPostingWithDescription } from "../posting-storage.js";
 import {
+  aiUsage,
   appSettings,
   applicationFields,
   applications,
@@ -2050,6 +2051,64 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
   }
 }
 
+function usageHistory() {
+  const rows: (typeof aiUsage.$inferInsert)[] = [];
+  const today = new Date();
+  for (const age of [
+    0, 1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 14, 17, 18, 21, 22, 23, 24, 28, 29, 35, 63, 70, 92, 125,
+  ]) {
+    const recordedAt = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - age,
+    ).toISOString();
+    for (let i = 0; i < 1 + ((age * 7 + 2) % 5); i++) {
+      const scale = 1 + ((age + i * 2) % 4);
+      rows.push(
+        {
+          recordedAt,
+          stage: "extract_keywords",
+          provider: "agy",
+          model: "gemini-4-hydrogen",
+          inputTokens: 2000 * scale,
+          outputTokens: 400 * scale,
+          costUsd: 0.006 * scale,
+        },
+        {
+          recordedAt,
+          stage: "tailor_resume",
+          provider: "claude",
+          model: "claude-opus-5-5",
+          inputTokens: 18000 * scale,
+          outputTokens: 2600 * scale,
+          costUsd: 0.124 * scale,
+        },
+        {
+          recordedAt,
+          stage: "draft_answers",
+          provider: "codex",
+          model: "gpt-6.2-sol",
+          inputTokens: 6400 * scale,
+          outputTokens: 1200 * scale,
+          costUsd: 0.0248 * scale,
+        },
+      );
+    }
+  }
+  for (const stage of ["onboarding_conversion", "onboarding_research"] as const) {
+    rows.push({
+      recordedAt: today.toISOString(),
+      stage,
+      provider: "agy",
+      model: "gemini-4-neon",
+      inputTokens: 12000,
+      outputTokens: 4000,
+      costUsd: 0.096,
+    });
+  }
+  return rows;
+}
+
 export function seedScenario(
   db: AppDatabase,
   sqlite: SqliteDatabase,
@@ -2059,6 +2118,10 @@ export function seedScenario(
   const dataset = buildScenarioDataset(scenario);
 
   const runTransaction = sqlite.transaction(() => {
+    db.delete(aiUsage).run();
+    if (scenario === "manual-review") {
+      db.insert(aiUsage).values(usageHistory()).run();
+    }
     db.delete(onboardingAgentRuns).run();
     db.delete(onboardingResumeSources).run();
     db.delete(tailorTraces).run();

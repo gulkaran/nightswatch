@@ -55,6 +55,7 @@ import { type FinalResumeValidator, tailorResumeForApplication } from "../resume
 import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
 import { tagPostingSkills } from "../skills/match.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
+import { usageRecorder } from "../usage/record.js";
 import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
 import { type FilterEvaluation, compilePostingFilter, evaluatePostingFilter } from "./filter.js";
 import { recordTraceStep } from "./trace.js";
@@ -174,7 +175,9 @@ export async function runKeywordExtractionForApplication(input: {
       db: input.db,
       posting: row.posting,
       target,
-      runner: input.runner ?? createCliProviderRunner(),
+      runner:
+        input.runner ??
+        createCliProviderRunner({ onUsage: usageRecorder(input.db, "extract_keywords") }),
       promptOverride: input.promptOverride,
       timeoutMs: input.timeoutMs,
       maxRetries: input.maxRetries,

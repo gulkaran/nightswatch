@@ -113,12 +113,23 @@ describe("createCliProviderRunner", () => {
     const executor: CliExecutor = vi.fn(async (spec) => {
       captured.push(spec);
       return makeExecResult({
-        stdout: '```json\n{"summary": "Claude result", "keywords": ["React"]}\n```',
+        stdout: JSON.stringify({
+          type: "result",
+          result: '```json\n{"summary": "Claude result", "keywords": ["React"]}\n```',
+          usage: {
+            input_tokens: 8,
+            cache_read_input_tokens: 30,
+            cache_creation_input_tokens: 2,
+            output_tokens: 5,
+          },
+          total_cost_usd: 0.012,
+        }),
         durationMs: 120,
       });
     });
 
-    const runner = createCliProviderRunner({ executor });
+    const onUsage = vi.fn();
+    const runner = createCliProviderRunner({ executor, onUsage });
     const result = await runner.runStructured({
       provider: "claude",
       systemPrompt: "Return only JSON.",
@@ -126,10 +137,26 @@ describe("createCliProviderRunner", () => {
       schema: SampleSchema,
     });
 
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(onUsage).toHaveBeenCalledWith({
+      provider: "claude",
+      model: null,
+      inputTokens: 40,
+      cachedInputTokens: 30,
+      outputTokens: 5,
+      costUsd: 0.012,
+    });
     expect(captured).toEqual([
       {
         command: "claude",
-        args: ["-p", "--output-format", "text", "--append-system-prompt", "Return only JSON."],
+        args: [
+          "-p",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--append-system-prompt",
+          "Return only JSON.",
+        ],
         stdin: "Extract keywords from this job.",
       },
     ]);
@@ -143,17 +170,34 @@ describe("createCliProviderRunner", () => {
     });
   });
 
-  it("invokes codex with exec --model <model> - and combined system + user prompt on stdin", async () => {
+  it("invokes codex with exec --json --model <model> - and combined system + user prompt on stdin", async () => {
     const captured: CliCommandSpec[] = [];
     const executor: CliExecutor = vi.fn(async (spec) => {
       captured.push(spec);
       return makeExecResult({
-        stdout: '{"summary": "Codex result", "keywords": ["TypeScript"]}',
+        stdout: [
+          JSON.stringify({
+            type: "item.completed",
+            item: { type: "agent_message", text: '{"summary":"Draft","keywords":["Incomplete"]}' },
+          }),
+          JSON.stringify({
+            type: "item.completed",
+            item: {
+              type: "agent_message",
+              text: '{"summary": "Codex result", "keywords": ["TypeScript"]}',
+            },
+          }),
+          JSON.stringify({
+            type: "turn.completed",
+            usage: { input_tokens: 90, cached_input_tokens: 30, output_tokens: 7 },
+          }),
+        ].join("\n"),
         durationMs: 85,
       });
     });
 
-    const runner = createCliProviderRunner({ executor });
+    const onUsage = vi.fn();
+    const runner = createCliProviderRunner({ executor, onUsage });
     const result = await runner.runStructured({
       provider: "codex",
       model: "gpt-5.4-codex",
@@ -163,8 +207,17 @@ describe("createCliProviderRunner", () => {
     });
 
     expect(captured).toHaveLength(1);
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(onUsage).toHaveBeenCalledWith({
+      provider: "codex",
+      model: "gpt-5.4-codex",
+      inputTokens: 90,
+      cachedInputTokens: 30,
+      outputTokens: 7,
+      costUsd: null,
+    });
     expect(captured[0]?.command).toBe("codex");
-    expect(captured[0]?.args).toEqual(["exec", "--model", "gpt-5.4-codex", "-"]);
+    expect(captured[0]?.args).toEqual(["exec", "--json", "--model", "gpt-5.4-codex", "-"]);
     expect(captured[0]?.stdin).toContain("Strict JSON mode.");
     expect(captured[0]?.stdin).toContain("Analyze posting.");
     expect(result.model).toBe("gpt-5.4-codex");
@@ -172,17 +225,24 @@ describe("createCliProviderRunner", () => {
     expect(result.retries).toBe(0);
   });
 
-  it("invokes agy with --output-format text (omitting --model when unspecified) and combined system + user prompt via -p=<prompt>", async () => {
+  it("invokes agy with --output-format stream-json (omitting --model when unspecified) and combined system + user prompt via -p=<prompt>", async () => {
     const captured: CliCommandSpec[] = [];
     const executor: CliExecutor = vi.fn(async (spec) => {
       captured.push(spec);
       return makeExecResult({
-        stdout: 'Here you go: {"summary": "Agy result", "keywords": ["Playwright"]}',
+        stdout: JSON.stringify({
+          event: "result",
+          result: {
+            response: 'Here you go: {"summary": "Agy result", "keywords": ["Playwright"]}',
+            usage: { input_tokens: 60, cache_read_tokens: 30, output_tokens: 7 },
+          },
+        }),
         durationMs: 65,
       });
     });
 
-    const runner = createCliProviderRunner({ executor });
+    const onUsage = vi.fn();
+    const runner = createCliProviderRunner({ executor, onUsage });
     const result = await runner.runStructured({
       provider: "agy",
       systemPrompt: "Output JSON.",
@@ -191,8 +251,17 @@ describe("createCliProviderRunner", () => {
     });
 
     expect(captured).toHaveLength(1);
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(onUsage).toHaveBeenCalledWith({
+      provider: "agy",
+      model: null,
+      inputTokens: 90,
+      cachedInputTokens: 30,
+      outputTokens: 7,
+      costUsd: null,
+    });
     expect(captured[0]?.command).toBe("agy");
-    expect(captured[0]?.args.slice(0, -1)).toEqual(["--output-format", "text"]);
+    expect(captured[0]?.args.slice(0, -1)).toEqual(["--output-format", "stream-json"]);
     const promptArg = captured[0]?.args.at(-1);
     expect(promptArg).toMatch(/^-p=/);
     expect(promptArg).toContain("Output JSON.");
@@ -208,18 +277,27 @@ describe("createCliProviderRunner", () => {
       .fn<CliExecutor>()
       .mockResolvedValueOnce(
         makeExecResult({
-          stdout: "not valid json",
+          stdout: JSON.stringify({
+            type: "result",
+            result: "not valid json",
+            usage: { input_tokens: 10, output_tokens: 3 },
+          }),
           durationMs: 50,
         }),
       )
       .mockResolvedValueOnce(
         makeExecResult({
-          stdout: '{"summary": "Recovered", "keywords": ["SQLite"]}',
+          stdout: JSON.stringify({
+            type: "result",
+            result: '{"summary": "Recovered", "keywords": ["SQLite"]}',
+            usage: { input_tokens: 20, output_tokens: 5 },
+          }),
           durationMs: 75,
         }),
       );
 
-    const runner = createCliProviderRunner({ executor });
+    const onUsage = vi.fn();
+    const runner = createCliProviderRunner({ executor, onUsage });
     const result = await runner.runStructured({
       provider: "claude",
       systemPrompt: "JSON only.",
@@ -232,6 +310,10 @@ describe("createCliProviderRunner", () => {
     expect(result.data).toEqual({ summary: "Recovered", keywords: ["SQLite"] });
     expect(result.retries).toBe(1);
     expect(result.durationMs).toBe(125);
+    expect(onUsage.mock.calls).toMatchObject([
+      [{ inputTokens: 10, outputTokens: 3 }],
+      [{ inputTokens: 20, outputTokens: 5 }],
+    ]);
   });
 
   it("retries transient non-zero exits and succeeds on second attempt", async () => {
@@ -240,7 +322,10 @@ describe("createCliProviderRunner", () => {
       .mockResolvedValueOnce(
         makeExecResult({
           exitCode: 1,
-          stdout: "",
+          stdout: JSON.stringify({
+            type: "turn.completed",
+            usage: { input_tokens: 100, output_tokens: 4 },
+          }),
           stderr: "temporary upstream error",
           durationMs: 30,
         }),
@@ -248,12 +333,19 @@ describe("createCliProviderRunner", () => {
       .mockResolvedValueOnce(
         makeExecResult({
           exitCode: 0,
-          stdout: '{"summary": "Succeeded on retry", "keywords": ["Node"]}',
+          stdout: JSON.stringify({
+            type: "item.completed",
+            item: {
+              type: "agent_message",
+              text: '{"summary": "Succeeded on retry", "keywords": ["Node"]}',
+            },
+          }),
           durationMs: 60,
         }),
       );
 
-    const runner = createCliProviderRunner({ executor });
+    const onUsage = vi.fn();
+    const runner = createCliProviderRunner({ executor, onUsage });
     const result = await runner.runStructured({
       provider: "codex",
       systemPrompt: "JSON only.",
@@ -265,6 +357,10 @@ describe("createCliProviderRunner", () => {
     expect(executor).toHaveBeenCalledTimes(2);
     expect(result.retries).toBe(1);
     expect(result.durationMs).toBe(90);
+    expect(onUsage.mock.calls).toMatchObject([
+      [{ inputTokens: 100, outputTokens: 4 }],
+      [{ inputTokens: null, outputTokens: null }],
+    ]);
     expect(result.data.summary).toBe("Succeeded on retry");
   });
 

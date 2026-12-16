@@ -35,7 +35,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     buildCommand({ model, systemPrompt, userPrompt }) {
       return {
         command: "codex",
-        args: ["exec", ...(model ? ["--model", model] : []), "-"],
+        args: ["exec", "--json", ...(model ? ["--model", model] : []), "-"],
         stdin: combineSystemAndUserPrompts(systemPrompt, userPrompt),
       };
     },
@@ -50,7 +50,8 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
         args: [
           "-p",
           "--output-format",
-          "text",
+          "stream-json",
+          "--verbose",
           ...(model ? ["--model", model] : []),
           "--append-system-prompt",
           systemPrompt,
@@ -67,7 +68,12 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
       const prompt = combineSystemAndUserPrompts(systemPrompt, userPrompt);
       return {
         command: "agy",
-        args: ["--output-format", "text", ...(model ? ["--model", model] : []), `-p=${prompt}`],
+        args: [
+          "--output-format",
+          "stream-json",
+          ...(model ? ["--model", model] : []),
+          `-p=${prompt}`,
+        ],
       };
     },
   },

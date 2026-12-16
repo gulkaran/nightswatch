@@ -335,6 +335,43 @@ describe("parseAgenticStreamOutput", () => {
 });
 
 describe("createCliAgenticRunner", () => {
+  it("records streamed token totals once even if the process times out after its result", async () => {
+    const onUsage = vi.fn();
+    const runner = createCliAgenticRunner({
+      onUsage,
+      executor: async (_, options) => {
+        const usage = { input_tokens: 12, output_tokens: 5, cache_read_input_tokens: 30 };
+        const lines = [
+          JSON.stringify({ type: "assistant", message: { id: "1", usage, content: [] } }),
+          JSON.stringify({ type: "result", result: "Done", usage, total_cost_usd: 0.01 }),
+        ];
+        for (const line of lines) options.onStdoutLine?.(line);
+        return makeResult({ stdout: lines.join("\n"), timedOut: true, exitCode: null });
+      },
+    });
+    await expect(
+      runner.runAgentic({
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+        systemPrompt: "SYS",
+        userPrompt: "USER",
+        runDir: "/tmp",
+        knowledgeDir: "/tmp",
+        mcpServer: SAMPLE_MCP,
+        onTraceUpdate: vi.fn(),
+      }),
+    ).rejects.toBeInstanceOf(ProviderTimeoutError);
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(onUsage).toHaveBeenCalledWith({
+      provider: "claude",
+      model: "claude-sonnet-4-6",
+      inputTokens: 42,
+      cachedInputTokens: 30,
+      outputTokens: 5,
+      costUsd: 0.01,
+    });
+  });
+
   it("runs once with a 10-minute default timeout, writes temp MCP config, and cleans it up after completion", async () => {
     let capturedSpec: CliCommandSpec | null = null;
     let capturedTimeout: number | undefined;
@@ -353,7 +390,8 @@ describe("createCliAgenticRunner", () => {
       });
     });
 
-    const runner = createCliAgenticRunner({ executor });
+    const onUsage = vi.fn();
+    const runner = createCliAgenticRunner({ executor, onUsage });
     const result = await runner.runAgentic({
       provider: "claude",
       systemPrompt: "SYS",
@@ -368,6 +406,15 @@ describe("createCliAgenticRunner", () => {
     expect(capturedTimeout).toBe(DEFAULT_AGENTIC_TIMEOUT_MS);
     expect(configExistedDuringRun).toBe(true);
     expect(fs.existsSync(configPathUsed)).toBe(false);
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    expect(onUsage).toHaveBeenCalledWith({
+      provider: "claude",
+      model: null,
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: null,
+      costUsd: null,
+    });
     expect(result.finalText).toBe("Done tailoring");
     expect(result.durationMs).toBe(310);
   });

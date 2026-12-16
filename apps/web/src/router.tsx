@@ -1,6 +1,7 @@
 import { AppShell } from "@/components/AppShell";
 import { ApplicationLayout } from "@/routes/ApplicationLayout";
 import { MissionControlPage } from "@/routes/MissionControlPage";
+import { UsagePage } from "@/routes/UsagePage";
 import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 
 function ApplicationSectionSlot() {
@@ -15,6 +16,12 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   component: MissionControlPage,
+});
+
+const usageRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/usage",
+  component: UsagePage,
 });
 
 const applicationRoute = createRoute({
@@ -43,6 +50,7 @@ const applicationAnswersRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  usageRoute,
   applicationRoute.addChildren([
     applicationPostingRoute,
     applicationResumeRoute,

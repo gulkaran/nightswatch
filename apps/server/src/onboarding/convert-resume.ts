@@ -45,6 +45,7 @@ import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import type { FinalResumeValidator } from "../resume/index.js";
 import { resolveTectonicBinary } from "../resume/tectonic.js";
 import { getCustomStagePrompt } from "../settings/index.js";
+import { usageRecorder } from "../usage/record.js";
 import { buildConvertResumeSystemPrompt, buildConvertResumeUserPrompt } from "./convert-prompt.js";
 import { selectOnboardingProvider } from "./provider-select.js";
 
@@ -331,7 +332,9 @@ export async function runOnboardingResumeConversion(
     });
 
     const mcpLaunch = resolveEditMcpLaunchSpec();
-    const runner = input.agenticRunner ?? createCliAgenticRunner();
+    const runner =
+      input.agenticRunner ??
+      createCliAgenticRunner({ onUsage: usageRecorder(input.db, "onboarding_conversion") });
 
     const agentResult = await runner.runAgentic({
       provider: selected.provider,
