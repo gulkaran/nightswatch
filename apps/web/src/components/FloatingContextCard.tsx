@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { API_ENDPOINTS } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { canPrepare, describePrepareStatus, usePreparePosting } from "@/lib/prepare";
+import { describePrepareStatus } from "@/lib/prepare";
 import {
   describeSubmitOutcome,
   describeSubmitProgress,
@@ -155,19 +155,22 @@ function formatCompactTokens(tokens: number): string {
 
 const CONTEXT_LIMIT_TOKENS = 200_000;
 
-/** Starts Prepare, or shows a queued, running, or failed one. */
-function PrepareRow({ detail }: { detail: ApplicationDetail }) {
-  const mutation = usePreparePosting();
+type PrepareAction = {
+  pending: boolean;
+  error: string | undefined;
+  start: () => void;
+};
+
+function PrepareRow({
+  detail,
+  action,
+}: { detail: ApplicationDetail; action: PrepareAction | null }) {
   const prepareStatus = detail.prepare?.status ?? null;
-  const preparable =
-    !detail.readOnly &&
-    detail.jobPosting.dismissedAt === null &&
-    canPrepare({ applicationStatus: detail.application.status, prepareStatus });
   const progress = describePrepareStatus(prepareStatus);
-  if (!preparable && (progress === null || prepareStatus === "failed")) {
+  if (!action && (progress === null || prepareStatus === "failed")) {
     return null;
   }
-  if (!preparable) {
+  if (!action) {
     return (
       <div className="flex items-center gap-3 px-4 py-2 text-foreground/90">
         <Sparkles
@@ -182,8 +185,8 @@ function PrepareRow({ detail }: { detail: ApplicationDetail }) {
     <div className="space-y-1 px-4 py-2">
       <button
         type="button"
-        disabled={mutation.isPending}
-        onClick={() => mutation.mutate(detail.jobPosting.id)}
+        disabled={action.pending}
+        onClick={action.start}
         className="flex w-full cursor-pointer items-center gap-3 rounded-md text-left font-medium text-foreground transition-colors hover:text-foreground/80 disabled:cursor-not-allowed disabled:opacity-60"
       >
         <Sparkles className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
@@ -197,9 +200,9 @@ function PrepareRow({ detail }: { detail: ApplicationDetail }) {
           {detail.prepare.error}
         </p>
       ) : null}
-      {mutation.isError ? (
+      {action.error ? (
         <p className="break-words text-2xs text-error-foreground [overflow-wrap:anywhere]">
-          {mutation.error.message}
+          {action.error}
         </p>
       ) : null}
     </div>
@@ -436,11 +439,15 @@ function SubmissionPanel({ detail }: { detail: ApplicationDetail }) {
 
 export function FloatingContextCard({
   detail,
+  prepareAction,
+  unprepared,
   activeSection,
   onSelectSection,
   className,
 }: {
   detail: ApplicationDetail;
+  prepareAction: PrepareAction | null;
+  unprepared: boolean;
   activeSection: ActiveApplicationSection;
   onSelectSection: (section: ActiveApplicationSection) => void;
   className?: string;
@@ -497,7 +504,7 @@ export function FloatingContextCard({
             </span>
           </div>
 
-          <PrepareRow detail={detail} />
+          <PrepareRow detail={detail} action={prepareAction} />
           <SubmitRow detail={detail} />
           {detail.application.status === "needs_input" && (
             <MarkSubmittedRow key={detail.application.id} applicationId={detail.application.id} />
@@ -542,10 +549,11 @@ export function FloatingContextCard({
 
           <button
             type="button"
+            disabled={unprepared}
             onClick={() => onSelectSection("resume")}
             aria-current={activeSection === "resume" ? "page" : undefined}
             className={cn(
-              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors",
+              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-45",
               activeSection === "resume"
                 ? "bg-accent/70 font-medium text-foreground"
                 : "text-foreground/85 hover:bg-accent/50 hover:text-foreground",
@@ -566,10 +574,11 @@ export function FloatingContextCard({
 
           <button
             type="button"
+            disabled={unprepared}
             onClick={() => onSelectSection("answers")}
             aria-current={activeSection === "answers" ? "page" : undefined}
             className={cn(
-              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors",
+              "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-45",
               activeSection === "answers"
                 ? "bg-accent/70 font-medium text-foreground"
                 : "text-foreground/85 hover:bg-accent/50 hover:text-foreground",
