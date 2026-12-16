@@ -24,7 +24,7 @@ import {
   nextApplicationAction,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, Search, Send, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Search, Send, X } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
@@ -140,23 +140,6 @@ function SubmitSlot({ item }: { item: ApplicationSummary }) {
   );
 }
 
-function ArrowUpRight01Icon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="ml-2 mr-1.5 h-4 w-4 text-icon-muted motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover/row:translate-x-0.5 motion-safe:group-hover/row:-translate-y-0.5 motion-safe:group-focus-within/row:translate-x-0.5 motion-safe:group-focus-within/row:-translate-y-0.5"
-    >
-      <path d="M5 19 19 5M6 5h10c1.4 0 2.1 0 2.55.45S19 6.6 19 8v10" />
-    </svg>
-  );
-}
-
 type ApplicationSectionProps = { items: readonly ApplicationSummary[] } & (
   | { kind: "needsInput"; onDismiss: (item: ApplicationSummary) => void }
   | { kind: "submitted"; onDismiss?: never }
@@ -247,7 +230,12 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
                       <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
                         {formatRelativeTime(item.updatedAt)}
                       </span>
-                      {!needsAction && <ArrowUpRight01Icon />}
+                      {!needsAction && (
+                        <ArrowUpRight
+                          aria-hidden="true"
+                          className="ml-2 mr-1.5 h-4 w-4 text-icon-muted group-hover/row:text-foreground group-focus-within/row:text-foreground motion-safe:transition-transform motion-safe:duration-100 motion-safe:ease-out motion-safe:group-hover/row:translate-x-0.5 motion-safe:group-hover/row:-translate-y-0.5 motion-safe:group-focus-within/row:translate-x-0.5 motion-safe:group-focus-within/row:-translate-y-0.5"
+                        />
+                      )}
                     </div>
                   </Link>
                   {showSubmit ? <SubmitSlot item={item} /> : null}
