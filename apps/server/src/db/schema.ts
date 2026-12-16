@@ -462,6 +462,13 @@ export const companyLogos = sqliteTable(
   ],
 );
 
+export const companyBriefs = sqliteTable("company_briefs", {
+  companyKey: text("company_key").primaryKey(),
+  company: text("company").notNull(),
+  brief: text("brief").notNull(),
+  fetchedAt: text("fetched_at").notNull(),
+});
+
 export const aiUsage = sqliteTable(
   "ai_usage",
   {
@@ -501,6 +508,7 @@ export const schema = {
   extensionPairingCodes,
   extensionTokens,
   companyLogos,
+  companyBriefs,
   applicationFields,
   prepareJobs,
   traceSteps,

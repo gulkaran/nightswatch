@@ -183,6 +183,13 @@
       "when": 1740000025000,
       "tag": "0025_ai_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1740000026000,
+      "tag": "0026_company_briefs",
+      "breakpoints": true
     }
   ]
 }

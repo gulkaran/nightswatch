@@ -189,6 +189,7 @@ function subdivisionNamed(part: string): Subdivision | null {
 
 interface Country {
   region: string;
+  displayName: string;
   /** Normalized names a question or option may use for the country. */
   names: readonly string[];
 }
@@ -196,17 +197,22 @@ interface Country {
 const COUNTRIES: readonly Country[] = [
   {
     region: "US",
+    displayName: "United States",
     names: ["us", "u s", "usa", "u s a", "united states", "united states of america", "america"],
   },
-  { region: "CA", names: ["canada", "ca"] },
-  { region: "GB", names: ["uk", "u k", "united kingdom", "great britain", "britain", "england"] },
-  { region: "IE", names: ["ireland"] },
-  { region: "AU", names: ["australia"] },
-  { region: "DE", names: ["germany"] },
-  { region: "FR", names: ["france"] },
-  { region: "NL", names: ["netherlands"] },
-  { region: "IN", names: ["india"] },
-  { region: "SG", names: ["singapore"] },
+  { region: "CA", displayName: "Canada", names: ["canada", "ca"] },
+  {
+    region: "GB",
+    displayName: "United Kingdom",
+    names: ["uk", "u k", "united kingdom", "great britain", "britain", "england"],
+  },
+  { region: "IE", displayName: "Ireland", names: ["ireland"] },
+  { region: "AU", displayName: "Australia", names: ["australia"] },
+  { region: "DE", displayName: "Germany", names: ["germany"] },
+  { region: "FR", displayName: "France", names: ["france"] },
+  { region: "NL", displayName: "Netherlands", names: ["netherlands"] },
+  { region: "IN", displayName: "India", names: ["india"] },
+  { region: "SG", displayName: "Singapore", names: ["singapore"] },
 ];
 
 function containsWord(haystack: string, word: string): boolean {
@@ -278,7 +284,7 @@ const SALARY_PATTERN =
   /\b(salary|compensation|pay expectations?|expected pay|desired pay|pay range|rate expectations?|hourly rate)\b/;
 
 const GOVERNMENT_ID_PATTERN =
-  /\b(social security|ssn|social insurance|national insurance|passport|driver s licen[cs]e|government (issued )?id|tax (id|number)|date of birth|birth ?date|dob)\b/;
+  /\b(social security|ssn|social insurance|national insurance|(?<!country of )passport(?! (issuing )?(country|nationality))|driver s licen[cs]e|government (issued )?id|tax (id|number)|date of birth|birth ?date|dob)\b/;
 
 const WORK_AUTHORIZATION_PATTERN =
   /\b(authori[sz]ed to work|work authori[sz]ation|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|permitted to work|work permit|citizen|citizenship)\b/;
@@ -395,6 +401,13 @@ function residenceAnswer(field: FormField, label: string, profile: CandidateProf
     return yesNoAnswer(field, region === country.region) ?? UNRESOLVED;
   }
   if (field.kind === "text" && !/\baddress\b/.test(label)) {
+    if (/\bcountry\b/.test(label) && !/\b(city|state|province)\b/.test(label)) {
+      const displayName =
+        region === null
+          ? null
+          : (COUNTRIES.find((entry) => entry.region === region)?.displayName ?? null);
+      return displayName ? fromProfile({ kind: "text", text: displayName }) : UNRESOLVED;
+    }
     return fromProfile({ kind: "text", text: profile.location });
   }
   if (region !== null) {

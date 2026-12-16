@@ -82,4 +82,108 @@ describe("planProfileAnswer for a residence question", () => {
       answer: { status: "unresolved" },
     });
   });
+
+  it("resolves country-of-residence text fields to the full country name", () => {
+    const countryOfResidence: FormField = {
+      key: "country_of_residence",
+      label: "Country of Residence",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const whichCountry: FormField = {
+      key: "which_country",
+      label: "Which country do you currently reside in?",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const currentLocation: FormField = {
+      key: "current_location",
+      label: "Current Location",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+
+    expect(planFor(countryOfResidence, "Toronto, ON")).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "text", text: "Canada" }, origin: "profile" },
+    });
+    expect(planFor(whichCountry, "San Francisco, CA")).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "text", text: "United States" },
+        origin: "profile",
+      },
+    });
+    expect(planFor(currentLocation, "Toronto, ON")).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "text", text: "Toronto, ON" }, origin: "profile" },
+    });
+  });
+});
+
+describe("planProfileAnswer for passport and government ID fields", () => {
+  it("routes passport country fields to AI draft while blocking passport numbers and SSNs", () => {
+    const passportCountry: FormField = {
+      key: "passport_country",
+      label: "Passport Country",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const countryOfPassport: FormField = {
+      key: "country_of_passport",
+      label: "Country of Passport",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const passportNumber: FormField = {
+      key: "passport_number",
+      label: "Passport Number",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const barePassport: FormField = {
+      key: "passport",
+      label: "Passport",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const ssn: FormField = {
+      key: "ssn",
+      label: "Social Security Number",
+      kind: "text",
+      required: false,
+      source: "api",
+      options: null,
+    };
+
+    expect(planFor(passportCountry, "Toronto, ON")).toEqual({ kind: "draft" });
+    expect(planFor(countryOfPassport, "Toronto, ON")).toEqual({ kind: "draft" });
+    expect(planFor(passportNumber, "Toronto, ON")).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+    expect(planFor(barePassport, "Toronto, ON")).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+    expect(planFor(ssn, "Toronto, ON")).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+  });
 });

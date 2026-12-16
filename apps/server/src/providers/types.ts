@@ -32,6 +32,7 @@ export interface ProviderRunRequest<T> {
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   timeoutMs?: number;
   maxRetries?: number;
+  webSearch?: boolean;
 }
 
 export interface ProviderRunResult<T> {

@@ -8,6 +8,7 @@ export interface BuildCommandInput {
   model?: string;
   systemPrompt: string;
   userPrompt: string;
+  webSearch?: boolean;
 }
 
 export interface ProviderRegistryEntry {
@@ -32,10 +33,16 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     provider: "codex",
     binary: "codex",
     loginCommand: "codex login",
-    buildCommand({ model, systemPrompt, userPrompt }) {
+    buildCommand({ model, systemPrompt, userPrompt, webSearch }) {
       return {
         command: "codex",
-        args: ["exec", "--json", ...(model ? ["--model", model] : []), "-"],
+        args: [
+          ...(webSearch ? ["--search"] : []),
+          "exec",
+          "--json",
+          ...(model ? ["--model", model] : []),
+          "-",
+        ],
         stdin: combineSystemAndUserPrompts(systemPrompt, userPrompt),
       };
     },
@@ -44,7 +51,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     provider: "claude",
     binary: "claude",
     loginCommand: "claude auth login",
-    buildCommand({ model, systemPrompt, userPrompt }) {
+    buildCommand({ model, systemPrompt, userPrompt, webSearch }) {
       return {
         command: "claude",
         args: [
@@ -52,6 +59,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
           "--output-format",
           "stream-json",
           "--verbose",
+          ...(webSearch ? ["--allowedTools", "WebSearch,WebFetch"] : []),
           ...(model ? ["--model", model] : []),
           "--append-system-prompt",
           systemPrompt,
