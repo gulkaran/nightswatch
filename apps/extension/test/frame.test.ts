@@ -71,6 +71,23 @@ describe("reading a frame", () => {
     expect(input("email").value).toBe("ada@work.example");
   });
 
+  it("counts an unchecked required consent box until the person checks it", () => {
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML(
+        "beforeend",
+        '<label for="consent">I agree*</label><input id="consent" name="consent" type="checkbox" required>',
+      );
+    const missing = () => {
+      const { report } = readFrame(document, JOB);
+      if (!report) throw new Error("Missing form");
+      return missingFields([report]).map((field) => field.label);
+    };
+    expect(missing()).toContain("I agree");
+    input("consent").checked = true;
+    expect(missing()).not.toContain("I agree");
+  });
+
   it("says plainly when the board has no form layout to read", () => {
     expect(readFrame(document, { ...JOB, source: "icims" })).toEqual({
       supported: false,

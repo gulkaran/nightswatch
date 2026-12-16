@@ -224,8 +224,8 @@ function checkboxAdapter(boxes: HTMLInputElement[], field: FormField): Adapter {
     },
     read() {
       if (field.kind === "boolean") {
-        // A lone checkbox always has a state: unticked submits as no.
-        return { kind: "boolean", value: (boxes[0] as HTMLInputElement).checked };
+        const checked = (boxes[0] as HTMLInputElement).checked;
+        return field.required && !checked ? null : { kind: "boolean", value: checked };
       }
       const checked = boxes.filter((box) => box.checked);
       return checked.length > 0 ? valueFromLabels(field, checked.map(optionLabelText)) : null;
