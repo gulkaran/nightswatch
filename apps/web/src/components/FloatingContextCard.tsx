@@ -7,6 +7,7 @@ import { canPrepare, describePrepareStatus, usePreparePosting } from "@/lib/prep
 import {
   describeSubmitOutcome,
   describeSubmitProgress,
+  useMarkSubmitted,
   useSubmitApplication,
   useSubmitVerificationCode,
 } from "@/lib/submit";
@@ -201,6 +202,50 @@ function PrepareRow({ detail }: { detail: ApplicationDetail }) {
           {mutation.error.message}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function MarkSubmittedRow({ applicationId }: { applicationId: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const mutation = useMarkSubmitted();
+  if (!confirming) {
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        className="flex w-full items-center gap-3 px-4 py-2 text-foreground/90 hover:bg-accent/60"
+      >
+        <CheckCircle2 className="h-4 w-4 text-icon-muted" aria-hidden="true" />
+        Mark as submitted
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-2 px-4 py-2">
+      <p>Already submitted on the employer’s site? This locks your resume and answers.</p>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={mutation.isPending}
+          onClick={() => mutation.mutate(applicationId)}
+        >
+          Confirm
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={mutation.isPending}
+          onClick={() => setConfirming(false)}
+        >
+          Cancel
+        </Button>
+      </div>
+      {mutation.isError && (
+        <p role="alert" className="text-error-foreground">
+          {mutation.error.message}
+        </p>
+      )}
     </div>
   );
 }
@@ -454,6 +499,9 @@ export function FloatingContextCard({
 
           <PrepareRow detail={detail} />
           <SubmitRow detail={detail} />
+          {detail.application.status === "needs_input" && (
+            <MarkSubmittedRow key={detail.application.id} applicationId={detail.application.id} />
+          )}
 
           <a
             href={detail.jobPosting.url}

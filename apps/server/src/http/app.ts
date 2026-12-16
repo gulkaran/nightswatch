@@ -191,6 +191,7 @@ import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
+import { markSubmitted } from "./submitted.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -442,7 +443,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   });
 
   app.use("/api/*", createAuthMiddleware(config.auth));
-  mountExtensionApi(app, { db, config, eventBus, prepareDeps });
+  mountExtensionApi(app, { db, config, prepareDeps });
 
   app.post("/api/auth/login", (c) => handleAuthLogin(c, config.auth));
 
@@ -1169,6 +1170,11 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       tailoredResumePdfResponse(db, config.dataDir, c.req.param("id")) ??
       c.json({ error: "Tailored resume PDF not found" }, 404)
     );
+  });
+
+  app.post("/api/applications/:id/submitted", (c) => {
+    const id = c.req.param("id");
+    return markSubmitted(c, prepareDeps, id, []) ?? c.json(getApplicationDetail(db, id));
   });
 
   // The Submit button on an automatic board: queues a Submit Runner run.

@@ -295,6 +295,25 @@ function finished(detailed: ApplicationDetail) {
   return run;
 }
 
+it("records an external submission once without sending or guessing answers", async () => {
+  const harness = createHarness();
+  const mark = () =>
+    harness.app.request(`/api/applications/${WORKABLE.app}/submitted`, { method: "POST" });
+  expect((await mark()).status).toBe(200);
+  expect((await mark()).status).toBe(200);
+  const detail = await harness.detail(WORKABLE.app);
+  expect(detail.application.status).toBe("submitted");
+  expect(detail.readOnly).toBe(true);
+  expect(detail.fields.every((field) => field.submittedValue === null)).toBe(true);
+  expect(detail.submitRun).toBeNull();
+  expect(
+    harness.events.filter(
+      (event) => event.type === "application.updated" && event.status === "submitted",
+    ),
+  ).toHaveLength(1);
+  expect((await harness.submit(WORKABLE.app)).status).toBe(409);
+});
+
 describe("Submit Runner", () => {
   it("submits on the user's Submit, records what the page held, and keeps the screenshot", async () => {
     const harness = createHarness();
