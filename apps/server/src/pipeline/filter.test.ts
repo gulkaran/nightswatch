@@ -278,8 +278,7 @@ describe("evaluatePostingFilter", () => {
       makePosting({ location: "Austin, TX", remotePolicy: "Hybrid" }),
       usRules,
     );
-    expect(hybridAustinResult.verdict).toBe("skipped");
-    expect(hybridAustinResult.reason).toContain("Location");
+    expect(hybridAustinResult).toEqual({ verdict: "passed", reason: null });
 
     const remoteWithEmptyPolicyRules = makeRules({
       targetLocations: ["San Francisco"],
@@ -291,6 +290,49 @@ describe("evaluatePostingFilter", () => {
         remoteWithEmptyPolicyRules,
       ),
     ).toEqual({ verdict: "passed", reason: null });
+  });
+
+  it.each([
+    ["Canada", "Vancouver, British Columbia, CAN"],
+    ["Canada", "Vancouver, BC"],
+    ["Canada", "Ottawa, Ontario"],
+    ["Canada", "CAN"],
+    ["United States", "Mountain View, CA"],
+    ["US", "Raleigh, North Carolina"],
+    ["USA", "London, UK; Bellevue, WA"],
+    ["US", "Austin"],
+    ["US", "San Mateo HQ"],
+    ["US", "SAN JOSE"],
+  ])("includes %s postings listed as %s", (target, location) => {
+    const rules = makeRules({ targetLocations: [target] });
+    expect(evaluatePostingFilter(makePosting({ location }), rules).verdict).toBe("passed");
+  });
+
+  it.each([
+    ["Canada", "Mountain View, CA"],
+    ["US", "Vancouver, BC"],
+    ["Canada", "Vancouver, WA"],
+    ["US", "Ontario, Canada"],
+    ["US", "San Jose, Costa Rica"],
+    ["US", "CA"],
+    ["US", "Tbilisi, Georgia"],
+    ["Canada", "Applicants can work on site"],
+    ["San Francisco", "Mountain View, CA"],
+    ["Toronto", "Vancouver, BC"],
+  ])("keeps %s narrow when the posting says %s", (target, location) => {
+    const rules = makeRules({ targetLocations: [target] });
+    expect(evaluatePostingFilter(makePosting({ location }), rules).verdict).toBe("skipped");
+  });
+
+  it.each([
+    ["US", "Remote - CAN"],
+    ["US", "Ottawa, ON"],
+    ["Canada", "Remote - US"],
+    ["Canada", "Austin, TX"],
+  ])("respects %s restrictions for remote jobs in %s", (target, location) => {
+    const rules = makeRules({ targetLocations: [target] });
+    const posting = makePosting({ location, remotePolicy: "Remote" });
+    expect(evaluatePostingFilter(posting, rules).verdict).toBe("skipped");
   });
 
   it("enforces minSalaryUsd against upper bound and never skips missing or non-USD salaries", () => {
