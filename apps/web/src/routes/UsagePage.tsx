@@ -8,6 +8,7 @@ import { STAGE_META } from "@/lib/stages";
 import { formatCompactTokens } from "@/lib/tokens";
 import type { UsageRange, UsageResponse, UsageTotals } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
 import { useState } from "react";
 
 const ranges = [
@@ -196,6 +197,16 @@ function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
   );
 }
 
+function resetCountdown(remainingMs: number) {
+  if (remainingMs <= 0) return "Now";
+  if (remainingMs < 60_000) return "<1m";
+  const minutes = Math.floor(remainingMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours > 0) return `${hours}h ${minutes % 60}m`;
+  return `${minutes}m`;
+}
+
 function PlanBalances() {
   const plans = useQuery({
     queryKey: queryKeys.usagePlans,
@@ -228,19 +239,33 @@ function PlanBalances() {
               )}
             </div>
             {windows.map(({ label, remainingPercent, resetsAt }) => (
-              <div
-                key={label}
-                title={resetsAt ? `Resets ${new Date(resetsAt).toLocaleString()}` : undefined}
-                className="flex items-center gap-3"
-              >
-                <span className="text-muted-foreground">{label}</span>
-                <span className="ml-auto h-1.5 w-1/3 overflow-hidden rounded-full bg-accent">
+              <div key={label} className="flex items-center gap-2 @sm:gap-3">
+                <span className="shrink-0 text-muted-foreground">{label}</span>
+                <span className="ml-auto h-1.5 w-1/4 shrink overflow-hidden rounded-full bg-accent">
                   <span
                     className="block h-full rounded-full bg-primary/80"
                     style={{ width: `${remainingPercent}%` }}
                   />
                 </span>
-                <span className="w-9 text-right">{Math.round(remainingPercent)}%</span>
+                <span className="w-9 shrink-0 text-right">{Math.round(remainingPercent)}%</span>
+                {resetsAt ? (
+                  <time
+                    dateTime={resetsAt}
+                    title={`Resets ${new Date(resetsAt).toLocaleString()}`}
+                    className="flex w-20 shrink-0 items-center justify-end gap-1 text-muted-foreground"
+                  >
+                    <RotateCw className="size-3.5" aria-hidden="true" />
+                    <span className="sr-only">Resets in </span>
+                    {resetCountdown(Date.parse(resetsAt) - plans.dataUpdatedAt)}
+                  </time>
+                ) : (
+                  <span
+                    className="w-20 shrink-0 text-right text-muted-foreground"
+                    title="Reset time unavailable"
+                  >
+                    —
+                  </span>
+                )}
               </div>
             ))}
           </div>

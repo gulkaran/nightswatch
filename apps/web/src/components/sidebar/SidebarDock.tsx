@@ -28,15 +28,14 @@ export function SidebarDock({
         <Mail className="h-4 w-4" aria-hidden="true" />
       </Button>
       <Button
-        variant={usageActive ? "secondary" : "ghost"}
-        size={collapsed ? "icon" : "sm"}
+        variant="ghost"
+        size="icon"
         aria-label="Usage"
         title="Usage"
         aria-current={usageActive ? "page" : undefined}
         onClick={onOpenUsage}
       >
         <ChartNoAxesColumn className="h-4 w-4" aria-hidden="true" />
-        {collapsed ? null : "Usage"}
       </Button>
     </nav>
   );
