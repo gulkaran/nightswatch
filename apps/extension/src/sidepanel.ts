@@ -223,7 +223,13 @@ async function rematch(): Promise<void> {
   }
   let result: Awaited<ReturnType<typeof matchTab>>;
   try {
-    result = await matchTab(connection(), urls);
+    const page = new URL(urls.tabUrl);
+    if (/^jobs(?:\.eu)?\.lever\.co$/.test(page.hostname)) {
+      page.pathname = page.pathname.replace(/\/thanks\/?$/, "");
+    } else if (/^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/.test(page.hostname)) {
+      page.pathname = page.pathname.replace(/\/confirmation\/?$/, "");
+    }
+    result = await matchTab(connection(), { ...urls, tabUrl: page.href });
   } catch (error) {
     setView({ kind: "error", text: errorText(error) });
     return;
@@ -811,6 +817,8 @@ async function mount() {
     }
     if (message.kind === "tab.changed" && message.tabId === tabId) {
       void readForms();
+    } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
+      void rematch();
     } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
       const current = prepared();
       if (current?.busy && current.application.id === message.applicationId) {

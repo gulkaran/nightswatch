@@ -701,6 +701,10 @@ describe("isConfirmed", () => {
       "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/thanks",
     );
     expect(isConfirmed(thanks.window.document, layout("lever"))).toBe(true);
+    const form = new JSDOM("<form></form>", {
+      url: "https://jobs.lever.co/company/123/apply?next=/company/123/thanks",
+    });
+    expect(isConfirmed(form.window.document, layout("lever"))).toBe(false);
     expect(isConfirmed(loadPage("lever").window.document, layout("lever"))).toBe(false);
   });
 

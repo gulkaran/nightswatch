@@ -2,6 +2,7 @@
 // service worker gave this frame, and it acts only when asked: read the form, fill it, attach the
 // resume. Once a frame has a job, it also reports when its form grows or shrinks, and records
 // the form as it stands when the person presses the employer's submit button.
+import { BOARD_LAYOUTS, detectVerificationCode, isConfirmed } from "@nightswatch/form-driver";
 import { attachInFrame, awaitUpload, fillFrame, layoutFor, readFrame } from "./lib/frame.js";
 import {
   type FrameEvent,
@@ -60,28 +61,41 @@ function watch(): void {
     }, RECOUNT_DELAY_MS);
   }).observe(document, { childList: true, subtree: true });
 
-  const recordSubmit = () => {
-    const job = currentJob;
-    const report = job ? readFrame(document, job).report : null;
-    if (job && report) {
-      announce({ kind: "frame.submitting", applicationId: job.applicationId, report });
-    }
-  };
-  // Capture runs before the page's own handlers, and only reads: the submit goes ahead untouched.
+  // Keyboard activation and implicit submit also click the default submit button.
   document.addEventListener(
     "click",
     (event) => {
-      const layout = currentJob ? layoutFor(currentJob) : null;
-      if (layout && event.target instanceof Element && event.target.closest(layout.submitButton)) {
-        recordSubmit();
+      const job = currentJob;
+      if (!event.isTrusted || !job || !(event.target instanceof Element)) {
+        return;
+      }
+      const layout = layoutFor(job);
+      if (
+        !layout ||
+        !event.target.closest(layout.submitButton) ||
+        detectVerificationCode(document, layout)
+      ) {
+        return;
+      }
+      const { report, confirmed } = readFrame(document, job);
+      if (report && !confirmed) {
+        announce({
+          kind: "frame.submitting",
+          applicationId: job.applicationId,
+          source: job.source,
+          report,
+        });
       }
     },
     true,
   );
-  document.addEventListener("submit", recordSubmit, true);
 }
 
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
+  if (request.kind === "frame.confirmation") {
+    const layout = BOARD_LAYOUTS[request.source];
+    return { url: document.URL, marker: !!layout && isConfirmed(document, layout) };
+  }
   currentJob = request.job;
   watch();
   switch (request.kind) {

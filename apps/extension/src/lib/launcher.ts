@@ -1,9 +1,9 @@
-// Match posting routes locally so visiting a page never sends its URL to the engine.
+// Only recognized postings open the panel automatically.
 const greenhouseHost = /^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/;
 const routes: [RegExp, RegExp][] = [
-  [greenhouseHost, /^\/[^/]+\/jobs\/(\d+)\/?$/],
+  [greenhouseHost, /^\/[^/]+\/jobs\/(\d+)(?:\/confirmation)?\/?$/],
   [/^jobs\.ashbyhq\.com$/, /^\/[^/]+\/([\w-]+)(?:\/application)?\/?$/],
-  [/^jobs(?:\.eu)?\.lever\.co$/, /^\/[^/]+\/([\w-]+)(?:\/apply)?\/?$/],
+  [/^jobs(?:\.eu)?\.lever\.co$/, /^\/[^/]+\/([\w-]+)(?:\/apply|\/thanks)?\/?$/],
   [/^apply\.workable\.com$/, /^\/[^/]+\/j\/([\w-]+)(?:\/apply)?\/?$/],
   [/^ats\.rippling\.com$/, /^\/[^/]+\/jobs\/([\w-]+)(?:\/apply)?\/?$/],
   [/^jobs\.gem\.com$/, /^\/[^/]+\/([\w-]+)(?:\/apply)?\/?$/],
