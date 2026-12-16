@@ -19,6 +19,10 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  .bar__brand img {
+    filter: invert(1);
+  }
+
   :root {
     --bg: #18181b;
     --surface: #222226;

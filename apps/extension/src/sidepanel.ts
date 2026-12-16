@@ -242,7 +242,6 @@ async function rematch(): Promise<void> {
       setView({
         kind: "not_prepared",
         posting: result.posting,
-
         prepareStatus: result.prepareStatus,
       });
       if (result.prepareStatus === "queued" || result.prepareStatus === "running") {
@@ -260,7 +259,6 @@ async function rematch(): Promise<void> {
         reports: same?.reports ?? (await storedReports(result.application.id)),
         busy: same?.busy ?? null,
         notice: same?.notice ?? null,
-
         confirmingSubmit: false,
       });
       const current = prepared();
