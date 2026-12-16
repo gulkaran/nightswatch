@@ -17,7 +17,7 @@ import type { z } from "zod";
 import type { ServerConfig } from "../config.js";
 import type { AppDatabase } from "../db/client.js";
 import { applications } from "../db/schema.js";
-import type { EventBus } from "../events/bus.js";
+
 import { loadExtensionApplication, matchTab } from "../extension/match.js";
 import {
   authenticateExtension,
@@ -25,20 +25,16 @@ import {
   pairedExtensionForToken,
 } from "../extension/pairing.js";
 import { DraftProfileMissingError } from "../prepare/draft-answers.js";
-import {
-  type PrepareDependencies,
-  draftPageFields,
-  publishApplicationState,
-} from "../prepare/run.js";
+import { type PrepareDependencies, draftPageFields } from "../prepare/run.js";
 import {
   ProviderExecutionError,
   ProviderNotInstalledError,
   ProviderTimeoutError,
 } from "../providers/index.js";
-import { recordSubmission } from "../submit/record.js";
 import { EXTENSION_API_PREFIX } from "./auth.js";
 import { readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
+import { markSubmitted } from "./submitted.js";
 
 const PAIR_PATH = `${EXTENSION_API_PREFIX}pair`;
 const ANY_EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
@@ -46,7 +42,7 @@ const ANY_EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
 export interface ExtensionApiDependencies {
   db: AppDatabase;
   config: ServerConfig;
-  eventBus: EventBus;
+
   prepareDeps: PrepareDependencies;
 }
 
@@ -133,7 +129,7 @@ function applicationStatus(db: AppDatabase, applicationId: string) {
 
 /** The engine API the browser extension calls: pairing, tab matching, drafting, and submitting. */
 export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): void {
-  const { db, config, eventBus, prepareDeps } = deps;
+  const { db, config, prepareDeps } = deps;
 
   app.use(`${EXTENSION_API_PREFIX}*`, extensionGuard(db, config.extensionId));
 
@@ -214,35 +210,8 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (!body.ok) {
       return body.response;
     }
-    const result = recordSubmission(db, applicationId, body.data.reports, { from: "needs_input" });
-    switch (result.kind) {
-      case "not_found":
-        return c.json({ error: "Application not found" }, 404);
-      case "not_prepared":
-        return c.json(
-          {
-            error: `Application in status "${result.status}" can't be marked submitted`,
-            status: result.status,
-          },
-          409,
-        );
-      case "submitted":
-        publishApplicationState(prepareDeps, applicationId);
-        if (result.restoredPostingId !== null) {
-          eventBus.publish({
-            type: "postings.dismissal_changed",
-            postingIds: [result.restoredPostingId],
-            dismissedAt: null,
-          });
-        }
-        break;
-      case "already_submitted":
-        break;
-      default: {
-        const _exhaustive: never = result;
-        return _exhaustive;
-      }
-    }
+    const error = markSubmitted(c, prepareDeps, applicationId, body.data.reports);
+    if (error) return error;
     return c.json(
       MarkSubmittedResponseSchema.parse({
         application: loadExtensionApplication(db, config.dataDir, applicationId),

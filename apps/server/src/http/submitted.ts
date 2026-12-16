@@ -1,0 +1,37 @@
+import type { FillReport } from "@nightswatch/shared";
+import type { Context } from "hono";
+import { type PrepareDependencies, publishApplicationState } from "../prepare/run.js";
+import { recordSubmission } from "../submit/record.js";
+
+export function markSubmitted(
+  c: Context,
+  deps: PrepareDependencies,
+  applicationId: string,
+  reports: readonly FillReport[],
+) {
+  const result = recordSubmission(deps.db, applicationId, reports, { from: "needs_input" });
+  switch (result.kind) {
+    case "not_found":
+      return c.json({ error: "Application not found" }, 404);
+    case "not_prepared":
+      return c.json(
+        {
+          error: `Application in status "${result.status}" can't be marked submitted`,
+          status: result.status,
+        },
+        409,
+      );
+    case "submitted":
+      publishApplicationState(deps, applicationId);
+      if (result.restoredPostingId !== null) {
+        deps.eventBus?.publish({
+          type: "postings.dismissal_changed",
+          postingIds: [result.restoredPostingId],
+          dismissedAt: null,
+        });
+      }
+      return null;
+    case "already_submitted":
+      return null;
+  }
+}
