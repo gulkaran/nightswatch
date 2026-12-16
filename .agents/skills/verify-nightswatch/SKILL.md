@@ -84,12 +84,13 @@ node "$W" "$RUN_DIR" "$EVIDENCE_DIR/settings" settings General "Auto Prepare"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/connections" settings Connections
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/findings" findings Ramp
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/canvas" canvas app-ramp-senior-fe
+node "$W" "$RUN_DIR" "$EVIDENCE_DIR/answers" answers
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/dismiss" dismiss "Product Engineer, Notion AI" "Notion, 3 roles"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/prepare" prepare "<exact title>" "<collapsed company button label>"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/submit" submit "Data Engineer"
 ```
 
-Choose one command per check. The first opens and cancels the warning with Auto Prepare initially off. The next four use manual-review. Omit the company label on expanded groups. Prepare can spend quota. Submit only runs on ready-to-submit with the Greenhouse loopback map from [Submit Runner](features/submit-runner.md). The driver records screenshots, ARIA snapshots and mutation responses. Re-read the application or findings after a mutation.
+Choose one command per check. The first opens and cancels the warning with Auto Prepare initially off. The next five use manual-review. Omit the company label on expanded groups. Prepare can spend quota. Submit only runs on ready-to-submit with the Greenhouse loopback map from [Submit Runner](features/submit-runner.md). The driver records screenshots, ARIA snapshots and mutation responses. Re-read the application or findings after a mutation.
 
 Cached npx Playwright 1.66 may lack the matching Chromium build. The web driver launches installed Chrome with `channel: "chrome"`. Use `--channel chrome` for form-driver-live and `--executable` pointing to a cached Chromium for extension-live. See [the extension recipe](features/extension.md).
 
@@ -125,7 +126,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
-- `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then click `Save`, `Reset`, or `Mark reviewed`.
+- `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`. Use `Mark reviewed` to accept an unchanged draft.
 
 ### Browser extension
 

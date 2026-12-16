@@ -25,7 +25,14 @@ import {
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 const EMPTY_SELECT_VALUE = "__nightswatch_empty__";
 
@@ -106,7 +113,6 @@ function AnswerEditor({
   field,
   draft,
   compact,
-  disabled,
   onChange,
   onCommit,
   onCancel,
@@ -114,7 +120,6 @@ function AnswerEditor({
   field: FormField;
   draft: AnswerDraft;
   compact: boolean;
-  disabled: boolean;
   onChange: (next: AnswerDraft) => void;
   onCommit: () => void;
   onCancel: () => void;
@@ -152,7 +157,6 @@ function AnswerEditor({
           variant="subtle"
           aria-label={field.label}
           value={draft.text}
-          disabled={disabled}
           placeholder={emptyPlaceholder}
           rows={estimateTextareaRows(draft.text, compact)}
           onChange={(event) => set({ text: event.target.value })}
@@ -164,7 +168,6 @@ function AnswerEditor({
           variant="subtle"
           aria-label={field.label}
           value={draft.text}
-          disabled={disabled}
           placeholder={emptyPlaceholder}
           onChange={(event) => set({ text: event.target.value })}
           onKeyDown={handleInputKeyDown}
@@ -175,7 +178,6 @@ function AnswerEditor({
         <fieldset
           aria-label={field.label}
           className="space-y-0.5 rounded-md border border-border bg-transparent p-1.5"
-          disabled={disabled}
         >
           {optionsOf(field).map((option) => (
             <label
@@ -201,7 +203,6 @@ function AnswerEditor({
       ) : (
         <Select
           value={draft.optionIds[0] ?? ""}
-          disabled={disabled}
           onValueChange={(next) => set({ optionIds: next === EMPTY_SELECT_VALUE ? [] : [next] })}
         >
           <SelectTrigger variant="subtle" aria-label={field.label} className="w-full">
@@ -233,7 +234,6 @@ function AnswerEditor({
             aria-label={`${field.label}: text to search`}
             placeholder="Text to search…"
             value={draft.query}
-            disabled={disabled}
             onChange={(event) => set({ query: event.target.value })}
             onKeyDown={handleInputKeyDown}
           />
@@ -243,7 +243,6 @@ function AnswerEditor({
             aria-label={`${field.label}: options to accept`}
             placeholder="Options to accept…"
             value={draft.accept}
-            disabled={disabled}
             onChange={(event) => set({ accept: event.target.value })}
             onKeyDown={handleInputKeyDown}
           />
@@ -253,7 +252,6 @@ function AnswerEditor({
             aria-label={`${field.label}: fallback option`}
             placeholder="Fallback option…"
             value={draft.fallback}
-            disabled={disabled}
             onChange={(event) => set({ fallback: event.target.value })}
             onKeyDown={handleInputKeyDown}
           />
@@ -263,7 +261,6 @@ function AnswerEditor({
       return (
         <Select
           value={draft.boolean}
-          disabled={disabled}
           onValueChange={(next) =>
             set({ boolean: next === EMPTY_SELECT_VALUE ? "" : (next as AnswerDraft["boolean"]) })
           }
@@ -288,11 +285,7 @@ function AnswerEditor({
     case "phone":
       return (
         <div className="flex items-center gap-2">
-          <Select
-            value={draft.region}
-            disabled={disabled}
-            onValueChange={(next) => set({ region: next })}
-          >
+          <Select value={draft.region} onValueChange={(next) => set({ region: next })}>
             <SelectTrigger
               variant="subtle"
               aria-label={`${field.label}: region`}
@@ -313,7 +306,6 @@ function AnswerEditor({
             variant="subtle"
             aria-label={field.label}
             value={draft.phone}
-            disabled={disabled}
             placeholder={emptyPlaceholder}
             onChange={(event) => set({ phone: event.target.value })}
             onKeyDown={handleInputKeyDown}
@@ -328,7 +320,6 @@ function AnswerEditor({
           variant="subtle"
           aria-label={field.label}
           value={draft.date}
-          disabled={disabled}
           onChange={(event) => set({ date: event.target.value })}
           onKeyDown={handleInputKeyDown}
         />
@@ -337,7 +328,6 @@ function AnswerEditor({
       return (
         <Select
           value={draft.asset}
-          disabled={disabled}
           onValueChange={(next) =>
             set({ asset: next === EMPTY_SELECT_VALUE ? "" : (next as AnswerDraft["asset"]) })
           }
@@ -381,45 +371,85 @@ function AnswerFieldItem({
 }) {
   const { field, answer } = row;
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState(() => draftFromValue(answer.value));
-  const [savedNotice, setSavedNotice] = useState(false);
-
-  // Refetches bring a new object for the same answer, so compare by content.
-  const valueKey = JSON.stringify(answer.value);
-  useEffect(() => {
-    setDraft(draftFromValue(JSON.parse(valueKey)));
-  }, [valueKey]);
-
+  const [edit, setEdit] = useState<AnswerDraft | null>(null);
+  const [focused, setFocused] = useState(false);
+  const scheduled = useRef<{ timer: number; value: AnswerValue | null } | null>(null);
   const mutation = useMutation({
+    scope: { id: JSON.stringify([applicationId, field.key]) },
     mutationFn: (value: AnswerValue | null) =>
       updateApplicationField({ applicationId, fieldKey: field.key, value }),
-    onSuccess: () => {
-      setSavedNotice(true);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+    onSuccess: async () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
     },
   });
 
+  const { mutate } = mutation;
+  const cancel = useCallback(() => {
+    window.clearTimeout(scheduled.current?.timer);
+    scheduled.current = null;
+  }, []);
+  const flush = useCallback(() => {
+    const pending = scheduled.current;
+    if (pending) {
+      cancel();
+      mutate(pending.value);
+    }
+  }, [cancel, mutate]);
+
+  useEffect(() => {
+    if (readOnly) {
+      cancel();
+    }
+  }, [readOnly, cancel]);
+  useEffect(() => {
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [flush]);
+
+  const target = mutation.isPending ? mutation.variables : answer.value;
+  const draft = edit ?? draftFromValue(target);
   const result = valueFromDraft(field, draft);
-  const isDirty = !result.ok || !sameValue(result.value, answer.value);
-  // Saving an unchanged answer marks a drafted one as reviewed.
-  const canSave = result.ok && (isDirty || answer.status === "needs_review");
-  const showActions = !readOnly && (isDirty || answer.status === "needs_review");
+  const dirty = !result.ok || !sameValue(result.value, answer.value);
+  const failed = mutation.isError && result.ok && sameValue(result.value, mutation.variables);
   const brandIcon = getFieldBrandIcon(field);
 
+  useEffect(() => {
+    if (!focused && !dirty && !mutation.isPending) {
+      setEdit(null);
+    }
+  }, [focused, dirty, mutation.isPending]);
+
   const handleChange = (next: AnswerDraft) => {
-    setDraft(next);
-    setSavedNotice(false);
-    mutation.reset();
+    cancel();
+    if (mutation.isError) {
+      mutation.reset();
+    }
+    setEdit(next);
+    const parsed = valueFromDraft(field, next);
+    if (!parsed.ok || sameValue(parsed.value, target)) {
+      return;
+    }
+    const kind = answerKindForField(field);
+    if (
+      kind === "text" ||
+      kind === "search_choice" ||
+      (kind === "phone" && next.region === draft.region)
+    ) {
+      scheduled.current = { timer: window.setTimeout(flush, 500), value: parsed.value };
+    } else {
+      mutate(parsed.value);
+    }
   };
 
   const handleReset = () => {
-    handleChange(draftFromValue(answer.value));
-  };
-
-  const handleCommit = () => {
-    if (canSave && !mutation.isPending && result.ok) {
-      mutation.mutate(result.value);
+    cancel();
+    setEdit(null);
+    if (mutation.isError) {
+      mutation.reset();
     }
   };
 
@@ -439,11 +469,16 @@ function AnswerFieldItem({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {savedNotice && !isDirty ? (
-            <span className="inline-flex items-center gap-1 text-2xs font-medium text-success-foreground">
+          {!readOnly && mutation.isPending ? (
+            <output className="text-2xs text-muted-foreground">Saving…</output>
+          ) : !readOnly &&
+            mutation.isSuccess &&
+            !dirty &&
+            sameValue(mutation.variables, answer.value) ? (
+            <output className="inline-flex items-center gap-1 text-2xs font-medium text-success-foreground">
               <Check className="h-3 w-3" aria-hidden="true" />
               Saved
-            </span>
+            </output>
           ) : null}
           {!readOnly && answer.status === "unresolved" && field.required ? (
             <Badge variant="missing" className="text-3xs">
@@ -458,7 +493,16 @@ function AnswerFieldItem({
         </div>
       </div>
 
-      <div className="mt-2.5">
+      <div
+        className="mt-2.5"
+        onFocus={() => setFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setFocused(false);
+            flush();
+          }
+        }}
+      >
         {readOnly ? (
           <div className="space-y-1 text-sm text-foreground/90">
             <p className="whitespace-pre-line">
@@ -475,9 +519,8 @@ function AnswerFieldItem({
             field={field}
             draft={draft}
             compact={!fullWidth}
-            disabled={mutation.isPending}
             onChange={handleChange}
-            onCommit={handleCommit}
+            onCommit={flush}
             onCancel={handleReset}
           />
         )}
@@ -486,28 +529,21 @@ function AnswerFieldItem({
       {!result.ok && !readOnly ? (
         <p className="mt-1 text-xs text-error-foreground">{result.message}</p>
       ) : null}
-      {mutation.isError ? (
-        <p className="mt-1 text-xs text-error-foreground">{mutation.error.message}</p>
+      {!readOnly && failed ? (
+        <div role="alert" className="mt-1 flex items-center gap-2 text-xs text-error-foreground">
+          {mutation.error.message}
+          <Button variant="ghost" size="sm" onClick={() => mutate(mutation.variables)}>
+            Retry
+          </Button>
+          <Button variant="ghost" size="sm" onClick={handleReset}>
+            Reset
+          </Button>
+        </div>
       ) : null}
-
-      {showActions ? (
-        <div className="mt-2 flex items-center justify-end gap-1.5">
-          {isDirty ? (
-            <Button variant="ghost" size="sm" disabled={mutation.isPending} onClick={handleReset}>
-              Reset
-            </Button>
-          ) : null}
-          <Button
-            variant={isDirty ? "default" : "secondary"}
-            size="sm"
-            disabled={!canSave || mutation.isPending}
-            onClick={handleCommit}
-          >
-            {mutation.isPending
-              ? "Saving..."
-              : !isDirty && answer.status === "needs_review"
-                ? "Mark reviewed"
-                : "Save"}
+      {!readOnly && !failed && !dirty && !mutation.isPending && answer.status === "needs_review" ? (
+        <div className="mt-2 flex justify-end">
+          <Button variant="secondary" size="sm" onClick={() => mutate(answer.value)}>
+            Mark reviewed
           </Button>
         </div>
       ) : null}
@@ -532,7 +568,7 @@ export function AnswersSection() {
           <p className="mt-0.5 text-xs text-muted-foreground">
             {readOnly
               ? "Submitted answers are locked for audit history."
-              : "Click any answer to edit inline, or fill in required fields before submitting."}
+              : "Changes save automatically."}
           </p>
         </div>
         {readOnly ? (
@@ -567,7 +603,7 @@ export function AnswersSection() {
         <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2">
           {fields.map((row) => (
             <AnswerFieldItem
-              key={row.field.key}
+              key={JSON.stringify([application.id, row.field.key])}
               applicationId={application.id}
               row={row}
               fullWidth={isFullWidthField(row)}
