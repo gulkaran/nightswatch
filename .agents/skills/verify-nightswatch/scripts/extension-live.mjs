@@ -22,14 +22,14 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
 const EXTENSION_DIST = path.join(REPO_ROOT, "apps/extension/dist");
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const GREENHOUSE_UPLOAD = /^https:\/\/grnhse-[a-z0-9-]+\.s3\.amazonaws\.com\//;
-const STEPS = new Set(["autofill", "draft", "attach", "next", "submit"]);
+const STEPS = new Set(["autofill", "draft", "next", "submit"]);
 
 function usage() {
   process.stderr.write(
     [
       "Usage:",
       "  extension-live.mjs --run-dir <dir> --url <posting or application page> --evidence-dir <dir>",
-      "    [--steps autofill,draft,attach,next,submit] [--click <name>,<name>] [--upload sink|block]",
+      "    [--steps autofill,draft,next,submit] [--click <name>,<name>] [--upload sink|block]",
       "    [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>]",
       "    [--playwright <module dir>] [--executable <chromium binary>] [--headed]",
       "",
@@ -399,7 +399,9 @@ async function main() {
     }
     // Greenhouse's uploader takes a few seconds after load before it accepts a file.
     await page.waitForTimeout(4_000);
-    const panel = page.frames().find((frame) => frame.url().startsWith(`chrome-extension://${extensionId}/sidepanel.html`));
+    const panel = page
+      .frames()
+      .find((frame) => frame.url().startsWith(`chrome-extension://${extensionId}/sidepanel.html`));
     if (!panel) throw new Error("Nightswatch did not appear on the posting");
     const settle = async () => {
       await panel.locator(".progress").waitFor({ state: "detached", timeout: 300_000 });
@@ -459,13 +461,6 @@ async function main() {
         await settle();
       } else if (step === "draft") {
         await panel.getByRole("button", { name: /^Draft missing answers/ }).click();
-        await panel
-          .locator(".progress")
-          .waitFor({ timeout: 10_000 })
-          .catch(() => {});
-        await settle();
-      } else if (step === "attach") {
-        await panel.getByRole("button", { name: "Attach resume" }).click();
         await panel
           .locator(".progress")
           .waitFor({ timeout: 10_000 })

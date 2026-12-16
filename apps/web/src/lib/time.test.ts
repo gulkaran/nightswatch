@@ -1,5 +1,5 @@
+import { formatRelativeTime } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { formatRelativeTime } from "./time";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
 

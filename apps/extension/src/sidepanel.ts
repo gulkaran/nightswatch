@@ -3,12 +3,13 @@ import {
   type ExtensionProfile,
   type FillReport,
   type MatchedPosting,
-  type NeedsInputReason,
   type PrepareJobStatus,
-  SOURCE_REGISTRY,
+  formatLocationPill,
+  formatRelativeTime,
   isApplicationReadOnly,
   resumeFileName,
 } from "@nightswatch/shared";
+import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
 import {
   type ConnectionState,
   type StoredConnection,
@@ -21,6 +22,7 @@ import {
 import { h } from "./lib/dom.js";
 import {
   type Connection,
+  companyLogo,
   markSubmitted,
   matchTab,
   preparePosting,
@@ -45,7 +47,7 @@ import { draftableGaps, missingFields, resumeAttached } from "./lib/reports.js";
 const CONNECTION_POLL_MS = 5_000;
 const PREPARE_POLL_MS = 5_000;
 
-type Action = "autofill" | "draft" | "attach" | "submit";
+type Action = "autofill" | "draft" | "submit";
 
 interface Notice {
   tone: "info" | "success" | "error";
@@ -62,7 +64,7 @@ interface PreparedView {
   reports: FillReport[];
   busy: { action: Action; label: string | null; done: number } | null;
   notice: Notice | null;
-  previewOpen: boolean;
+
   confirmingSubmit: boolean;
 }
 
@@ -75,30 +77,26 @@ type View =
   | {
       kind: "not_prepared";
       posting: MatchedPosting;
-      applicationId: string | null;
+
       prepareStatus: PrepareJobStatus | null;
       error?: string;
     }
   | { kind: "error"; text: string }
   | PreparedView;
 
-const REASON_COPY: Record<NeedsInputReason, string> = {
-  review_before_submit: "Ready for your review",
-  extension_required: "Finish in your browser",
-  unresolved_fields: "Answers need your input",
-  blocker_captcha: "Blocked by CAPTCHA",
-  blocker_auth: "Sign-in required",
-  submit_unconfirmed: "Submission not confirmed",
-  blocker_verification_code: "Security code needed",
-  blocker_submission_error: "Submission failed",
-};
+GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("pdf.worker.mjs");
 
 const root = document.getElementById("app") as HTMLElement;
 let tabId = 0;
 let stored: StoredConnection = { engineUrl: "", pairing: null };
 
 let view: View = { kind: "loading" };
-let resumeCache: { applicationId: string; file: WireFile; url: string } | null = null;
+let resumeCache: {
+  applicationId: string;
+  file: WireFile;
+  url: string;
+  thumbnail: HTMLCanvasElement;
+} | null = null;
 let preparePoll: ReturnType<typeof setTimeout> | null = null;
 
 function setView(next: View): void {
@@ -141,6 +139,19 @@ function jobOf(current: PreparedView): FrameJob {
   return frameJob(current.application, current.posting.source, current.profile);
 }
 
+async function drawPreview(bytes: Uint8Array<ArrayBuffer>, canvas: HTMLCanvasElement) {
+  const task = getDocument({ data: bytes.slice() });
+  try {
+    const page = await (await task.promise).getPage(1);
+    const viewport = page.getViewport({ scale: 640 / page.getViewport({ scale: 1 }).width });
+    canvas.width = 640;
+    canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+  } finally {
+    await task.destroy();
+  }
+}
+
 async function resumeFile(current: PreparedView): Promise<WireFile> {
   const { application, profile } = current;
   if (resumeCache?.applicationId === application.id) {
@@ -162,8 +173,14 @@ async function resumeFile(current: PreparedView): Promise<WireFile> {
   resumeCache = {
     applicationId: application.id,
     file,
+    thumbnail: h("canvas"),
     url: URL.createObjectURL(new Blob([bytes], { type: file.type })),
   };
+  const { thumbnail } = resumeCache;
+  void drawPreview(bytes, thumbnail).catch(() => {
+    thumbnail.hidden = true;
+  });
+  render();
   return file;
 }
 
@@ -219,7 +236,7 @@ async function rematch(): Promise<void> {
       setView({
         kind: "not_prepared",
         posting: result.posting,
-        applicationId: result.applicationId,
+
         prepareStatus: result.prepareStatus,
       });
       if (result.prepareStatus === "queued" || result.prepareStatus === "running") {
@@ -237,9 +254,15 @@ async function rematch(): Promise<void> {
         reports: same?.reports ?? (await storedReports(result.application.id)),
         busy: same?.busy ?? null,
         notice: same?.notice ?? null,
-        previewOpen: same?.previewOpen ?? false,
+
         confirmingSubmit: false,
       });
+      const current = prepared();
+      if (current?.application.resumePath && !resumeCache) {
+        void resumeFile(current).catch((error) =>
+          patch(current.application.id, { notice: { tone: "error", text: errorText(error) } }),
+        );
+      }
       await readForms();
       return;
     }
@@ -294,13 +317,40 @@ async function autofill(draft: boolean): Promise<void> {
     const job = jobOf(current);
     const files = await filesFor(current, job);
     const tab = await askWorker({ kind: "tab.fill", tabId, job, files, draft });
-    patch(applicationId, {
-      tab,
-      busy: null,
-      notice: tab.forms.length
-        ? { tone: "info", text: "Autofill finished. Review the form before submitting." }
-        : null,
-    });
+    const reports = tab.forms.map((form) => form.report);
+    if (
+      files.tailored_resume &&
+      !resumeAttached(reports) &&
+      reports.some((report) =>
+        report.fields.some(
+          ({ expected, status, unverifiedFile }) =>
+            expected?.kind === "file" &&
+            expected.asset === "tailored_resume" &&
+            status !== "missing" &&
+            !unverifiedFile,
+        ),
+      )
+    ) {
+      const result = await askWorker({
+        kind: "tab.attach",
+        tabId,
+        job,
+        file: files.tailored_resume,
+      });
+      patch(applicationId, {
+        busy: null,
+        notice:
+          result.kind === "download"
+            ? {
+                tone: "error",
+                text: "Open the PDF and attach it manually. The form did not accept the upload.",
+              }
+            : null,
+      });
+      await readForms();
+      return;
+    }
+    patch(applicationId, { tab, busy: null });
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
   }
@@ -334,51 +384,6 @@ async function draftMissing(): Promise<void> {
   } catch (error) {
     patch(applicationId, { notice: { tone: "error", text: errorText(error) } });
   }
-}
-
-async function attachResume(): Promise<void> {
-  const current = prepared();
-  if (!current) {
-    return;
-  }
-  const applicationId = current.application.id;
-  patch(applicationId, {
-    busy: { action: "attach", label: null, done: 0 },
-    notice: null,
-  });
-  try {
-    const file = await resumeFile(current);
-    const result = await askWorker({ kind: "tab.attach", tabId, job: jobOf(current), file });
-    switch (result.kind) {
-      case "verified":
-        patch(applicationId, { busy: null });
-        break;
-      case "download":
-        patch(applicationId, {
-          busy: null,
-          previewOpen: true,
-          notice: {
-            tone: "error",
-            text: `The page didn't take the resume (${result.reason}). Download it and attach it yourself.`,
-          },
-        });
-        break;
-      case "absent":
-        patch(applicationId, {
-          busy: null,
-          notice: { tone: "info", text: "This page shows no resume upload for this application." },
-        });
-        break;
-      default: {
-        const _exhaustive: never = result;
-        return _exhaustive;
-      }
-    }
-  } catch (error) {
-    patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
-    return;
-  }
-  await readForms();
 }
 
 async function markAsSubmitted(): Promise<void> {
@@ -422,6 +427,7 @@ function button(
     {
       type: "button",
       class: options.primary ? "button button--primary" : "button",
+      "data-action": label === "Autofill" ? "autofill" : undefined,
       disabled: options.disabled ?? false,
       title: options.title,
       onclick: () => onClick(),
@@ -485,21 +491,64 @@ function renderConnection(state: ConnectionState): HTMLElement {
   );
 }
 
+let logo: { path: string; image: HTMLImageElement } | null = null;
+
 function postingHeading(posting: MatchedPosting): HTMLElement {
+  const { company, companyLogoUrl: path, postedAt, salaryRange } = posting;
+  const location = formatLocationPill(posting.location, posting.remotePolicy);
+  const age = postedAt ? formatRelativeTime(postedAt) : "";
+  if (path !== logo?.path) {
+    if (logo?.image.src.startsWith("blob:")) URL.revokeObjectURL(logo.image.src);
+    logo = null;
+    if (path) {
+      const image = h("img", {
+        alt: "",
+        hidden: true,
+        referrerpolicy: "no-referrer",
+        onload: () => {
+          image.hidden = false;
+        },
+      });
+      logo = { path, image };
+      void companyLogo(connection(), path)
+        .then((src) => {
+          image.src = src;
+        })
+        .catch(() => {
+          image.remove();
+        });
+    }
+  }
   return h(
     "div",
     { class: "posting" },
     h(
-      "p",
-      { class: "posting__company" },
-      `${posting.company} · ${SOURCE_REGISTRY[posting.source].label}`,
+      "div",
+      { class: "job" },
+      h("span", { class: "avatar" }, company.slice(0, 1).toUpperCase(), logo?.image),
+      h(
+        "div",
+        {},
+        h("h1", { class: "posting__title" }, posting.title),
+        h(
+          "p",
+          { class: "posting__company" },
+          company,
+          age && ` · ${age}${/^\d+[mhdw]$/.test(age) ? " ago" : ""}`,
+        ),
+      ),
     ),
-    h("h1", { class: "posting__title" }, posting.title),
+    (location || salaryRange) &&
+      h(
+        "div",
+        { class: "pills" },
+        location && h("span", { class: "pill" }, location),
+        salaryRange && h("span", { class: "pill" }, salaryRange),
+      ),
   );
 }
 
 function renderNotPrepared(current: Extract<View, { kind: "not_prepared" }>): HTMLElement {
-  const path = current.applicationId ? `/apps/${encodeURIComponent(current.applicationId)}` : "/";
   const { prepareStatus } = current;
   const pending = prepareStatus === "queued" || prepareStatus === "running";
   return h(
@@ -519,14 +568,8 @@ function renderNotPrepared(current: Extract<View, { kind: "not_prepared" }>): HT
         () => void prepare(current),
         { primary: true, disabled: pending },
       ),
-    prepareStatus !== "succeeded" &&
-      paragraph(
-        pending
-          ? "This panel updates when your resume and answers are ready."
-          : "Tailor your resume and draft answers for this job.",
-        "text text--muted",
-      ),
-    button("Open in Nightswatch", () => openInApp(path)),
+    prepareStatus === "succeeded" &&
+      paragraph("Preparation finished. Refresh to see the application."),
   );
 }
 
@@ -538,14 +581,12 @@ function renderUnknown(tabUrl: string): HTMLElement {
       "div",
       { class: "actions" },
       button("Copy page URL", () => void navigator.clipboard.writeText(tabUrl)),
-      button("Open Nightswatch", () => openInApp("/"), { primary: true }),
     ),
   );
 }
 
 function renderResume(current: PreparedView): HTMLElement | null {
-  const { application, previewOpen } = current;
-  if (!application.resumePath) return null;
+  if (!current.application.resumePath) return null;
   const reports = onScreen(current);
   const attached = resumeAttached(reports);
   const otherFile = reports.some((report) => report.fields.some((entry) => entry.unverifiedFile));
@@ -556,47 +597,22 @@ function renderResume(current: PreparedView): HTMLElement | null {
     h(
       "div",
       { class: "meta" },
+      h("strong", {}, "Tailored resume"),
+      attached && h("span", { class: "attached", role: "status" }, "✓ Attached"),
+      otherFile && h("span", { role: "status" }, "Existing file · unverified"),
+    ),
+    preview &&
       h(
         "button",
         {
+          class: "preview",
           type: "button",
-          class: "disclosure",
-          "aria-expanded": String(previewOpen),
-          onclick: async () => {
-            if (previewOpen) {
-              patch(application.id, { previewOpen: false });
-              return;
-            }
-            try {
-              await resumeFile(current);
-              patch(application.id, { previewOpen: true });
-            } catch (error) {
-              patch(application.id, { notice: { tone: "error", text: errorText(error) } });
-            }
-          },
+          "aria-label": "Open tailored resume PDF in a new tab",
+          onclick: () => void chrome.tabs.create({ url: preview.url }),
         },
-        "Tailored resume",
-      ),
-      attached && h("span", { class: "attached", role: "status" }, "✓ Attached"),
-      otherFile && h("span", { role: "status" }, "Existing file · unverified"),
-      !attached &&
-        !otherFile &&
-        !isApplicationReadOnly(application.status) &&
-        button("Attach resume", () => void attachResume(), {
-          disabled: Boolean(current.busy) || !current.tab?.forms.length,
-        }),
-    ),
-    previewOpen &&
-      preview &&
-      h(
-        "div",
-        { class: "preview" },
-        h("iframe", { title: "Tailored resume PDF", src: `${preview.url}#toolbar=0` }),
-        h(
-          "a",
-          { class: "link", href: preview.url, download: preview.file.name },
-          `Download ${preview.file.name}`,
-        ),
+        preview.thumbnail,
+        h("span", { class: "filename" }, preview.file.name),
+        h("span", { class: "eye" }),
       ),
   );
 }
@@ -615,10 +631,7 @@ function formStatus(current: PreparedView): Node | null {
     );
   }
   if (!tab.supported) {
-    return paragraph(
-      `Nightswatch can't fill ${SOURCE_REGISTRY[current.posting.source].label} forms yet. Your answers are in Nightswatch to copy from.`,
-      "callout",
-    );
+    return paragraph("Autofill is unavailable on this form.", "callout");
   }
   if (tab.confirmed) {
     return paragraph(
@@ -640,7 +653,7 @@ function busyLine(current: PreparedView): HTMLElement | null {
   const copy: Record<Action, string> = {
     autofill: "Filling the form",
     draft: "Drafting missing answers",
-    attach: "Attaching the resume",
+
     submit: "Marking as submitted",
   };
   const detail = busy.label ? `: ${busy.label}` : "…";
@@ -660,12 +673,6 @@ function renderPrepared(current: PreparedView): HTMLElement {
   const gaps = draftableGaps(onScreen(current), application.fields);
   const missing = missingFields(onScreen(current));
   const appPath = `/apps/${encodeURIComponent(application.id)}`;
-
-  const status = readOnly
-    ? `Submitted${application.submittedAt ? ` ${new Date(application.submittedAt).toLocaleString()}` : ""}`
-    : application.needsInputReason
-      ? REASON_COPY[application.needsInputReason]
-      : "Prepared";
 
   const submission = readOnly
     ? null
@@ -690,20 +697,12 @@ function renderPrepared(current: PreparedView): HTMLElement {
     "div",
     {},
     postingHeading(current.posting),
-    h(
-      "div",
-      { class: "meta" },
-      h("span", { class: `pill ${readOnly ? "pill--done" : "pill--attention"}` }, status),
-      h(
-        "a",
-        { href: `${stored.engineUrl}${appPath}`, class: "link", target: "_blank", rel: "noopener" },
-        "Open in Nightswatch",
-      ),
-    ),
+    readOnly && paragraph("Submitted", "attached"),
     !readOnly &&
       button("Autofill", () => void autofill(false), {
         primary: true,
-        disabled: busy || !hasForm,
+        disabled:
+          busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
       }),
     !readOnly && formStatus(current),
     busyLine(current),
@@ -736,10 +735,6 @@ function renderPrepared(current: PreparedView): HTMLElement {
           button("Open answers", () => openInApp(`${appPath}/answers`)),
         ),
       ),
-    !readOnly &&
-      !current.notice &&
-      !current.tab?.confirmed &&
-      paragraph("Review and submit on the employer’s page.", "text text--muted footnote"),
     submission,
   );
 }

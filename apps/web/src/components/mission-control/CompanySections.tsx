@@ -15,7 +15,7 @@ import {
   hasAnyActiveFilter,
 } from "@/lib/findings-filter";
 import { useSubmitApplication } from "@/lib/submit";
-import { formatRelativeTime } from "@/lib/time";
+import { formatLocationPill, formatRelativeTime } from "@nightswatch/shared";
 import {
   type ApplicationStatus,
   type ApplicationSummary,
@@ -114,39 +114,6 @@ function describeBreakdown({ breakdown }: FindingMatch): string {
     `Title ${breakdown.title}/20`,
     `Freshness ${breakdown.freshness}/15`,
   ].join(" · ");
-}
-
-function formatRemotePolicy(raw: string): string | null {
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-  if (lower.length === 0 || lower === "unknown" || lower === "unspecified") {
-    return null;
-  }
-  if (lower === "onsite" || lower === "on-site" || lower === "on_site") {
-    return "On-site";
-  }
-  if (lower === "hybrid") {
-    return "Hybrid";
-  }
-  if (lower === "remote") {
-    return "Remote";
-  }
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
-
-/** Formats location + remote policy as a single concise pill, e.g. "San Francisco, CA (Hybrid)". */
-function formatLocationPill(location: string, remotePolicy: string): string | null {
-  const cleanLocation = location.trim();
-  const policy = formatRemotePolicy(remotePolicy);
-  if (cleanLocation && policy) {
-    const lowerLocation = cleanLocation.toLowerCase();
-    const lowerPolicy = policy.toLowerCase();
-    const alreadyMentioned =
-      lowerLocation.includes(lowerPolicy) ||
-      (lowerPolicy === "on-site" && lowerLocation.includes("onsite"));
-    return alreadyMentioned ? cleanLocation : `${cleanLocation} (${policy})`;
-  }
-  return cleanLocation || policy;
 }
 
 function SubmitSlot({ item }: { item: ApplicationSummary }) {

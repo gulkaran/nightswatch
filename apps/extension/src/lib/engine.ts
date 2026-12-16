@@ -179,3 +179,14 @@ export async function markSubmitted(
   );
   return reply.application;
 }
+
+export async function companyLogo(connection: Connection, path: string): Promise<string> {
+  if (path.startsWith("/api/extension/logos/")) {
+    const response = await call(connection.engineUrl, path, { token: connection.token });
+    return URL.createObjectURL(await response.blob());
+  }
+  const url = new URL(path);
+  if (url.protocol !== "https:" || url.username || url.password)
+    throw new Error("Invalid logo URL");
+  return url.href;
+}
