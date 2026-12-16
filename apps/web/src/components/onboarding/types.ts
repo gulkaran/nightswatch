@@ -1,4 +1,9 @@
-import type { RemotePolicyKind, SalaryCurrency, YesNoUnknown } from "@nightswatch/shared";
+import type {
+  CandidateDemographics,
+  RemotePolicyKind,
+  SalaryCurrency,
+  YesNoUnknown,
+} from "@nightswatch/shared";
 
 export interface ProfileFormState {
   fullName: string;
@@ -18,10 +23,13 @@ export interface ProfileFormState {
   requiredSeniority: string[];
   targetLocations: string[];
   allowedRemotePolicies: RemotePolicyKind[];
+  citizenship: string;
   workAuthorization: string;
   authorizedCountries: string[];
+  unauthorizedCountries: string[];
   sponsorshipNow: YesNoUnknown;
   sponsorshipLater: YesNoUnknown;
   willingToRelocate: YesNoUnknown;
   noticePeriod: string;
+  demographics: CandidateDemographics;
 }

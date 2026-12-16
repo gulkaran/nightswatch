@@ -187,3 +187,474 @@ describe("planProfileAnswer for passport and government ID fields", () => {
     });
   });
 });
+
+function profileWith(overrides: Partial<CandidateProfile>): CandidateProfile {
+  return {
+    location: "Toronto, ON",
+    citizenship: "",
+    authorizedCountries: [],
+    unauthorizedCountries: [],
+    sponsorshipNow: "unknown",
+    sponsorshipLater: "unknown",
+    demographics: {
+      gender: "unset",
+      ethnicity: "unset",
+      veteranStatus: "unset",
+      disabilityStatus: "unset",
+      lgbtqStatus: "unset",
+    },
+    ...overrides,
+  } as CandidateProfile;
+}
+
+function staticChoiceField(
+  key: string,
+  label: string,
+  options: readonly [string, string][],
+  required = true,
+): FormField {
+  return {
+    key,
+    label,
+    kind: "single_choice",
+    required,
+    source: "api",
+    options: {
+      mode: "static",
+      options: options.map(([id, optionLabel]) => ({ id, label: optionLabel })),
+    },
+  };
+}
+
+describe("planProfileAnswer for citizenship and passport country", () => {
+  const passportText: FormField = {
+    key: "passport_country",
+    label: "Passport Country",
+    kind: "text",
+    required: true,
+    source: "api",
+    options: null,
+  };
+
+  const passportChoice = staticChoiceField("passport_country_select", "Passport Issuing Country", [
+    ["us", "United States"],
+    ["ca", "Canada"],
+    ["gb", "United Kingdom"],
+  ]);
+
+  const passportSearch: FormField = {
+    key: "passport_country_search",
+    label: "Country of Passport",
+    kind: "single_choice",
+    required: true,
+    source: "api",
+    options: { mode: "search" },
+  };
+
+  const citizenshipField: FormField = {
+    key: "citizenship",
+    label: "Country of Citizenship",
+    kind: "text",
+    required: true,
+    source: "api",
+    options: null,
+  };
+
+  const usCitizen = staticChoiceField("us_citizen", "Are you a US citizen?", [
+    ["yes", "Yes"],
+    ["no", "No"],
+  ]);
+
+  const canadianCitizen = staticChoiceField("ca_citizen", "Are you a Canadian citizen?", [
+    ["yes", "Yes"],
+    ["no", "No"],
+  ]);
+
+  it("answers passport country text, static choice, and search choice from citizenship", () => {
+    const canadian = profileWith({ citizenship: "Canada" });
+
+    expect(planProfileAnswer(passportText, canadian)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "text", text: "Canada" }, origin: "profile" },
+    });
+    expect(planProfileAnswer(passportChoice, canadian)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["ca"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(passportSearch, canadian)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+        origin: "profile",
+      },
+    });
+    expect(planProfileAnswer(citizenshipField, canadian)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "text", text: "Canada" }, origin: "profile" },
+    });
+  });
+
+  it("answers country-specific citizen Yes/No questions using citizenship", () => {
+    const canadian = profileWith({ citizenship: "Canada" });
+
+    expect(planProfileAnswer(usCitizen, canadian)).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["no"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(canadianCitizen, canadian)).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+  });
+
+  it("preserves PR 1 behavior when citizenship is empty", () => {
+    const empty = profileWith({ citizenship: "" });
+
+    expect(planProfileAnswer(passportText, empty)).toEqual({ kind: "draft" });
+    expect(planProfileAnswer(usCitizen, empty)).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+    expect(planProfileAnswer(citizenshipField, empty)).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+  });
+});
+
+describe("planProfileAnswer for authorized and unauthorized countries", () => {
+  const ukAuth = staticChoiceField("uk_auth", "Are you authorized to work in the United Kingdom?", [
+    ["yes", "Yes"],
+    ["no", "No"],
+  ]);
+  const caAuth = staticChoiceField("ca_auth", "Are you authorized to work in Canada?", [
+    ["yes", "Yes"],
+    ["no", "No"],
+  ]);
+  const deAuth = staticChoiceField("de_auth", "Are you authorized to work in Germany?", [
+    ["yes", "Yes"],
+    ["no", "No"],
+  ]);
+
+  it("answers No for explicitly unauthorized countries and leaves unlisted countries unresolved", () => {
+    const profile = profileWith({
+      authorizedCountries: ["Canada"],
+      unauthorizedCountries: ["United Kingdom"],
+    });
+
+    expect(planProfileAnswer(caAuth, profile)).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+    expect(planProfileAnswer(ukAuth, profile)).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["no"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(deAuth, profile)).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+  });
+
+  it("prefers authorizedCountries if a country appears in both lists", () => {
+    const profile = profileWith({
+      authorizedCountries: ["United Kingdom"],
+      unauthorizedCountries: ["United Kingdom"],
+    });
+
+    expect(planProfileAnswer(ukAuth, profile)).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+  });
+});
+
+describe("planProfileAnswer for EEO / demographics", () => {
+  const genderField = staticChoiceField("gender", "Gender", [
+    ["m", "Male"],
+    ["f", "Female"],
+    ["nb", "Non-binary"],
+    ["d", "Decline to self-identify"],
+  ]);
+
+  const granularEthnicity = staticChoiceField("ethnicity_granular", "Race / Ethnicity", [
+    ["ea", "East Asian"],
+    ["sa", "South Asian"],
+    ["sea", "Southeast Asian"],
+    ["w", "White"],
+    ["d", "I don't wish to answer"],
+  ]);
+
+  const broadUsEthnicity = staticChoiceField("ethnicity_broad", "Race / Ethnicity", [
+    ["a", "Asian (Not Hispanic or Latino)"],
+    ["b", "Black or African American (Not Hispanic or Latino)"],
+    ["h", "Hispanic or Latino"],
+    ["w", "White (Not Hispanic or Latino)"],
+    ["two", "Two or More Races (Not Hispanic or Latino)"],
+    ["d", "Decline to Self-Identify"],
+  ]);
+
+  const hispanicYesNo = staticChoiceField("hispanic_yn", "Are you Hispanic/Latino?", [
+    ["y", "Yes"],
+    ["n", "No"],
+    ["d", "Decline to self-identify"],
+  ]);
+
+  const veteranGreenhouse = staticChoiceField("veteran_status", "Veteran Status", [
+    ["yes", "I identify as one or more of the classifications of a protected veteran"],
+    ["no", "I am not a protected veteran"],
+    ["d", "I don't wish to answer"],
+  ]);
+
+  const disabilityAshby = staticChoiceField("disability_status", "Disability Status", [
+    ["yes", "Yes, I have a disability (or previously had a disability)"],
+    ["no", "No, I don't have a disability"],
+    ["d", "I do not want to answer"],
+  ]);
+
+  const lgbtqChoice = staticChoiceField("lgbtq", "Do you identify as LGBTQ+?", [
+    ["yes", "Yes"],
+    ["no", "No"],
+    ["d", "Prefer not to say"],
+  ]);
+
+  const sexualOrientationChoice = staticChoiceField("sexual_orientation", "Sexual Orientation", [
+    ["straight", "Heterosexual / Straight"],
+    ["gay", "Gay or Lesbian"],
+    ["bi", "Bisexual"],
+    ["d", "Prefer not to say"],
+  ]);
+
+  it("matches gender options and respects unset/decline fallback", () => {
+    expect(
+      planProfileAnswer(
+        genderField,
+        profileWith({
+          demographics: {
+            gender: "male",
+            ethnicity: "unset",
+            veteranStatus: "unset",
+            disabilityStatus: "unset",
+            lgbtqStatus: "unset",
+          },
+        }),
+      ),
+    ).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["m"] }, origin: "profile" },
+    });
+
+    expect(
+      planProfileAnswer(
+        genderField,
+        profileWith({
+          demographics: {
+            gender: "non_binary",
+            ethnicity: "unset",
+            veteranStatus: "unset",
+            disabilityStatus: "unset",
+            lgbtqStatus: "unset",
+          },
+        }),
+      ),
+    ).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["nb"] }, origin: "profile" },
+    });
+
+    expect(planProfileAnswer(genderField, profileWith({}))).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["d"] }, origin: "profile" },
+    });
+
+    expect(
+      planProfileAnswer(
+        genderField,
+        profileWith({
+          demographics: {
+            gender: "decline",
+            ethnicity: "unset",
+            veteranStatus: "unset",
+            disabilityStatus: "unset",
+            lgbtqStatus: "unset",
+          },
+        }),
+      ),
+    ).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["d"] }, origin: "profile" },
+    });
+  });
+
+  it("matches granular South Asian and falls back to broad US EEO Asian", () => {
+    const southAsian = profileWith({
+      demographics: {
+        gender: "unset",
+        ethnicity: "south_asian",
+        veteranStatus: "unset",
+        disabilityStatus: "unset",
+        lgbtqStatus: "unset",
+      },
+    });
+
+    expect(planProfileAnswer(granularEthnicity, southAsian)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["sa"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(broadUsEthnicity, southAsian)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["a"] }, origin: "profile" },
+    });
+  });
+
+  it("matches Hispanic/Latino on broad US EEO forms and derives Hispanic/Latino yes/no questions", () => {
+    const hispanic = profileWith({
+      demographics: {
+        gender: "unset",
+        ethnicity: "hispanic_latino",
+        veteranStatus: "unset",
+        disabilityStatus: "unset",
+        lgbtqStatus: "unset",
+      },
+    });
+    const southAsian = profileWith({
+      demographics: {
+        gender: "unset",
+        ethnicity: "south_asian",
+        veteranStatus: "unset",
+        disabilityStatus: "unset",
+        lgbtqStatus: "unset",
+      },
+    });
+
+    expect(planProfileAnswer(broadUsEthnicity, hispanic)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["h"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(hispanicYesNo, hispanic)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["y"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(hispanicYesNo, southAsian)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["n"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(hispanicYesNo, profileWith({}))).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["d"] }, origin: "profile" },
+    });
+  });
+
+  it("matches veteran, disability, and LGBTQ+ options including Greenhouse/Ashby phrasings and boolean controls", () => {
+    const allNo = profileWith({
+      demographics: {
+        gender: "female",
+        ethnicity: "white",
+        veteranStatus: "no",
+        disabilityStatus: "no",
+        lgbtqStatus: "no",
+      },
+    });
+    const allYes = profileWith({
+      demographics: {
+        gender: "male",
+        ethnicity: "hispanic_latino",
+        veteranStatus: "yes",
+        disabilityStatus: "yes",
+        lgbtqStatus: "yes",
+      },
+    });
+
+    expect(planProfileAnswer(veteranGreenhouse, allNo)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["no"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(veteranGreenhouse, allYes)).toMatchObject({
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+    expect(planProfileAnswer(disabilityAshby, allNo)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["no"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(disabilityAshby, allYes)).toMatchObject({
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+    expect(planProfileAnswer(lgbtqChoice, allYes)).toMatchObject({
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+    expect(planProfileAnswer(lgbtqChoice, allNo)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["no"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(sexualOrientationChoice, allNo)).toMatchObject({
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["straight"] },
+        origin: "profile",
+      },
+    });
+
+    const boolVeteran: FormField = {
+      key: "veteran_bool",
+      label: "Are you a protected veteran?",
+      kind: "boolean",
+      required: false,
+      source: "api",
+      options: null,
+    };
+    const boolHispanic: FormField = {
+      key: "hispanic_bool",
+      label: "Are you Hispanic or Latino?",
+      kind: "boolean",
+      required: false,
+      source: "api",
+      options: null,
+    };
+
+    expect(planProfileAnswer(boolVeteran, allYes)).toMatchObject({
+      answer: { status: "ready", value: { kind: "boolean", value: true }, origin: "profile" },
+    });
+    expect(planProfileAnswer(boolVeteran, allNo)).toMatchObject({
+      answer: { status: "ready", value: { kind: "boolean", value: false }, origin: "profile" },
+    });
+    expect(planProfileAnswer(boolHispanic, allYes)).toMatchObject({
+      answer: { status: "ready", value: { kind: "boolean", value: true }, origin: "profile" },
+    });
+    expect(planProfileAnswer(boolHispanic, allNo)).toMatchObject({
+      answer: { status: "ready", value: { kind: "boolean", value: false }, origin: "profile" },
+    });
+  });
+
+  it("falls back to Decline when a concrete preference has no matching option", () => {
+    const noNonBinary = staticChoiceField("gender_binary", "Gender", [
+      ["m", "Male"],
+      ["f", "Female"],
+      ["d", "Decline to self-identify"],
+    ]);
+    const nb = profileWith({
+      demographics: {
+        gender: "non_binary",
+        ethnicity: "unset",
+        veteranStatus: "unset",
+        disabilityStatus: "unset",
+        lgbtqStatus: "unset",
+      },
+    });
+
+    expect(planProfileAnswer(noNonBinary, nb)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["d"] }, origin: "profile" },
+    });
+  });
+});
