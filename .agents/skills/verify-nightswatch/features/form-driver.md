@@ -63,10 +63,10 @@ Steps:
   - `phone` is `verified` with `observed: {"kind":"phone","e164":"+14165550134","region":"CA"}`, while the screenshot shows the Canadian flag and `+1`.
   - Choice fields are `verified` with the stored Greenhouse option ids.
   - A `null` answer on a blank optional field is `verified` with `observed: null`.
-  - The API's text `location` is `missing`, because the page renders a `candidate-location` typeahead instead.
+  - `candidate-location` is captured from the API's `location` as a search choice, so it pairs with the page's typeahead by key and is never a gap.
 - **Check the typeahead and fallback.** First run with `"f_9f9c02162a6ae191":{"kind":"search_choice","query":"McMaster","accept":["McMaster University"],"fallbackOptionLabel":"Other"}`. Then run again with an unlisted school.
   - The first run observes `McMaster University`. The second run observes `Other`. Both are `verified`.
-  - A gap that the answers file covers, such as `candidate-location`, is answered through the `draft` hook and shows in `drafted`.
+  - A gap that the answers file covers, such as `gdpr_demographic_data_consent_given`, is answered through the `draft` hook and shows in `drafted`.
 - **Clean up.** Run `control-nightswatch.mjs stop --run-dir "$RUN_DIR"`.
 
 - **Exercise the conditional school question in Chrome.** Start [the ATS fixture server](./submit-runner.md) and export `NIGHTSWATCH_PLAYWRIGHT` per [Local Playwright drivers](../SKILL.md#local-playwright-drivers). Only the opt-in saved Greenhouse page adds this synthetic question. Discord itself has no such follow-up.

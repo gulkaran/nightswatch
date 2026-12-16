@@ -49,6 +49,23 @@ describe("answer drafts", () => {
     expect(valueFromDraft(phone, draftFromValue(number))).toEqual({ ok: true, value: number });
   });
 
+  it("keeps typeahead labels that contain commas whole", () => {
+    const city: FormField = {
+      key: "candidate-location",
+      label: "Location",
+      kind: "single_choice",
+      required: true,
+      source: "api",
+      options: { mode: "search" },
+    };
+    const place = {
+      kind: "search_choice" as const,
+      query: "Toronto, Ontario, Canada",
+      accept: ["Toronto, Ontario, Canada", "Toronto, ON"],
+    };
+    expect(valueFromDraft(city, draftFromValue(place))).toEqual({ ok: true, value: place });
+  });
+
   it("reads a typed phone number for the chosen region", () => {
     const draft = { ...draftFromValue(null), region: "CA", phone: "647-512-8096" };
     expect(valueFromDraft(phone, draft)).toEqual({

@@ -392,6 +392,33 @@ describe("fill on a search typeahead", () => {
     ).toBe("McMaster University");
   });
 
+  it("takes the first of identical places the geocoder lists twice", async () => {
+    const dom = loadPage("greenhouse");
+    // Greenhouse's geocoder lists Seattle twice for this query.
+    const seattle = "Seattle, Washington, United States";
+    emulateReactSelect(dom.window.document, "candidate-location", {
+      load: () => [
+        { label: seattle },
+        { label: seattle },
+        { label: "South Seattle, Washington, United States" },
+      ],
+    });
+    const report = await run(dom, "greenhouse", {
+      fields: plan(storedSchema("greenhouse"), {
+        "candidate-location": {
+          kind: "search_choice",
+          query: seattle,
+          accept: [seattle, "Seattle, WA"],
+        },
+      }),
+    });
+    expect(reported(report, "candidate-location")).toMatchObject({ status: "verified" });
+    expect(
+      query(dom, "#candidate-location").closest(".select")?.querySelector(".select__single-value")
+        ?.textContent,
+    ).toBe(seattle);
+  });
+
   it("never takes an option that only contains the accepted label", async () => {
     const dom = loadPage("greenhouse");
     emulateSchoolSearch(dom);
@@ -441,10 +468,7 @@ describe("fill on a search typeahead", () => {
       status: "verified",
       observed: { kind: "search_choice", query: "Other", accept: ["Other"] },
     });
-    expect(drafted).toEqual([
-      ["candidate-location", "gdpr_demographic_data_consent_given"],
-      [FOLLOW_UP],
-    ]);
+    expect(drafted).toEqual([["gdpr_demographic_data_consent_given"], [FOLLOW_UP]]);
     expect(reported(report, FOLLOW_UP)).toMatchObject({
       status: "verified",
       field: { kind: "text", source: "page", label: "If your school isn't listed, enter its name" },
@@ -508,15 +532,15 @@ describe("fill reports every field of the stored plan", () => {
     const report = await run(dom, "greenhouse", {
       fields: plan(storedSchema("greenhouse"), {
         first_name: { kind: "text", text: "Ada" },
-        location: { kind: "text", text: "Toronto, ON" },
+        cover_letter_text: { kind: "text", text: "Dear Discord" },
         resume_text: null,
         question_39233359002: null,
       }),
     });
     expect(reported(report, "first_name").status).toBe("verified");
-    expect(reported(report, "location")).toMatchObject({
+    expect(reported(report, "cover_letter_text")).toMatchObject({
       status: "missing",
-      expected: { kind: "text", text: "Toronto, ON" },
+      expected: { kind: "text", text: "Dear Discord" },
       observed: null,
     });
     // Not rendered and not answered: nothing to report.

@@ -41,16 +41,12 @@ describe("reconcile against the schema Prepare stored from the ATS API", () => {
     // The stored options carry the platform's ids; the closed combobox showed none.
     expect(degreeEntry?.field.options).toEqual(degree.options);
 
-    // The page's typeahead Location replaces the API's text Location, which isn't rendered.
+    // Prepare captures the API's Location as the page's typeahead, so the two pair by key.
+    expect(paired.map((entry) => entry.field.key)).toContain("candidate-location");
     expect(result.fields.filter((entry) => entry.gap).map((entry) => entry.field.key)).toEqual([
-      "candidate-location",
       "gdpr_demographic_data_consent_given",
     ]);
-    expect(result.absent.map((field) => field.key)).toEqual([
-      "resume_text",
-      "cover_letter_text",
-      "location",
-    ]);
+    expect(result.absent.map((field) => field.key)).toEqual(["resume_text", "cover_letter_text"]);
   });
 
   it("requires a field when either the API or the page does", () => {

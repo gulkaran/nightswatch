@@ -274,7 +274,19 @@ async function captureGreenhouseForm(
   });
 
   const fields = greenhouseQuestionFields(form.questions);
-  fields.push(...greenhouseQuestionFields(form.location_questions));
+  // The board renders the API's text `location` as its geocoder typeahead, #candidate-location.
+  for (const field of greenhouseQuestionFields(form.location_questions)) {
+    fields.push(
+      field.key === "location"
+        ? {
+            ...field,
+            key: "candidate-location",
+            kind: "single_choice",
+            options: { mode: "search" },
+          }
+        : field,
+    );
+  }
   if (form.education === "education_required" || form.education === "education_optional") {
     fields.push(
       ...(await greenhouseEducationFields(

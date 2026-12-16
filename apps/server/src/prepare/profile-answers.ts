@@ -70,6 +70,23 @@ function textAnswer(field: FormField, text: string): ProfilePlan {
   return DRAFT;
 }
 
+/** Answers the candidate's city, searching a typeahead for the place the way it lists places. */
+function locationAnswer(field: FormField, location: string): ProfilePlan {
+  const trimmed = location.trim();
+  const searches =
+    (field.kind === "single_choice" || field.kind === "multi_choice") &&
+    field.options.mode === "search";
+  if (!searches || trimmed.length === 0) {
+    return textAnswer(field, location);
+  }
+  const place = geocoderPlace(trimmed) ?? trimmed;
+  return fromProfile({
+    kind: "search_choice",
+    query: place,
+    accept: place === trimmed ? [place] : [place, trimmed],
+  });
+}
+
 /** Answers a yes or no into a boolean or a Yes/No choice. Null for any other control. */
 function yesNoAnswer(field: FormField, yes: boolean): ProfilePlan | null {
   if (field.kind === "boolean") {
@@ -84,37 +101,91 @@ function yesNoKnown(value: YesNoUnknown): boolean | null {
   return value === "unknown" ? null : value === "yes";
 }
 
-const CANADIAN_PROVINCES = new Set([
-  "on",
-  "qc",
-  "bc",
-  "ab",
-  "mb",
-  "sk",
-  "ns",
-  "nb",
-  "nl",
-  "pe",
-  "yt",
-  "nt",
-  "nu",
-  "ontario",
-  "quebec",
-  "british columbia",
-  "alberta",
-  "manitoba",
-  "saskatchewan",
-  "nova scotia",
-  "new brunswick",
-  "newfoundland and labrador",
-  "prince edward island",
-]);
+/** A US state or Canadian province, as a place's second part may write it. */
+interface Subdivision {
+  code: string;
+  name: string;
+  country: "US" | "CA";
+}
 
-const US_STATE_CODES = new Set(
-  "al ak az ar ca co ct de dc fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy".split(
-    " ",
-  ),
-);
+const SUBDIVISIONS: readonly Subdivision[] = [
+  { code: "AL", name: "Alabama", country: "US" },
+  { code: "AK", name: "Alaska", country: "US" },
+  { code: "AZ", name: "Arizona", country: "US" },
+  { code: "AR", name: "Arkansas", country: "US" },
+  { code: "CA", name: "California", country: "US" },
+  { code: "CO", name: "Colorado", country: "US" },
+  { code: "CT", name: "Connecticut", country: "US" },
+  { code: "DE", name: "Delaware", country: "US" },
+  { code: "DC", name: "District of Columbia", country: "US" },
+  { code: "FL", name: "Florida", country: "US" },
+  { code: "GA", name: "Georgia", country: "US" },
+  { code: "HI", name: "Hawaii", country: "US" },
+  { code: "ID", name: "Idaho", country: "US" },
+  { code: "IL", name: "Illinois", country: "US" },
+  { code: "IN", name: "Indiana", country: "US" },
+  { code: "IA", name: "Iowa", country: "US" },
+  { code: "KS", name: "Kansas", country: "US" },
+  { code: "KY", name: "Kentucky", country: "US" },
+  { code: "LA", name: "Louisiana", country: "US" },
+  { code: "ME", name: "Maine", country: "US" },
+  { code: "MD", name: "Maryland", country: "US" },
+  { code: "MA", name: "Massachusetts", country: "US" },
+  { code: "MI", name: "Michigan", country: "US" },
+  { code: "MN", name: "Minnesota", country: "US" },
+  { code: "MS", name: "Mississippi", country: "US" },
+  { code: "MO", name: "Missouri", country: "US" },
+  { code: "MT", name: "Montana", country: "US" },
+  { code: "NE", name: "Nebraska", country: "US" },
+  { code: "NV", name: "Nevada", country: "US" },
+  { code: "NH", name: "New Hampshire", country: "US" },
+  { code: "NJ", name: "New Jersey", country: "US" },
+  { code: "NM", name: "New Mexico", country: "US" },
+  { code: "NY", name: "New York", country: "US" },
+  { code: "NC", name: "North Carolina", country: "US" },
+  { code: "ND", name: "North Dakota", country: "US" },
+  { code: "OH", name: "Ohio", country: "US" },
+  { code: "OK", name: "Oklahoma", country: "US" },
+  { code: "OR", name: "Oregon", country: "US" },
+  { code: "PA", name: "Pennsylvania", country: "US" },
+  { code: "RI", name: "Rhode Island", country: "US" },
+  { code: "SC", name: "South Carolina", country: "US" },
+  { code: "SD", name: "South Dakota", country: "US" },
+  { code: "TN", name: "Tennessee", country: "US" },
+  { code: "TX", name: "Texas", country: "US" },
+  { code: "UT", name: "Utah", country: "US" },
+  { code: "VT", name: "Vermont", country: "US" },
+  { code: "VA", name: "Virginia", country: "US" },
+  { code: "WA", name: "Washington", country: "US" },
+  { code: "WV", name: "West Virginia", country: "US" },
+  { code: "WI", name: "Wisconsin", country: "US" },
+  { code: "WY", name: "Wyoming", country: "US" },
+  { code: "ON", name: "Ontario", country: "CA" },
+  { code: "QC", name: "Quebec", country: "CA" },
+  { code: "BC", name: "British Columbia", country: "CA" },
+  { code: "AB", name: "Alberta", country: "CA" },
+  { code: "MB", name: "Manitoba", country: "CA" },
+  { code: "SK", name: "Saskatchewan", country: "CA" },
+  { code: "NS", name: "Nova Scotia", country: "CA" },
+  { code: "NB", name: "New Brunswick", country: "CA" },
+  { code: "NL", name: "Newfoundland and Labrador", country: "CA" },
+  { code: "PE", name: "Prince Edward Island", country: "CA" },
+  { code: "YT", name: "Yukon", country: "CA" },
+  { code: "NT", name: "Northwest Territories", country: "CA" },
+  { code: "NU", name: "Nunavut", country: "CA" },
+];
+
+const COUNTRY_NAMES = { US: "United States", CA: "Canada" } as const;
+
+/** The state or province one part of a place names, by code ("ON") or name ("Ontario"). */
+function subdivisionNamed(part: string): Subdivision | null {
+  const wanted = normalizeLabel(part);
+  return (
+    SUBDIVISIONS.find(
+      (entry) => normalizeLabel(entry.code) === wanted || normalizeLabel(entry.name) === wanted,
+    ) ?? null
+  );
+}
 
 interface Country {
   region: string;
@@ -154,13 +225,30 @@ export function regionForLocation(location: string): string | null {
       return country.region;
     }
   }
-  if (CANADIAN_PROVINCES.has(last)) {
-    return "CA";
+  const subdivision = subdivisionNamed(last);
+  // A state's full name can be a country's too ("Tbilisi, Georgia"), so only a code says US.
+  if (subdivision?.country === "US" && last !== normalizeLabel(subdivision.code)) {
+    return null;
   }
-  if (US_STATE_CODES.has(last)) {
-    return "US";
+  return subdivision?.country ?? null;
+}
+
+/**
+ * A US or Canadian place spelled the way location typeaheads list it, "Toronto, Ontario, Canada"
+ * for "Toronto, ON". Greenhouse's geocoder finds nothing for "New York, NY". Null for any other
+ * place.
+ */
+function geocoderPlace(location: string): string | null {
+  const [city, region, country, ...rest] = location.split(",").map((part) => part.trim());
+  const subdivision = region ? subdivisionNamed(region) : null;
+  if (!city || !subdivision || rest.length > 0) {
+    return null;
   }
-  return null;
+  const countryName = COUNTRY_NAMES[subdivision.country];
+  if (country && regionForLocation(country) !== subdivision.country) {
+    return null;
+  }
+  return `${city}, ${subdivision.name}, ${countryName}`;
 }
 
 /** The single country a question asks about, or null when it names none or several. */
@@ -428,7 +516,7 @@ const RULES: readonly Rule[] = [
       : null,
   (field, label, profile) =>
     /^(current )?(location|city)( city)?$|^location city$/.test(label) && field.kind !== "boolean"
-      ? textAnswer(field, profile.location)
+      ? locationAnswer(field, profile.location)
       : null,
   (field, label, profile) =>
     /^(school|university|college|institution)( name)?$/.test(label)

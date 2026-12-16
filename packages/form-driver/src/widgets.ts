@@ -316,12 +316,17 @@ function shownLabels(input: HTMLElement): string[] {
   return isInput(input) && input.readOnly && input.value ? [collapse(input.value)] : [];
 }
 
+/**
+ * The typeahead's first suggestion for the most wanted label. Unlike a full list, a search may
+ * suggest one label twice, such as Greenhouse's geocoder listing "Seattle, Washington, United
+ * States" for two records, and a person would take the first.
+ */
 function firstWanted(
   options: readonly HTMLElement[],
   wanted: readonly string[],
 ): HTMLElement | null {
   for (const label of wanted) {
-    const option = pickByLabel(options, optionText, label);
+    const option = options.find((candidate) => normalizeLabel(optionText(candidate)) === label);
     if (option) {
       return option;
     }

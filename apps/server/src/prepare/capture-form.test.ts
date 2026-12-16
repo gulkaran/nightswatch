@@ -67,7 +67,14 @@ describe("captureFormSchema", () => {
       kind: "textarea",
       required: false,
     });
-    expect(byKey(captured.fields, "location")).toMatchObject({ kind: "text", required: true });
+    // The board renders the API's text Location as its geocoder typeahead, #candidate-location.
+    expect(byKey(captured.fields, "candidate-location")).toMatchObject({
+      label: "Location",
+      kind: "single_choice",
+      required: true,
+      options: { mode: "search" },
+    });
+    expect(keys).not.toContain("location");
 
     const employment = byKey(captured.fields, "question_65173353");
     expect(employment.kind).toBe("single_choice");

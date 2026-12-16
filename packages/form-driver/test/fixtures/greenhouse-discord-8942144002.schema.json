@@ -156,12 +156,14 @@
     }
   },
   {
-    "key": "location",
+    "key": "candidate-location",
     "label": "Location",
-    "kind": "text",
+    "kind": "single_choice",
     "required": true,
     "source": "api",
-    "options": null
+    "options": {
+      "mode": "search"
+    }
   },
   {
     "label": "School",

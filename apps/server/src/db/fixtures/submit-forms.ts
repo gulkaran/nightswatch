@@ -225,16 +225,20 @@ export const GREENHOUSE_DISCORD_FORM: readonly SeededFormEntry[] = [
   },
   {
     field: {
-      key: "location",
+      key: "candidate-location",
       label: "Location",
-      kind: "text",
+      kind: "single_choice",
       required: true,
       source: "api",
-      options: null,
+      options: { mode: "search" },
     },
     answer: {
       status: "ready",
-      value: { kind: "text", text: "San Francisco, CA" },
+      value: {
+        kind: "search_choice",
+        query: "San Francisco, California, United States",
+        accept: ["San Francisco, California, United States", "San Francisco, CA"],
+      },
       origin: "profile",
     },
   },
@@ -452,25 +456,6 @@ export const GREENHOUSE_DISCORD_FORM: readonly SeededFormEntry[] = [
       },
     },
     answer: { status: "ready", value: { kind: "choice", optionIds: ["4196810002"] }, origin: "ai" },
-  },
-  {
-    field: {
-      key: "candidate-location",
-      label: "Location (City)",
-      kind: "single_choice",
-      required: true,
-      source: "page",
-      options: { mode: "search" },
-    },
-    answer: {
-      status: "ready",
-      value: {
-        kind: "search_choice",
-        query: "San Francisco",
-        accept: ["San Francisco, California, United States"],
-      },
-      origin: "ai",
-    },
   },
   {
     field: {

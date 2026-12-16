@@ -157,7 +157,12 @@ describe("draftAnswers", () => {
       value: null,
       origin: "profile",
     });
-    expect(answerOf(fields, "location").value).toEqual({ kind: "text", text: "San Francisco, CA" });
+    // Greenhouse's geocoder lists places as "City, Region, Country".
+    expect(answerOf(fields, "candidate-location").value).toEqual({
+      kind: "search_choice",
+      query: "San Francisco, California, United States",
+      accept: ["San Francisco, California, United States", "San Francisco, CA"],
+    });
     // Work authorization and sponsorship come from the profile as option ids.
     expect(answerOf(fields, "question_65173355").value).toEqual({
       kind: "choice",

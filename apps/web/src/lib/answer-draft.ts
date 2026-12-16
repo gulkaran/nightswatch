@@ -12,7 +12,7 @@ export interface AnswerDraft {
   text: string;
   optionIds: string[];
   query: string;
-  /** Comma-separated option labels a typeahead may pick. */
+  /** Option labels a typeahead may pick, split by "|" since a place label holds commas. */
   accept: string;
   fallback: string;
   boolean: "" | "yes" | "no";
@@ -48,7 +48,7 @@ export function draftFromValue(value: AnswerValue | null): AnswerDraft {
       return {
         ...EMPTY_DRAFT,
         query: value.query,
-        accept: value.accept.join(", "),
+        accept: value.accept.join(" | "),
         fallback: value.fallbackOptionLabel ?? "",
       };
     case "boolean":
@@ -80,7 +80,7 @@ export function valueFromDraft(field: FormField, draft: AnswerDraft): DraftResul
       break;
     case "search_choice": {
       const accept = draft.accept
-        .split(",")
+        .split("|")
         .map((label) => label.trim())
         .filter(Boolean);
       if (!draft.query.trim()) {
