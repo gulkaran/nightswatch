@@ -14,6 +14,8 @@ export {
   type ConfirmationMarker,
   type FileUploadLayout,
   type KeySource,
+  type VerificationCodePrompt,
+  detectVerificationCode,
   isConfirmed,
 } from "./boards.js";
 export {
@@ -46,6 +48,7 @@ export {
 } from "./widgets.js";
 export {
   BRIDGE_GLOBAL,
+  type ConfirmationProbe,
   DRAFT_GLOBAL,
   type FormProbe,
   type RemoteFiles,

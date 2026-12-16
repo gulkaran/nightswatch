@@ -21,6 +21,8 @@ import {
   restorePostings,
   revokePairedExtension,
   submitApplication,
+  submitVerificationCode,
+  testGmailConnection,
   triggerBoardScan,
   updateApplicationField,
   updateDaemonState,
@@ -870,5 +872,63 @@ describe("extension pairing client", () => {
       { url: "/api/connections/extensions", method: "GET" },
       { url: "/api/connections/extensions/ext%2F1", method: "DELETE" },
     ]);
+  });
+});
+
+describe("verification code & Gmail test clients", () => {
+  it("posts trimmed verification code to encoded application submit-code endpoint", async () => {
+    let seenUrl = "";
+    let seenMethod = "";
+    let seenBody = "";
+
+    const result = await submitVerificationCode(
+      "app/42",
+      "  A1B2C3D4  ",
+      createJsonFetch(200, { accepted: true }, (url, init) => {
+        seenUrl = url;
+        seenMethod = init?.method ?? "";
+        seenBody = typeof init?.body === "string" ? init.body : "";
+      }),
+    );
+
+    expect(seenUrl).toBe("/api/applications/app%2F42/submit-code");
+    expect(seenMethod).toBe("POST");
+    expect(JSON.parse(seenBody)).toEqual({ code: "A1B2C3D4" });
+    expect(result).toEqual({ accepted: true });
+  });
+
+  it("rejects blank verification codes before issuing a request", async () => {
+    let called = false;
+    await expect(
+      submitVerificationCode(
+        "app-1",
+        "   ",
+        createJsonFetch(200, { accepted: true }, () => {
+          called = true;
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST", status: 400 });
+    expect(called).toBe(false);
+  });
+
+  it("posts to /api/connections/gmail/test and parses the result", async () => {
+    let seenUrl = "";
+    let seenMethod = "";
+    const payload = {
+      ok: true,
+      message: "Connected to imap.gmail.com",
+      checkedAt: "2026-12-16T00:00:00Z",
+    };
+
+    const result = await testGmailConnection(
+      createJsonFetch(200, payload, (url, init) => {
+        seenUrl = url;
+        seenMethod = init?.method ?? "";
+      }),
+    );
+
+    expect(seenUrl).toBe("/api/connections/gmail/test");
+    expect(seenMethod).toBe("POST");
+    expect(result).toEqual(payload);
   });
 });

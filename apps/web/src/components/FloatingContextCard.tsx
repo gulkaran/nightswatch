@@ -1,8 +1,15 @@
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { API_ENDPOINTS } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { canPrepare, describePrepareStatus, usePreparePosting } from "@/lib/prepare";
-import { describeSubmitOutcome, describeSubmitProgress, useSubmitApplication } from "@/lib/submit";
+import {
+  describeSubmitOutcome,
+  describeSubmitProgress,
+  useSubmitApplication,
+  useSubmitVerificationCode,
+} from "@/lib/submit";
 import type { ActiveApplicationSection } from "@/routes/ApplicationLayout";
 import {
   type ApplicationDetail,
@@ -29,7 +36,7 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 
 function formatStageLabel(stage: PipelineStage): string {
   switch (stage) {
@@ -201,7 +208,71 @@ function PrepareRow({ detail }: { detail: ApplicationDetail }) {
 /** Submits through the Submit Runner on an automatic board, or shows a run in flight. */
 function SubmitRow({ detail }: { detail: ApplicationDetail }) {
   const mutation = useSubmitApplication();
-  const progress = describeSubmitProgress(detail.submitRun?.status ?? null);
+  const codeMutation = useSubmitVerificationCode();
+  const [code, setCode] = useState("");
+  const submitRun = detail.submitRun;
+
+  if (
+    detail.application.status === "working" &&
+    submitRun?.status === "awaiting_verification_code"
+  ) {
+    const statusText =
+      submitRun.detail?.trim() || "Security code needed. Checking Gmail, or enter it below.";
+    const handleVerify = (event: FormEvent) => {
+      event.preventDefault();
+      const trimmed = code.trim();
+      if (trimmed.length === 0) {
+        return;
+      }
+      codeMutation.mutate(
+        { applicationId: detail.application.id, code: trimmed },
+        {
+          onSuccess: () => {
+            setCode("");
+          },
+        },
+      );
+    };
+
+    return (
+      <div className="space-y-2 px-4 py-2">
+        <div className="flex items-start gap-2.5 text-foreground/90">
+          <Send
+            className="mt-0.5 h-4 w-4 shrink-0 animate-pulse text-info-foreground"
+            aria-hidden="true"
+          />
+          <span className="text-xs leading-snug">{statusText}</span>
+        </div>
+        {!detail.readOnly ? (
+          <form className="flex items-center gap-1.5" onSubmit={handleVerify}>
+            <Input
+              size="sm"
+              aria-label="Security code"
+              placeholder="Enter security code"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              disabled={codeMutation.isPending}
+              className="min-w-0 flex-1"
+            />
+            <Button size="sm" type="submit" disabled={codeMutation.isPending || code.trim() === ""}>
+              Verify
+            </Button>
+          </form>
+        ) : null}
+        {codeMutation.isError ? (
+          <p
+            className="break-words text-2xs text-error-foreground [overflow-wrap:anywhere]"
+            role="alert"
+          >
+            {codeMutation.error.message}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
+  const progress = describeSubmitProgress(submitRun?.status ?? null);
   if (progress && detail.application.status === "working") {
     return (
       <div className="flex items-center gap-3 px-4 py-2 text-foreground/90">

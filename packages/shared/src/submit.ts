@@ -16,7 +16,13 @@ export type SubmitTrigger = z.infer<typeof SubmitTriggerSchema>;
  * A Submit Runner run's place in its queue. `submitting` starts the moment the runner clicks the
  * employer's submit button, so a run a restart interrupts there is never run again.
  */
-export const SubmitRunStatusSchema = z.enum(["queued", "running", "submitting", "finished"]);
+export const SubmitRunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "submitting",
+  "awaiting_verification_code",
+  "finished",
+]);
 export type SubmitRunStatus = z.infer<typeof SubmitRunStatusSchema>;
 
 /**
@@ -27,6 +33,7 @@ export const SubmitOutcomeSchema = z.enum([
   "submitted",
   "captcha",
   "login_wall",
+  "verification_code_timeout",
   "unconfirmed",
   "gate_failed",
   "error",
@@ -55,6 +62,12 @@ export const SubmitRunSchema = z.discriminatedUnion("status", [
   }),
   z.object({
     ...SubmitRunBaseShape,
+    status: z.literal("awaiting_verification_code"),
+    startedAt: z.string().datetime({ offset: true }),
+    detail: z.string().nullable(),
+  }),
+  z.object({
+    ...SubmitRunBaseShape,
     status: z.literal("finished"),
     startedAt: z.string().datetime({ offset: true }),
     finishedAt: z.string().datetime({ offset: true }),
@@ -73,6 +86,16 @@ export type SubmitRun = z.infer<typeof SubmitRunSchema>;
 
 export const SubmitApplicationResponseSchema = z.object({ run: SubmitRunSchema });
 export type SubmitApplicationResponse = z.infer<typeof SubmitApplicationResponseSchema>;
+
+export const SubmitVerificationCodeRequestSchema = z.object({
+  code: z.string().trim().min(1).max(32),
+});
+export type SubmitVerificationCodeRequest = z.infer<typeof SubmitVerificationCodeRequestSchema>;
+
+export const SubmitVerificationCodeResponseSchema = z.object({
+  accepted: z.boolean(),
+});
+export type SubmitVerificationCodeResponse = z.infer<typeof SubmitVerificationCodeResponseSchema>;
 
 /** Finished runs on one board, by outcome. */
 export const BoardSubmitOutcomesSchema = z.object({
@@ -118,6 +141,7 @@ export function nextApplicationAction(input: {
     case null:
     case "review_before_submit":
     case "blocker_submission_error":
+    case "blocker_verification_code":
       return "submit";
     case "unresolved_fields":
       return null;

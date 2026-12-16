@@ -1,4 +1,4 @@
-import { queryKeys, submitApplication } from "@/lib/api";
+import { queryKeys, submitApplication, submitVerificationCode } from "@/lib/api";
 import type { SubmitOutcome, SubmitRunStatus } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -10,6 +10,8 @@ export function describeSubmitProgress(status: SubmitRunStatus | null): string |
     case "running":
     case "submitting":
       return "Submitting";
+    case "awaiting_verification_code":
+      return "Waiting for security code...";
     default:
       return null;
   }
@@ -24,6 +26,8 @@ export function describeSubmitOutcome(outcome: SubmitOutcome): string {
       return "CAPTCHA";
     case "login_wall":
       return "Sign-in wall";
+    case "verification_code_timeout":
+      return "Security code timed out";
     case "unconfirmed":
       return "Unconfirmed";
     case "gate_failed":
@@ -44,6 +48,18 @@ export function useSubmitApplication() {
     onSuccess: ({ run }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
       void queryClient.invalidateQueries({ queryKey: queryKeys.application(run.applicationId) });
+    },
+  });
+}
+
+export function useSubmitVerificationCode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ applicationId, code }: { applicationId: string; code: string }) =>
+      submitVerificationCode(applicationId, code),
+    onSuccess: (_data, { applicationId }) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
     },
   });
 }

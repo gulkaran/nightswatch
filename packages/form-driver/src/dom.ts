@@ -107,3 +107,55 @@ export function byDocumentOrder(a: Element, b: Element): number {
   }
   return a.compareDocumentPosition(b) & DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
 }
+
+const SIMPLE_CSS_IDENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function escapeAttrValue(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function idSelector(id: string): string {
+  return SIMPLE_CSS_IDENT.test(id) ? `#${id}` : `[id="${escapeAttrValue(id)}"]`;
+}
+
+/** Builds a CSS selector that uniquely matches `el` inside its owner document. */
+export function selectorFor(el: Element): string {
+  const doc = el.ownerDocument;
+  if (el.id) {
+    const byId = idSelector(el.id);
+    if (doc.querySelectorAll(byId).length === 1) {
+      return byId;
+    }
+  }
+  const tag = el.tagName.toLowerCase();
+  const name = el.getAttribute("name");
+  if (name) {
+    const byName = `${tag}[name="${escapeAttrValue(name)}"]`;
+    if (doc.querySelectorAll(byName).length === 1) {
+      return byName;
+    }
+  }
+  const segments: string[] = [];
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    if (node.id) {
+      const byId = idSelector(node.id);
+      if (doc.querySelectorAll(byId).length === 1) {
+        segments.unshift(byId);
+        break;
+      }
+    }
+    const nodeTag = node.tagName.toLowerCase();
+    if (!node.parentElement) {
+      segments.unshift(nodeTag);
+      break;
+    }
+    let nth = 1;
+    for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+      if (sib.tagName === node.tagName) {
+        nth += 1;
+      }
+    }
+    segments.unshift(`${nodeTag}:nth-of-type(${nth})`);
+  }
+  return segments.join(" > ");
+}

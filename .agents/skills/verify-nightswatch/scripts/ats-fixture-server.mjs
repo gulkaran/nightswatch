@@ -47,7 +47,8 @@ const BOARDS = {
     confirmation: null,
   },
 };
-const VARIANTS = new Set(["confirm", "captcha", "no_confirmation"]);
+const VARIANTS = new Set(["confirm", "captcha", "no_confirmation", "security_code"]);
+const DEFAULT_SECURITY_CODE = "ABCD1234";
 
 function parseFlags(argv) {
   const flags = {};
@@ -114,17 +115,83 @@ function revealSchool() {
   );
 }
 
-function renderPage(board, variant, bundle, school = false) {
+function wireGreenhouseSecurityCode(expectedCode) {
+  let codeStepShown = false;
+  document.addEventListener(
+    "click",
+    (event) => {
+      const button = event.target?.closest?.('form#application-form button[type="submit"]');
+      if (!button) return;
+      const form = document.querySelector("form#application-form");
+      if (!form) return;
+
+      if (!codeStepShown) {
+        codeStepShown = true;
+        setTimeout(() => {
+          const inputs = Array.from({ length: 8 }, (_, index) => {
+            return `<input id="security-input-${index}" name="security_input_${index}" type="text" maxlength="1" autocomplete="one-time-code" style="width:36px;height:40px;text-align:center;margin-right:6px" />`;
+          }).join("");
+          form.innerHTML = [
+            "<h2>Security code</h2>",
+            "<p>Enter the 8-character security code we emailed you to finish submitting your application.</p>",
+            `<div class="security-code-inputs" style="display:flex;margin:12px 0">${inputs}</div>`,
+            '<p id="security-code-error" role="alert" style="color:#c00"></p>',
+            '<button type="submit">Submit application</button>',
+          ].join("");
+        }, 20);
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      const entered = Array.from({ length: 8 }, (_, index) => {
+        const el = document.getElementById(`security-input-${index}`);
+        return el && "value" in el ? String(el.value) : "";
+      })
+        .join("")
+        .trim();
+      const matched = entered === expectedCode;
+      void fetch("/__fixture/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          board: "greenhouse",
+          variant: "security_code",
+          page: document.location.href,
+          code: entered,
+          matched,
+        }),
+      }).then(() => {
+        if (matched) {
+          const basePath = document.location.pathname.replace(/\/$/, "");
+          document.location.assign(`${basePath}/confirmation`);
+        } else {
+          const errorEl = document.getElementById("security-code-error");
+          if (errorEl) {
+            errorEl.textContent = "Invalid security code. Please try again.";
+          }
+        }
+      });
+    },
+    true,
+  );
+}
+
+function renderPage(board, variant, bundle, school = false, expectedCode = DEFAULT_SECURITY_CODE) {
   const spec = BOARDS[board];
   const config = {
     board,
-    variant,
+    variant: variant === "security_code" ? "no_confirmation" : variant,
     schema: JSON.parse(readFixture(`${spec.page}.schema.json`)),
     submitUrl: "/__fixture/submit",
   };
   const script = [
     "<script>",
     bundle.replaceAll("</script", "<\\/script"),
+    variant === "security_code" && board === "greenhouse"
+      ? `(${wireGreenhouseSecurityCode})(${JSON.stringify(expectedCode)});`
+      : "",
     `NightswatchSavedPage.playSavedPage(document, ${JSON.stringify(config).replaceAll("</", "<\\/")});`,
     school && board === "greenhouse" ? `(${revealSchool})();` : "",
     "</script>",
@@ -162,6 +229,9 @@ async function main() {
   }
   const bundle = await bundleSavedPage();
   const variants = Object.fromEntries(Object.keys(BOARDS).map((board) => [board, "confirm"]));
+  const expectedCodes = Object.fromEntries(
+    Object.keys(BOARDS).map((board) => [board, DEFAULT_SECURITY_CODE]),
+  );
   const submissions = [];
 
   const server = http.createServer(async (req, res) => {
@@ -179,7 +249,7 @@ async function main() {
         return send(res, 200, "application/json", JSON.stringify({ ok: true }));
       }
       if (url.pathname === "/__fixture/variant" && req.method === "POST") {
-        const { board, variant } = JSON.parse(await readBody(req));
+        const { board, variant, code } = JSON.parse(await readBody(req));
         if (!(board in BOARDS) || !VARIANTS.has(variant)) {
           return send(
             res,
@@ -189,7 +259,10 @@ async function main() {
           );
         }
         variants[board] = variant;
-        return send(res, 200, "application/json", JSON.stringify({ variants }));
+        if (typeof code === "string" && code.trim().length > 0) {
+          expectedCodes[board] = code.trim();
+        }
+        return send(res, 200, "application/json", JSON.stringify({ variants, expectedCodes }));
       }
       if (url.pathname === "/__fixture/submissions") {
         return send(res, 200, "application/json", JSON.stringify({ submissions, variants }));
@@ -201,7 +274,13 @@ async function main() {
           res,
           200,
           "text/html; charset=utf-8",
-          renderPage(pageMatch[1], variant, bundle, url.searchParams.get("school") === "other"),
+          renderPage(
+            pageMatch[1],
+            variant,
+            bundle,
+            url.searchParams.get("school") === "other",
+            expectedCodes[pageMatch[1]],
+          ),
         );
       }
       const [, board, ...rest] = url.pathname.split("/");
@@ -213,7 +292,7 @@ async function main() {
             res,
             200,
             "text/html; charset=utf-8",
-            renderPage(board, variants[board], bundle),
+            renderPage(board, variants[board], bundle, false, expectedCodes[board]),
           );
         }
         if (spec.confirmation?.test(inner)) {

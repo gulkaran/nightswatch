@@ -1,7 +1,13 @@
 import type { AnswerAsset, FillReport, FormField, SourceId } from "@nightswatch/shared";
 import { type ActuatorBridge, type FileRef, bridgeActuator } from "./actuator.js";
 import { type PageBlocker, detectBlocker } from "./blockers.js";
-import { BOARD_LAYOUTS, type BoardLayout, isConfirmed } from "./boards.js";
+import {
+  BOARD_LAYOUTS,
+  type BoardLayout,
+  type VerificationCodePrompt,
+  detectVerificationCode,
+  isConfirmed,
+} from "./boards.js";
 import { extract } from "./extract.js";
 import { type DraftGaps, type PlannedField, fill } from "./fill.js";
 
@@ -68,10 +74,18 @@ export function fillThroughBridge(input: {
   });
 }
 
-/** Whether the page confirms the employer received the application, or shows a blocker. */
-export function probeConfirmation(source: SourceId): {
+/** Whether the page confirms the employer received the application, shows a blocker, or asks for a verification code. */
+export interface ConfirmationProbe {
   confirmed: boolean;
   blocker: PageBlocker | null;
-} {
-  return { confirmed: isConfirmed(document, layoutFor(source)), blocker: detectBlocker(document) };
+  verificationCode: VerificationCodePrompt | null;
+}
+
+export function probeConfirmation(source: SourceId): ConfirmationProbe {
+  const layout = layoutFor(source);
+  return {
+    confirmed: isConfirmed(document, layout),
+    blocker: detectBlocker(document),
+    verificationCode: detectVerificationCode(document, layout),
+  };
 }

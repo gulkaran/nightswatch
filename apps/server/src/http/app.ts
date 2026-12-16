@@ -45,9 +45,12 @@ import {
   StartOnboardingAgentsRequestSchema,
   SubmitApplicationResponseSchema,
   SubmitOutcomesResponseSchema,
+  SubmitVerificationCodeRequestSchema,
+  SubmitVerificationCodeResponseSchema,
   TailorResumeRequestSchema,
   TailorResumeResponseSchema,
   TailorTraceResponseSchema,
+  TestGmailConnectionResponseSchema,
   UpdateAppSettingsRequestSchema,
   UpdateBoardRequestSchema,
   UpdateDaemonStateRequestSchema,
@@ -110,6 +113,7 @@ import {
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
 import { createPairingCode, listPairedExtensions, revokeExtension } from "../extension/pairing.js";
+import { type pollGmailVerificationCode, testGmailConnection } from "../gmail/service.js";
 import { type JobQueue, createJobQueue } from "../jobs/queue.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
@@ -168,6 +172,7 @@ import {
   resetStagePrompt,
   updateAppSettings,
   updateCandidateProfileSettings,
+  updateGmailConnectionStatus,
   upsertStageModelRoute,
   upsertStagePrompt,
 } from "../settings/index.js";
@@ -181,6 +186,7 @@ import {
   listBoardSubmitOutcomes,
   recoverInterruptedSubmitRuns,
 } from "../submit/runs.js";
+import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
@@ -234,6 +240,7 @@ export interface CreateAppDependencies {
   /** Opens a posting's page for the Submit Runner. Defaults to headless Google Chrome. */
   openSubmitPage?: OpenSubmitPage;
   submitTiming?: Partial<SubmitTiming>;
+  pollVerificationCode?: typeof pollGmailVerificationCode;
   /** Start the background per-source polling scheduler on app creation. Defaults to false. */
   startScheduler?: boolean;
   /** Override the background scheduler check interval in milliseconds. */
@@ -316,6 +323,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     tectonicBin: deps.tectonicBin,
     validateFinalTex: deps.validateFinalTex,
   };
+  const verificationCodes = new VerificationCodeBroker();
   // One browser profile, so one Submit Runner run at a time.
   const submitQueue: JobQueue = createJobQueue({
     name: "submit",
@@ -328,6 +336,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
           openPage: deps.openSubmitPage ?? openChromeSubmitPage,
           rewrites: config.submitUrlRewrites,
           timing: deps.submitTiming,
+          verificationCodes,
+          pollVerificationCode: deps.pollVerificationCode,
         },
         runId,
       ),
@@ -1183,6 +1193,23 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     }
   });
 
+  app.post("/api/applications/:id/submit-code", async (c) => {
+    const applicationId = c.req.param("id");
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = SubmitVerificationCodeRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid security code payload", issues: parsed.error.issues }, 400);
+    }
+    const accepted = verificationCodes.submitCode(applicationId, parsed.data.code);
+    if (!accepted) {
+      return c.json({ error: "No submission is waiting for a security code" }, 409);
+    }
+    return c.json(SubmitVerificationCodeResponseSchema.parse({ accepted: true }), 200);
+  });
+
   app.get("/api/applications/:id/submit-runs/:runId/screenshot.png", (c) => {
     const row = getSubmitRunRow(db, c.req.param("runId"));
     if (!row || row.applicationId !== c.req.param("id") || row.screenshotPath === null) {
@@ -1499,10 +1526,22 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (idParsed.data === "logo_dev") {
       logos.clearCache();
     }
+    if (idParsed.data === "gmail_app_password") {
+      updateGmailConnectionStatus(db, {
+        hasAppPassword: parsed.data.value !== null,
+        status: "disconnected",
+        error: null,
+      });
+    }
     return c.json(
       ConnectionSecretsResponseSchema.parse({ connectionSecrets: getConnectionSecretsStatus(db) }),
       200,
     );
+  });
+
+  app.post("/api/connections/gmail/test", async (c) => {
+    const result = await testGmailConnection(db);
+    return c.json(TestGmailConnectionResponseSchema.parse(result), 200);
   });
 
   app.get("/api/connections/extensions", (c) => {

@@ -18,6 +18,7 @@ import type { SubmitUrlRewrite } from "../config.js";
 import { adoptPageSchema, listApplicationFields } from "../db/fields-repo.js";
 import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { applications, boards, jobPostings } from "../db/schema.js";
+import { pollGmailVerificationCode } from "../gmail/service.js";
 import { recordTraceStep, startTraceStep } from "../pipeline/trace.js";
 import {
   type PrepareDependencies,
@@ -27,21 +28,34 @@ import {
 } from "../prepare/run.js";
 import { tailoredResumePdfFile } from "../resume/pdf-file.js";
 import { getAppSettings } from "../settings/index.js";
+import { getConnectionSecret } from "../settings/secrets.js";
 import { checkFilledForm, checkSubmitAllowed } from "./gates.js";
 import type { AttachableFile, OpenSubmitPage, SubmitPage } from "./page.js";
 import { recordSubmission } from "./record.js";
-import { finishSubmitRun, getSubmitRunRow, markSubmitting } from "./runs.js";
+import {
+  finishSubmitRun,
+  getSubmitRunRow,
+  markAwaitingVerificationCode,
+  markSubmitting,
+} from "./runs.js";
+import type { VerificationCodeBroker } from "./verification-codes.js";
 
 export interface SubmitTiming {
   /** How long the posting may take to show its form. */
   formTimeoutMs: number;
   /** How long after the click a confirmation may take to show. */
   confirmTimeoutMs: number;
+  /** How long to wait for an emailed or manually entered security code. */
+  verificationCodeTimeoutMs: number;
+  /** How often to poll Gmail IMAP while waiting for a security code. */
+  gmailPollIntervalMs: number;
 }
 
 export const DEFAULT_SUBMIT_TIMING: SubmitTiming = {
   formTimeoutMs: 30_000,
   confirmTimeoutMs: 30_000,
+  verificationCodeTimeoutMs: 180_000,
+  gmailPollIntervalMs: 3_000,
 };
 
 export interface SubmitDependencies {
@@ -50,6 +64,8 @@ export interface SubmitDependencies {
   /** Test only: where the runner opens postings instead. See `NIGHTSWATCH_SUBMIT_URL_MAP`. */
   rewrites: readonly SubmitUrlRewrite[];
   timing?: Partial<SubmitTiming>;
+  verificationCodes?: VerificationCodeBroker;
+  pollVerificationCode?: typeof pollGmailVerificationCode;
 }
 
 /** Each automatic board's application page for a posting, as its ATS addresses it. */
@@ -99,7 +115,53 @@ function loadSubmittable(deps: PrepareDependencies, applicationId: string) {
   }
   const source = SourceIdSchema.parse(row.posting.source);
   const boardToken = row.boardToken ?? parseJobUrl(row.posting.url).boardToken;
-  return { source, boardToken, externalId: row.posting.externalId };
+  return {
+    source,
+    boardToken,
+    externalId: row.posting.externalId,
+    company: row.posting.company,
+  };
+}
+
+async function waitForFirstVerificationCode(
+  racers: readonly Promise<string | null>[],
+  controller: AbortController,
+): Promise<string | null> {
+  if (racers.length === 0) {
+    return null;
+  }
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    let remaining = racers.length;
+    const finish = (code: string | null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      controller.abort();
+      resolve(code);
+    };
+    for (const racer of racers) {
+      racer
+        .then((code) => {
+          const trimmed = code?.trim();
+          if (trimmed) {
+            finish(trimmed);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) {
+            finish(null);
+          }
+        })
+        .catch(() => {
+          remaining -= 1;
+          if (remaining === 0) {
+            finish(null);
+          }
+        });
+    }
+  });
 }
 
 function plannedFields(deps: PrepareDependencies, applicationId: string): PlannedField[] {
@@ -343,6 +405,7 @@ export async function attemptSubmit(
 
     markSubmitting(prepare.db, input.runId);
     const submitStep = startTraceStep(prepare.db, { applicationId, stage: "submit" });
+    const submittedAt = new Date();
     try {
       await page.clickSubmit();
     } catch (error) {
@@ -362,6 +425,112 @@ export async function attemptSubmit(
           detail: `${confirmation.blocker.detail} after the submit click`,
           report,
         });
+      case "verification_code": {
+        markAwaitingVerificationCode(prepare.db, input.runId, confirmation.prompt.detail);
+        publishApplicationState(prepare, applicationId);
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), timing.verificationCodeTimeoutMs);
+        const racers: Promise<string | null>[] = [];
+        if (deps.verificationCodes) {
+          racers.push(
+            deps.verificationCodes.waitForCode(applicationId, input.runId, controller.signal),
+          );
+        }
+        const gmail = getAppSettings(prepare.db).connections.gmail;
+        const gmailAppPassword = getConnectionSecret(prepare.db, "gmail_app_password");
+        if (gmail.enabled && gmail.email.trim() && gmailAppPassword) {
+          const poll = deps.pollVerificationCode ?? pollGmailVerificationCode;
+          racers.push(
+            poll({
+              email: gmail.email,
+              appPassword: gmailAppPassword,
+              imapHost: gmail.imapHost,
+              imapPort: gmail.imapPort,
+              requestedAt: submittedAt,
+              company: posting.company,
+              board: posting.boardToken,
+              source: posting.source,
+              pollIntervalMs: timing.gmailPollIntervalMs,
+              signal: controller.signal,
+            }),
+          );
+        }
+
+        let code: string | null = null;
+        try {
+          code = await waitForFirstVerificationCode(racers, controller);
+        } finally {
+          clearTimeout(timeout);
+          controller.abort();
+        }
+
+        if (!code) {
+          const detail = `No emailed security code received within ${Math.round(timing.verificationCodeTimeoutMs / 1000)} seconds`;
+          submitStep.finish({ status: "failed", error: detail });
+          return result({
+            outcome: "verification_code_timeout",
+            reason: "blocker_verification_code",
+            detail,
+            report,
+          });
+        }
+
+        markSubmitting(prepare.db, input.runId);
+        publishApplicationState(prepare, applicationId);
+        try {
+          await page.submitVerificationCode(confirmation.prompt, code);
+        } catch (error) {
+          const detail = `Failed to submit the emailed security code: ${message(error)}`;
+          submitStep.finish({ status: "failed", error: detail });
+          return result({
+            outcome: "error",
+            reason: "blocker_submission_error",
+            detail,
+            report,
+          });
+        }
+
+        const postCode = await page.waitForConfirmation(timing.confirmTimeoutMs, {
+          ignoreVerificationCode: true,
+        });
+        switch (postCode.kind) {
+          case "confirmed":
+            submitStep.finish({ status: "succeeded" });
+            return result({ outcome: "submitted", reason: null, detail: null, report });
+          case "blocked":
+            submitStep.finish({ status: "failed", error: postCode.blocker.detail });
+            return result({
+              ...BLOCKED[postCode.blocker.kind],
+              detail: `${postCode.blocker.detail} after submitting the security code`,
+              report,
+            });
+          case "verification_code": {
+            const detail = "The emailed security code was not accepted";
+            submitStep.finish({ status: "failed", error: detail });
+            return result({
+              outcome: "verification_code_timeout",
+              reason: "blocker_verification_code",
+              detail,
+              report,
+            });
+          }
+          case "timeout": {
+            const detail = `No confirmation within ${Math.round(timing.confirmTimeoutMs / 1000)} seconds after submitting the security code, so it is never tried again`;
+            submitStep.finish({ status: "failed", error: detail });
+            return result({
+              outcome: "unconfirmed",
+              reason: "submit_unconfirmed",
+              detail,
+              report,
+            });
+          }
+          default: {
+            const _exhaustive: never = postCode;
+            return _exhaustive;
+          }
+        }
+      }
       case "timeout": {
         const detail = `No confirmation within ${Math.round(timing.confirmTimeoutMs / 1000)} seconds of the submit click, so it is never tried again`;
         submitStep.finish({ status: "failed", error: detail });

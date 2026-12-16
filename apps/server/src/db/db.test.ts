@@ -45,17 +45,17 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
     const handle = openDatabase(":memory:");
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(24);
+      expect(getSchemaVersion(handle.sqlite)).toBe(25);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(24);
+      expect(getSchemaVersion(handle.sqlite)).toBe(25);
 
       // Standalone applyMigrations also registers zstd_compress on a fresh raw handle.
       const standaloneSqlite = new Database(":memory:");
       try {
         standaloneSqlite.pragma("foreign_keys = ON");
         applyMigrations(drizzle(standaloneSqlite, { schema }));
-        expect(getSchemaVersion(standaloneSqlite)).toBe(24);
+        expect(getSchemaVersion(standaloneSqlite)).toBe(25);
       } finally {
         standaloneSqlite.close();
       }

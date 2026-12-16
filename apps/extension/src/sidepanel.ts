@@ -93,6 +93,7 @@ const REASON_COPY: Record<NeedsInputReason, string> = {
   blocker_captcha: "Blocked by CAPTCHA",
   blocker_auth: "Sign-in required",
   submit_unconfirmed: "Submission not confirmed",
+  blocker_verification_code: "Security code needed",
   blocker_submission_error: "Submission failed",
 };
 

@@ -183,8 +183,21 @@ export function claimNextSubmitRun(db: AppDatabase, now: Date = new Date()): str
 /** Recorded just before the submit click: from here on the run may have reached the employer. */
 export function markSubmitting(db: AppDatabase, runId: string): void {
   db.update(submitRuns)
-    .set({ status: "submitting" })
-    .where(and(eq(submitRuns.id, runId), eq(submitRuns.status, "running")))
+    .set({ status: "submitting", detail: null })
+    .where(
+      and(
+        eq(submitRuns.id, runId),
+        inArray(submitRuns.status, ["running", "awaiting_verification_code"]),
+      ),
+    )
+    .run();
+}
+
+/** Recorded when the employer asks for an emailed security code after the submit click. */
+export function markAwaitingVerificationCode(db: AppDatabase, runId: string, detail: string): void {
+  db.update(submitRuns)
+    .set({ status: "awaiting_verification_code", detail })
+    .where(and(eq(submitRuns.id, runId), eq(submitRuns.status, "submitting")))
     .run();
 }
 
@@ -211,10 +224,13 @@ export function finishSubmitRun(
 
 const UNCONFIRMED_AFTER_RESTART =
   "The server stopped after the submit click, before any confirmation";
+const VERIFICATION_CODE_INTERRUPTED =
+  "The server stopped while waiting for an emailed security code";
 
 /**
  * Runs a stopped server left unfinished. One that never clicked submit is queued again. One that
  * clicked may have reached the employer, so it finishes `unconfirmed` and is never run again.
+ * One waiting on an emailed security code finishes `verification_code_timeout` so it can be retried.
  */
 export function recoverInterruptedSubmitRuns(db: AppDatabase, now: Date = new Date()): void {
   db.transaction((tx) => {
@@ -222,42 +238,77 @@ export function recoverInterruptedSubmitRuns(db: AppDatabase, now: Date = new Da
       .set({ status: "queued", startedAt: null })
       .where(eq(submitRuns.status, "running"))
       .run();
+    const at = now.toISOString();
+
     const clicked = tx
       .select({ id: submitRuns.id, applicationId: submitRuns.applicationId })
       .from(submitRuns)
       .where(eq(submitRuns.status, "submitting"))
       .all();
-    if (clicked.length === 0) {
-      return;
-    }
-    const at = now.toISOString();
-    tx.update(submitRuns)
-      .set({
-        status: "finished",
-        outcome: "unconfirmed",
-        detail: UNCONFIRMED_AFTER_RESTART,
-        finishedAt: at,
-      })
-      .where(
-        inArray(
-          submitRuns.id,
-          clicked.map((row) => row.id),
-        ),
-      )
-      .run();
-    const reason: NeedsInputReason = "submit_unconfirmed";
-    tx.update(applications)
-      .set({ status: "needs_input", needsInputReason: reason, updatedAt: at })
-      .where(
-        and(
+    if (clicked.length > 0) {
+      tx.update(submitRuns)
+        .set({
+          status: "finished",
+          outcome: "unconfirmed",
+          detail: UNCONFIRMED_AFTER_RESTART,
+          finishedAt: at,
+        })
+        .where(
           inArray(
-            applications.id,
-            clicked.map((row) => row.applicationId),
+            submitRuns.id,
+            clicked.map((row) => row.id),
           ),
-          eq(applications.status, "working"),
-        ),
-      )
-      .run();
+        )
+        .run();
+      const reason: NeedsInputReason = "submit_unconfirmed";
+      tx.update(applications)
+        .set({ status: "needs_input", needsInputReason: reason, updatedAt: at })
+        .where(
+          and(
+            inArray(
+              applications.id,
+              clicked.map((row) => row.applicationId),
+            ),
+            eq(applications.status, "working"),
+          ),
+        )
+        .run();
+    }
+
+    const awaitingCode = tx
+      .select({ id: submitRuns.id, applicationId: submitRuns.applicationId })
+      .from(submitRuns)
+      .where(eq(submitRuns.status, "awaiting_verification_code"))
+      .all();
+    if (awaitingCode.length > 0) {
+      tx.update(submitRuns)
+        .set({
+          status: "finished",
+          outcome: "verification_code_timeout",
+          detail: VERIFICATION_CODE_INTERRUPTED,
+          finishedAt: at,
+        })
+        .where(
+          inArray(
+            submitRuns.id,
+            awaitingCode.map((row) => row.id),
+          ),
+        )
+        .run();
+      const reason: NeedsInputReason = "blocker_verification_code";
+      tx.update(applications)
+        .set({ status: "needs_input", needsInputReason: reason, updatedAt: at })
+        .where(
+          and(
+            inArray(
+              applications.id,
+              awaitingCode.map((row) => row.applicationId),
+            ),
+            eq(applications.status, "working"),
+          ),
+        )
+        .run();
+    }
   });
 }
 

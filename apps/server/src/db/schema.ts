@@ -300,7 +300,7 @@ export const submitRuns = sqliteTable(
     check("submit_runs_trigger", sql`${table.trigger} IN ('auto', 'user')`),
     check(
       "submit_runs_status",
-      sql`${table.status} IN ('queued', 'running', 'submitting', 'finished')`,
+      sql`${table.status} IN ('queued', 'running', 'submitting', 'awaiting_verification_code', 'finished')`,
     ),
     check(
       "submit_runs_outcome",

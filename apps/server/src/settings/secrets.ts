@@ -37,5 +37,8 @@ export function getConnectionSecretsStatus(db: AppDatabase): ConnectionSecretsSt
       .all()
       .map((row) => row.id),
   );
-  return { logo_dev: saved.has("logo_dev") };
+  return {
+    logo_dev: saved.has("logo_dev"),
+    gmail_app_password: saved.has("gmail_app_password"),
+  };
 }

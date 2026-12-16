@@ -1,6 +1,12 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { type BridgeAction, bridgeActuator, detectBlocker } from "../src/index.js";
+import {
+  BOARD_LAYOUTS,
+  type BridgeAction,
+  bridgeActuator,
+  detectBlocker,
+  detectVerificationCode,
+} from "../src/index.js";
 
 function page(html: string, title = "Apply") {
   return new JSDOM(`<!doctype html><title>${title}</title><body>${html}</body>`, {
@@ -107,5 +113,83 @@ describe("detectBlocker", () => {
       kind: "login_wall",
       detail: "The page asks to sign in or create an account",
     });
+  });
+});
+
+describe("detectVerificationCode", () => {
+  const greenhouse = BOARD_LAYOUTS.greenhouse;
+  const lever = BOARD_LAYOUTS.lever;
+  if (!greenhouse || !lever) {
+    throw new Error("Expected greenhouse and lever board layouts");
+  }
+
+  it("detects Greenhouse split-box security code inputs in DOM order", () => {
+    const boxes = Array.from(
+      { length: 8 },
+      (_, i) => `<input id="security-input-${i}" type="text" maxlength="1">`,
+    ).join("");
+    const dom = page(`
+      <form id="application-form">
+        <div class="security-code">${boxes}</div>
+        <button id="submit_app" type="submit">Submit Application</button>
+      </form>
+    `);
+    const doc = dom.window.document;
+    const found = detectVerificationCode(doc, greenhouse);
+    expect(found).toEqual({
+      detail: "The page asks for an emailed security code",
+      inputCount: 8,
+      inputSelectors: Array.from({ length: 8 }, (_, i) => `#security-input-${i}`),
+      submitSelector: "#submit_app",
+    });
+    for (let i = 0; i < 8; i += 1) {
+      const selector = found?.inputSelectors[i];
+      expect(selector).toBeDefined();
+      expect(selector ? doc.querySelector(selector)?.id : null).toBe(`security-input-${i}`);
+    }
+  });
+
+  it("detects a single Greenhouse security code input", () => {
+    const dom = page(`
+      <form id="application-form">
+        <input id="security_code" name="security_code" type="text">
+        <button type="submit">Verify</button>
+      </form>
+    `);
+    const doc = dom.window.document;
+    const found = detectVerificationCode(doc, greenhouse);
+    expect(found).not.toBeNull();
+    expect(found?.inputCount).toBe(1);
+    expect(found?.inputSelectors).toEqual(["#security_code"]);
+    expect(found ? doc.querySelector(found.submitSelector)?.textContent : null).toBe("Verify");
+  });
+
+  it("ignores hidden or disabled verification code inputs", () => {
+    const dom = page(`
+      <form id="application-form">
+        <input id="security_code" type="hidden">
+        <input id="security-input-0" type="text" disabled>
+        <input id="security-input-1" type="text" hidden>
+        <div style="display: none"><input id="security-input-2" type="text"></div>
+      </form>
+    `);
+    expect(detectVerificationCode(dom.window.document, greenhouse)).toBeNull();
+  });
+
+  it("falls back to generic verification selectors when a board has no explicit config", () => {
+    const dom = page(`
+      <form id="application-form">
+        <input autocomplete="one-time-code" type="text">
+        <button id="btn-submit" type="submit">Submit</button>
+      </form>
+    `);
+    const doc = dom.window.document;
+    const found = detectVerificationCode(doc, lever);
+    expect(found).not.toBeNull();
+    expect(found?.inputCount).toBe(1);
+    expect(found?.submitSelector).toBe("#btn-submit");
+    const firstSelector = found?.inputSelectors[0];
+    expect(firstSelector).toBeDefined();
+    expect(firstSelector ? doc.querySelectorAll(firstSelector).length : 0).toBe(1);
   });
 });

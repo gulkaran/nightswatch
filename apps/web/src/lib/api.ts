@@ -83,12 +83,17 @@ import {
   StartOnboardingAgentsRequestSchema,
   type SubmitApplicationResponse,
   SubmitApplicationResponseSchema,
+  SubmitVerificationCodeRequestSchema,
+  type SubmitVerificationCodeResponse,
+  SubmitVerificationCodeResponseSchema,
   type TailorResumeRequest,
   TailorResumeRequestSchema,
   type TailorResumeResponse,
   TailorResumeResponseSchema,
   type TailorTraceResponse,
   TailorTraceResponseSchema,
+  type TestGmailConnectionResponse,
+  TestGmailConnectionResponseSchema,
   type UpdateAppSettingsRequest,
   UpdateAppSettingsRequestSchema,
   type UpdateDaemonStateRequest,
@@ -140,6 +145,7 @@ export const API_ENDPOINTS = {
   settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
   connectionSecret: (id: ConnectionSecretId) =>
     `/api/connections/secrets/${encodeURIComponent(id)}`,
+  gmailTest: "/api/connections/gmail/test",
   pairedExtensions: "/api/connections/extensions",
   pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
   extensionPairingCode: "/api/connections/extensions/pairing-code",
@@ -164,6 +170,7 @@ export const API_ENDPOINTS = {
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
   applicationSubmit: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit`,
+  applicationSubmitCode: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit-code`,
   submitRunScreenshot: (applicationId: string, runId: string) =>
     `/api/applications/${encodeURIComponent(applicationId)}/submit-runs/${encodeURIComponent(runId)}/screenshot.png`,
   applicationField: (applicationId: string, fieldKey: string) =>
@@ -559,6 +566,32 @@ export function submitApplication(
   });
 }
 
+/** Delivers a manual verification code to an in-flight Submit Runner run. */
+export function submitVerificationCode(
+  applicationId: string,
+  code: string,
+  fetchImpl?: FetchLike,
+): Promise<SubmitVerificationCodeResponse> {
+  const validated = SubmitVerificationCodeRequestSchema.safeParse({ code });
+  if (!validated.success) {
+    return Promise.reject(
+      new ApiError({
+        message: `Invalid verification code: ${validated.error.message}`,
+        status: 400,
+        code: "INVALID_REQUEST",
+      }),
+    );
+  }
+  return requestJson({
+    url: API_ENDPOINTS.applicationSubmitCode(applicationId),
+    method: "POST",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(SubmitVerificationCodeResponseSchema, payload, "submit verification code"),
+    fetchImpl,
+  });
+}
+
 export function dismissPosting(
   postingId: string,
   fetchImpl?: FetchLike,
@@ -719,6 +752,17 @@ export function setConnectionSecret(
     body: validated.data,
     parse: (payload) =>
       parseApiResponse(ConnectionSecretsResponseSchema, payload, "connection secrets"),
+    fetchImpl,
+  });
+}
+
+/** Verifies the saved Gmail IMAP credentials and persists the connection status. */
+export function testGmailConnection(fetchImpl?: FetchLike): Promise<TestGmailConnectionResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.gmailTest,
+    method: "POST",
+    parse: (payload) =>
+      parseApiResponse(TestGmailConnectionResponseSchema, payload, "gmail connection test"),
     fetchImpl,
   });
 }

@@ -1,5 +1,5 @@
 import type { SourceId } from "@nightswatch/shared";
-import { collapse, isRendered } from "./dom.js";
+import { collapse, isInput, isRendered, selectorFor } from "./dom.js";
 
 /**
  * Where a control's platform id lives: an attribute of the control itself, or of the nearest
@@ -72,6 +72,8 @@ export interface BoardLayout {
   fileUpload?: FileUploadLayout;
   listButton?: ListButtonLayout;
   prompt?: PromptLayout;
+  /** An emailed security/verification code step shown after clicking submit. */
+  verificationCode?: { input: string; submitButton?: string };
   confirmation: readonly ConfirmationMarker[];
 }
 
@@ -97,6 +99,11 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
       key: { attribute: "aria-labelledby", prefix: "upload-label-" },
       busy: ".file-upload__progressbar",
       filename: ".file-upload__filename",
+    },
+    verificationCode: {
+      input:
+        'input[id^="security-input-"], input#security_code, input[name="security_code"], input[name*="security_code" i], input[name*="verification_code" i]',
+      submitButton: 'form#application-form button[type="submit"], button[type="submit"]',
     },
     // The board redirects to /jobs/<id>/confirmation, or /embed/job_app/confirmation in the embed.
     confirmation: [
@@ -187,4 +194,49 @@ export function isConfirmed(doc: Document, layout: BoardLayout): boolean {
       }
     }
   });
+}
+
+const GENERIC_VERIFICATION_CODE_SELECTOR =
+  'input[name*="security_code" i], input[name*="verification_code" i], input[id*="security_code" i], input[id*="verification_code" i], input[autocomplete="one-time-code"]';
+
+/** A rendered emailed security/verification code prompt on the page. */
+export interface VerificationCodePrompt {
+  detail: string;
+  inputCount: number;
+  inputSelectors: string[];
+  submitSelector: string;
+}
+
+function visibleVerificationInputs(doc: Document, selector: string): HTMLInputElement[] {
+  return Array.from(doc.querySelectorAll(selector)).filter(
+    (el): el is HTMLInputElement =>
+      isInput(el) && el.type.toLowerCase() !== "hidden" && !el.disabled && isRendered(el),
+  );
+}
+
+/**
+ * Detects a rendered emailed security/verification code input (single box or split digit boxes)
+ * and returns unique selectors for each input and the submit button.
+ */
+export function detectVerificationCode(
+  doc: Document,
+  layout: BoardLayout,
+): VerificationCodePrompt | null {
+  let inputs = layout.verificationCode?.input
+    ? visibleVerificationInputs(doc, layout.verificationCode.input)
+    : [];
+  if (inputs.length === 0) {
+    inputs = visibleVerificationInputs(doc, GENERIC_VERIFICATION_CODE_SELECTOR);
+  }
+  if (inputs.length === 0) {
+    return null;
+  }
+  const submitCandidates = layout.verificationCode?.submitButton ?? layout.submitButton;
+  const submitButton = Array.from(doc.querySelectorAll(submitCandidates)).find(isRendered) ?? null;
+  return {
+    detail: "The page asks for an emailed security code",
+    inputCount: inputs.length,
+    inputSelectors: inputs.map((el) => selectorFor(el)),
+    submitSelector: submitButton ? selectorFor(submitButton) : submitCandidates,
+  };
 }

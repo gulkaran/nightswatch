@@ -6,6 +6,7 @@ import type {
   PageBlocker,
   PlannedField,
   RemoteFiles,
+  VerificationCodePrompt,
 } from "@nightswatch/form-driver";
 import { BOARD_LAYOUTS, BRIDGE_GLOBAL, DRAFT_GLOBAL } from "@nightswatch/form-driver";
 import type { AnswerAsset, FillReport, FormField, SourceId } from "@nightswatch/shared";
@@ -20,6 +21,7 @@ export type FormWait =
 export type ConfirmationWait =
   | { kind: "confirmed" }
   | { kind: "blocked"; blocker: PageBlocker }
+  | { kind: "verification_code"; prompt: VerificationCodePrompt }
   | { kind: "timeout" };
 
 /**
@@ -36,7 +38,12 @@ export interface SubmitPage {
   detectBlocker(): Promise<PageBlocker | null>;
   /** Clicks the board's submit button with trusted input. */
   clickSubmit(): Promise<void>;
-  waitForConfirmation(timeoutMs: number): Promise<ConfirmationWait>;
+  /** Enters an emailed security/verification code and clicks the prompt's submit button. */
+  submitVerificationCode(prompt: VerificationCodePrompt, code: string): Promise<void>;
+  waitForConfirmation(
+    timeoutMs: number,
+    options?: { ignoreVerificationCode?: boolean },
+  ): Promise<ConfirmationWait>;
   url(): string;
   screenshot(file: string): Promise<void>;
   close(): Promise<void>;
@@ -187,6 +194,7 @@ export async function createPlaywrightSubmitPage(
   let draft: DraftGaps = async () => [];
   let formFrame: Frame | null = null;
   let activeFillFrame: Frame | null = null;
+  let verificationFrame: Frame | null = null;
   let evidenceUrl: string | null = null;
   await page.exposeBinding(BRIDGE_GLOBAL, ({ frame }, action: BridgeAction) => {
     if (!activeFillFrame || frame !== activeFillFrame) {
@@ -229,6 +237,7 @@ export async function createPlaywrightSubmitPage(
     async open(url) {
       formFrame = null;
       activeFillFrame = null;
+      verificationFrame = null;
       evidenceUrl = null;
       draft = async () => [];
       await page.goto(rewriteUrl(url, input.rewrites), { waitUntil: "load", timeout: 60_000 });
@@ -356,7 +365,40 @@ export async function createPlaywrightSubmitPage(
       }
       await target.locator(layout.submitButton).first().click({ timeout: CLICK_TIMEOUT_MS });
     },
-    async waitForConfirmation(timeoutMs) {
+    async submitVerificationCode(prompt, code) {
+      const target =
+        (verificationFrame && !verificationFrame.isDetached() ? verificationFrame : null) ??
+        formFrame ??
+        page.mainFrame();
+      if (target.isDetached()) {
+        throw new Error("The application form's frame detached before entering the security code");
+      }
+      const trimmed = code.trim();
+      if (prompt.inputSelectors.length === 1) {
+        const selector = prompt.inputSelectors[0];
+        if (selector) {
+          const input = target.locator(selector).first();
+          await input.fill("");
+          await input.pressSequentially(trimmed);
+        }
+      } else {
+        for (let i = 0; i < prompt.inputSelectors.length; i += 1) {
+          const selector = prompt.inputSelectors[i];
+          if (!selector) {
+            continue;
+          }
+          const input = target.locator(selector).first();
+          await input.fill("");
+          const char = trimmed[i] ?? "";
+          if (char) {
+            await input.pressSequentially(char);
+          }
+        }
+      }
+      await target.locator(prompt.submitSelector).first().click({ timeout: CLICK_TIMEOUT_MS });
+    },
+    async waitForConfirmation(timeoutMs, options) {
+      const ignoreVerificationCode = options?.ignoreVerificationCode ?? false;
       const found = await poll<ConfirmationWait>(timeoutMs, pollMs, async () => {
         for (const frame of outcomeFrames()) {
           const probe = await safeEvaluate(
@@ -373,10 +415,33 @@ export async function createPlaywrightSubmitPage(
             evidenceUrl = frame.url();
             return { kind: "blocked", blocker: probe.blocker };
           }
+          if (!ignoreVerificationCode && probe?.verificationCode) {
+            evidenceUrl = frame.url();
+            verificationFrame = frame;
+            return { kind: "verification_code", prompt: probe.verificationCode };
+          }
         }
         return null;
       });
-      return found ?? { kind: "timeout" };
+      if (found !== null) {
+        return found;
+      }
+      if (ignoreVerificationCode) {
+        for (const frame of outcomeFrames()) {
+          const probe = await safeEvaluate(
+            frame,
+            (board) =>
+              (globalThis as PageScope).NightswatchFormDriver?.probeConfirmation(board) ?? null,
+            source,
+          );
+          if (probe?.verificationCode) {
+            evidenceUrl = frame.url();
+            verificationFrame = frame;
+            return { kind: "verification_code", prompt: probe.verificationCode };
+          }
+        }
+      }
+      return { kind: "timeout" };
     },
     url: () => evidenceUrl ?? (formFrame && !formFrame.isDetached() ? formFrame.url() : page.url()),
     async screenshot(file) {

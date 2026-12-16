@@ -251,19 +251,25 @@ describe("Settings HTTP API", () => {
       return { text, settings: SettingsResponseSchema.parse(JSON.parse(text)) };
     };
     try {
-      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: false });
+      expect((await readSettings()).settings.connectionSecrets).toEqual({
+        logo_dev: false,
+        gmail_app_password: false,
+      });
 
       const saveRes = await putSecret({ value: `  ${key}  ` });
       expect(saveRes.status).toBe(200);
       const saveText = await saveRes.text();
       expect(saveText).not.toContain(key);
       expect(ConnectionSecretsResponseSchema.parse(JSON.parse(saveText))).toEqual({
-        connectionSecrets: { logo_dev: true },
+        connectionSecrets: { logo_dev: true, gmail_app_password: false },
       });
 
       const afterSave = await readSettings();
       expect(afterSave.text).not.toContain(key);
-      expect(afterSave.settings.connectionSecrets).toEqual({ logo_dev: true });
+      expect(afterSave.settings.connectionSecrets).toEqual({
+        logo_dev: true,
+        gmail_app_password: false,
+      });
 
       const patchRes = await app.request("/api/settings", {
         method: "PATCH",
@@ -271,20 +277,29 @@ describe("Settings HTTP API", () => {
         body: JSON.stringify({ connectionSecrets: { logo_dev: false } }),
       });
       expect(patchRes.status).toBe(200);
-      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: true });
+      expect((await readSettings()).settings.connectionSecrets).toEqual({
+        logo_dev: true,
+        gmail_app_password: false,
+      });
 
       expect((await putSecret({ value: "   " })).status).toBe(400);
       expect((await putSecret({ value: 42 })).status).toBe(400);
       expect((await putSecret({})).status).toBe(400);
       expect((await putSecret({ value: key }, "unknown_secret")).status).toBe(404);
-      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: true });
+      expect((await readSettings()).settings.connectionSecrets).toEqual({
+        logo_dev: true,
+        gmail_app_password: false,
+      });
 
       const clearRes = await putSecret({ value: null });
       expect(clearRes.status).toBe(200);
       expect(ConnectionSecretsResponseSchema.parse(await clearRes.json())).toEqual({
-        connectionSecrets: { logo_dev: false },
+        connectionSecrets: { logo_dev: false, gmail_app_password: false },
       });
-      expect((await readSettings()).settings.connectionSecrets).toEqual({ logo_dev: false });
+      expect((await readSettings()).settings.connectionSecrets).toEqual({
+        logo_dev: false,
+        gmail_app_password: false,
+      });
     } finally {
       await app.scheduler.stop();
       handle.close();

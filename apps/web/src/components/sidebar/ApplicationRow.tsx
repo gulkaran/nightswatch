@@ -130,6 +130,8 @@ function describeNeedsInput(reason: NeedsInputReason | null): ApplicationStatusL
       return { text: "Blocked by CAPTCHA", tone: "attention" };
     case "blocker_auth":
       return { text: "Sign-in required", tone: "attention" };
+    case "blocker_verification_code":
+      return { text: "Security code needed", tone: "attention" };
     case "submit_unconfirmed":
       return { text: "Submission not confirmed", tone: "attention" };
     case "blocker_submission_error":

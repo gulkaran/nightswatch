@@ -216,6 +216,8 @@ export const NeedsInputReasonSchema = z.enum([
   "unresolved_fields",
   "blocker_captcha",
   "blocker_auth",
+  /** The page asked for an emailed security code that was not received in time. */
+  "blocker_verification_code",
   /** The Submit Runner clicked submit but saw no confirmation, so it never retries. */
   "submit_unconfirmed",
   "blocker_submission_error",
@@ -994,14 +996,22 @@ export const ConnectionsConfigSchema = z.object({
 });
 export type ConnectionsConfig = z.infer<typeof ConnectionsConfigSchema>;
 
-export const ConnectionSecretIdSchema = z.enum(["logo_dev"]);
+export const ConnectionSecretIdSchema = z.enum(["logo_dev", "gmail_app_password"]);
 export type ConnectionSecretId = z.infer<typeof ConnectionSecretIdSchema>;
 
 /** Whether each write-only connection secret is saved. Secret values never leave the server. */
 export const ConnectionSecretsStatusSchema = z.object({
   logo_dev: z.boolean(),
+  gmail_app_password: z.boolean(),
 }) satisfies z.ZodType<Record<ConnectionSecretId, boolean>>;
 export type ConnectionSecretsStatus = z.infer<typeof ConnectionSecretsStatusSchema>;
+
+export const TestGmailConnectionResponseSchema = z.object({
+  ok: z.boolean(),
+  message: z.string(),
+  checkedAt: z.string().datetime({ offset: true }),
+});
+export type TestGmailConnectionResponse = z.infer<typeof TestGmailConnectionResponseSchema>;
 
 export const ProviderUsageMetricSchema = z.object({
   provider: CliProviderSchema,

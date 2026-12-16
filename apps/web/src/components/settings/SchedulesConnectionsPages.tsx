@@ -1,12 +1,13 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { queryKeys, setConnectionSecret } from "@/lib/api";
+import { queryKeys, setConnectionSecret, testGmailConnection, updateAppSettings } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
   AppSettings,
   CandidateProfile,
   ConnectionSecretsStatus,
+  GmailConnectionConfig,
   ScheduleDay,
   ScheduleWindow,
   SettingsResponse,
@@ -293,6 +294,255 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
   );
 }
 
+function getGmailBadgeMeta(
+  gmail: GmailConnectionConfig,
+  appPasswordSaved: boolean,
+): { label: string; variant: "matched" | "missing" | "secondary" } {
+  if (gmail.status === "connected") {
+    return { label: "Connected", variant: "matched" };
+  }
+  if (gmail.status === "error") {
+    return { label: "Error", variant: "missing" };
+  }
+  if (gmail.enabled && appPasswordSaved) {
+    return { label: "Configured", variant: "matched" };
+  }
+  return { label: "Disconnected", variant: "secondary" };
+}
+
+function GmailConnectionSection({
+  gmail,
+  appPasswordSaved,
+  onChange,
+  onPersistGmail,
+}: {
+  gmail: GmailConnectionConfig;
+  appPasswordSaved: boolean;
+  onChange: (updater: (prev: GmailConnectionConfig) => GmailConnectionConfig) => void;
+  onPersistGmail: () => Promise<void>;
+}) {
+  const queryClient = useQueryClient();
+  const [passwordDraft, setPasswordDraft] = useState("");
+
+  const secretMutation = useMutation({
+    mutationFn: async (value: string | null) => {
+      if (value !== null) {
+        await onPersistGmail();
+      }
+      return setConnectionSecret("gmail_app_password", value);
+    },
+    onSuccess: ({ connectionSecrets }) => {
+      setPasswordDraft("");
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev ? { ...prev, connectionSecrets } : prev,
+      );
+    },
+  });
+
+  const testMutation = useMutation({
+    mutationFn: async () => {
+      await onPersistGmail();
+      const pendingPassword = passwordDraft.trim();
+      if (pendingPassword.length > 0) {
+        const { connectionSecrets } = await setConnectionSecret(
+          "gmail_app_password",
+          pendingPassword,
+        );
+        setPasswordDraft("");
+        queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+          prev ? { ...prev, connectionSecrets } : prev,
+        );
+      }
+      return testGmailConnection();
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+    },
+  });
+
+  const badge = getGmailBadgeMeta(gmail, appPasswordSaved);
+
+  const handleSavePassword = (event: FormEvent) => {
+    event.preventDefault();
+    const value = passwordDraft.trim();
+    if (value.length > 0) {
+      secretMutation.mutate(value);
+    }
+  };
+
+  return (
+    <SettingsSection title="Gmail (IMAP)">
+      <SettingsRow
+        label="Recruiting email feed & verification codes"
+        description="Links recruiting replies to applications, advances stages automatically, and fetches ATS verification codes."
+      >
+        <div className="flex items-center gap-2.5">
+          <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <Badge variant={badge.variant}>{badge.label}</Badge>
+          <SettingsToggle
+            checked={gmail.enabled}
+            ariaLabel="Enable Gmail IMAP"
+            onChange={(enabled) => onChange((prev) => ({ ...prev, enabled }))}
+          />
+        </div>
+      </SettingsRow>
+
+      <div className="space-y-1.5 px-4 py-3 text-xs text-muted-foreground">
+        <p className="text-foreground">
+          Gmail IMAP uses a Google App Password, not Sign in with Google.
+        </p>
+        <ul className="list-disc space-y-0.5 pl-4">
+          <li>Turn on 2-Step Verification in your Google Account.</li>
+          <li>
+            Create an App Password named Nightswatch at{" "}
+            <a
+              href="https://myaccount.google.com/apppasswords"
+              target="_blank"
+              rel="noreferrer"
+              className="text-foreground underline underline-offset-2"
+            >
+              myaccount.google.com/apppasswords
+            </a>
+            .
+          </li>
+          <li>
+            Enter your Gmail address, save the 16-character App Password, then test the connection.
+          </li>
+        </ul>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
+        <div className="space-y-1 sm:col-span-2">
+          <label htmlFor="conn-gmail-email" className="text-xs font-medium text-foreground">
+            Gmail address
+          </label>
+          <Input
+            id="conn-gmail-email"
+            size="sm"
+            type="email"
+            value={gmail.email}
+            onChange={(event) => onChange((prev) => ({ ...prev, email: event.target.value }))}
+            placeholder="you@gmail.com"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="conn-gmail-host" className="text-xs font-medium text-foreground">
+            IMAP host
+          </label>
+          <Input
+            id="conn-gmail-host"
+            size="sm"
+            value={gmail.imapHost}
+            onChange={(event) => onChange((prev) => ({ ...prev, imapHost: event.target.value }))}
+            onBlur={() =>
+              onChange((prev) => ({
+                ...prev,
+                imapHost: prev.imapHost.trim() || "imap.gmail.com",
+              }))
+            }
+            placeholder="imap.gmail.com"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="conn-gmail-port" className="text-xs font-medium text-foreground">
+            IMAP port
+          </label>
+          <Input
+            id="conn-gmail-port"
+            size="sm"
+            type="number"
+            value={String(gmail.imapPort)}
+            onChange={(event) =>
+              onChange((prev) => ({ ...prev, imapPort: Number(event.target.value) || 993 }))
+            }
+          />
+        </div>
+      </div>
+
+      <form className="space-y-2 px-4 py-3" onSubmit={handleSavePassword}>
+        <div className="flex items-center gap-2">
+          <label htmlFor="conn-gmail-app-password" className="text-xs font-medium text-foreground">
+            App Password
+          </label>
+          {appPasswordSaved ? <Badge variant="matched">Saved</Badge> : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="conn-gmail-app-password"
+            size="sm"
+            type="password"
+            autoComplete="off"
+            value={passwordDraft}
+            onChange={(event) => setPasswordDraft(event.target.value)}
+            placeholder={
+              appPasswordSaved
+                ? "Saved — enter a new App Password to replace"
+                : "xxxx xxxx xxxx xxxx"
+            }
+            className="min-w-0 flex-1"
+          />
+          <Button
+            size="sm"
+            type="submit"
+            disabled={secretMutation.isPending || passwordDraft.trim() === ""}
+          >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+            Save
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            type="button"
+            disabled={secretMutation.isPending || !appPasswordSaved}
+            onClick={() => secretMutation.mutate(null)}
+          >
+            Clear
+          </Button>
+        </div>
+        {secretMutation.error ? (
+          <p className="text-xs text-error-foreground" role="alert">
+            {secretMutation.error.message}
+          </p>
+        ) : null}
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="min-w-0 flex-1 text-xs">
+          {testMutation.error ? (
+            <p className="text-error-foreground" role="alert">
+              {testMutation.error.message}
+            </p>
+          ) : testMutation.data ? (
+            <p
+              className={testMutation.data.ok ? "text-success-foreground" : "text-error-foreground"}
+              role={testMutation.data.ok ? "status" : "alert"}
+            >
+              {testMutation.data.message}
+            </p>
+          ) : gmail.error ? (
+            <p className="text-error-foreground" role="alert">
+              {gmail.error}
+            </p>
+          ) : (
+            <p className="text-muted-foreground">
+              Save your Gmail address and App Password, then test the IMAP login.
+            </p>
+          )}
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          type="button"
+          disabled={testMutation.isPending}
+          onClick={() => testMutation.mutate()}
+        >
+          {testMutation.isPending ? "Testing..." : "Test connection"}
+        </Button>
+      </div>
+    </SettingsSection>
+  );
+}
+
 export function ConnectionsSettingsPage({
   settings,
   connectionSecrets,
@@ -306,6 +556,7 @@ export function ConnectionsSettingsPage({
   isSaving: boolean;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
+  const queryClient = useQueryClient();
   const [gmail, setGmail] = useState(settings.connections.gmail);
   const [linq, setLinq] = useState(settings.connections.linq);
 
@@ -313,6 +564,23 @@ export function ConnectionsSettingsPage({
     setGmail(settings.connections.gmail);
     setLinq(settings.connections.linq);
   }, [settings.connections]);
+
+  const persistGmailDraft = async () => {
+    const normalized: GmailConnectionConfig = {
+      ...gmail,
+      email: gmail.email.trim(),
+      imapHost: gmail.imapHost.trim() || "imap.gmail.com",
+    };
+    const updated = await updateAppSettings({
+      connections: {
+        gmail: normalized,
+        linq,
+      },
+    });
+    queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+      prev ? { ...prev, settings: updated } : prev,
+    );
+  };
 
   const handleSaveConnections = () => {
     onUpdateSettings({
@@ -336,54 +604,12 @@ export function ConnectionsSettingsPage({
         </Button>
       </div>
 
-      <SettingsSection title="Gmail (IMAP)">
-        <SettingsRow
-          label="Recruiting email feed & verification codes"
-          description="Links recruiting replies to applications, advances stages automatically, and fetches ATS verification codes."
-        >
-          <div className="flex items-center gap-2.5">
-            <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            <Badge variant={gmail.enabled ? "matched" : "secondary"}>
-              {gmail.enabled ? "Configured" : "Disconnected"}
-            </Badge>
-            <SettingsToggle
-              checked={gmail.enabled}
-              ariaLabel="Enable Gmail IMAP"
-              onChange={(enabled) => setGmail((prev) => ({ ...prev, enabled }))}
-            />
-          </div>
-        </SettingsRow>
-
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
-          <div className="space-y-1 sm:col-span-2">
-            <label htmlFor="conn-gmail-email" className="text-xs font-medium text-foreground">
-              Gmail address
-            </label>
-            <Input
-              id="conn-gmail-email"
-              size="sm"
-              type="email"
-              value={gmail.email}
-              onChange={(event) => setGmail((prev) => ({ ...prev, email: event.target.value }))}
-              placeholder="you@gmail.com"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="conn-gmail-port" className="text-xs font-medium text-foreground">
-              IMAP port
-            </label>
-            <Input
-              id="conn-gmail-port"
-              size="sm"
-              type="number"
-              value={String(gmail.imapPort)}
-              onChange={(event) =>
-                setGmail((prev) => ({ ...prev, imapPort: Number(event.target.value) || 993 }))
-              }
-            />
-          </div>
-        </div>
-      </SettingsSection>
+      <GmailConnectionSection
+        gmail={gmail}
+        appPasswordSaved={connectionSecrets.gmail_app_password}
+        onChange={setGmail}
+        onPersistGmail={persistGmailDraft}
+      />
 
       <SettingsSection title="iMessage (Linq)">
         <SettingsRow

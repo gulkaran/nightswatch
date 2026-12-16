@@ -7,6 +7,7 @@ import {
   CliProviderSchema,
   ConnectionsConfigSchema,
   DiscoveryFilterRulesSchema,
+  type GmailConnectionConfig,
   type KnowledgeDoc,
   KnowledgeDocSchema,
   type ProviderUsageMetric,
@@ -42,6 +43,7 @@ import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "../pipeline/prompts.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "../prepare/draft-prompt.js";
 import { resolveAgyModelId } from "../providers/inspect.js";
 import { buildTailorSystemPrompt } from "../resume/tailor-prompt.js";
+import { getConnectionSecretsStatus } from "./secrets.js";
 
 export interface StagePromptMetadata {
   readonly stage: RoutableStage;
@@ -117,6 +119,8 @@ export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
 export function getAppSettings(db: AppDatabase): AppSettings {
   const row = db.select().from(appSettings).where(eq(appSettings.id, 1)).get();
   if (row) {
+    const connections = ConnectionsConfigSchema.parse(JSON.parse(row.connectionsJson || "{}"));
+    const secrets = getConnectionSecretsStatus(db);
     return AppSettingsSchema.parse({
       timezone: row.timezone,
       language: row.language,
@@ -131,7 +135,13 @@ export function getAppSettings(db: AppDatabase): AppSettings {
       autoSubmit: row.autoSubmit,
       schedulesEnabled: row.schedulesEnabled,
       schedules: z.array(ScheduleWindowSchema).parse(JSON.parse(row.schedulesJson || "[]")),
-      connections: ConnectionsConfigSchema.parse(JSON.parse(row.connectionsJson || "{}")),
+      connections: {
+        ...connections,
+        gmail: {
+          ...connections.gmail,
+          hasAppPassword: secrets.gmail_app_password,
+        },
+      },
       updatedAt: row.updatedAt,
     });
   }
@@ -182,6 +192,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
 export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsRequest): AppSettings {
   const current = getAppSettings(db);
   const now = new Date().toISOString();
+  const secrets = getConnectionSecretsStatus(db);
   const next = AppSettingsSchema.parse({
     timezone: input.timezone ?? current.timezone,
     language: input.language ?? current.language,
@@ -201,7 +212,13 @@ export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsReque
     autoSubmit: input.autoSubmit ?? current.autoSubmit,
     schedulesEnabled: input.schedulesEnabled ?? current.schedulesEnabled,
     schedules: input.schedules ?? current.schedules,
-    connections: input.connections ?? current.connections,
+    connections: {
+      ...(input.connections ?? current.connections),
+      gmail: {
+        ...(input.connections?.gmail ?? current.connections.gmail),
+        hasAppPassword: secrets.gmail_app_password,
+      },
+    },
     updatedAt: now,
   });
 
@@ -227,6 +244,22 @@ export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsReque
     .run();
 
   return next;
+}
+
+export function updateGmailConnectionStatus(
+  db: AppDatabase,
+  patch: Partial<Pick<GmailConnectionConfig, "status" | "lastSyncAt" | "error" | "hasAppPassword">>,
+): AppSettings {
+  const current = getAppSettings(db);
+  return updateAppSettings(db, {
+    connections: {
+      ...current.connections,
+      gmail: {
+        ...current.connections.gmail,
+        ...patch,
+      },
+    },
+  });
 }
 
 export function listStageModelRoutes(db: AppDatabase): StageModelRoute[] {

@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BridgeAction, FormProbe, PageBlocker, PlannedField } from "@nightswatch/form-driver";
+import type {
+  BridgeAction,
+  FormProbe,
+  PageBlocker,
+  PlannedField,
+  VerificationCodePrompt,
+} from "@nightswatch/form-driver";
 import { BOARD_LAYOUTS, BRIDGE_GLOBAL, DRAFT_GLOBAL } from "@nightswatch/form-driver";
 import type { FillReport, FormField, SourceId } from "@nightswatch/shared";
 import type { Frame, Page } from "playwright-core";
@@ -16,7 +22,7 @@ afterEach(() => {
 });
 
 interface RecordedAction {
-  op: "click" | "type" | "press" | "setFiles";
+  op: "click" | "fill" | "type" | "press" | "setFiles";
   selector: string;
   detail?: unknown;
 }
@@ -31,6 +37,7 @@ interface FakeDriver {
   probeConfirmation?: (source: SourceId) => {
     confirmed: boolean;
     blocker: PageBlocker | null;
+    verificationCode?: VerificationCodePrompt | null;
   };
 }
 
@@ -79,6 +86,9 @@ function createFakeFrame(
     async click() {
       actions.push({ op: "click", selector });
     },
+    async fill(text: string) {
+      actions.push({ op: "fill", selector, detail: text });
+    },
     async pressSequentially(text: string) {
       actions.push({ op: "type", selector, detail: text });
     },
@@ -115,8 +125,14 @@ function createFakeFrame(
             state.fillArgs.push(input);
             return state.driver?.fillThroughBridge?.(input) ?? null;
           },
-          probeConfirmation: (source: SourceId) =>
-            state.driver?.probeConfirmation?.(source) ?? { confirmed: false, blocker: null },
+          probeConfirmation: (source: SourceId) => {
+            const res = state.driver?.probeConfirmation?.(source);
+            return {
+              confirmed: res?.confirmed ?? false,
+              blocker: res?.blocker ?? null,
+              verificationCode: res?.verificationCode ?? null,
+            };
+          },
         }
       : undefined;
     try {
@@ -741,5 +757,73 @@ describe("createPlaywrightSubmitPage", () => {
     expect(submitPage.url()).toBe(
       "https://job-boards.greenhouse.io/discord/jobs/12345/confirmation",
     );
+  });
+
+  it("detects verification_code prompts and submits codes into split-box and single-box inputs", async () => {
+    const splitPrompt: VerificationCodePrompt = {
+      detail: "The page asks for an emailed security code",
+      inputCount: 4,
+      inputSelectors: [
+        "#security-input-0",
+        "#security-input-1",
+        "#security-input-2",
+        "#security-input-3",
+      ],
+      submitSelector: 'form#application-form button[type="submit"]',
+    };
+    const mainFrame = createFakeFrame("main", {
+      url: "https://job-boards.greenhouse.io/discord/jobs/12345",
+      driver: {
+        probeConfirmation: () => ({
+          confirmed: false,
+          blocker: null,
+          verificationCode: splitPrompt,
+        }),
+      },
+    });
+    const fake = createFakePage(mainFrame);
+    const submitPage = await createPlaywrightSubmitPage({
+      page: fake.page,
+      source: "greenhouse",
+      files: {},
+      rewrites: [],
+      close: async () => {},
+      pollMs: 5,
+      formSettleMs: 10,
+    });
+
+    expect(await submitPage.waitForConfirmation(100)).toEqual({
+      kind: "verification_code",
+      prompt: splitPrompt,
+    });
+
+    await submitPage.submitVerificationCode(splitPrompt, "AB12");
+    expect(mainFrame.actions).toEqual([
+      { op: "fill", selector: "#security-input-0", detail: "" },
+      { op: "type", selector: "#security-input-0", detail: "A" },
+      { op: "fill", selector: "#security-input-1", detail: "" },
+      { op: "type", selector: "#security-input-1", detail: "B" },
+      { op: "fill", selector: "#security-input-2", detail: "" },
+      { op: "type", selector: "#security-input-2", detail: "1" },
+      { op: "fill", selector: "#security-input-3", detail: "" },
+      { op: "type", selector: "#security-input-3", detail: "2" },
+      { op: "click", selector: 'form#application-form button[type="submit"]' },
+    ]);
+
+    mainFrame.actions.length = 0;
+    await submitPage.submitVerificationCode(
+      {
+        detail: "The page asks for an emailed security code",
+        inputCount: 1,
+        inputSelectors: ["#security_code"],
+        submitSelector: 'button[type="submit"]',
+      },
+      "  987654  ",
+    );
+    expect(mainFrame.actions).toEqual([
+      { op: "fill", selector: "#security_code", detail: "" },
+      { op: "type", selector: "#security_code", detail: "987654" },
+      { op: "click", selector: 'button[type="submit"]' },
+    ]);
   });
 });

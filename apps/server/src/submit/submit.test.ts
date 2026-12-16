@@ -2,7 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { DraftGaps, PageBlocker, PlannedField } from "@nightswatch/form-driver";
+import type {
+  DraftGaps,
+  PageBlocker,
+  PlannedField,
+  VerificationCodePrompt,
+} from "@nightswatch/form-driver";
 import {
   type ApplicationDetail,
   ApplicationDetailSchema,
@@ -12,16 +17,25 @@ import {
   type SseEvent,
   SubmitApplicationResponseSchema,
   SubmitOutcomesResponseSchema,
+  SubmitVerificationCodeResponseSchema,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { type DatabaseHandle, openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import { EventBus } from "../events/bus.js";
+import type { pollGmailVerificationCode } from "../gmail/service.js";
 import { createApp } from "../http/app.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
+import { getAppSettings, updateAppSettings } from "../settings/index.js";
+import { setConnectionSecret } from "../settings/secrets.js";
 import type { ConfirmationWait, FormWait, OpenSubmitPageInput, SubmitPage } from "./page.js";
-import { claimNextSubmitRun, enqueueSubmit, markSubmitting } from "./runs.js";
+import {
+  claimNextSubmitRun,
+  enqueueSubmit,
+  markAwaitingVerificationCode,
+  markSubmitting,
+} from "./runs.js";
 
 const PREPARE_TESTDATA = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -55,6 +69,7 @@ interface PageScript {
   failing?: string[];
   blockerAfterFill?: PageBlocker;
   confirmation?: ConfirmationWait;
+  confirmationSequence?: ConfirmationWait[];
   /** Holds `open` until it resolves. */
   openGate?: Promise<void>;
   openError?: Error;
@@ -74,8 +89,10 @@ function fakeBrowser(script: PageScript = {}) {
     opened: [] as { url: string; input: OpenSubmitPageInput }[],
     filled: [] as PlannedField[][],
     clicks: 0,
+    submittedCodes: [] as { prompt: VerificationCodePrompt; code: string }[],
   };
   let url = "about:blank";
+  let confirmIndex = 0;
   const open = async (input: OpenSubmitPageInput): Promise<SubmitPage> => ({
     async open(target) {
       url = target;
@@ -130,7 +147,15 @@ function fakeBrowser(script: PageScript = {}) {
     async clickSubmit() {
       log.clicks += 1;
     },
+    async submitVerificationCode(prompt, code) {
+      log.submittedCodes.push({ prompt, code });
+    },
     async waitForConfirmation() {
+      if (script.confirmationSequence && script.confirmationSequence.length > 0) {
+        const next = script.confirmationSequence[confirmIndex];
+        confirmIndex += 1;
+        return next ?? { kind: "confirmed" };
+      }
       return script.confirmation ?? { kind: "confirmed" };
     },
     url: () => url,
@@ -149,6 +174,8 @@ interface HarnessOptions {
   dataDir?: string;
   autoSubmit?: boolean;
   draft?: (prompt: string) => unknown;
+  pollVerificationCode?: typeof pollGmailVerificationCode;
+  verificationCodeTimeoutMs?: number;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -215,7 +242,13 @@ function createHarness(options: HarnessOptions = {}) {
     structuredRunner,
     providerWhichImpl: () => null,
     openSubmitPage: browser.open,
-    submitTiming: { formTimeoutMs: 50, confirmTimeoutMs: 50 },
+    pollVerificationCode: options.pollVerificationCode,
+    submitTiming: {
+      formTimeoutMs: 50,
+      confirmTimeoutMs: 50,
+      verificationCodeTimeoutMs: options.verificationCodeTimeoutMs ?? 500,
+      gmailPollIntervalMs: 10,
+    },
   });
 
   const submit = (applicationId: string) =>
@@ -612,5 +645,140 @@ describe("Submit Runner", () => {
       ["workable", 1, 1],
     ]);
     expect(boards[0]?.captchaRate).toBe(0);
+  });
+
+  it("pauses for a manual security code via HTTP and confirms after entering it", async () => {
+    const prompt: VerificationCodePrompt = {
+      detail: "The page asks for an emailed security code",
+      inputCount: 8,
+      inputSelectors: Array.from({ length: 8 }, (_, i) => `#security-input-${i}`),
+      submitSelector: 'form#application-form button[type="submit"]',
+    };
+    const harness = createHarness({
+      page: {
+        confirmationSequence: [{ kind: "verification_code", prompt }, { kind: "confirmed" }],
+      },
+      verificationCodeTimeoutMs: 5_000,
+    });
+
+    // Submitting a code when no run is waiting returns 409.
+    const earlyRes = await harness.app.request(`/api/applications/${GREENHOUSE.app}/submit-code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "ABCD1234" }),
+    });
+    expect(earlyRes.status).toBe(409);
+
+    expect((await harness.submit(GREENHOUSE.app)).status).toBe(202);
+
+    await vi.waitFor(
+      async () => {
+        const current = await harness.detail(GREENHOUSE.app);
+        expect(current.submitRun?.status).toBe("awaiting_verification_code");
+      },
+      { timeout: 5_000, interval: 10 },
+    );
+
+    const codeRes = await harness.app.request(`/api/applications/${GREENHOUSE.app}/submit-code`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "  ABCD1234  " }),
+    });
+    expect(codeRes.status).toBe(200);
+    expect(SubmitVerificationCodeResponseSchema.parse(await codeRes.json())).toEqual({
+      accepted: true,
+    });
+
+    const done = await harness.settled(GREENHOUSE.app);
+    expect(done.application).toMatchObject({ status: "submitted", needsInputReason: null });
+    expect(finished(done).outcome).toBe("submitted");
+    expect(harness.browser.submittedCodes).toEqual([{ prompt, code: "ABCD1234" }]);
+  });
+
+  it("auto-fills the security code from Gmail polling when Gmail is enabled", async () => {
+    const prompt: VerificationCodePrompt = {
+      detail: "The page asks for an emailed security code",
+      inputCount: 8,
+      inputSelectors: Array.from({ length: 8 }, (_, i) => `#security-input-${i}`),
+      submitSelector: 'form#application-form button[type="submit"]',
+    };
+    const handle = openDatabase(":memory:");
+    seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+    cleanups.push(() => handle.close());
+    updateAppSettings(handle.db, {
+      connections: {
+        ...getAppSettings(handle.db).connections,
+        gmail: {
+          ...getAppSettings(handle.db).connections.gmail,
+          enabled: true,
+          email: "alex@gmail.com",
+          imapHost: "127.0.0.1",
+          imapPort: 1993,
+        },
+      },
+    });
+    setConnectionSecret(handle.db, "gmail_app_password", "abcd efgh ijkl mnop");
+
+    const harness = createHarness({
+      handle,
+      page: {
+        confirmationSequence: [{ kind: "verification_code", prompt }, { kind: "confirmed" }],
+      },
+      pollVerificationCode: async () => "MAIL9876",
+      verificationCodeTimeoutMs: 5_000,
+    });
+
+    expect((await harness.submit(GREENHOUSE.app)).status).toBe(202);
+    const done = await harness.settled(GREENHOUSE.app);
+    expect(done.application.status).toBe("submitted");
+    expect(finished(done).outcome).toBe("submitted");
+    expect(harness.browser.submittedCodes).toEqual([{ prompt, code: "MAIL9876" }]);
+  });
+
+  it("times out waiting for a security code and settles as blocker_verification_code", async () => {
+    const prompt: VerificationCodePrompt = {
+      detail: "The page asks for an emailed security code",
+      inputCount: 8,
+      inputSelectors: Array.from({ length: 8 }, (_, i) => `#security-input-${i}`),
+      submitSelector: 'form#application-form button[type="submit"]',
+    };
+    const harness = createHarness({
+      page: {
+        confirmationSequence: [{ kind: "verification_code", prompt }],
+      },
+      verificationCodeTimeoutMs: 60,
+    });
+
+    expect((await harness.submit(GREENHOUSE.app)).status).toBe(202);
+    const done = await harness.settled(GREENHOUSE.app);
+    expect(done.application).toMatchObject({
+      status: "needs_input",
+      needsInputReason: "blocker_verification_code",
+    });
+    expect(finished(done).outcome).toBe("verification_code_timeout");
+  });
+
+  it("recovers awaiting_verification_code runs on restart as verification_code_timeout", async () => {
+    const handle = openDatabase(":memory:");
+    seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+    cleanups.push(() => handle.close());
+    enqueueSubmit(handle.db, GREENHOUSE.app, "user");
+    const runId = claimNextSubmitRun(handle.db);
+    if (!runId) {
+      throw new Error("Expected claimed run");
+    }
+    markSubmitting(handle.db, runId);
+    markAwaitingVerificationCode(handle.db, runId, "The page asks for an emailed security code");
+
+    const harness = createHarness({ handle });
+    const recovered = await harness.detail(GREENHOUSE.app);
+    expect(recovered.application).toMatchObject({
+      status: "needs_input",
+      needsInputReason: "blocker_verification_code",
+    });
+    expect(finished(recovered)).toMatchObject({
+      outcome: "verification_code_timeout",
+      detail: "The server stopped while waiting for an emailed security code",
+    });
   });
 });
