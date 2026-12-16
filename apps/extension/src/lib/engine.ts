@@ -11,6 +11,8 @@ import {
   MatchTabResponseSchema,
   type PairExtensionResponse,
   PairExtensionResponseSchema,
+  type PreparePostingResponse,
+  PreparePostingResponseSchema,
 } from "@nightswatch/shared";
 import type { TabUrls } from "./messages.js";
 
@@ -116,6 +118,19 @@ export function matchTab(connection: Connection, urls: TabUrls): Promise<MatchTa
   return json(
     call(connection.engineUrl, "/api/extension/match", { token: connection.token, body: urls }),
     MatchTabResponseSchema,
+  );
+}
+
+export function preparePosting(
+  connection: Connection,
+  postingId: string,
+): Promise<PreparePostingResponse> {
+  return json(
+    call(connection.engineUrl, `/api/extension/postings/${encodeURIComponent(postingId)}/prepare`, {
+      token: connection.token,
+      method: "POST",
+    }),
+    PreparePostingResponseSchema,
   );
 }
 

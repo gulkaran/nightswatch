@@ -948,7 +948,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     );
   });
 
-  app.post("/api/postings/:id/prepare", (c) => {
+  app.on("POST", ["/api/postings/:id/prepare", "/api/extension/postings/:id/prepare"], (c) => {
     const result = preparePosting({ db, eventBus, postingId: c.req.param("id") });
     switch (result.kind) {
       case "not_found":
