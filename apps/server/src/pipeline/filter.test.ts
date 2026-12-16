@@ -255,6 +255,13 @@ describe("evaluatePostingFilter", () => {
       ),
     ).toEqual({ verdict: "passed", reason: null });
 
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "Remote worldwide; Toronto, ON", remotePolicy: "Remote" }),
+        usRules,
+      ).verdict,
+    ).toBe("passed");
+
     const euRemoteResult = evaluatePostingFilter(
       makePosting({ location: "Remote - Europe Only", remotePolicy: "Remote" }),
       usRules,
@@ -296,6 +303,8 @@ describe("evaluatePostingFilter", () => {
     ["Canada", "Vancouver, British Columbia, CAN"],
     ["Canada", "Vancouver, BC"],
     ["Canada", "Ottawa, Ontario"],
+    ["Canada", "London, ON"],
+    ["US", "Boston MA"],
     ["Canada", "CAN"],
     ["United States", "Mountain View, CA"],
     ["US", "Raleigh, North Carolina"],
@@ -316,6 +325,7 @@ describe("evaluatePostingFilter", () => {
     ["US", "San Jose, Costa Rica"],
     ["US", "CA"],
     ["US", "Tbilisi, Georgia"],
+    ["US", "Berlin, DE"],
     ["Canada", "Applicants can work on site"],
     ["San Francisco", "Mountain View, CA"],
     ["Toronto", "Vancouver, BC"],
