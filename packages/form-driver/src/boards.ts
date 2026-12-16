@@ -106,9 +106,7 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
       submitButton: 'form#application-form button[type="submit"], button[type="submit"]',
     },
     // The board redirects to /jobs/<id>/confirmation, or /embed/job_app/confirmation in the embed.
-    confirmation: [
-      { kind: "url", pattern: /\/(?:jobs\/\d+|embed\/job_app)\/confirmation(?:[?#]|$)/ },
-    ],
+    confirmation: [{ kind: "url", pattern: /\/(?:jobs\/\d+|embed\/job_app)\/confirmation\/?$/ }],
   },
   lever: {
     formRoot: "form#application-form",
@@ -117,7 +115,7 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
     controlKey: [{ attribute: "name" }],
     questionLabel: { container: "li.application-question", label: ".application-label" },
     confirmation: [
-      { kind: "url", pattern: /\/thanks\/?(?:[?#]|$)/ },
+      { kind: "url", pattern: /\/thanks\/?$/ },
       { kind: "element", selector: '[data-qa="msg-submit-success"]' },
     ],
   },
@@ -179,7 +177,7 @@ export function isConfirmed(doc: Document, layout: BoardLayout): boolean {
   return layout.confirmation.some((marker) => {
     switch (marker.kind) {
       case "url":
-        return marker.pattern.test(doc.URL);
+        return marker.pattern.test(doc.location.pathname);
       case "element": {
         const el = doc.querySelector(marker.selector);
         return el !== null && isRendered(el);

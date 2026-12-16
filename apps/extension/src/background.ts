@@ -257,7 +257,7 @@ async function trackSubmission(
         }
         if (state === "confirmed" && pending.get(tabId) === intent && Date.now() < deadline) {
           const application = await markSubmitted(connection, applicationId, reports);
-          const event: WorkerEvent = { kind: "tab.submitted", tabId, application };
+          const event: WorkerEvent = { kind: "tab.submitted", tabId, url: page.url, application };
           chrome.runtime.sendMessage(event).catch(() => {});
           break;
         }

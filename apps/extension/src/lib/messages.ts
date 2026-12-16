@@ -139,7 +139,7 @@ export interface FrameEventResponses {
 /** What the service worker tells the panel. */
 export type WorkerEvent =
   | { kind: "tab.changed"; tabId: number }
-  | { kind: "tab.submitted"; tabId: number; application: ExtensionApplication };
+  | { kind: "tab.submitted"; tabId: number; url: string; application: ExtensionApplication };
 
 /** A reply across extension messaging, which can't carry a thrown error. */
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };

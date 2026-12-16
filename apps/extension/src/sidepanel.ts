@@ -71,6 +71,7 @@ type View =
   | { kind: "closed" }
   | { kind: "not_web" }
   | { kind: "unknown"; tabUrl: string }
+  | { kind: "submitted"; tabUrl: string; applicationId: string }
   | {
       kind: "not_prepared";
       posting: MatchedPosting;
@@ -216,7 +217,9 @@ async function rematch(): Promise<void> {
   }
   switch (result.match) {
     case "unknown":
-      setView({ kind: "unknown", tabUrl: urls.tabUrl });
+      if (view.kind !== "submitted" || view.tabUrl !== urls.tabUrl) {
+        setView({ kind: "unknown", tabUrl: urls.tabUrl });
+      }
       return;
     case "not_prepared":
       setView({
@@ -759,6 +762,15 @@ function render(): void {
           "Nothing to fill here",
           paragraph("Open a job posting or an application form in this tab."),
         );
+      case "submitted": {
+        const viewApplicationId = view.applicationId;
+        return section(
+          "Submitted",
+          button("Open in Nightswatch", () =>
+            openInApp(`/apps/${encodeURIComponent(viewApplicationId)}`),
+          ),
+        );
+      }
       case "unknown":
         return renderUnknown(view.tabUrl);
       case "not_prepared":
@@ -804,7 +816,15 @@ chrome.runtime.onMessage.addListener((message: WorkerEvent | FrameEvent, sender)
   if (message.kind === "tab.changed" && message.tabId === tabId) {
     void readForms();
   } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
-    patch(message.application.id, { application: message.application, confirmingSubmit: false });
+    if (view.kind === "unknown" && view.tabUrl === message.url) {
+      setView({ kind: "submitted", tabUrl: message.url, applicationId: message.application.id });
+    } else {
+      patch(message.application.id, {
+        application: message.application,
+        confirmingSubmit: false,
+        notice: null,
+      });
+    }
   } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
     const current = prepared();
     if (current?.busy && current.application.id === message.applicationId) {

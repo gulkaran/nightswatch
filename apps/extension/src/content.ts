@@ -94,16 +94,7 @@ function watch(): void {
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
   if (request.kind === "frame.confirmation") {
     const layout = BOARD_LAYOUTS[request.source];
-    // Redirect markers must match the path, never a return URL in the query or hash.
-    const marker =
-      !!layout &&
-      isConfirmed(document, {
-        ...layout,
-        confirmation: layout.confirmation.filter(
-          (entry) => entry.kind !== "url" || entry.pattern.test(location.pathname),
-        ),
-      });
-    return { url: document.URL, marker };
+    return { url: document.URL, marker: !!layout && isConfirmed(document, layout) };
   }
   currentJob = request.job;
   watch();
