@@ -229,7 +229,7 @@ export function ApplicationLayout() {
           panel.firstElementChild?.animate(
             [
               { transform: "translateY(0)", easing: "ease-out" },
-              { transform: "translateY(-12px)", offset: 0.3, easing: "ease-in-out" },
+              { transform: "translateY(-42px)", offset: 0.3, easing: "ease-in-out" },
               { transform: "translateY(0)" },
             ],
             360,
