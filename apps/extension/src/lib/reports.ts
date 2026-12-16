@@ -46,40 +46,27 @@ function latestEntries(reports: readonly FillReport[]): FieldFillReport[] {
   const latest = new Map<string, FieldFillReport>();
   for (const report of reports) {
     for (const entry of report.fields) {
-      latest.set(entry.field.key, entry);
+      if (entry.status !== "missing") {
+        latest.set(entry.field.key, entry);
+      }
     }
   }
   return [...latest.values()];
 }
 
-/**
- * Where a required field stands for the person: holding the planned answer, still blank,
- * holding something else, or waiting on an answer only they can give.
- */
-export type ChecklistState = "filled" | "empty" | "different" | "needs_you";
-
-export interface ChecklistItem {
-  key: string;
-  label: string;
-  state: ChecklistState;
-}
-
-function stateOf(entry: FieldFillReport): ChecklistState {
-  switch (entry.status) {
-    case "verified":
-      return "filled";
-    case "mismatch":
-      return entry.observed === null ? "empty" : "different";
-    default:
-      return "needs_you";
-  }
-}
-
-/** The required fields the form renders and where each stands, from the newest reports. */
-export function checklist(reports: readonly FillReport[]): ChecklistItem[] {
+export function missingFields(reports: readonly FillReport[]): FormField[] {
   return latestEntries(reports)
-    .filter((entry) => entry.field.required && entry.status !== "missing")
-    .map((entry) => ({ key: entry.field.key, label: entry.field.label, state: stateOf(entry) }));
+    .filter(
+      ({ field, status, observed }) => field.required && status !== "verified" && observed === null,
+    )
+    .map(({ field }) => field);
+}
+
+export function resumeAttached(reports: readonly FillReport[]): boolean {
+  return latestEntries(reports).some(
+    ({ status, observed }) =>
+      status === "verified" && observed?.kind === "file" && observed.asset === "tailored_resume",
+  );
 }
 
 /**
@@ -95,16 +82,10 @@ export function draftableGaps(
     .filter(
       (entry) =>
         entry.status === "unresolved" &&
+        entry.observed === null &&
         entry.field.source === "page" &&
         entry.field.kind !== "file" &&
         !storedKeys.has(entry.field.key),
     )
-    .map((entry) => entry.field);
-}
-
-/** Required stored fields with no answer: Prepare left them for the person to answer in the app. */
-export function unansweredInApp(stored: readonly ApplicationField[]): FormField[] {
-  return stored
-    .filter((entry) => entry.field.required && entry.answer.status === "unresolved")
     .map((entry) => entry.field);
 }

@@ -9,10 +9,10 @@ import type {
 import { describe, expect, it } from "vitest";
 import {
   MAX_REPORTS,
-  checklist,
   draftableGaps,
   mergeReport,
-  unansweredInApp,
+  missingFields,
+  resumeAttached,
 } from "../src/lib/reports.js";
 
 function field(key: string, overrides: Partial<FormField> = {}): FormField {
@@ -111,36 +111,32 @@ describe("mergeReport", () => {
   });
 });
 
-describe("checklist", () => {
-  it("tells a blank field from one holding a different value", () => {
-    const location = field("location");
-    const optional = field("website", { required: false });
-    const items = checklist([
-      report(PAGE, [
-        entry(NAME, "verified", TEXT("planned")),
-        entry(EMAIL, "mismatch"),
-        entry(location, "mismatch", TEXT("Somewhere else")),
-        entry(SPONSOR, "unresolved"),
-        entry(field("pronouns"), "missing"),
-        entry(optional, "mismatch"),
+describe("the current form", () => {
+  it("lists only blank required fields, including ones with no planned answer", () => {
+    expect(
+      missingFields([
+        report(PAGE, [
+          entry(NAME, "verified", TEXT("planned")),
+          entry(EMAIL, "mismatch"),
+          entry(field("location"), "mismatch", TEXT("Somewhere else")),
+          entry(SPONSOR, "unresolved"),
+          entry(field("phone"), "unresolved", TEXT("User supplied")),
+          entry(field("pronouns"), "missing"),
+          entry(field("website", { required: false }), "mismatch"),
+        ]),
       ]),
-    ]);
-
-    expect(items).toEqual([
-      { key: "first_name", label: "first name", state: "filled" },
-      { key: "email", label: "email", state: "empty" },
-      { key: "location", label: "location", state: "different" },
-      { key: "question_9", label: "Do you need sponsorship?", state: "needs_you" },
-    ]);
+    ).toEqual([EMAIL, SPONSOR]);
   });
 
-  it("shows each field where the newest report left it", () => {
-    const items = checklist([
-      report(PAGE, [entry(NAME, "mismatch")]),
-      report("https://embed.example/form", [entry(NAME, "verified", TEXT("planned"))]),
+  it("confirms the tailored file only while a visible upload verifies it", () => {
+    const upload = field("resume", { kind: "file" });
+    const attached = report(PAGE, [
+      entry(upload, "verified", { kind: "file", asset: "tailored_resume" }),
     ]);
-
-    expect(items).toEqual([{ key: "first_name", label: "first name", state: "filled" }]);
+    const other = report("https://embed.example/form", [entry(upload, "missing")]);
+    expect(resumeAttached([attached, other])).toBe(true);
+    expect(resumeAttached([attached, report(PAGE, [entry(upload, "mismatch")])])).toBe(false);
+    expect(resumeAttached([other])).toBe(false);
   });
 });
 
@@ -165,18 +161,5 @@ describe("draftableGaps", () => {
     );
 
     expect(gaps).toEqual([SPONSOR]);
-  });
-});
-
-describe("unansweredInApp", () => {
-  it("lists required stored fields still waiting on the person", () => {
-    const optional = field("website", { required: false });
-    const pending = unansweredInApp([
-      stored(NAME, { status: "ready", value: TEXT("Ada"), origin: "profile" }),
-      stored(SPONSOR, { status: "unresolved", value: null, origin: null }),
-      stored(optional, { status: "unresolved", value: null, origin: null }),
-    ]);
-
-    expect(pending).toEqual([SPONSOR]);
   });
 });
