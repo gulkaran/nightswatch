@@ -11,7 +11,8 @@ import {
   deriveCompanyDomain,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
+import { TENANTS } from "../ats/tenants/index.js";
 import { type PostingRef, parsePostingRef, workdayJobKey } from "../ats/url-parser.js";
 import type { AppDatabase } from "../db/client.js";
 import { listApplicationFields } from "../db/fields-repo.js";
@@ -43,6 +44,11 @@ function extensionLogoUrl(company: string, logoUrl: string | null): string | nul
 function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
   // A Workday tab may carry any location segment, so only the job's last segment must agree.
   const suffix = ref.source === "workday" ? `/${workdayJobKey(ref.externalId)}` : null;
+  // Multi-tenant adapters in TENANTS qualify externalId as `${boardToken.toLowerCase()}:${id}`.
+  const qualifiedExternalId =
+    ref.boardToken !== null && ref.source in TENANTS
+      ? `${ref.boardToken.toLowerCase()}:${ref.externalId}`
+      : null;
   const rows = db
     .select({
       id: jobPostings.id,
@@ -62,9 +68,14 @@ function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
     .where(
       and(
         eq(jobPostings.source, ref.source),
-        suffix === null
-          ? eq(jobPostings.externalId, ref.externalId)
-          : sql`substr(${jobPostings.externalId}, ${-suffix.length}) = ${suffix}`,
+        suffix !== null
+          ? sql`substr(${jobPostings.externalId}, ${-suffix.length}) = ${suffix}`
+          : qualifiedExternalId !== null
+            ? or(
+                eq(jobPostings.externalId, qualifiedExternalId),
+                eq(jobPostings.externalId, ref.externalId),
+              )
+            : eq(jobPostings.externalId, ref.externalId),
       ),
     )
     .all();

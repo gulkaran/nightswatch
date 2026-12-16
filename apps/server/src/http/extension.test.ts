@@ -18,7 +18,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { companyLogos, jobPostings } from "../db/schema.js";
+import { applications, companyLogos, jobPostings } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createPairingCode, pairExtension } from "../extension/pairing.js";
@@ -705,5 +705,55 @@ describe("extension engine API", () => {
       body: { reports: [report] },
     });
     expect(missing.status).toBe(404);
+  });
+
+  it("matches tenant-scoped externalIds (Gem, Rippling, SmartRecruiters, etc.)", async () => {
+    const { handle, pair, extensionRequest } = createHarness();
+    const { token } = await pair();
+    const now = "2026-04-01T00:00:00.000Z";
+    const gemUrl = "https://jobs.gem.com/vorsystems/am9icG9zdDrUZqz3dGA3td9R7KJzOS-X";
+    handle.db
+      .insert(jobPostings)
+      .values({
+        id: "job-vor-gem",
+        boardId: null,
+        source: "gem",
+        externalId: "vorsystems:am9icG9zdDrUZqz3dGA3td9R7KJzOS-X",
+        title: "Full Stack Engineer",
+        company: "Vorsystems",
+        companyLogoUrl: null,
+        url: gemUrl,
+        location: "Remote",
+        remotePolicy: "remote",
+        hasDescription: true,
+        salaryRange: null,
+        publishedAt: now,
+        discoveredAt: now,
+        filterVerdict: "pass",
+        keywordSpansJson: "[]",
+      })
+      .run();
+    handle.db
+      .insert(applications)
+      .values({
+        id: "app-vor-gem",
+        jobPostingId: "job-vor-gem",
+        status: "needs_input",
+        needsInputReason: "extension_required",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    for (const tabUrl of [gemUrl, `${gemUrl}/apply`]) {
+      const res = await extensionRequest("/api/extension/match", { token, body: { tabUrl } });
+      expect(res.status).toBe(200);
+      const parsed = MatchTabResponseSchema.parse(await res.json());
+      expect(parsed.match).toBe("prepared");
+      if (parsed.match === "prepared") {
+        expect(parsed.posting.id).toBe("job-vor-gem");
+        expect(parsed.application.id).toBe("app-vor-gem");
+      }
+    }
   });
 });
