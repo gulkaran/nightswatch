@@ -399,28 +399,8 @@ async function main() {
     }
     // Greenhouse's uploader takes a few seconds after load before it accepts a file.
     await page.waitForTimeout(4_000);
-    const tabs = await worker.evaluate(() => chrome.tabs.query({}));
-    const tab = tabs.find((candidate) => candidate.url === page.url());
-    if (!tab?.id) {
-      throw new Error(`No tab shows ${page.url()}`);
-    }
-
-    // The toolbar button opens a panel bound to the tab; Playwright can't press it, so the
-    // same bound page opens in a window of its own.
-    const opened = context.waitForEvent("page");
-    await worker.evaluate(
-      (tabId) =>
-        chrome.windows.create({
-          url: chrome.runtime.getURL(`sidepanel.html?tab=${tabId}`),
-          type: "popup",
-          width: 420,
-          height: 1100,
-        }),
-      tab.id,
-    );
-    const panel = await opened;
-    await panel.setViewportSize({ width: 420, height: 1100 });
-    await panel.waitForLoadState();
+    const panel = page.frames().find((frame) => frame.url().startsWith(`chrome-extension://${extensionId}/sidepanel.html`));
+    if (!panel) throw new Error("Nightswatch did not appear on the posting");
     const settle = async () => {
       await panel.locator(".progress").waitFor({ state: "detached", timeout: 300_000 });
       await panel.waitForTimeout(600);
@@ -436,9 +416,8 @@ async function main() {
     const capture = async (name) => {
       const prefix = String(shot).padStart(2, "0");
       shot += 1;
-      await panel.screenshot({
+      await panel.locator("#app").screenshot({
         path: path.join(evidence, `${prefix}-panel-${name}.png`),
-        fullPage: true,
       });
       await page.screenshot({
         path: path.join(evidence, `${prefix}-page-${name}.png`),

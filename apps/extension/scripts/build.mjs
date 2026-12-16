@@ -29,6 +29,7 @@ await build({
 await build({
   ...common,
   entryPoints: {
+    launcher: path.join(root, "src/launcher.ts"),
     content: path.join(root, "src/content.ts"),
     sidepanel: path.join(root, "src/sidepanel.ts"),
     options: path.join(root, "src/options.ts"),
@@ -37,3 +38,7 @@ await build({
   outdir: dist,
 });
 fs.cpSync(path.join(root, "static"), dist, { recursive: true });
+fs.copyFileSync(
+  path.join(root, "../web/public/nightswatch-crow.png"),
+  path.join(dist, "nightswatch-crow.png"),
+);

@@ -35,6 +35,7 @@ import {
   askWorker,
   base64FromBytes,
   errorText,
+  tellExtension,
 } from "./lib/messages.js";
 import { reportsKey, storedReports } from "./lib/report-store.js";
 import { type ChecklistState, checklist, draftableGaps, unansweredInApp } from "./lib/reports.js";
@@ -98,13 +99,9 @@ const REASON_COPY: Record<NeedsInputReason, string> = {
 };
 
 const root = document.getElementById("app") as HTMLElement;
-const params = new URL(location.href).searchParams;
-/** A panel opened from the toolbar is bound to its tab. One opened from Chrome's menu follows. */
-const pinnedTab = Number(params.get("tab")) || null;
-
 let tabId = 0;
 let stored: StoredConnection = { engineUrl: "", pairing: null };
-let connectionState: ConnectionState | null = null;
+
 let view: View = { kind: "loading" };
 let resumeCache: { applicationId: string; file: WireFile } | null = null;
 let preparePoll: ReturnType<typeof setTimeout> | null = null;
@@ -170,7 +167,7 @@ async function filesFor(current: PreparedView, job: FrameJob): Promise<WireFiles
 
 async function refreshConnection(): Promise<void> {
   stored = await loadConnection();
-  connectionState = await probeConnection(stored);
+  const connectionState = await probeConnection(stored);
   if (connectionState.kind !== "connected") {
     setView({ kind: "connection", state: connectionState });
     return;
@@ -460,22 +457,24 @@ function paragraph(text: string, className = "text"): HTMLElement {
 }
 
 function header(): HTMLElement {
-  const state = connectionState;
-  const tone = state?.kind === "connected" ? "ok" : state?.kind === "unreachable" ? "down" : "warn";
   return h(
     "header",
     { class: "bar" },
-    h("span", { class: "bar__brand" }, "Nightswatch"),
+    h(
+      "span",
+      { class: "bar__brand" },
+      h("img", { src: "nightswatch-crow.png", alt: "", width: 22, height: 22 }),
+      "nightswatch",
+    ),
     h(
       "button",
       {
+        class: "close",
         type: "button",
-        class: `bar__status bar__status--${tone}`,
-        title: state ? describeConnection(state) : "Checking the connection",
-        onclick: () => void chrome.runtime.openOptionsPage(),
+        "aria-label": "Close Nightswatch",
+        onclick: () => void sendToPage("panel.close"),
       },
-      h("span", { class: "dot", "aria-hidden": "true" }),
-      state?.kind === "connected" ? "Connected" : state ? "Not connected" : "Checking",
+      "×",
     ),
   );
 }
@@ -805,83 +804,77 @@ function render(): void {
 // Wiring
 // ---------------------------------------------------------------------------------------------
 
-async function bindTab(): Promise<void> {
-  if (pinnedTab !== null) {
-    tabId = pinnedTab;
-    return;
-  }
-  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
-  tabId = active?.id ?? 0;
+function sendToPage(kind: "panel.bind" | "panel.close" | "panel.resize", height?: number) {
+  return chrome.tabs.sendMessage(
+    tabId,
+    { kind, key: location.hash.slice(1), height },
+    { frameId: 0 },
+  );
 }
 
-chrome.runtime.onMessage.addListener((message: WorkerEvent | FrameEvent, sender) => {
-  if (sender.id !== chrome.runtime.id) {
+async function mount() {
+  tabId = await tellExtension({ kind: "frame.tab" });
+  if (!(await sendToPage("panel.bind"))) return;
+  new ResizeObserver(() => void sendToPage("panel.resize", root.offsetHeight)).observe(root);
+  chrome.runtime.onMessage.addListener((message: WorkerEvent | FrameEvent, sender) => {
+    if (sender.id !== chrome.runtime.id) {
+      return false;
+    }
+    if (message.kind === "tab.changed" && message.tabId === tabId) {
+      void readForms();
+    } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
+      const current = prepared();
+      if (current?.busy && current.application.id === message.applicationId) {
+        const { progress } = message;
+        patch(current.application.id, {
+          busy: {
+            ...current.busy,
+            label: progress.label,
+            done: current.busy.done + (progress.status === null ? 0 : 1),
+          },
+        });
+      }
+    }
     return false;
-  }
-  if (message.kind === "tab.changed" && message.tabId === tabId) {
-    void readForms();
-  } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
     const current = prepared();
-    if (current?.busy && current.application.id === message.applicationId) {
-      const { progress } = message;
+    const change = current ? changes[reportsKey(current.application.id)] : undefined;
+    if (area === "session" && current && change) {
       patch(current.application.id, {
-        busy: {
-          ...current.busy,
-          label: progress.label,
-          done: current.busy.done + (progress.status === null ? 0 : 1),
-        },
+        reports: Array.isArray(change.newValue) ? (change.newValue as FillReport[]) : [],
       });
     }
-  }
-  return false;
-});
+  });
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  const current = prepared();
-  const change = current ? changes[reportsKey(current.application.id)] : undefined;
-  if (area === "session" && current && change) {
-    patch(current.application.id, {
-      reports: Array.isArray(change.newValue) ? (change.newValue as FillReport[]) : [],
-    });
-  }
-});
+  chrome.tabs.onUpdated.addListener((updatedTabId, change) => {
+    if (updatedTabId !== tabId) {
+      return;
+    }
+    if (change.url) {
+      void rematch();
+    } else if (change.status === "complete") {
+      void readForms();
+    }
+  });
 
-chrome.tabs.onUpdated.addListener((updatedTabId, change) => {
-  if (updatedTabId !== tabId) {
-    return;
-  }
-  if (change.url) {
-    void rematch();
-  } else if (change.status === "complete") {
-    void readForms();
-  }
-});
+  onConnectionChanged(() => void refreshConnection());
 
-chrome.tabs.onActivated.addListener(async ({ tabId: activeTabId, windowId }) => {
-  if (pinnedTab !== null) {
-    return;
-  }
-  const own = await chrome.windows.getCurrent();
-  if (windowId === own.id && activeTabId !== tabId) {
-    tabId = activeTabId;
-    setView({ kind: "loading" });
-    await rematch();
-  }
-});
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      void readForms();
+    }
+  });
 
-onConnectionChanged(() => void refreshConnection());
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      void refreshConnection();
+    }
+  }, CONNECTION_POLL_MS);
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    void readForms();
-  }
-});
+  render();
+  await refreshConnection();
+}
 
-setInterval(() => {
-  if (document.visibilityState === "visible") {
-    void refreshConnection();
-  }
-}, CONNECTION_POLL_MS);
-
-render();
-void bindTab().then(refreshConnection);
+void mount();

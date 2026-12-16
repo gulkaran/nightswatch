@@ -46,22 +46,12 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   queues.delete(tabId);
 });
 
-chrome.runtime.onInstalled.addListener(() => {
-  void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
-});
-
-// Each tab gets its own panel, bound to that tab, so switching tabs never mixes applications.
 chrome.action.onClicked.addListener((tab) => {
-  if (tab.id === undefined) {
-    return;
+  if (tab.id !== undefined) {
+    void chrome.tabs
+      .sendMessage(tab.id, { kind: "panel.show" }, { frameId: 0 })
+      .catch(() => chrome.runtime.openOptionsPage());
   }
-  // Both calls run inside the click's gesture, which open() requires.
-  void chrome.sidePanel.setOptions({
-    tabId: tab.id,
-    path: `sidepanel.html?tab=${tab.id}`,
-    enabled: true,
-  });
-  void chrome.sidePanel.open({ tabId: tab.id });
 });
 
 /** Every frame of the tab, the top document first. */
@@ -228,6 +218,8 @@ chrome.runtime.onMessage.addListener(
     }
     const event = message as FrameEvent;
     switch (event.kind) {
+      case "frame.tab":
+        return respond(Promise.resolve(tabId), sendResponse);
       case "frame.controls_changed":
         announceChange(tabId);
         return respond(Promise.resolve(null), sendResponse);

@@ -117,6 +117,7 @@ export interface FrameResponses {
 
 /** What a content script tells the extension on its own. */
 export type FrameEvent =
+  | { kind: "frame.tab" }
   /** The number of form controls changed: a step or a conditional question appeared. */
   | { kind: "frame.controls_changed" }
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
@@ -125,6 +126,7 @@ export type FrameEvent =
   | { kind: "frame.draft"; applicationId: string; fields: FormField[] };
 
 export interface FrameEventResponses {
+  "frame.tab": number;
   "frame.controls_changed": null;
   "frame.step": null;
   "frame.submitting": null;
