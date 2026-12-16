@@ -16,8 +16,10 @@ interface ResumeDiffSheetProps {
   diffHunks: ResumeDiffHunk[];
 }
 
-const JAKE_SERIF_FONT =
-  '"Latin Modern Roman", "CMU Serif", "Computer Modern Serif", "STIX Two Text", Georgia, "Times New Roman", serif';
+const addition =
+  "rounded-sm bg-success-surface px-0.5 text-[color-mix(in_srgb,var(--success-foreground)_65%,var(--foreground))] no-underline";
+const deletion =
+  "rounded-sm bg-error-surface px-0.5 text-[color-mix(in_srgb,var(--error-foreground)_55%,var(--foreground))] line-through decoration-error/60";
 
 function stripBold(text: string): string {
   return text.replace(/\*\*(.+?)\*\*/g, "$1");
@@ -31,7 +33,7 @@ function renderMarkdownBold(text: string): ReactNode {
     offset += part.length;
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
-        <strong key={key} className="font-bold">
+        <strong key={key} className="font-semibold">
           {part.slice(2, -2)}
         </strong>
       );
@@ -41,20 +43,24 @@ function renderMarkdownBold(text: string): ReactNode {
 }
 
 function Edit({ reason, children }: { reason?: string; children: ReactNode }) {
-  if (!reason?.trim()) return children;
+  const explanation = reason?.trim().replace(/^(?:(?:KEEP|TAILOR|REPLACE)\b[:\s]*)+:\s*/i, "");
+  if (!explanation) return children;
 
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild tabIndex={0}>
-        <div className="cursor-help rounded-sm focus-visible:outline-ring">{children}</div>
+        <div className="-mx-1.5 -my-0.5 cursor-help rounded-md px-1.5 py-0.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {children}
+        </div>
       </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
           sideOffset={6}
           collisionPadding={12}
-          className="z-50 max-w-sm rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+          className="z-50 max-w-xs rounded-md bg-foreground px-3 py-1.5 text-xs leading-relaxed text-background"
         >
-          {reason}
+          {explanation}
+          <Tooltip.Arrow className="fill-foreground" />
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>
@@ -76,23 +82,15 @@ function InlineBulletDiff({
   if (diff.mode === "split") {
     return (
       <div className="space-y-0.5">
-        {diff.before ? (
-          <div className="rounded-[2px] bg-red-100/90 px-1 text-red-900 dark:bg-red-900/60 dark:text-red-100 line-through decoration-red-500/80">
-            {diff.before}
-          </div>
-        ) : null}
-        {diff.after ? (
-          <div className="rounded-[2px] bg-emerald-100/90 px-1 text-emerald-950 dark:bg-emerald-900/60 dark:text-emerald-100">
-            {renderMarkdownBold(after)}
-          </div>
-        ) : null}
+        {diff.before ? <div className={deletion}>{diff.before}</div> : null}
+        {diff.after ? <div className={addition}>{renderMarkdownBold(after)}</div> : null}
       </div>
     );
   }
 
   let segOffset = 0;
   return (
-    <span>
+    <span className="[&>del+ins]:ml-0.5">
       {diff.segments.map((segment) => {
         const key = `${segment.kind}-${segOffset}-${segment.text.slice(0, 12)}`;
         segOffset += segment.text.length;
@@ -101,19 +99,13 @@ function InlineBulletDiff({
         }
         if (segment.kind === "removed") {
           return (
-            <del
-              key={key}
-              className="rounded-[2px] bg-red-100/90 px-0.5 text-red-900 dark:bg-red-900/60 dark:text-red-100 line-through decoration-red-500/80"
-            >
+            <del key={key} className={deletion}>
               {segment.text}
             </del>
           );
         }
         return (
-          <ins
-            key={key}
-            className="rounded-[2px] bg-emerald-100/90 px-0.5 text-emerald-950 dark:bg-emerald-900/60 dark:text-emerald-100 no-underline"
-          >
+          <ins key={key} className={addition}>
             {segment.text}
           </ins>
         );
@@ -136,7 +128,7 @@ function BulletListDiff({
   const removed = baseBullets.filter((b) => !tailoredIds.has(b.id));
 
   return (
-    <ul className="mt-1 list-disc space-y-1 pl-4 text-[12.5px] leading-[1.38]">
+    <ul className="mt-1.5 list-disc space-y-1.5 pl-5 marker:text-muted-foreground">
       {tailoredBullets.map((bullet) => {
         const base = baseById.get(bullet.id);
         if (base && stripBold(base.text).trim() === stripBold(bullet.text).trim()) {
@@ -148,9 +140,7 @@ function BulletListDiff({
               {base ? (
                 <InlineBulletDiff before={base.text} after={bullet.text} />
               ) : (
-                <div className="rounded-[2px] bg-emerald-100/90 px-1 text-emerald-950 dark:bg-emerald-900/60 dark:text-emerald-100">
-                  {renderMarkdownBold(bullet.text)}
-                </div>
+                <div className={addition}>{renderMarkdownBold(bullet.text)}</div>
               )}
             </Edit>
           </li>
@@ -159,9 +149,7 @@ function BulletListDiff({
       {removed.map((bullet) => (
         <li key={bullet.id}>
           <Edit reason={hunkByTargetId.get(bullet.id)?.reason}>
-            <div className="rounded-[2px] bg-red-100/90 px-1 text-red-900 dark:bg-red-900/60 dark:text-red-100 line-through decoration-red-500/80">
-              {renderMarkdownBold(bullet.text)}
-            </div>
+            <div className={deletion}>{renderMarkdownBold(bullet.text)}</div>
           </Edit>
         </li>
       ))}
@@ -190,30 +178,21 @@ function SkillRowDiff({
   );
 
   return (
-    <div className="text-[12.5px] leading-[1.42]">
-      <span className="font-bold">{tailoredSkill.category}: </span>
+    <div>
+      <span className="font-semibold">{tailoredSkill.category}: </span>
       {tailoredSkill.items.map((item, idx) => {
         const isAdded = !baseSkill || !baseSet.has(item.toLowerCase());
         return (
           <span key={`${tailoredSkill.id}-${item}-${idx}`}>
             {idx > 0 ? ", " : ""}
-            {isAdded ? (
-              <ins className="rounded-[2px] bg-emerald-100/90 px-0.5 text-emerald-950 dark:bg-emerald-900/60 dark:text-emerald-100 no-underline">
-                {item}
-              </ins>
-            ) : (
-              <span>{item}</span>
-            )}
+            {isAdded ? <ins className={addition}>{item}</ins> : <span>{item}</span>}
           </span>
         );
       })}
       {removedItems.length > 0 ? (
-        <span className="ml-1.5">
+        <span className="ml-1.5 space-x-1">
           {removedItems.map((item, idx) => (
-            <del
-              key={`rem-${tailoredSkill.id}-${item}-${idx}`}
-              className="mr-1 rounded-[2px] bg-red-100/90 px-0.5 text-red-900 dark:bg-red-900/60 dark:text-red-100 line-through decoration-red-500/80"
-            >
+            <del key={`rem-${tailoredSkill.id}-${item}-${idx}`} className={deletion}>
               {item}
             </del>
           ))}
@@ -225,36 +204,27 @@ function SkillRowDiff({
 
 function ProjectHeader({ project }: { project: ResumeProject }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 text-[13px] leading-snug">
-      <div>
-        {project.link ? (
-          <a
-            href={project.link}
-            target="_blank"
-            rel="noreferrer"
-            className="font-bold underline decoration-neutral-400 underline-offset-2 hover:decoration-current"
-          >
-            {project.name}
-          </a>
-        ) : (
-          <span className="font-bold">{project.name}</span>
-        )}
-        <span className="mx-1.5 text-muted-foreground">|</span>
-        <span className="italic">{project.stack}</span>
-      </div>
+    <div>
+      {project.link ? (
+        <a
+          href={project.link}
+          target="_blank"
+          rel="noreferrer"
+          className="font-semibold underline decoration-border underline-offset-2 hover:decoration-current"
+        >
+          {project.name}
+        </a>
+      ) : (
+        <span className="font-semibold">{project.name}</span>
+      )}
+      <span className="mx-1.5 text-muted-foreground">|</span>
+      <span className="text-muted-foreground">{project.stack}</span>
     </div>
   );
 }
 
 function SectionHeading({ title }: { title: string }) {
-  return (
-    <h2
-      className="mb-1.5 border-b border-current pb-0.5 text-[14px] font-semibold tracking-[0.06em] uppercase"
-      style={{ fontVariant: "small-caps" }}
-    >
-      {title}
-    </h2>
-  );
+  return <h2 className="mb-2 text-base font-semibold tracking-tight">{title}</h2>;
 }
 
 export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: ResumeDiffSheetProps) {
@@ -333,14 +303,12 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
     <Tooltip.Provider delayDuration={200}>
       <article
         aria-label="Tailored resume inline diff sheet"
-        className="mx-auto w-full max-w-[816px] space-y-4 rounded-sm border border-border bg-card px-9 py-8 text-card-foreground shadow-md"
-        style={{ fontFamily: JAKE_SERIF_FONT }}
+        className="space-y-6 text-sm leading-relaxed text-foreground"
       >
-        {/* Experience */}
         {experience.length || removedCompanies.length ? (
           <section aria-label="Experience">
             <SectionHeading title="Experience" />
-            <div className="space-y-3">
+            <div className="space-y-4">
               {experience.map((company) => {
                 const baseCompany = baseExpById.get(company.id);
                 const isAddedCompany = !baseCompany;
@@ -348,11 +316,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
                 return (
                   <div
                     key={company.id}
-                    className={
-                      isAddedCompany
-                        ? "rounded-[3px] bg-success-surface px-2 py-1 ring-1 ring-success/30"
-                        : undefined
-                    }
+                    className={isAddedCompany ? "text-success-foreground" : undefined}
                   >
                     {company.roles.map((role, roleIdx) => {
                       const baseRole = baseCompany?.roles.find((r) => r.id === role.id);
@@ -360,21 +324,21 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
                         <div key={role.id} className={roleIdx > 0 ? "mt-2" : undefined}>
                           {roleIdx === 0 ? (
                             <div>
-                              <div className="flex items-baseline justify-between gap-2 text-[13.5px] font-bold">
+                              <div className="flex items-baseline justify-between gap-2 font-semibold">
                                 <span>{company.company}</span>
-                                <span className="shrink-0 font-normal text-[12.5px]">
+                                <span className="shrink-0 font-normal text-xs text-muted-foreground">
                                   {role.dates}
                                 </span>
                               </div>
-                              <div className="flex items-baseline justify-between gap-2 text-[12.5px] italic text-foreground/90">
+                              <div className="flex items-baseline justify-between gap-2 text-muted-foreground">
                                 <span>{role.title}</span>
-                                <span className="shrink-0">{company.location}</span>
+                                <span className="shrink-0 text-xs">{company.location}</span>
                               </div>
                             </div>
                           ) : (
-                            <div className="flex items-baseline justify-between gap-2 text-[12.5px] italic text-foreground/90">
+                            <div className="flex items-baseline justify-between gap-2 text-muted-foreground">
                               <span>{role.title}</span>
-                              <span className="shrink-0 not-italic">{role.dates}</span>
+                              <span className="shrink-0 text-xs">{role.dates}</span>
                             </div>
                           )}
 
@@ -399,7 +363,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
               })}
               {removedCompanies.map((company) => (
                 <Edit key={company.id} reason={hunkByTargetId.get(company.id)?.reason}>
-                  <div className="rounded-[3px] bg-error-surface px-2 py-1 text-[12.5px] text-error-foreground line-through">
+                  <div className="text-error-foreground line-through">
                     <strong>{company.company}</strong>
                     {company.roles.map((role) => (
                       <div key={role.id}>
@@ -418,11 +382,10 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
           </section>
         ) : null}
 
-        {/* Projects */}
         {projects.length || removedProjects.length ? (
           <section aria-label="Projects">
             <SectionHeading title="Projects" />
-            <div className="space-y-2.5">
+            <div className="space-y-4">
               {[...projects, ...removedProjects].map((project) => {
                 const base = baseProjById.get(project.id);
                 const removed = !tailoredProjIds.has(project.id);
@@ -433,9 +396,9 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
                     reason={wholeProject ? hunkByTargetId.get(project.id)?.reason : undefined}
                   >
                     {wholeProject && base ? (
-                      <div className="mb-1.5 rounded-[3px] bg-error-surface px-2 py-1 text-error-foreground line-through decoration-error/70 ring-1 ring-error/30">
+                      <div className="mb-1.5 text-error-foreground line-through decoration-error/60">
                         <ProjectHeader project={base} />
-                        <ul className="mt-0.5 list-disc pl-4 text-[12px] leading-[1.35]">
+                        <ul className="mt-1.5 list-disc pl-5">
                           {base.bullets.map((b) => (
                             <li key={b.id}>{renderMarkdownBold(b.text)}</li>
                           ))}
@@ -443,13 +406,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
                       </div>
                     ) : null}
                     {!removed ? (
-                      <div
-                        className={
-                          wholeProject
-                            ? "rounded-[3px] bg-success-surface px-2 py-1 ring-1 ring-success/30"
-                            : undefined
-                        }
-                      >
+                      <div className={wholeProject ? "text-success-foreground" : undefined}>
                         <ProjectHeader project={project} />
                         <BulletListDiff
                           baseBullets={wholeProject ? [] : (base?.bullets ?? [])}
@@ -468,7 +425,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
         {skills.length || removedSkills.length ? (
           <section aria-label="Technical Skills">
             <SectionHeading title="Technical Skills" />
-            <div className="space-y-0.5 pl-2">
+            <div className="space-y-1.5">
               {skills.map((skill) => (
                 <Edit key={skill.id} reason={hunkByTargetId.get(skill.id)?.reason}>
                   <SkillRowDiff baseSkill={baseSkillById.get(skill.id)} tailoredSkill={skill} />
@@ -476,7 +433,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
               ))}
               {removedSkills.map((skill) => (
                 <Edit key={skill.id} reason={hunkByTargetId.get(skill.id)?.reason}>
-                  <del className="bg-error-surface text-[12.5px] text-error-foreground">
+                  <del className={deletion}>
                     {skill.category}: {skill.items.join(", ")}
                   </del>
                 </Edit>
