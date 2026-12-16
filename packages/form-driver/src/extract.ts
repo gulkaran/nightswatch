@@ -11,6 +11,7 @@ import {
   isSelect,
   isTextArea,
   labelText,
+  nonPlaceholderOptionElements,
   optionLabelText,
   ownLabelElement,
 } from "./dom.js";
@@ -200,10 +201,14 @@ function choiceOptions(controls: HTMLInputElement[]): FieldOption[] {
 }
 
 function selectOptions(select: HTMLSelectElement): FieldOption[] {
-  return Array.from(select.options).flatMap((option) =>
-    // An empty value is the "Select..." placeholder, not an answer.
-    option.value === "" ? [] : (optionFor(option.value, option.text) ?? []),
-  );
+  const result: FieldOption[] = [];
+  for (const option of nonPlaceholderOptionElements(select)) {
+    const parsed = optionFor(option.value, option.text);
+    if (parsed) {
+      result.push(parsed);
+    }
+  }
+  return result;
 }
 
 function isMultiCombobox(input: Element): boolean {

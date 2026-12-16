@@ -9,9 +9,9 @@ import {
   applyResumeOps,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
-import { SEED_BASE_RESUME_DOC, seedScenario } from "../db/fixtures/scenarios.js";
+import { SEED_BASE_RESUME_DOC } from "../db/fixtures/scenarios.js";
 import { getApplicationDetail } from "../db/queries.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner } from "../providers/agentic-runner.js";
 import {
@@ -61,13 +61,13 @@ const PASSING_METRICS: ResumeValidationMetrics = {
 describe("tailorResumeForApplication", () => {
   it("runs stripped agent with matched evidence, persists PDF + resumeJson + baseResumeJson + semantic diffs + SSE, and cleans up temp dir", async () => {
     const dataDir = await makeTempDir("nw-tailor-e2e-");
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     const publishedEvents: SseEvent[] = [];
     eventBus.subscribe((event) => publishedEvents.push(event));
 
     try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
 
       const detailBefore = getApplicationDetail(handle.db, "app-stripe-staff-fe");
       expect(detailBefore).not.toBeNull();
@@ -208,9 +208,9 @@ describe("tailorResumeForApplication", () => {
 
   it("falls back to last-passing snapshot when final edit fails validation", async () => {
     const dataDir = await makeTempDir("nw-tailor-fallback-");
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
       const samplePdf = buildTestPdf([[{ x: 40, y: 740, text: "Passing snapshot" }]]);
       const passingDoc = applyResumeOps(SEED_BASE_RESUME_DOC, [
         { op: "update_bullet", bulletId: "b1", text: "Passing tailored bullet." },
@@ -252,6 +252,7 @@ describe("tailorResumeForApplication", () => {
         },
       };
 
+      let validatedBulletText: string | null = null;
       const result = await tailorResumeForApplication({
         db: handle.db,
         dataDir,
@@ -259,31 +260,106 @@ describe("tailorResumeForApplication", () => {
         provider: "codex",
         tectonicBin: "/fake/tectonic",
         agenticRunner: mockRunner,
-        validateFinalTex: async () => ({
-          metrics: {
-            ...PASSING_METRICS,
-            ok: false,
-            pageCount: 2,
-            fillPct: 100,
-            overflowLines: 4,
-            errors: [],
-            hint: "FAIL: 2 pages",
-          },
-          attempt: {
-            attempt: 2,
-            ok: false,
-            durationMs: 50,
-            pageCount: 2,
-            fillPct: 100,
-            errors: [],
-            timestamp: new Date().toISOString(),
-          },
-        }),
+        validateFinalTex: async ({ runDir }) => {
+          const workingDoc = JSON.parse(
+            await readFile(path.join(runDir, WORKING_RESUME_JSON_FILENAME), "utf8"),
+          ) as ResumeDocument;
+          validatedBulletText = workingDoc.experience[0]?.roles[0]?.bullets[0]?.text ?? null;
+          return {
+            metrics: {
+              ...PASSING_METRICS,
+              ok: false,
+              pageCount: 2,
+              fillPct: 100,
+              overflowLines: 4,
+              errors: [],
+              hint: "FAIL: 2 pages",
+            },
+            attempt: {
+              attempt: 2,
+              ok: false,
+              durationMs: 50,
+              pageCount: 2,
+              fillPct: 100,
+              errors: [],
+              timestamp: new Date().toISOString(),
+            },
+          };
+        },
       });
 
+      expect(validatedBulletText).toBe("Overflowing edit.");
       expect(result.latexSource).toBe(passingTex);
       expect(result.resumeJson).toEqual(passingDoc);
       expect(result.metrics.ok).toBe(true);
+
+      const supersededDoc = applyResumeOps(SEED_BASE_RESUME_DOC, [
+        { op: "update_bullet", bulletId: "b1", text: "Superseding passing edit." },
+      ]);
+      const supersededTex = renderResumeTex(supersededDoc);
+      let supersededValidatedBullet: string | null = null;
+      const supersededResult = await tailorResumeForApplication({
+        db: handle.db,
+        dataDir,
+        applicationId: "app-stripe-staff-fe",
+        provider: "codex",
+        tectonicBin: "/fake/tectonic",
+        agenticRunner: {
+          async runAgentic(req) {
+            await writeFile(
+              path.join(req.runDir, LAST_PASSING_JSON_FILENAME),
+              JSON.stringify(passingDoc),
+              "utf8",
+            );
+            await writeFile(path.join(req.runDir, LAST_PASSING_TEX_FILENAME), passingTex, "utf8");
+            await writeFile(path.join(req.runDir, LAST_PASSING_PDF_FILENAME), samplePdf);
+            await writeFile(
+              path.join(req.runDir, LAST_PASSING_METRICS_FILENAME),
+              JSON.stringify(PASSING_METRICS),
+              "utf8",
+            );
+            await writeFile(
+              path.join(req.runDir, WORKING_RESUME_JSON_FILENAME),
+              JSON.stringify(supersededDoc),
+              "utf8",
+            );
+            return {
+              provider: "codex",
+              model: "gpt-6.3-astra",
+              finalText: "Finished",
+              toolTrace: [],
+              rawStdout: "",
+              rawStderr: "",
+              durationMs: 200,
+              exitCode: 0,
+            };
+          },
+        },
+        validateFinalTex: async ({ runDir }) => {
+          const workingDoc = JSON.parse(
+            await readFile(path.join(runDir, WORKING_RESUME_JSON_FILENAME), "utf8"),
+          ) as ResumeDocument;
+          supersededValidatedBullet = workingDoc.experience[0]?.roles[0]?.bullets[0]?.text ?? null;
+          await writeFile(path.join(runDir, "resume.pdf"), samplePdf);
+          return {
+            metrics: PASSING_METRICS,
+            attempt: {
+              attempt: 2,
+              ok: true,
+              durationMs: 45,
+              pageCount: 1,
+              fillPct: 97.2,
+              errors: [],
+              timestamp: new Date().toISOString(),
+            },
+          };
+        },
+      });
+
+      expect(supersededValidatedBullet).toBe("Superseding passing edit.");
+      expect(supersededResult.resumeJson).toEqual(supersededDoc);
+      expect(supersededResult.latexSource).toBe(supersededTex);
+      expect(supersededResult.metrics.ok).toBe(true);
     } finally {
       handle.close();
     }
@@ -291,11 +367,11 @@ describe("tailorResumeForApplication", () => {
 
   it("throws TailorValidationFailedError, records failed trace step, and cleans up temp dir when no passing build exists", async () => {
     const dataDir = await makeTempDir("nw-tailor-fail-");
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     let observedRunDir = "";
 
     try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
 
       const mockRunner: AgenticProviderRunner = {
         async runAgentic(req) {
@@ -356,10 +432,10 @@ describe("tailorResumeForApplication", () => {
 
   it("supports baseResumeOverride without requiring a base_resume row in SQLite", async () => {
     const dataDir = await makeTempDir("nw-tailor-override-");
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
 
     try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
       handle.sqlite.prepare("DELETE FROM knowledge_docs WHERE kind = 'base_resume'").run();
 
       const customBaseDoc: ResumeDocument = {

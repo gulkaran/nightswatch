@@ -41,7 +41,11 @@ export function registerDatabaseFunctions(sqlite: SqliteDatabase): void {
   );
 }
 
-export function openDatabase(dbPath: string): DatabaseHandle {
+export interface OpenDatabaseOptions {
+  seedStarterBoards?: boolean;
+}
+
+export function openDatabase(dbPath: string, options: OpenDatabaseOptions = {}): DatabaseHandle {
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
@@ -60,7 +64,9 @@ export function openDatabase(dbPath: string): DatabaseHandle {
 
   const db = drizzle(sqlite, { schema });
   applyMigrations(db);
-  ensureStarterBoards(db);
+  if (options.seedStarterBoards ?? true) {
+    ensureStarterBoards(db);
+  }
   tagPendingPostings(db);
 
   let closed = false;

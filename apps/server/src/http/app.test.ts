@@ -31,13 +31,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs } from "../ats/harvest/test-web.js";
 import { addBoard } from "../boards/repo.js";
-import { STARTER_BOARDS } from "../boards/starter.js";
+import { getStarterBoards } from "../boards/starter.js";
 import type { ServerConfig } from "../config.js";
-import { openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
+import { getSchemaVersion } from "../db/client.js";
+import type { ScenarioCatalogMode } from "../db/fixtures/scenarios.js";
 import { getBaseResumeDoc } from "../db/knowledge-repo.js";
 import { insertPostingWithDescription } from "../db/posting-storage.js";
 import { boards } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
@@ -65,6 +66,7 @@ afterEach(() => {
 function createTestHarness(
   options: {
     scenario?: "fresh" | "onboarded" | "active-autopilot" | "manual-review";
+    catalog?: ScenarioCatalogMode;
     auth?: ServerConfig["auth"];
     dataDir?: string;
     webDistDir?: string;
@@ -76,9 +78,14 @@ function createTestHarness(
     validateFinalTex?: FinalResumeValidator;
   } = {},
 ) {
-  const handle = openDatabase(":memory:");
+  const handle = openTestDatabase();
   if (options.scenario) {
-    seedScenario(handle.db, handle.sqlite, options.scenario);
+    seedTestScenario(
+      handle.db,
+      handle.sqlite,
+      options.scenario,
+      options.catalog ? { catalog: options.catalog } : undefined,
+    );
   }
   if (options.boards) {
     handle.db.delete(boards).run();
@@ -158,6 +165,7 @@ describe("HTTP API & SSE", () => {
       );
       expect(report.stages).toHaveLength(5);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -171,7 +179,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(27);
+      expect(health.schemaVersion).toBe(getSchemaVersion(handle.sqlite));
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -179,7 +187,7 @@ describe("HTTP API & SSE", () => {
       expect(freshControl.onboarded).toBe(false);
       expect(freshControl.findings).toHaveLength(0);
 
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
       const activeRes = await app.request("/api/mission-control");
       expect(activeRes.status).toBe(200);
       const activeControl = MissionControlResponseSchema.parse(await activeRes.json());
@@ -189,6 +197,7 @@ describe("HTTP API & SSE", () => {
       expect(activeControl.submitted.length).toBeGreaterThanOrEqual(1);
       expect(activeControl.findings.length).toBeGreaterThanOrEqual(1);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -228,6 +237,11 @@ describe("HTTP API & SSE", () => {
       expect(updatedControl.daemonState).toBe("paused");
       expect(updatedControl).not.toHaveProperty("operatingMode");
 
+      const persistedControl = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(persistedControl.daemonState).toBe("paused");
+
       const modeRes = await app.request("/api/runtime", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -249,6 +263,7 @@ describe("HTTP API & SSE", () => {
       abortController.abort();
       await reader.cancel();
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -277,6 +292,7 @@ describe("HTTP API & SSE", () => {
       const missingRes = await app.request("/api/applications/nonexistent-id");
       expect(missingRes.status).toBe(404);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -352,6 +368,7 @@ describe("HTTP API & SSE", () => {
       });
     } finally {
       unsubscribe();
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -374,6 +391,7 @@ describe("HTTP API & SSE", () => {
         .parse(await emptyRes.json());
       expect(emptyParsed.results).toEqual([]);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -428,6 +446,7 @@ describe("HTTP API & SSE", () => {
       });
       expect(cookieAuthRes.status).toBe(200);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -473,6 +492,7 @@ describe("HTTP API & SSE", () => {
       expect(api404Res.status).toBe(404);
       expect(await api404Res.json()).toEqual({ error: "Not found" });
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -483,8 +503,15 @@ describe("HTTP API & SSE", () => {
       const res = await app.request("/api/providers");
       expect(res.status).toBe(200);
       const parsed = ProvidersHealthResponseSchema.parse(await res.json());
-      expect(parsed.providers.map((p) => p.provider)).toEqual(["codex", "claude", "agy"]);
+      expect(
+        parsed.providers.map((p) => ({ provider: p.provider, installed: p.installed })),
+      ).toEqual([
+        { provider: "codex", installed: false },
+        { provider: "claude", installed: false },
+        { provider: "agy", installed: false },
+      ]);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -538,6 +565,7 @@ describe("HTTP API & SSE", () => {
       expect(repeated.created).toBe(false);
       expect(repeated.detail.application.id).toBe(created.detail.application.id);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -655,6 +683,7 @@ describe("HTTP API & SSE", () => {
       const received = Buffer.from(await pdfRes.arrayBuffer());
       expect(received.equals(pdfBytes)).toBe(true);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -804,6 +833,7 @@ describe("HTTP API & SSE", () => {
         detail.traceSteps.some((s) => s.stage === "extract_keywords" && s.status === "succeeded"),
       ).toBe(true);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -823,6 +853,16 @@ describe("HTTP API & SSE", () => {
       expect(stripeApps).toHaveLength(1);
       expect(stripeApps[0]?.id).toBe("app-stripe-staff-fe");
 
+      const wrongStatusRes = await app.request("/api/applications?company=Stripe&status=submitted");
+      expect(wrongStatusRes.status).toBe(200);
+      expect(z.array(ApplicationSummarySchema).parse(await wrongStatusRes.json())).toEqual([]);
+
+      const wrongCompanyRes = await app.request(
+        "/api/applications?company=Vercel&status=needs_input",
+      );
+      expect(wrongCompanyRes.status).toBe(200);
+      expect(z.array(ApplicationSummarySchema).parse(await wrongCompanyRes.json())).toEqual([]);
+
       expect((await app.request("/api/applications?source=workday")).status).toBe(200);
       const badAtsRes = await app.request("/api/applications?source=unknown");
       expect(badAtsRes.status).toBe(400);
@@ -830,6 +870,7 @@ describe("HTTP API & SSE", () => {
       const badStatusRes = await app.request("/api/applications?status=unknown");
       expect(badStatusRes.status).toBe(400);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -899,6 +940,7 @@ describe("HTTP API & SSE", () => {
       });
       expect(missing.status).toBe(404);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -978,6 +1020,7 @@ describe("HTTP API & SSE", () => {
         0,
       );
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -1074,6 +1117,7 @@ describe("HTTP API & SSE", () => {
         expect((await post(app, "/api/postings/restore", { postingIds: [] })).status).toBe(400);
       } finally {
         unsubscribe();
+        await app.drainQueues();
         handle.close();
       }
     });
@@ -1103,6 +1147,7 @@ describe("HTTP API & SSE", () => {
         );
       } finally {
         unsubscribe();
+        await app.drainQueues();
         handle.close();
       }
     });
@@ -1175,17 +1220,39 @@ describe("HTTP API & SSE", () => {
         expect((await post(app, "/api/companies/dismiss", {})).status).toBe(400);
       } finally {
         unsubscribe();
+        await app.drainQueues();
         handle.close();
       }
     });
   });
 
-  it("excludes actioned and needs-input roles from Recent Findings", async () => {
-    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+  it("excludes actioned and needs-input roles from Recent Findings, scores findings locally, and lists newest first", async () => {
+    let modelCalls = 0;
+    const { app, handle } = createTestHarness({
+      scenario: "active-autopilot",
+      structuredRunner: {
+        async runStructured() {
+          modelCalls += 1;
+          throw new Error("structured model should not be called while reading Mission Control");
+        },
+      },
+      agenticRunner: {
+        async runAgentic() {
+          modelCalls += 1;
+          throw new Error("agentic model should not be called while reading Mission Control");
+        },
+      },
+    });
     try {
       const res = await app.request("/api/mission-control");
       expect(res.status).toBe(200);
       const body = MissionControlResponseSchema.parse(await res.json());
+      expect(modelCalls).toBe(0);
+
+      expect(body.needsInput.length).toBeGreaterThan(0);
+      expect(body.working.length).toBeGreaterThan(0);
+      expect(body.submitted.length).toBeGreaterThan(0);
+
       const findingPostingIds = new Set(body.findings.map((finding) => finding.postingId));
       const actionedPostingIds = [
         ...body.needsInput.map((item) => item.jobPostingId),
@@ -1201,27 +1268,19 @@ describe("HTTP API & SSE", () => {
       expect(findingPostingIds.has("job-apple-cloudos-swe")).toBe(true);
       expect(findingPostingIds.has("job-apple-devtools-fe")).toBe(true);
       expect(findingPostingIds.has("job-supabase-platform-swe")).toBe(true);
-    } finally {
-      handle.close();
-    }
-  });
 
-  it("scores every finding locally and lists the newest posted first", async () => {
-    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
-    try {
-      const res = await app.request("/api/mission-control");
-      expect(res.status).toBe(200);
-      const body = MissionControlResponseSchema.parse(await res.json());
       const timestamps = body.findings.map(
         (finding) => finding.publishedAt ?? finding.discoveredAt,
       );
       expect(timestamps.length).toBeGreaterThan(1);
       expect(timestamps).toEqual([...timestamps].sort((a, b) => b.localeCompare(a)));
-      const matched = body.findings.flatMap((finding) =>
-        finding.match.matchedSkills.map((skill) => skill.slug),
-      );
-      expect(matched).toContain("typescript");
+
+      const pinned = body.findings.find((finding) => finding.postingId === "job-apple-devtools-fe");
+      expect(pinned).toBeDefined();
+      expect(pinned?.match.score).toBeGreaterThan(0);
+      expect(pinned?.match.matchedSkills.map((skill) => skill.slug)).toContain("typescript");
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -1241,6 +1300,7 @@ describe("HTTP API & SSE", () => {
       expect(after.sinceLastVisited.needsInput).toBe(0);
       expect(after.sinceLastVisited.matched).toBe(0);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -1283,12 +1343,14 @@ describe("HTTP API & SSE", () => {
       expect(scan.discoveredCount).toBe(1);
       expect(scan.boardErrors).toEqual([]);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
 
   it("lists, adds, pauses, resumes, and retires catalog boards over HTTP", async () => {
-    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    const starterBoards = getStarterBoards();
+    const { app, handle } = createTestHarness({ scenario: "onboarded", catalog: "full" });
     const json = (body: unknown) => ({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -1297,7 +1359,7 @@ describe("HTTP API & SSE", () => {
       const listRes = await app.request("/api/boards");
       expect(listRes.status).toBe(200);
       const listed = BoardListResponseSchema.parse(await listRes.json());
-      expect(listed.boards).toHaveLength(STARTER_BOARDS.length);
+      expect(listed.boards).toHaveLength(starterBoards.length);
 
       const companyRes = await app.request("/api/boards", {
         method: "POST",
@@ -1346,7 +1408,7 @@ describe("HTTP API & SSE", () => {
       expect(missingRes.status).toBe(404);
 
       const expectedCounts = new Map<string, number>();
-      for (const board of STARTER_BOARDS) {
+      for (const board of starterBoards) {
         expectedCounts.set(board.source, (expectedCounts.get(board.source) ?? 0) + 1);
       }
       const summaryRes = await app.request("/api/boards/summary");
@@ -1364,7 +1426,7 @@ describe("HTTP API & SSE", () => {
 
       // Case-insensitive search across boardToken and company (including the newly created "plaid").
       const expectedPlCount =
-        STARTER_BOARDS.filter(
+        starterBoards.filter(
           (board) =>
             board.boardToken.toLowerCase().includes("pl") ||
             board.company.toLowerCase().includes("pl"),
@@ -1377,6 +1439,7 @@ describe("HTTP API & SSE", () => {
       const retiredRes = await app.request("/api/boards?status=retired");
       expect(BoardListResponseSchema.parse(await retiredRes.json()).boards).toHaveLength(1);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -1387,7 +1450,11 @@ describe("HTTP API & SSE", () => {
         ...ashbyJobs("ramp-labs", "Ramp Labs", ["Berlin, Germany"]),
       },
     });
-    const { app, handle } = createTestHarness({ scenario: "onboarded", fetchImpl: web.fetch });
+    const { app, handle } = createTestHarness({
+      scenario: "onboarded",
+      catalog: "full",
+      fetchImpl: web.fetch,
+    });
     const post = (body: unknown) =>
       app.request("/api/boards", {
         method: "POST",
@@ -1408,6 +1475,7 @@ describe("HTTP API & SSE", () => {
       expect((await post({ source: "greenhouse", boardToken: "no-such-board" })).status).toBe(404);
       expect((await post({ url: "https://example.com/careers" })).status).toBe(400);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -1426,7 +1494,11 @@ describe("HTTP API & SSE", () => {
       },
       routes: greenhouseJobs("newco", "NewCo", ["Chicago, IL"]),
     });
-    const { app, handle } = createTestHarness({ scenario: "onboarded", fetchImpl: web.fetch });
+    const { app, handle } = createTestHarness({
+      scenario: "onboarded",
+      catalog: "full",
+      fetchImpl: web.fetch,
+    });
     const startHarvest = () =>
       app.request("/api/boards/harvest", {
         method: "POST",
@@ -1457,7 +1529,7 @@ describe("HTTP API & SSE", () => {
         knownCount: 1,
         insertedCount: 1,
       });
-      const starterGreenhouseCount = STARTER_BOARDS.filter(
+      const starterGreenhouseCount = getStarterBoards().filter(
         (board) => board.source === "greenhouse",
       ).length;
       expect(summary.sources[0]).toMatchObject({
@@ -1465,6 +1537,7 @@ describe("HTTP API & SSE", () => {
         active: starterGreenhouseCount + 1,
       });
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });
@@ -1604,6 +1677,7 @@ describe("HTTP API & SSE", () => {
         .parse(await searchRes.json());
       expect(searchPayload.results.length).toBeGreaterThanOrEqual(1);
     } finally {
+      await app.drainQueues();
       handle.close();
     }
   });

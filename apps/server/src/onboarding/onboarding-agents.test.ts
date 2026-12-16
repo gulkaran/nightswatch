@@ -9,15 +9,13 @@ import {
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
 import { getBaseResumeDoc, listKnowledgeDocs } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
 import { saveOnboardingResumeSource } from "../db/queries.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createApp } from "../http/app.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
-import { RESUME_LATEX_TEMPLATE } from "../resume/template.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
 import { upsertStagePrompt } from "../settings/index.js";
 import { runOnboardingResumeConversion } from "./convert-resume.js";
@@ -94,13 +92,13 @@ describe("research-web SSRF & HTML extraction", () => {
 describe("Onboarding resume conversion & profile research agents", () => {
   it("converts uploaded resume to template.tex format, validates PDF, and broadcasts SSE updates", async () => {
     const dataDir = createTempDir();
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     const events: SseEvent[] = [];
     eventBus.subscribe((event) => events.push(event));
 
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       saveOnboardingResumeSource(handle.db, {
         title: "Jordan_Lee_Resume.pdf",
         rawText:
@@ -168,6 +166,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         provider: "claude",
         model: "claude-sonnet-4-6",
         agenticRunner,
+        providerWhichImpl: () => null,
         tectonicBin: "/usr/bin/true",
         validateFinalTex: async () => ({
           metrics: {
@@ -210,13 +209,13 @@ describe("Onboarding resume conversion & profile research agents", () => {
   });
 
   it("crawls GitHub, handles LinkedIn authwall, crawls portfolio & blog, indexes FTS5, and extracts contact suggestions", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     const events: SseEvent[] = [];
     eventBus.subscribe((event) => events.push(event));
 
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       const rawText = [
         "Jordan Lee",
         "San Francisco, CA | jordan@example.com | +1 415 555 0199",
@@ -366,6 +365,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         eventBus,
         provider: "claude",
         model: "claude-sonnet-4-6",
+        providerWhichImpl: () => null,
         readPage: async (url) => {
           const page = pages[url];
           if (!page) {
@@ -411,9 +411,9 @@ describe("Onboarding resume conversion & profile research agents", () => {
   });
 
   it("discovers bare portfolio domains in resume text, crawls blog posts, ignores email/tech domains, and validates protocol-stripped website quotes", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       const rawText = [
         "Gulkaran Singh",
         "647-512-8096 | gulkaransingh.m@gmail.com | linkedin.com/in/gulkaran | github.com/gulkaran | gulkaran.ca",
@@ -512,6 +512,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         db: handle.db,
         provider: "claude",
         model: "claude-sonnet-4-6",
+        providerWhichImpl: () => null,
         readPage: async (url) => {
           fetchedUrls.push(url);
           const page = pages[url];
@@ -547,9 +548,9 @@ describe("Onboarding resume conversion & profile research agents", () => {
   });
 
   it("discovers and crawls portfolio from GitHub profile blog field when absent from resume", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       saveOnboardingResumeSource(handle.db, {
         title: "Minimal_Resume.txt",
         rawText: "Alex Kim\nalex@example.com | github.com/alexkim",
@@ -629,6 +630,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         db: handle.db,
         provider: "claude",
         model: "claude-sonnet-4-6",
+        providerWhichImpl: () => null,
         readPage: async (url) => {
           const page = pages[url];
           if (!page) {
@@ -657,11 +659,10 @@ describe("Onboarding resume conversion & profile research agents", () => {
 
   it("starts both onboarding agents over HTTP POST /api/onboarding/agents/start and exposes converted PDF", async () => {
     const dataDir = createTempDir();
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
-      const convertedLatex = RESUME_LATEX_TEMPLATE.replace("Jake Ryan", "Sam Chen");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       const mockPdf = buildTestPdf([[{ text: "Sam Chen - Software Engineer", x: 72, y: 720 }]]);
 
       const config: ServerConfig = {
@@ -818,9 +819,9 @@ describe("Onboarding resume conversion & profile research agents", () => {
 
   it("deduplicates concurrent manager starts for the same resume hash", async () => {
     const dataDir = createTempDir();
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       saveOnboardingResumeSource(handle.db, {
         title: "Resume.txt",
         rawText: "Taylor Kim\ntaylor@example.com",
@@ -856,12 +857,12 @@ describe("Onboarding resume conversion & profile research agents", () => {
   });
 
   it("uses saved custom system prompts for onboarding conversion and profile research", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const dataDir = createTempDir();
     const eventBus = new EventBus();
 
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       saveOnboardingResumeSource(handle.db, {
         title: "jordan.pdf",
         rawText: "Jordan Lee\njordan@example.com\nBuilt TypeScript pipelines at Acme.",
@@ -873,7 +874,6 @@ describe("Onboarding resume conversion & profile research agents", () => {
       upsertStagePrompt(handle.db, "onboarding_conversion", customConversionPrompt);
       upsertStagePrompt(handle.db, "onboarding_research", customResearchPrompt);
 
-      const convertedLatex = RESUME_LATEX_TEMPLATE.replace("Jake Ryan", "Jordan Lee");
       const mockPdf = buildTestPdf([[{ text: "Jordan Lee", x: 72, y: 720 }]]);
 
       let seenConversionPrompt = "";
@@ -912,6 +912,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         provider: "claude",
         model: "claude-sonnet-4-6",
         agenticRunner,
+        providerWhichImpl: () => null,
         tectonicBin: "/usr/bin/true",
         validateFinalTex: async () => ({
           metrics: {
@@ -963,6 +964,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
         eventBus,
         provider: "codex",
         model: "gpt-5",
+        providerWhichImpl: () => null,
         structuredRunner,
       });
       expect(seenResearchPrompt).toBe(customResearchPrompt);

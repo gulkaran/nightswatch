@@ -83,7 +83,8 @@ describe("reconcile against the schema Prepare stored from the ATS API", () => {
   });
 
   it("pairs by label only when the label is unique on both sides", () => {
-    const page = pageFields("greenhouse", (doc) => {
+    const stored = storedSchema("greenhouse");
+    const pageWithTwoSchools = pageFields("greenhouse", (doc) => {
       // A second education row, as "Add another" renders it.
       const row = doc.getElementById("school--0")?.closest(".select");
       const copy = row?.cloneNode(true) as Element;
@@ -93,12 +94,24 @@ describe("reconcile against the schema Prepare stored from the ATS API", () => {
       copy.querySelector("input")?.setAttribute("aria-labelledby", "school--1-label");
       row?.after(copy);
     });
-    const result = reconcile(storedSchema("greenhouse"), page);
-    const schools = result.fields.filter((entry) => entry.page.field.label === "School");
-    expect(schools.map((entry) => [entry.field.key, entry.gap])).toEqual([
+    const ambiguousPage = reconcile(stored, pageWithTwoSchools);
+    const pageSchools = ambiguousPage.fields.filter((entry) => entry.page.field.label === "School");
+    expect(pageSchools.map((entry) => [entry.field.key, entry.gap])).toEqual([
       ["school--0", true],
       ["school--1", true],
     ]);
-    expect(result.absent.map((field) => field.label)).toContain("School");
+    expect(ambiguousPage.absent.map((field) => field.label)).toContain("School");
+
+    const storedSchool = stored.find((field) => field.label === "School");
+    if (!storedSchool) {
+      throw new Error("Expected a School field in the stored Greenhouse schema");
+    }
+    const storedWithTwoSchools = [...stored, { ...storedSchool, key: `${storedSchool.key}_2` }];
+    const ambiguousStored = reconcile(storedWithTwoSchools, pageFields("greenhouse"));
+    const singlePageSchool = ambiguousStored.fields.find(
+      (entry) => entry.page.field.key === "school--0",
+    );
+    expect(singlePageSchool?.gap).toBe(true);
+    expect(ambiguousStored.absent.filter((field) => field.label === "School")).toHaveLength(2);
   });
 });

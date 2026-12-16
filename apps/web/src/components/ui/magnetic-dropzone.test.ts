@@ -50,18 +50,20 @@ describe("magnetic dropzone validation helpers", () => {
     );
   });
 
-  it("validates file size, emptiness, and extension for single and multiple uploads", () => {
+  it("validates file size, emptiness, extension, and single-file limit", () => {
     const validPdf = makeFile("resume.pdf", 250 * 1024, "application/pdf");
+    const secondPdf = makeFile("cover-letter.pdf", 120 * 1024, "application/pdf");
     const tooLarge = makeFile("huge.pdf", 12 * 1024 * 1024, "application/pdf");
     const emptyFile = makeFile("empty.txt", 0);
     const badExt = makeFile("archive.zip", 1024, "application/zip");
 
-    const ok = validateUploadFiles([validPdf], {
+    const single = validateUploadFiles([validPdf, secondPdf], {
       acceptedExtensions: [".pdf", ".docx"],
       multiple: false,
     });
-    expect(ok.valid).toHaveLength(1);
-    expect(ok.errorMessage).toBeNull();
+    expect(single.valid.map((f) => f.name)).toEqual(["resume.pdf"]);
+    expect(single.rejected).toEqual([]);
+    expect(single.errorMessage).toBeNull();
 
     const oversized = validateUploadFiles([tooLarge], {
       acceptedExtensions: [".pdf"],
@@ -75,7 +77,13 @@ describe("magnetic dropzone validation helpers", () => {
       multiple: true,
     });
     expect(mixed.valid.map((f) => f.name)).toEqual(["resume.pdf"]);
-    expect(mixed.rejected).toHaveLength(3);
+    expect(
+      mixed.rejected.map((entry) => ({ name: entry.file.name, reason: entry.reason })),
+    ).toEqual([
+      { name: "huge.pdf", reason: "huge.pdf is larger than 10 MB." },
+      { name: "empty.txt", reason: "empty.txt is empty." },
+      { name: "archive.zip", reason: "archive.zip is not a supported file type." },
+    ]);
     expect(mixed.errorMessage).toBe("huge.pdf is larger than 10 MB. (+2 more skipped)");
   });
 });

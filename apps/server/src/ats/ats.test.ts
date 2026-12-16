@@ -309,8 +309,12 @@ describe("parsePostingRef", () => {
       boardToken: "acme.wd5.myworkdayjobs.com/External_Careers",
       externalId: "/job/Canada-Toronto/Senior-Software-Engineer_JR2041",
     });
-    expect(workdayJobKey(ref?.externalId ?? "")).toBe(
-      workdayJobKey("/job/San-Francisco-CA/Senior-Software-Engineer_JR2041"),
+    expect(workdayJobKey(ref?.externalId ?? "")).toBe("Senior-Software-Engineer_JR2041");
+    expect(workdayJobKey("/job/San-Francisco-CA/Senior-Software-Engineer_JR2041")).toBe(
+      "Senior-Software-Engineer_JR2041",
+    );
+    expect(workdayJobKey("/job/Canada-Toronto/Senior-Software-Engineer_JR2042")).not.toBe(
+      "Senior-Software-Engineer_JR2041",
     );
   });
 });

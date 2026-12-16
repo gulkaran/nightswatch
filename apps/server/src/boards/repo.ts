@@ -19,7 +19,7 @@ import {
   closeBoardPostings,
 } from "../postings/lifecycle.js";
 import { type BoardPollResult, applyPollResult } from "./health.js";
-import { STARTER_BOARDS } from "./starter.js";
+import { getStarterBoards } from "./starter.js";
 
 /** Stored postings with an empty body are re-fetched for this long after discovery. */
 export const HYDRATION_RETRY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -229,7 +229,7 @@ export const BOARD_INSERT_BATCH_SIZE = 200;
 export function ensureStarterBoards(
   db: AppDatabase,
   now: Date = new Date(),
-  starterBoards: readonly BoardTarget[] = STARTER_BOARDS,
+  starterBoards: readonly BoardTarget[] = getStarterBoards(),
 ): void {
   if (starterBoards.length === 0) {
     return;

@@ -104,12 +104,16 @@ it("isolates missing and malformed providers and shares probes across requests",
   `,
   );
   cli("claude", 'console.log("private error")');
-  const [plans] = await Promise.all([readPlans(["codex", "claude", "agy"]), readPlans(["agy"])]);
+  const [plans, follower] = await Promise.all([
+    readPlans(["codex", "claude", "agy"]),
+    readPlans(["agy"]),
+  ]);
   expect(plans).toEqual([
     { provider: "codex", windows: [] },
     { provider: "claude", windows: [] },
     { provider: "agy", windows: [{ label: "Gemini · 5h", remainingPercent: 50, resetsAt: null }] },
   ]);
+  expect(follower).toEqual([plans[2]]);
   expect(await readPlans(["agy"])).toEqual([plans[2]]);
   expect(readFileSync(calls, "utf8")).toBe("usage");
 });

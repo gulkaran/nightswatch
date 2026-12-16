@@ -12,8 +12,8 @@ describe("company-logo", () => {
   });
 
   it("uses custom company domain from postingUrl when not an ATS host", () => {
-    expect(deriveCompanyDomain("Raycast", "https://careers.raycast.com/roles/123")).toBe(
-      "raycast.com",
+    expect(deriveCompanyDomain("Alphabet Inc.", "https://careers.abc.xyz/roles/123")).toBe(
+      "abc.xyz",
     );
   });
 

@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
 import { aiUsage } from "../db/schema.js";
+import { openTestDatabase } from "../db/test-db.js";
 import { usageReport } from "./report.js";
 
 it("includes the first local day, fills gaps and groups all time by calendar month", () => {
-  const handle = openDatabase(":memory:");
+  const handle = openTestDatabase();
   try {
     const now = new Date(2026, 2, 12, 14);
     for (const age of [0, 6, 7, 29, 30, 120]) {

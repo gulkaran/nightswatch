@@ -1,6 +1,6 @@
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
+import { openTestDatabase } from "../db/test-db.js";
 import { getAppSettings, updateAppSettings } from "../settings/index.js";
 import { setConnectionSecret } from "../settings/secrets.js";
 import { pollGmailVerificationCode, testGmailConnection } from "./service.js";
@@ -269,7 +269,7 @@ describe("Gmail IMAP integration", () => {
     });
     cleanups.push(() => imap.close());
 
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     cleanups.push(() => handle.close());
 
     updateAppSettings(handle.db, {

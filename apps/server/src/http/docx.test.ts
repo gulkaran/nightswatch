@@ -145,6 +145,26 @@ describe("extractDocxTextAndLinks", () => {
             <Relationship Id="rId2" Target="https://example.com/rfc?a=1&amp;b=2" TargetMode="External"/>
           </Relationships>`,
       },
+      {
+        name: "word/footer1.xml",
+        useDataDescriptor: true,
+        content: `<?xml version="1.0" encoding="UTF-8"?>
+          <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <w:p>
+              <w:r><w:t>Confidential Portfolio — </w:t></w:r>
+              <w:hyperlink r:id="rId3"><w:r><w:t>Personal Site</w:t></w:r></w:hyperlink>
+            </w:p>
+          </w:ftr>`,
+      },
+      {
+        name: "word/_rels/footer1.xml.rels",
+        compress: false,
+        content: `<?xml version="1.0" encoding="UTF-8"?>
+          <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="rId3" Target="https://jordanlee.dev/resume" TargetMode="External"/>
+          </Relationships>`,
+      },
     ]);
 
     const extracted = extractDocxTextAndLinks(docxBuffer);
@@ -153,10 +173,12 @@ describe("extractDocxTextAndLinks", () => {
     expect(extracted.text).toContain(
       "Consolidated 14 repos into pnpm + Turborepo\nCut CI p95 from 28m to 6m — zero downtime.",
     );
+    expect(extracted.text).toContain("Confidential Portfolio — Personal Site");
     expect(extracted.text).not.toContain("Deleted draft sentence");
     expect(extracted.links).toEqual([
       { label: "GitHub Profile", url: "https://github.com/jordanlee" },
       { label: "Architecture RFC", url: "https://example.com/rfc?a=1&b=2" },
+      { label: "Personal Site", url: "https://jordanlee.dev/resume" },
       { label: "https://jordanlee.dev/monorepo", url: "https://jordanlee.dev/monorepo" },
     ]);
   });

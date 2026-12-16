@@ -85,16 +85,20 @@ describe("detectBlocker", () => {
         page(
           '<iframe src="https://newassets.hcaptcha.com/captcha/v1/a/static/hcaptcha.html#frame=challenge"></iframe>',
         ).window.document,
-      )?.detail,
-    ).toBe("The page shows a hCaptcha challenge");
+      ),
+    ).toEqual({
+      kind: "captcha",
+      detail: "The page shows a hCaptcha challenge",
+    });
     expect(
       detectBlocker(
         page('<iframe src="https://challenges.cloudflare.com/cdn-cgi/x"></iframe>').window.document,
       )?.kind,
     ).toBe("captcha");
-    expect(detectBlocker(page("<p>Checking</p>", "Just a moment...").window.document)?.detail).toBe(
-      "The page shows Cloudflare's browser check",
-    );
+    expect(detectBlocker(page("<p>Checking</p>", "Just a moment...").window.document)).toEqual({
+      kind: "captcha",
+      detail: "The page shows Cloudflare's browser check",
+    });
   });
 
   it("never reads the word CAPTCHA on a page as a challenge", () => {
@@ -136,17 +140,19 @@ describe("detectVerificationCode", () => {
     `);
     const doc = dom.window.document;
     const found = detectVerificationCode(doc, greenhouse);
-    expect(found).toEqual({
+    expect(found).toMatchObject({
       detail: "The page asks for an emailed security code",
       inputCount: 8,
-      inputSelectors: Array.from({ length: 8 }, (_, i) => `#security-input-${i}`),
-      submitSelector: "#submit_app",
     });
+    expect(found?.inputSelectors).toHaveLength(8);
     for (let i = 0; i < 8; i += 1) {
-      const selector = found?.inputSelectors[i];
-      expect(selector).toBeDefined();
-      expect(selector ? doc.querySelector(selector)?.id : null).toBe(`security-input-${i}`);
+      const matches = doc.querySelectorAll(found?.inputSelectors[i] ?? "");
+      expect(matches).toHaveLength(1);
+      expect(matches[0]).toBe(doc.getElementById(`security-input-${i}`));
     }
+    const submitMatches = doc.querySelectorAll(found?.submitSelector ?? "");
+    expect(submitMatches).toHaveLength(1);
+    expect(submitMatches[0]).toBe(doc.getElementById("submit_app"));
   });
 
   it("detects a single Greenhouse security code input", () => {
@@ -158,10 +164,14 @@ describe("detectVerificationCode", () => {
     `);
     const doc = dom.window.document;
     const found = detectVerificationCode(doc, greenhouse);
-    expect(found).not.toBeNull();
     expect(found?.inputCount).toBe(1);
-    expect(found?.inputSelectors).toEqual(["#security_code"]);
-    expect(found ? doc.querySelector(found.submitSelector)?.textContent : null).toBe("Verify");
+    expect(found?.inputSelectors).toHaveLength(1);
+    const inputMatches = doc.querySelectorAll(found?.inputSelectors[0] ?? "");
+    expect(inputMatches).toHaveLength(1);
+    expect(inputMatches[0]).toBe(doc.getElementById("security_code"));
+    const submitMatches = doc.querySelectorAll(found?.submitSelector ?? "");
+    expect(submitMatches).toHaveLength(1);
+    expect(submitMatches[0]).toBe(doc.querySelector('button[type="submit"]'));
   });
 
   it("ignores hidden or disabled verification code inputs", () => {
@@ -185,11 +195,13 @@ describe("detectVerificationCode", () => {
     `);
     const doc = dom.window.document;
     const found = detectVerificationCode(doc, lever);
-    expect(found).not.toBeNull();
     expect(found?.inputCount).toBe(1);
-    expect(found?.submitSelector).toBe("#btn-submit");
-    const firstSelector = found?.inputSelectors[0];
-    expect(firstSelector).toBeDefined();
-    expect(firstSelector ? doc.querySelectorAll(firstSelector).length : 0).toBe(1);
+    expect(found?.inputSelectors).toHaveLength(1);
+    const inputMatches = doc.querySelectorAll(found?.inputSelectors[0] ?? "");
+    expect(inputMatches).toHaveLength(1);
+    expect(inputMatches[0]).toBe(doc.querySelector('input[autocomplete="one-time-code"]'));
+    const submitMatches = doc.querySelectorAll(found?.submitSelector ?? "");
+    expect(submitMatches).toHaveLength(1);
+    expect(submitMatches[0]).toBe(doc.getElementById("btn-submit"));
   });
 });

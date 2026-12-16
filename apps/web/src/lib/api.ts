@@ -2,14 +2,10 @@ import {
   type AnswerValue,
   type AppSettings,
   AppSettingsSchema,
-  type ApplicationBucket,
   type ApplicationDetail,
   ApplicationDetailSchema,
   type ApplicationField,
   ApplicationFieldSchema,
-  type ApplicationStatus,
-  type ApplicationSummary,
-  ApplicationSummaryListSchema,
   type AuthLoginRequest,
   AuthLoginRequestSchema,
   type AuthLoginResponse,
@@ -36,11 +32,8 @@ import {
   CreateKnowledgeStoryRequestSchema,
   type DeleteKnowledgeDocResponse,
   DeleteKnowledgeDocResponseSchema,
-  DismissCompanyRequestSchema,
   type ExtensionPairingCode,
   ExtensionPairingCodeSchema,
-  type HealthResponse,
-  HealthResponseSchema,
   type IngestJobUrlResponse,
   IngestJobUrlResponseSchema,
   type KnowledgeDocResponse,
@@ -70,12 +63,9 @@ import {
   type RestorePostingsResponse,
   RestorePostingsResponseSchema,
   type RoutableStage,
-  type ScanNowResponse,
-  ScanNowResponseSchema,
   SetConnectionSecretRequestSchema,
   type SettingsResponse,
   SettingsResponseSchema,
-  type SourceId,
   type SseEvent,
   SseEventSchema,
   type StartBoardHarvestRequest,
@@ -122,12 +112,10 @@ import { useEffect, useState } from "react";
 
 export const API_ENDPOINTS = {
   authLogin: "/api/auth/login",
-  health: "/api/health",
   missionControl: "/api/mission-control",
   usage: (range: UsageRange) => `/api/usage?range=${range}`,
   usagePlans: "/api/usage/plans",
   runtime: "/api/runtime",
-  runtimeVisit: "/api/runtime/visit",
   onboarding: "/api/onboarding",
   onboardingResume: "/api/onboarding/resume",
   onboardingResumePdf: "/api/onboarding/resume.pdf",
@@ -155,20 +143,17 @@ export const API_ENDPOINTS = {
   pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
   extensionPairingCode: "/api/connections/extensions/pairing-code",
   companyLogo: (domain: string) => `/api/logos/${encodeURIComponent(domain)}`,
-  scan: "/api/scan",
   boards: "/api/boards",
   board: (id: string) => `/api/boards/${encodeURIComponent(id)}`,
   boardsSummary: "/api/boards/summary",
   boardsHarvest: "/api/boards/harvest",
   ingestJobUrl: "/api/jobs/ingest-url",
-  applications: "/api/applications",
   application: (id: string) => `/api/applications/${encodeURIComponent(id)}`,
   postingApplication: (postingId: string) =>
     `/api/postings/${encodeURIComponent(postingId)}/application`,
   postingPrepare: (postingId: string) => `/api/postings/${encodeURIComponent(postingId)}/prepare`,
   postingDismiss: (postingId: string) => `/api/postings/${encodeURIComponent(postingId)}/dismiss`,
   postingsRestore: "/api/postings/restore",
-  companyDismiss: "/api/companies/dismiss",
   companyPrepare: "/api/companies/prepare",
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
@@ -184,7 +169,6 @@ export const API_ENDPOINTS = {
 } as const;
 
 export const queryKeys = {
-  health: ["health"] as const,
   missionControl: ["mission-control"] as const,
   usage: (range: UsageRange) => ["usage", range] as const,
   usagePlans: ["usage-plans"] as const,
@@ -194,13 +178,6 @@ export const queryKeys = {
   pairedExtensions: ["paired-extensions"] as const,
   boardsSummary: ["boards-summary"] as const,
   boards: (filters: { q: string; status?: BoardStatus }) => ["boards", filters] as const,
-  applications: (filters?: {
-    bucket?: ApplicationBucket;
-    status?: ApplicationStatus;
-    source?: SourceId;
-    company?: string;
-    q?: string;
-  }) => ["applications", filters ?? {}] as const,
   application: (id: string) => ["application", id] as const,
   tailorTrace: (id: string) => ["tailor-trace", id] as const,
 };
@@ -308,14 +285,6 @@ async function requestJson<T>(options: {
   }
 
   return options.parse(parsedBody.data);
-}
-
-export function fetchHealth(fetchImpl?: FetchLike): Promise<HealthResponse> {
-  return requestJson({
-    url: API_ENDPOINTS.health,
-    parse: (payload) => parseApiResponse(HealthResponseSchema, payload, "health"),
-    fetchImpl,
-  });
 }
 
 export function fetchMissionControl(fetchImpl?: FetchLike): Promise<MissionControlResponse> {
@@ -438,47 +407,12 @@ export function updateApplicationField(
   });
 }
 
-export function fetchApplications(
-  filters: {
-    bucket?: ApplicationBucket;
-    status?: ApplicationStatus;
-    source?: SourceId;
-    company?: string;
-    q?: string;
-  } = {},
-  fetchImpl?: FetchLike,
-): Promise<ApplicationSummary[]> {
-  const params = new URLSearchParams();
-  if (filters.bucket) params.set("bucket", filters.bucket);
-  if (filters.status) params.set("status", filters.status);
-  if (filters.source) params.set("source", filters.source);
-  if (filters.company) params.set("company", filters.company);
-  if (filters.q) params.set("q", filters.q);
-  const query = params.toString();
-  const url =
-    query.length > 0 ? `${API_ENDPOINTS.applications}?${query}` : API_ENDPOINTS.applications;
-  return requestJson({
-    url,
-    parse: (payload) => parseApiResponse(ApplicationSummaryListSchema, payload, "applications"),
-    fetchImpl,
-  });
-}
-
 export function ingestJobUrl(url: string, fetchImpl?: FetchLike): Promise<IngestJobUrlResponse> {
   return requestJson({
     url: API_ENDPOINTS.ingestJobUrl,
     method: "POST",
     body: { url },
     parse: (payload) => parseApiResponse(IngestJobUrlResponseSchema, payload, "ingest job URL"),
-    fetchImpl,
-  });
-}
-
-export function triggerBoardScan(fetchImpl?: FetchLike): Promise<ScanNowResponse> {
-  return requestJson({
-    url: API_ENDPOINTS.scan,
-    method: "POST",
-    parse: (payload) => parseApiResponse(ScanNowResponseSchema, payload, "board scan"),
     fetchImpl,
   });
 }
@@ -648,16 +582,6 @@ export function prepareCompany(
   });
 }
 
-export function dismissCompany(company: string, fetchImpl?: FetchLike): Promise<PostingDismissal> {
-  return requestJson({
-    url: API_ENDPOINTS.companyDismiss,
-    method: "POST",
-    body: DismissCompanyRequestSchema.parse({ company }),
-    parse: (payload) => parseApiResponse(PostingDismissalSchema, payload, "dismiss company"),
-    fetchImpl,
-  });
-}
-
 export function restorePostings(
   postingIds: readonly string[],
   fetchImpl?: FetchLike,
@@ -668,15 +592,6 @@ export function restorePostings(
     body: RestorePostingsRequestSchema.parse({ postingIds }),
     parse: (payload) =>
       parseApiResponse(RestorePostingsResponseSchema, payload, "restore postings"),
-    fetchImpl,
-  });
-}
-
-export function markMissionControlVisited(fetchImpl?: FetchLike): Promise<MissionControlResponse> {
-  return requestJson({
-    url: API_ENDPOINTS.runtimeVisit,
-    method: "POST",
-    parse: (payload) => parseApiResponse(MissionControlResponseSchema, payload, "mission control"),
     fetchImpl,
   });
 }

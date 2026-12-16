@@ -2,10 +2,10 @@ import type { BoardTarget } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { addBoard } from "../boards/repo.js";
-import { type AppDatabase, openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
+import type { AppDatabase } from "../db/client.js";
 import { updateRuntimeState } from "../db/queries.js";
 import { boards } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { updateAppSettings } from "../settings/index.js";
 import { createPollScheduler } from "./scheduler.js";
 
@@ -55,7 +55,7 @@ const WORKDAY_URL = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/careers/jo
 
 describe("per-source background poll scheduler", () => {
   it("does nothing while daemonState is paused or user is not onboarded", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const calls: string[] = [];
     const fetchImpl = (async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -64,7 +64,7 @@ describe("per-source background poll scheduler", () => {
     }) as typeof fetch;
 
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const scheduler = createPollScheduler({
         db: handle.db,
@@ -98,7 +98,7 @@ describe("per-source background poll scheduler", () => {
   });
 
   it("lets a fast source complete multiple cycles while a slow source stays blocked", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const workdayGate = deferred<Response>();
     let greenhousePolls = 0;
     let workdayPolls = 0;
@@ -126,7 +126,7 @@ describe("per-source background poll scheduler", () => {
     }) as typeof fetch;
 
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD, WORKDAY_BOARD]);
       updateRuntimeState(handle.db, { onboarded: true, daemonState: "running" });
       updateAppSettings(handle.db, { pollingIntervalMinutes: 15 });
@@ -185,7 +185,7 @@ describe("per-source background poll scheduler", () => {
   });
 
   it("never polls the same source concurrently across ticks", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const gate = deferred<Response>();
     let greenhouseCalls = 0;
 
@@ -199,7 +199,7 @@ describe("per-source background poll scheduler", () => {
     }) as typeof fetch;
 
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateRuntimeState(handle.db, { onboarded: true, daemonState: "running" });
 
@@ -233,7 +233,7 @@ describe("per-source background poll scheduler", () => {
   });
 
   it("aborts in-flight polls and settles cleanly on stop()", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     let aborted = false;
     let started = false;
 
@@ -253,7 +253,7 @@ describe("per-source background poll scheduler", () => {
     }) as typeof fetch;
 
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateRuntimeState(handle.db, { onboarded: true, daemonState: "running" });
 
@@ -283,7 +283,7 @@ describe("per-source background poll scheduler", () => {
   });
 
   it("releases fast sources in scanNow() before slow sources finish and returns null when all due sources are running", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const workdayGate = deferred<Response>();
 
     const fetchImpl = (async (input: string | URL | Request) => {
@@ -301,7 +301,7 @@ describe("per-source background poll scheduler", () => {
     }) as typeof fetch;
 
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD, WORKDAY_BOARD]);
 
       const scheduler = createPollScheduler({

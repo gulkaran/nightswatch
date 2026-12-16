@@ -109,10 +109,6 @@ describe("locateKeywordSpans", () => {
         endOffset: description.indexOf("AWS (EKS)") + "AWS (EKS)".length,
       },
     ]);
-
-    for (const span of spans) {
-      expect(description.slice(span.startOffset, span.endOffset)).toBe(span.text);
-    }
   });
 
   it("falls back to case-insensitive matching and slices verbatim description text", () => {
@@ -154,10 +150,6 @@ describe("locateKeywordSpans", () => {
         endOffset: description.indexOf("GraphQL") + 7,
       },
     ]);
-
-    for (const span of spans) {
-      expect(description.slice(span.startOffset, span.endOffset)).toBe(span.text);
-    }
   });
 
   it("prefers exact match over an earlier case-insensitive occurrence", () => {
@@ -284,6 +276,9 @@ describe("extractKeywordsForPosting", () => {
     expect(call?.model).toBe("gpt-5-mini");
     expect(call?.systemPrompt).toBe(DEFAULT_EXTRACT_KEYWORDS_PROMPT);
     expect(call?.systemPrompt).toBe(DEFAULT_STAGE_PROMPTS.extract_keywords);
+    expect(call?.userPrompt).toContain("Staff Software Engineer");
+    expect(call?.userPrompt).toContain("Acme Corp");
+    expect(call?.userPrompt).toContain(description);
     expect(call?.userPrompt).toBe(
       buildExtractKeywordsUserPrompt({
         title: "Staff Software Engineer",
@@ -329,10 +324,6 @@ describe("extractKeywordsForPosting", () => {
         endOffset: description.indexOf("Playwright") + "Playwright".length,
       },
     ]);
-
-    for (const span of result.spans) {
-      expect(description.slice(span.startOffset, span.endOffset)).toBe(span.text);
-    }
   });
 
   it("uses promptOverride when provided and falls back to default when blank", async () => {

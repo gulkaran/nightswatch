@@ -4,6 +4,7 @@ import { SourceChipIcon } from "@/components/onboarding/SourceChipIcon";
 import { Button } from "@/components/ui/button";
 import { API_ENDPOINTS } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { formatAgentElapsed } from "@/lib/format-elapsed";
 import type { OnboardingAgentRun, OnboardingAgentSource } from "@nightswatch/shared";
 import { AlertCircle, Check, ChevronDown, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -21,16 +22,6 @@ const GRID_CELLS = [
   { id: "c7", delayMs: 360 },
   { id: "c8", delayMs: 480 },
 ] as const;
-
-export function formatAgentElapsed(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
-  }
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
-}
 
 function ThinkingGridIcon({
   status,

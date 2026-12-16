@@ -51,7 +51,7 @@ function isDirectExecution(): boolean {
 if (isDirectExecution()) {
   const scenario = SeedScenarioSchema.parse(parseScenarioArg(process.argv.slice(2)));
   const config = loadConfig();
-  const handle = openDatabase(config.dbPath);
+  const handle = openDatabase(config.dbPath, { seedStarterBoards: false });
   try {
     const result = seedScenario(handle.db, handle.sqlite, scenario);
     const resumePdfs = writeSeededResumePdfs(handle.db, config.dataDir);

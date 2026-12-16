@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
 import {
   insertPostingWithDescription,
   syncPostingFts,
   upsertPostingDescription,
 } from "../db/posting-storage.js";
-import { candidateProfiles, jobPostings } from "../db/schema.js";
+import { candidateProfiles, jobPostings, knowledgeDocs } from "../db/schema.js";
+import { openTestDatabase } from "../db/test-db.js";
 import {
   type CandidateSignals,
   readCandidateSignals,
@@ -23,7 +23,7 @@ function candidate(skills: string[]): CandidateSignals {
 }
 
 function insertPosting(
-  handle: ReturnType<typeof openDatabase>,
+  handle: ReturnType<typeof openTestDatabase>,
   values: {
     id: string;
     title: string;
@@ -126,7 +126,7 @@ describe("titleExactness", () => {
 
 describe("tagging and relevance", () => {
   it("tags pending passed postings once and skips skipped ones", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       insertPosting(handle, {
         id: "job-a",
@@ -152,7 +152,7 @@ describe("tagging and relevance", () => {
   });
 
   it("ranks the posting that shares the candidate's words highest, title first", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       insertPosting(handle, {
         id: "job-title",
@@ -182,7 +182,7 @@ describe("tagging and relevance", () => {
   });
 
   it("keeps baselined passed postings without an application out of FTS while indexing non-baselined ones", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       insertPosting(handle, {
         id: "job-active",
@@ -205,7 +205,7 @@ describe("tagging and relevance", () => {
   });
 
   it("reads the candidate's listed skills, résumé terms and target roles", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       handle.db
         .insert(candidateProfiles)
@@ -221,10 +221,22 @@ describe("tagging and relevance", () => {
           updatedAt: "2026-12-11T00:00:00.000Z",
         })
         .run();
+      handle.db
+        .insert(knowledgeDocs)
+        .values({
+          id: "doc-resume-1",
+          kind: "base_resume",
+          title: "Base Resume",
+          content: "Built distributed storage engines with PostgreSQL.",
+          sourceUrl: null,
+          updatedAt: "2026-12-11T00:00:00.000Z",
+        })
+        .run();
       const signals = readCandidateSignals(handle.db);
-      expect([...signals.skills].sort()).toEqual(["go", "kafka"]);
+      expect([...signals.skills].sort()).toEqual(["go", "kafka", "postgresql"]);
       expect(signals.targetRoles).toEqual(["Software Engineer"]);
       expect(signals.relevanceQuery).toContain('"kafka"');
+      expect(signals.relevanceQuery).toContain('"postgresql"');
     } finally {
       handle.close();
     }

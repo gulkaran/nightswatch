@@ -18,9 +18,8 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
 import { companyLogos, jobPostings } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createPairingCode, pairExtension } from "../extension/pairing.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
@@ -35,16 +34,16 @@ const GREENHOUSE_EMBED_TAB = "https://ramp.com/careers/open-roles?gh_jid=6210";
 const WORKDAY_APPLY_TAB =
   "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers/job/Canada-Toronto/Senior-Software-Engineer_JR2041/apply/applyManually";
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) {
-    cleanup();
+    await cleanup();
   }
 });
 
 function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: string } = {}) {
-  const handle = openDatabase(":memory:");
-  seedScenario(handle.db, handle.sqlite, "manual-review");
+  const handle = openTestDatabase();
+  seedTestScenario(handle.db, handle.sqlite, "manual-review");
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nightswatch-extension-test-"));
   cleanups.push(() => {
     handle.close();
@@ -106,6 +105,7 @@ function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: str
     structuredRunner,
     providerWhichImpl: () => null,
   });
+  cleanups.push(() => app.drainQueues());
   const events: SseEvent[] = [];
   eventBus.subscribe((event) => events.push(event));
 
@@ -256,6 +256,11 @@ describe("extension pairing and origin guard", () => {
 
   it("refuses a web page's origin on every extension route, before any handler runs", async () => {
     const { app, pair, extensionRequest } = createHarness();
+    const allowedPreflight = await extensionRequest("/api/extension/match", { method: "OPTIONS" });
+    expect(allowedPreflight.status).toBe(204);
+    expect(allowedPreflight.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
+    expect(allowedPreflight.headers.get("Access-Control-Allow-Headers")).toContain("Authorization");
+
     const { token } = await pair();
     const issued = ExtensionPairingCodeSchema.parse(
       await (
@@ -293,14 +298,6 @@ describe("extension pairing and origin guard", () => {
       body: { code: issued.code, deviceName: "Chrome" },
     });
     expect(paired.status).toBe(201);
-  });
-
-  it("answers an extension's preflight with CORS headers for its own origin only", async () => {
-    const { extensionRequest } = createHarness();
-    const preflight = await extensionRequest("/api/extension/match", { method: "OPTIONS" });
-    expect(preflight.status).toBe(204);
-    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe(EXTENSION_ORIGIN);
-    expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain("Authorization");
   });
 
   it("requires an extension token even in local mode, and only the pinned extension when one is set", async () => {

@@ -55,6 +55,9 @@ describe("tailor-prompt", () => {
     expect(userPrompt).toContain("Telemetry Overhaul");
     expect(userPrompt).toContain('"Alex Rivera"');
     expect(userPrompt).toContain("apply_resume_edits");
+    expect(userPrompt).toContain("Rust");
+    expect(userPrompt).toContain("TypeScript");
+    expect(userPrompt).toContain("React");
   });
 });
 

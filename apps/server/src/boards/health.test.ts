@@ -76,19 +76,16 @@ describe("board cooldown backoff", () => {
     ).toEqual([15 * MINUTE, 30 * MINUTE, HOUR]);
   });
 
-  it("cools a gone board for 24h on the first failure and flags it", () => {
-    const health = applyPollResult(PRISTINE, { kind: "failed", failure: gone }, NOW);
+  it("counts a gone streak from its first 404 and resets it on any other result", () => {
+    const later = new Date(NOW.getTime() + 24 * HOUR);
+    let health = applyPollResult(PRISTINE, { kind: "failed", failure: gone }, NOW);
     expect(health).toMatchObject({
       consecutiveFailures: 1,
       cooldownUntil: "2026-12-10T12:00:00.000Z",
       lastError: "HTTP 404",
       lastFailureKind: "gone",
     });
-  });
 
-  it("counts a gone streak from its first 404 and resets it on any other result", () => {
-    const later = new Date(NOW.getTime() + 24 * HOUR);
-    let health = applyPollResult(PRISTINE, { kind: "failed", failure: gone }, NOW);
     health = applyPollResult(health, { kind: "failed", failure: gone }, later);
     expect(health).toMatchObject({ goneFailures: 2, goneSince: NOW.toISOString() });
 

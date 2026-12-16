@@ -1,5 +1,5 @@
+import { formatAgentElapsed } from "@/lib/format-elapsed";
 import { describe, expect, it } from "vitest";
-import { formatAgentElapsed } from "./OnboardingAgentCard";
 
 describe("formatAgentElapsed", () => {
   it("formats sub-minute durations in seconds and longer durations in minutes and seconds", () => {

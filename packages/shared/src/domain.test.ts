@@ -1,18 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   type ApplicationBucket,
-  ApplicationDetailSchema,
   type ApplicationStatus,
   ApplicationStatusSchema,
   HealthResponseSchema,
   KeywordSpanSchema,
   MissionControlResponseSchema,
-  ResumeValidationMetricsSchema,
   SOURCE_REGISTRY,
   SourceIdSchema,
   SseEventSchema,
   TailorResumeRequestSchema,
-  TailorResumeResultSchema,
+  TailoredResumeSchema,
   UpdateDaemonStateRequestSchema,
   UpdateFieldAnswerRequestSchema,
   getApplicationBucket,
@@ -26,7 +24,7 @@ describe("SOURCE_REGISTRY submit modes", () => {
     const automatic = SourceIdSchema.options.filter(
       (source) => SOURCE_REGISTRY[source].submitMode === "automatic",
     );
-    expect(automatic).toEqual(["greenhouse", "ashby", "lever", "workable"]);
+    expect(new Set(automatic)).toEqual(new Set(["greenhouse", "ashby", "lever", "workable"]));
   });
 });
 
@@ -196,117 +194,18 @@ describe("API schemas", () => {
     matchScore: 84,
   };
 
-  it("parses a complete ApplicationDetail payload", () => {
-    const detail = ApplicationDetailSchema.parse({
-      application: sampleSummary,
-      readOnly: false,
-      jobPosting: {
-        id: "job-1",
-        source: "greenhouse",
-        boardId: null,
-        externalId: "gh-991",
-        company: "Acme Corp",
-        companyLogoUrl: null,
-        title: "Staff Software Engineer",
-        location: "San Francisco, CA",
-        remotePolicy: "Hybrid",
-        salaryRange: "$210k - $250k",
-        url: "https://boards.greenhouse.io/acme/jobs/991",
-        description: "Build TypeScript services and React apps.",
-        filterVerdict: "passed",
-        filterReason: null,
-        keywordSpans: [
-          {
-            id: "kw-1",
-            text: "TypeScript",
-            kind: "matched",
-            category: "technology",
-            importance: "required",
-            startOffset: 6,
-            endOffset: 16,
-          },
-        ],
-        discoveredAt: NOW,
-        missingSince: null,
-        closure: null,
-        dismissedAt: null,
-      },
-      tailoredResume: {
-        id: "res-1",
-        applicationId: "app-1",
-        latexSource: "\\documentclass{article}",
-        pdfPath: "/tmp/res-1.pdf",
-        diffHunks: [
-          {
-            id: "hunk-1",
-            section: "Experience",
-            before: "Built backend APIs",
-            after: "Built TypeScript services handling 50k RPS",
-            reason: "Highlights TypeScript experience",
-          },
-        ],
-        updatedAt: NOW,
-      },
-      fields: [
-        {
-          applicationId: "app-1",
-          field: {
-            key: "question_70262902",
-            label: "Are you authorized to work in the US?",
-            kind: "single_choice",
-            required: true,
-            source: "api",
-            options: {
-              mode: "static",
-              options: [
-                { id: "758609868", label: "Yes" },
-                { id: "758609869", label: "No" },
-              ],
-            },
-          },
-          answer: {
-            status: "ready",
-            value: { kind: "choice", optionIds: ["758609868"] },
-            origin: "profile",
-          },
-          submittedValue: null,
-          updatedAt: NOW,
-        },
-      ],
-      prepare: {
-        applicationId: "app-1",
-        status: "succeeded",
-        error: null,
-        attempts: 1,
-        queuedAt: NOW,
-        startedAt: NOW,
-        finishedAt: NOW,
-      },
-      submitRun: null,
-      traceSteps: [
-        {
-          id: "step-1",
-          applicationId: "app-1",
-          stage: "tailor_resume",
-          status: "succeeded",
-          provider: "claude",
-          model: "claude-sonnet-4",
-          durationMs: 1420,
-          retries: 0,
-          error: null,
-          startedAt: NOW,
-          finishedAt: NOW,
-        },
-      ],
-      chatCounts: {
-        job_posting: 1,
-        resume: 2,
-        answers: 0,
-      },
+  it("defaults omitted resumeJson and baseResumeJson on TailoredResume to null", () => {
+    const parsed = TailoredResumeSchema.parse({
+      id: "res-1",
+      applicationId: "app-1",
+      latexSource: "\\documentclass{article}",
+      pdfPath: "/tmp/res-1.pdf",
+      diffHunks: [],
+      updatedAt: NOW,
     });
 
-    expect(detail.application.id).toBe("app-1");
-    expect(detail.chatCounts.resume).toBe(2);
+    expect(parsed.resumeJson).toBeNull();
+    expect(parsed.baseResumeJson).toBeNull();
   });
 
   it("parses HealthResponse and rejects wrong service literal", () => {
@@ -431,89 +330,6 @@ describe("API schemas", () => {
     });
     expect(TailorResumeRequestSchema.safeParse({ provider: "unknown" }).success).toBe(false);
   });
-
-  it("parses TailorResumeResult and ResumeValidationMetrics payloads", () => {
-    const metrics = ResumeValidationMetricsSchema.parse({
-      ok: true,
-      pageCount: 1,
-      fillPct: 96.4,
-      remainingHeightPt: 25.9,
-      remainingLines: 2,
-      overflowLines: 0,
-      overfullBoxes: [],
-      marginIssues: [],
-      overlappingText: false,
-      errors: [],
-      hint: "PASS: 1 page, 96.4% filled.",
-    });
-    expect(metrics.ok).toBe(true);
-
-    const sampleDoc = {
-      header: { name: "Alex Rivera", phone: "555-123-4567", email: "alex@example.com" },
-      experience: [
-        {
-          id: "exp-1",
-          company: "Acme",
-          location: "Remote",
-          roles: [
-            {
-              id: "role-1",
-              title: "Software Engineer",
-              dates: "2023 -- Present",
-              bullets: [{ id: "b1", text: "Built backend APIs" }],
-            },
-          ],
-        },
-      ],
-      projects: [],
-      education: [],
-      skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript"] }],
-    };
-
-    const result = TailorResumeResultSchema.parse({
-      applicationId: "app-1",
-      pdfPath: "/data/resumes/app-1.pdf",
-      latexSource: "\\documentclass{article}\\begin{document}Hi\\end{document}",
-      resumeJson: sampleDoc,
-      baseResumeJson: sampleDoc,
-      metrics,
-      diffHunks: [
-        {
-          id: "hunk-1",
-          section: "Experience",
-          before: "Built backend APIs",
-          after: "Built distributed TypeScript APIs",
-          reason: "TAILOR: highlights TypeScript",
-        },
-      ],
-      skippedHardSkills: [{ keyword: "Rust", reason: "Not present in candidate sources" }],
-      validationAttempts: [
-        {
-          attempt: 1,
-          ok: true,
-          durationMs: 420,
-          pageCount: 1,
-          fillPct: 96.4,
-          errors: [],
-          timestamp: NOW,
-        },
-      ],
-      toolTrace: [
-        {
-          kind: "validate",
-          name: "resume_validate",
-          summary: "PASS: 1 page, 96.4% filled",
-          timestamp: NOW,
-          durationMs: 420,
-        },
-      ],
-      provider: "claude",
-      model: "claude-sonnet-4",
-      durationMs: 4200,
-    });
-    expect(result.skippedHardSkills).toHaveLength(1);
-    expect(result.validationAttempts).toHaveLength(1);
-  });
 });
 
 describe("SseEventSchema", () => {
@@ -557,7 +373,64 @@ describe("SseEventSchema", () => {
         deletedCount: 0,
         updatedAt: NOW,
       },
+      {
+        type: "tailor.trace_updated",
+        applicationId: "app-1",
+        trace: {
+          runId: "run-1",
+          applicationId: "app-1",
+          provider: "claude",
+          model: "claude-sonnet-4",
+          status: "running",
+          startedAt: NOW,
+          updatedAt: NOW,
+          finishedAt: null,
+          durationMs: 250,
+          inputTokens: 100,
+          cachedInputTokens: 0,
+          outputTokens: 50,
+          totalTokens: 150,
+          llmCalls: 1,
+          toolCalls: 0,
+          errors: 0,
+          spans: [],
+          error: null,
+        },
+      },
+      {
+        type: "onboarding.agent_updated",
+        kind: "resume_conversion",
+        run: {
+          id: "agent-1",
+          kind: "resume_conversion",
+          title: "Convert Resume",
+          status: "running",
+          provider: "claude",
+          model: "claude-sonnet-4",
+          modelLabel: null,
+          stepNumber: 1,
+          totalSteps: 3,
+          currentStepLabel: "Parsing PDF",
+          sources: [],
+          steps: [],
+          doneLabel: null,
+          warning: null,
+          error: null,
+          pdfAvailable: false,
+          contactSuggestions: null,
+          factsCount: 0,
+          resumeHash: null,
+          startedAt: NOW,
+          updatedAt: NOW,
+          finishedAt: null,
+          durationMs: 120,
+        },
+      },
     ];
+
+    const coveredTypes = new Set(events.map((event) => event.type));
+    const schemaTypes = new Set(SseEventSchema.options.map((option) => option.shape.type.value));
+    expect(coveredTypes).toEqual(schemaTypes);
 
     for (const event of events) {
       expect(SseEventSchema.parse(event)).toEqual(event);

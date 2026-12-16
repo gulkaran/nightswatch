@@ -11,6 +11,18 @@ export function isSelect(el: Element): el is HTMLSelectElement {
   return el.tagName === "SELECT";
 }
 
+export function nonPlaceholderOptionElements(select: HTMLSelectElement): HTMLOptionElement[] {
+  const options = select.options;
+  const result: HTMLOptionElement[] = [];
+  for (let i = 0, len = options.length; i < len; i += 1) {
+    const option = options[i];
+    if (option && option.value !== "") {
+      result.push(option);
+    }
+  }
+  return result;
+}
+
 export function isTextArea(el: Element): el is HTMLTextAreaElement {
   return el.tagName === "TEXTAREA";
 }

@@ -252,7 +252,10 @@ export interface CreateAppDependencies {
   schedulerCheckIntervalMs?: number;
 }
 
-export type NightswatchApp = Hono & { scheduler: PollScheduler };
+export type NightswatchApp = Hono & {
+  scheduler: PollScheduler;
+  drainQueues: () => Promise<void>;
+};
 
 async function readOptionalJsonBody(c: Context): Promise<JsonParseResult> {
   const raw = await c.req.text();
@@ -1741,5 +1744,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     return c.json({ error: "Not found" }, 404);
   });
 
-  return Object.assign(app, { scheduler });
+  const drainQueues = async (): Promise<void> => {
+    await prepareQueue.idle();
+    await submitQueue.idle();
+  };
+  return Object.assign(app, { scheduler, drainQueues });
 }

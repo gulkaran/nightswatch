@@ -9,7 +9,6 @@ import { getAppSettings } from "../settings/index.js";
 import { listCheckpoints, restoreCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { getSchemaVersion, openDatabase, registerDatabaseFunctions } from "./client.js";
 import { updateFieldAnswerByUser } from "./fields-repo.js";
-import { seedScenario } from "./fixtures/scenarios.js";
 import { searchKnowledgeDocs } from "./knowledge-search.js";
 import { applyMigrations, resolveMigrationsFolder } from "./migrate.js";
 import { getPostingDescription } from "./posting-storage.js";
@@ -23,6 +22,7 @@ import {
   upsertOnboardingAgentRun,
 } from "./queries.js";
 import { knowledgeDocs, schema } from "./schema.js";
+import { openTestDatabase, seedTestScenario } from "./test-db.js";
 
 const tempDirs: string[] = [];
 
@@ -43,19 +43,26 @@ afterEach(() => {
 
 describe("SQLite migrations and FTS5 knowledge search", () => {
   it("applies migrations cleanly and idempotently", () => {
-    const handle = openDatabase(":memory:");
+    const journalPath = path.join(resolveMigrationsFolder(), "meta", "_journal.json");
+    const journal = JSON.parse(fs.readFileSync(journalPath, "utf8")) as {
+      entries: Array<{ idx: number; tag: string }>;
+    };
+    const expectedSchemaVersion = journal.entries.length;
+    expect(expectedSchemaVersion).toBeGreaterThan(0);
+
+    const handle = openDatabase(":memory:", { seedStarterBoards: false });
     try {
-      expect(getSchemaVersion(handle.sqlite)).toBe(27);
+      expect(getSchemaVersion(handle.sqlite)).toBe(expectedSchemaVersion);
 
       applyMigrations(handle.db);
-      expect(getSchemaVersion(handle.sqlite)).toBe(27);
+      expect(getSchemaVersion(handle.sqlite)).toBe(expectedSchemaVersion);
 
       // Standalone applyMigrations also registers zstd_compress on a fresh raw handle.
       const standaloneSqlite = new Database(":memory:");
       try {
         standaloneSqlite.pragma("foreign_keys = ON");
         applyMigrations(drizzle(standaloneSqlite, { schema }));
-        expect(getSchemaVersion(standaloneSqlite)).toBe(27);
+        expect(getSchemaVersion(standaloneSqlite)).toBe(expectedSchemaVersion);
       } finally {
         standaloneSqlite.close();
       }
@@ -98,7 +105,7 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
   });
 
   it("synchronizes FTS5 search across insert, update, and delete", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       handle.db
         .insert(knowledgeDocs)
@@ -147,7 +154,7 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
         .readdirSync(migrationsDir)
         .filter((name) => name.endsWith(".sql"))
         .sort();
-      const pre0023 = sqlFiles.filter((name) => !name.startsWith("0023_"));
+      const pre0023 = sqlFiles.filter((name) => Number.parseInt(name.slice(0, 4), 10) <= 22);
       const m0023 = sqlFiles.find((name) => name.startsWith("0023_"));
       expect(m0023).toBeDefined();
 
@@ -231,9 +238,9 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
 
 describe("Seed scenarios", () => {
   it("seeds every scenario idempotently with valid keyword offsets", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      const freshResult = seedScenario(handle.db, handle.sqlite, "fresh");
+      const freshResult = seedTestScenario(handle.db, handle.sqlite, "fresh");
       expect(freshResult.counts.applications).toBe(0);
       const freshControl = getMissionControl(handle.db);
       expect(freshControl.onboarded).toBe(false);
@@ -242,14 +249,14 @@ describe("Seed scenarios", () => {
       expect(freshControl.needsInput).toHaveLength(0);
       expect(freshControl.findings).toHaveLength(0);
 
-      const onboardedResult = seedScenario(handle.db, handle.sqlite, "onboarded");
+      const onboardedResult = seedTestScenario(handle.db, handle.sqlite, "onboarded");
       expect(onboardedResult.counts.profiles).toBe(1);
       expect(onboardedResult.counts.knowledgeDocs).toBeGreaterThan(0);
       expect(onboardedResult.counts.applications).toBe(0);
       expect(searchKnowledgeDocs(handle.sqlite, "TypeScript")).not.toHaveLength(0);
 
-      const autopilotFirst = seedScenario(handle.db, handle.sqlite, "active-autopilot");
-      const autopilotSecond = seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      const autopilotFirst = seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
+      const autopilotSecond = seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
       expect(autopilotSecond).toEqual(autopilotFirst);
 
       const autopilotControl = getMissionControl(handle.db);
@@ -260,20 +267,25 @@ describe("Seed scenarios", () => {
       expect(autopilotControl.submitted.length).toBeGreaterThanOrEqual(1);
       expect(autopilotControl.findings.length).toBeGreaterThanOrEqual(1);
 
-      for (const summary of listApplications(handle.db)) {
+      const summaries = listApplications(handle.db);
+      expect(summaries.length).toBeGreaterThan(0);
+      let validatedSpans = 0;
+      for (const summary of summaries) {
         const detail = getApplicationDetail(handle.db, summary.id);
         expect(detail).not.toBeNull();
         if (!detail) {
           continue;
         }
         for (const span of detail.jobPosting.keywordSpans) {
+          validatedSpans += 1;
           expect(detail.jobPosting.description.slice(span.startOffset, span.endOffset)).toBe(
             span.text,
           );
         }
       }
+      expect(validatedSpans).toBeGreaterThan(0);
 
-      seedScenario(handle.db, handle.sqlite, "manual-review");
+      seedTestScenario(handle.db, handle.sqlite, "manual-review");
       const manualControl = getMissionControl(handle.db);
       expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: true, autoSubmit: false });
       expect(manualControl.needsInput.length).toBeGreaterThanOrEqual(1);
@@ -283,7 +295,7 @@ describe("Seed scenarios", () => {
         "unresolved_fields",
       ]);
 
-      seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+      seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
       expect(getAppSettings(handle.db)).toMatchObject({ autoPrepare: false, autoSubmit: false });
       const ready = getMissionControl(handle.db).needsInput;
       expect(ready.map((item) => [item.source, item.needsInputReason]).sort()).toEqual([
@@ -298,7 +310,7 @@ describe("Seed scenarios", () => {
   });
 
   it("clears onboarding resume sources and agent runs when reseeding fresh", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const now = new Date().toISOString();
       const source = saveOnboardingResumeSource(handle.db, {
@@ -334,7 +346,7 @@ describe("Seed scenarios", () => {
       expect(getOnboardingResumeSource(handle.db)).not.toBeNull();
       expect(getOnboardingAgentsState(handle.db).research?.status).toBe("succeeded");
 
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
 
       expect(getOnboardingResumeSource(handle.db)).toBeNull();
       expect(getOnboardingAgentsState(handle.db)).toEqual({ conversion: null, research: null });
@@ -350,9 +362,9 @@ describe("SQLite checkpoints", () => {
     const dbPath = path.join(tmpDir, "nightswatch.sqlite");
     const checkpointsDir = path.join(tmpDir, "checkpoints");
 
-    const initialHandle = openDatabase(dbPath);
+    const initialHandle = openDatabase(dbPath, { seedStarterBoards: false });
     try {
-      seedScenario(initialHandle.db, initialHandle.sqlite, "active-autopilot");
+      seedTestScenario(initialHandle.db, initialHandle.sqlite, "active-autopilot");
     } finally {
       initialHandle.close();
     }
@@ -368,7 +380,7 @@ describe("SQLite checkpoints", () => {
     const listed = listCheckpoints({ checkpointsDir });
     expect(listed.map((entry) => entry.name)).toEqual(["before-edits"]);
 
-    const mutatedHandle = openDatabase(dbPath);
+    const mutatedHandle = openDatabase(dbPath, { seedStarterBoards: false });
     try {
       const updated = updateFieldAnswerByUser(mutatedHandle.db, {
         applicationId: "app-stripe-staff-fe",
@@ -377,7 +389,7 @@ describe("SQLite checkpoints", () => {
       });
       expect(updated.kind).toBe("updated");
 
-      seedScenario(mutatedHandle.db, mutatedHandle.sqlite, "fresh");
+      seedTestScenario(mutatedHandle.db, mutatedHandle.sqlite, "fresh");
       expect(getMissionControl(mutatedHandle.db).onboarded).toBe(false);
     } finally {
       mutatedHandle.close();
@@ -389,7 +401,7 @@ describe("SQLite checkpoints", () => {
       name: "before-edits",
     });
 
-    const restoredHandle = openDatabase(dbPath);
+    const restoredHandle = openDatabase(dbPath, { seedStarterBoards: false });
     try {
       const control = getMissionControl(restoredHandle.db);
       expect(control.onboarded).toBe(true);

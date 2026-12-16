@@ -38,8 +38,12 @@ const JOB: FrameJob = {
 };
 
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
-const flagged = () =>
-  [...document.querySelectorAll("[data-nightswatch-flag]")].map((el) => el.id || el.className);
+const hasVisibleOutline = (el: HTMLElement) =>
+  /\bsolid\b/.test(el.style.outline) && !/\btransparent\b/.test(el.style.outline);
+const outlined = () =>
+  [...document.querySelectorAll<HTMLElement>("*")]
+    .filter(hasVisibleOutline)
+    .map((el) => el.id || el.className);
 
 function statuses(reply: ReturnType<typeof readFrame>) {
   return Object.fromEntries(
@@ -109,7 +113,8 @@ describe("filling a frame", () => {
     expect(input("first_name").value).toBe("Ada");
     expect(input("email").value).toBe("ada@example.com");
     expect(input("question_9").value).toBe("");
-    expect(flagged()).toEqual(["question_9"]);
+    expect(outlined()).toEqual(["question_9"]);
+    expect(hasVisibleOutline(input("question_9"))).toBe(true);
   });
 
   it("fills a drafted answer for a question Prepare never saw", async () => {
@@ -134,7 +139,7 @@ describe("filling a frame", () => {
     expect(asked).toEqual(["question_9"]);
     expect(statuses(reply).question_9).toBe("verified");
     expect(input("question_9").value).toBe("The data platform is the product.");
-    expect(flagged()).toEqual([]);
+    expect(outlined()).toEqual([]);
   });
 
   it("outlines the box a person sees, not a widget's tiny inner input", async () => {
@@ -143,8 +148,9 @@ describe("filling a frame", () => {
 
     await fillFrame(document, JOB, {}, {});
 
-    expect(flagged()).toEqual(["field"]);
-    expect(wrapper.style.outline).toContain("solid");
+    expect(outlined()).toEqual(["field"]);
+    expect(hasVisibleOutline(wrapper)).toBe(true);
+    expect(hasVisibleOutline(input("question_9"))).toBe(false);
   });
 
   it("clears the last fill's outlines once the field is answered", async () => {
@@ -167,7 +173,7 @@ describe("filling a frame", () => {
       {},
     );
 
-    expect(flagged()).toEqual([]);
+    expect(outlined()).toEqual([]);
     expect(input("question_9").style.outline).toBe("");
   });
 });
@@ -203,6 +209,96 @@ it.each(["Ada-Resume.pdf", "other.pdf"])(
       observed: null,
     });
     expect(resumeAttached([report])).toBe(false);
-    expect(missingFields([report]).map((field) => field.key)).not.toContain("resume");
+    expect(missingFields([report], new Set(["resume"])).map((field) => field.key)).not.toContain(
+      "resume",
+    );
   },
 );
+
+it("verifies a tailored upload it attached, then rejects a same-name replacement", async () => {
+  document
+    .querySelector("form")
+    ?.insertAdjacentHTML(
+      "afterbegin",
+      '<div class="field"><label for="resume">Resume*</label><input type="file" name="resume" id="resume"></div>',
+    );
+  const originalDataTransfer = globalThis.DataTransfer;
+  class FakeDataTransfer {
+    private readonly list: File[] = [];
+    readonly items = {
+      add: (file: File) => {
+        this.list.push(file);
+      },
+    };
+    get files(): FileList {
+      return this.list as unknown as FileList;
+    }
+  }
+  const resumeInput = input("resume");
+  let currentFiles: FileList = [] as unknown as FileList;
+  Object.defineProperty(resumeInput, "files", {
+    configurable: true,
+    get: () => currentFiles,
+    set: (value: FileList) => {
+      currentFiles = value;
+    },
+  });
+  globalThis.DataTransfer = FakeDataTransfer as unknown as typeof DataTransfer;
+
+  try {
+    const job: FrameJob = {
+      ...JOB,
+      fileNames: { tailored_resume: "Ada-Resume.pdf" },
+      fields: [
+        {
+          field: { ...textField("resume", "Resume"), kind: "file", options: null },
+          answer: {
+            status: "ready",
+            value: { kind: "file", asset: "tailored_resume" },
+            origin: "profile",
+          },
+        },
+      ],
+    };
+
+    const { reply } = await fillFrame(
+      document,
+      job,
+      {
+        tailored_resume: {
+          name: "Ada-Resume.pdf",
+          type: "application/pdf",
+          base64: Buffer.from("%PDF-1.4 tailored").toString("base64"),
+        },
+      },
+      {},
+    );
+    expect(reply.report?.fields.find((entry) => entry.field.key === "resume")).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+    expect(resumeAttached(reply.report ? [reply.report] : [])).toBe(true);
+
+    const reread = readFrame(document, job);
+    expect(reread.report?.fields.find((entry) => entry.field.key === "resume")).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+    expect(resumeAttached(reread.report ? [reread.report] : [])).toBe(true);
+
+    currentFiles = [
+      new File(["other content"], "Ada-Resume.pdf", { type: "application/pdf" }),
+    ] as unknown as FileList;
+    const afterReplace = readFrame(document, job);
+    expect(afterReplace.report?.fields.find((entry) => entry.field.key === "resume")).toMatchObject(
+      {
+        status: "mismatch",
+        unverifiedFile: true,
+        observed: null,
+      },
+    );
+    expect(resumeAttached(afterReplace.report ? [afterReplace.report] : [])).toBe(false);
+  } finally {
+    globalThis.DataTransfer = originalDataTransfer;
+  }
+});

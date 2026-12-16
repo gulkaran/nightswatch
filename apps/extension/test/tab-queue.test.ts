@@ -54,15 +54,17 @@ describe("createTabQueue", () => {
 
   it("reads again when asked while a read is already looking at the page", async () => {
     const queue = createTabQueue();
+    const started = deferred();
     const gate = deferred();
     let reads = 0;
 
     const first = queue.read(async () => {
       reads += 1;
+      started.resolve();
       await gate.promise;
       return reads;
     });
-    await Promise.resolve();
+    await started.promise;
     const second = queue.read(async () => {
       reads += 1;
       return reads;

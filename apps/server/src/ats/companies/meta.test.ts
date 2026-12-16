@@ -93,20 +93,7 @@ describe("meta adapter", () => {
     );
     expect(audio?.description).toContain("Qualifications\n\n- 8+ years of experience");
     expect(audio?.description).not.toContain("&nbsp;");
-  });
 
-  it("refreshes stored postings without any detail request", async () => {
-    const requested: string[] = [];
-    const outcome = await poll(mockFetch(liveSiteRoutes(), requested), new Set(LISTED_IDS));
-
-    expect(requested).toEqual([SITEMAP_URL]);
-    expect(outcome.postings).toEqual([]);
-    expect(outcome.seenExternalIds.sort()).toEqual([...LISTED_IDS].sort());
-    expect(outcome.unreadableExternalIds).toEqual([]);
-  });
-
-  it("reads US and Canada postings as North America and Bangalore or Dublin as not", async () => {
-    const outcome = await poll(mockFetch(liveSiteRoutes()));
     const byId = new Map(outcome.postings.map((posting) => [posting.externalId, posting]));
     const isNorthAmerica = (externalId: string) => {
       const posting = byId.get(externalId);
@@ -142,6 +129,16 @@ describe("meta adapter", () => {
     expect(isNorthAmerica("1441954677358266")).toBe(true);
     expect(isNorthAmerica("1922221991934275")).toBe(false);
     expect(isNorthAmerica("1886061252565030")).toBe(false);
+  });
+
+  it("refreshes stored postings without any detail request", async () => {
+    const requested: string[] = [];
+    const outcome = await poll(mockFetch(liveSiteRoutes(), requested), new Set(LISTED_IDS));
+
+    expect(requested).toEqual([SITEMAP_URL]);
+    expect(outcome.postings).toEqual([]);
+    expect(outcome.seenExternalIds.sort()).toEqual([...LISTED_IDS].sort());
+    expect(outcome.unreadableExternalIds).toEqual([]);
   });
 
   it("drops gone postings and keeps throttled or unparseable ones unreadable", async () => {

@@ -2,7 +2,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { type DatabaseHandle, openDatabase } from "../db/client.js";
+import type { DatabaseHandle } from "../db/client.js";
+import { openTestDatabase } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createApp } from "../http/app.js";
 import { LogoDomainSchema, createLogoService } from "./index.js";
@@ -59,7 +60,7 @@ afterEach(() => {
 });
 
 function createHarness(fetchImpl: typeof fetch) {
-  const handle = openDatabase(":memory:");
+  const handle = openTestDatabase();
   handles.push(handle);
   const dataDir = path.join(os.tmpdir(), "nightswatch-logos-test");
   const config: ServerConfig = {
@@ -278,7 +279,7 @@ describe("createLogoService cache lifetimes", () => {
   const stripe = LogoDomainSchema.parse("stripe.com");
 
   function createService(route: (url: URL) => Response) {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     handles.push(handle);
     const web = fakeWeb(route);
     let nowMs = Date.parse("2026-12-01T00:00:00.000Z");

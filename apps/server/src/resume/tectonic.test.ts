@@ -11,7 +11,6 @@ import {
   compileLatexWithTectonic,
   getTectonicDownloadSpec,
   resolveTectonicBinary,
-  tectonicSource,
 } from "./tectonic.js";
 
 const execFileAsync = promisify(execFile);
@@ -30,22 +29,6 @@ afterEach(async () => {
       await rm(dir, { recursive: true, force: true });
     }
   }
-});
-
-describe("tectonicSource", () => {
-  it("guards pdfTeX unicode directives with \\ifdefined\\pdfgentounicode", () => {
-    const source = [
-      "\\documentclass[11pt]{article}",
-      "\\input{glyphtounicode}",
-      "\\pdfgentounicode=1",
-      "\\begin{document}Hello\\end{document}",
-    ].join("\n");
-
-    const patched = tectonicSource(source);
-    expect(patched).toContain("\\ifdefined\\pdfgentounicode\n\\input{glyphtounicode}\n\\fi");
-    expect(patched).toContain("\\ifdefined\\pdfgentounicode\n\\pdfgentounicode=1\n\\fi");
-    expect(patched).toContain("\\begin{document}Hello\\end{document}");
-  });
 });
 
 describe("getTectonicDownloadSpec", () => {
@@ -134,8 +117,9 @@ describe("compileLatexWithTectonic", () => {
   it("stages tectonicSource without mutating resume.tex and returns pdfPath + log", async () => {
     const dir = await makeTempDir("nw-tectonic-compile-");
     const texPath = path.join(dir, "resume.tex");
+    const stagedCapturePath = path.join(dir, "captured-staged.tex");
     const originalTex =
-      "\\input{glyphtounicode}\n\\pdfgentounicode=1\n\\begin{document}Hi\\end{document}\n";
+      "\\documentclass[11pt]{article}\n\\input{glyphtounicode}\n\\pdfgentounicode=1\n\\begin{document}Hi\\end{document}\n";
     await writeFile(texPath, originalTex, "utf8");
 
     const fakeTectonic = path.join(dir, "fake-tectonic.sh");
@@ -152,7 +136,7 @@ describe("compileLatexWithTectonic", () => {
         '    *) INPUT="$1"; shift ;;',
         "  esac",
         "done",
-        "grep -qF '\\ifdefined\\pdfgentounicode' \"$INPUT\" || { echo 'error: missing guard' >&2; exit 1; }",
+        `cp "$INPUT" "${stagedCapturePath}"`,
         'printf "%%PDF-1.4\\n" > "$OUT/resume.pdf"',
         'printf "Log output ok\\n" > "$OUT/resume.log"',
       ].join("\n"),
@@ -170,6 +154,10 @@ describe("compileLatexWithTectonic", () => {
     expect(result.pdfPath).toBe(path.join(dir, "resume.pdf"));
     expect(result.log).toContain("Log output ok");
     expect(result.errors).toEqual([]);
+    const stagedTex = await readFile(stagedCapturePath, "utf8");
+    expect(stagedTex).toContain("\\ifdefined\\pdfgentounicode\n\\input{glyphtounicode}\n\\fi");
+    expect(stagedTex).toContain("\\ifdefined\\pdfgentounicode\n\\pdfgentounicode=1\n\\fi");
+    expect(stagedTex).toContain("\\begin{document}Hi\\end{document}");
     // Original resume.tex must remain untouched.
     expect(await readFile(texPath, "utf8")).toBe(originalTex);
   });

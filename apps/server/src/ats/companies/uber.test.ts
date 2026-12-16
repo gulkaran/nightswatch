@@ -127,6 +127,15 @@ describe("uber adapter", () => {
       "For Canada-based roles: The base salary range for this role is CAD $144,000 per year",
     );
     expect(engineer?.description).not.toMatch(/<[a-z]/i);
+
+    expect(outcome.postings.find((posting) => posting.externalId === "305639")?.location).toBe(
+      "Montreal, QC, Canada",
+    );
+    for (const posting of outcome.postings) {
+      expect(
+        isNorthAmericaPosting({ locations: [posting.location], countryCode: null, remote: false }),
+      ).toBe(true);
+    }
   });
 
   it("refreshes stored postings and their listed dates without any detail request", async () => {
@@ -140,26 +149,6 @@ describe("uber adapter", () => {
     expect(outcome.seenPublishedAt.get("305639")).toBe("2026-12-10T00:00:00.000Z");
     expect(outcome.unreadableExternalIds).toEqual([]);
     expect(outcome.completedCleanly).toBe(true);
-  });
-
-  it("reads US and Canada postings as North America and a Bengaluru one as not", async () => {
-    const fetchImpl = mockFetch(liveSiteRoutes());
-    const outcome = await poll(fetchImpl);
-    const { posting: bengaluru } = await fetchPostingByUrl(
-      "https://jobs.uber.com/en/jobs/303943/",
-      { fetchImpl },
-    );
-    const isNorthAmerica = (location: string) =>
-      isNorthAmericaPosting({ locations: [location], countryCode: null, remote: false });
-
-    expect(outcome.postings.find((posting) => posting.externalId === "305639")?.location).toBe(
-      "Montreal, QC, Canada",
-    );
-    for (const posting of outcome.postings) {
-      expect(isNorthAmerica(posting.location)).toBe(true);
-    }
-    expect(bengaluru.location).toBe("Bengaluru, Karnataka, India");
-    expect(isNorthAmerica(bengaluru.location)).toBe(false);
   });
 
   it("drops gone requisitions and keeps throttled, failed, or mismatched ones unreadable", async () => {
@@ -219,6 +208,15 @@ describe("uber adapter", () => {
       { fetchImpl },
     );
     expect(payInDescription.salaryRange).toBe("$137,000 - $164,000");
+
+    const { posting: bengaluru } = await fetchPostingByUrl(
+      "https://jobs.uber.com/en/jobs/303943/",
+      { fetchImpl },
+    );
+    expect(bengaluru.location).toBe("Bengaluru, Karnataka, India");
+    expect(
+      isNorthAmericaPosting({ locations: [bengaluru.location], countryCode: null, remote: false }),
+    ).toBe(false);
 
     await expect(
       fetchPostingByUrl("https://jobs.uber.com/en/jobs/999999/", { fetchImpl }),

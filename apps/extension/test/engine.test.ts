@@ -19,12 +19,12 @@ interface Sent {
 /** Answers every engine call with `reply`, and records what the extension sent. */
 function engineAnswers(reply: () => Response): Sent[] {
   const sent: Sent[] = [];
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     sent.push({
       url,
-      method: init.method ?? "GET",
-      headers: init.headers as Record<string, string>,
-      body: typeof init.body === "string" ? JSON.parse(init.body) : null,
+      method: init?.method ?? "GET",
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
     });
     return reply();
   });
@@ -67,7 +67,7 @@ describe("engine calls", () => {
       {
         url: "http://127.0.0.1:3000/api/extension/match",
         method: "POST",
-        headers: { Authorization: "Bearer nwx_secret", "Content-Type": "application/json" },
+        headers: { authorization: "Bearer nwx_secret", "content-type": "application/json" },
         body: {
           tabUrl: "https://boards.example/jobs/1",
           frameUrls: ["https://embed.example/form"],
@@ -92,7 +92,9 @@ describe("engine calls", () => {
       throw new TypeError("Failed to fetch");
     });
 
-    await expect(status(CONNECTION)).rejects.toMatchObject({
+    const failure = await status(CONNECTION).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(EngineError);
+    expect(failure).toMatchObject({
       status: null,
       message: "Can't reach Nightswatch at http://127.0.0.1:3000",
     });
@@ -101,8 +103,14 @@ describe("engine calls", () => {
   it("refuses a reply it doesn't understand instead of acting on it", async () => {
     engineAnswers(() => Response.json({ match: "prepared" }));
 
-    await expect(
-      matchTab(CONNECTION, { tabUrl: "https://x.example", frameUrls: [] }),
-    ).rejects.toThrow("Nightswatch sent a reply this extension doesn't understand");
+    const failure = await matchTab(CONNECTION, {
+      tabUrl: "https://x.example",
+      frameUrls: [],
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(EngineError);
+    expect(failure).toMatchObject({
+      status: null,
+      message: "Nightswatch sent a reply this extension doesn't understand",
+    });
   });
 });

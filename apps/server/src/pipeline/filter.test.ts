@@ -440,10 +440,19 @@ describe("compilePostingFilter", () => {
       },
     ];
 
-    for (const rules of ruleSets) {
+    const expectedVerdicts: ReadonlyArray<ReadonlyArray<"passed" | "skipped">> = [
+      ["passed", "passed", "passed", "passed", "passed", "passed"],
+      ["passed", "passed", "skipped", "passed", "skipped", "skipped"],
+      ["skipped", "skipped", "skipped", "passed", "skipped", "skipped"],
+      ["passed", "passed", "skipped", "skipped", "skipped", "skipped"],
+    ];
+
+    for (const [ruleIndex, rules] of ruleSets.entries()) {
       const compiled = compilePostingFilter(rules);
-      for (const posting of postings) {
-        expect(compiled(posting)).toEqual(evaluatePostingFilter(posting, rules));
+      for (const [postingIndex, posting] of postings.entries()) {
+        const result = compiled(posting);
+        expect(result.verdict).toBe(expectedVerdicts[ruleIndex]?.[postingIndex]);
+        expect(result).toEqual(evaluatePostingFilter(posting, rules));
       }
     }
   });

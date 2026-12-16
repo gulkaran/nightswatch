@@ -27,7 +27,25 @@ const phone: FormField = {
 };
 
 describe("answer drafts", () => {
-  it("round-trips every answer kind through the editor", () => {
+  it("round-trips all seven answer kinds with concrete draft and saved values", () => {
+    const textField: FormField = {
+      key: "summary",
+      label: "Why this role?",
+      kind: "textarea",
+      required: false,
+      source: "api",
+      options: null,
+    };
+    const textValue = { kind: "text" as const, text: "Built distributed systems" };
+    const textDraft = draftFromValue(textValue);
+    expect(textDraft.text).toBe("Built distributed systems");
+    expect(valueFromDraft(textField, textDraft)).toEqual({ ok: true, value: textValue });
+
+    const picked = { kind: "choice" as const, optionIds: ["1"] };
+    const choiceDraft = draftFromValue(picked);
+    expect(choiceDraft.optionIds).toEqual(["1"]);
+    expect(valueFromDraft(choice, choiceDraft)).toEqual({ ok: true, value: picked });
+
     const school: FormField = {
       key: "f_school",
       label: "School",
@@ -42,11 +60,61 @@ describe("answer drafts", () => {
       accept: ["University of Waterloo"],
       fallbackOptionLabel: "Other",
     };
-    expect(valueFromDraft(school, draftFromValue(search))).toEqual({ ok: true, value: search });
-    const picked = { kind: "choice" as const, optionIds: ["1"] };
-    expect(valueFromDraft(choice, draftFromValue(picked))).toEqual({ ok: true, value: picked });
+    const searchDraft = draftFromValue(search);
+    expect(searchDraft).toMatchObject({
+      query: "Waterloo",
+      accept: "University of Waterloo",
+      fallback: "Other",
+    });
+    expect(valueFromDraft(school, searchDraft)).toEqual({ ok: true, value: search });
+
+    const booleanField: FormField = {
+      key: "relocate",
+      label: "Willing to relocate?",
+      kind: "boolean",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const yesValue = { kind: "boolean" as const, value: true };
+    const yesDraft = draftFromValue(yesValue);
+    expect(yesDraft.boolean).toBe("yes");
+    expect(valueFromDraft(booleanField, yesDraft)).toEqual({ ok: true, value: yesValue });
+    const noValue = { kind: "boolean" as const, value: false };
+    const noDraft = draftFromValue(noValue);
+    expect(noDraft.boolean).toBe("no");
+    expect(valueFromDraft(booleanField, noDraft)).toEqual({ ok: true, value: noValue });
+
     const number = { kind: "phone" as const, e164: "+16475128096", region: "CA" };
-    expect(valueFromDraft(phone, draftFromValue(number))).toEqual({ ok: true, value: number });
+    const phoneDraft = draftFromValue(number);
+    expect(phoneDraft).toMatchObject({ region: "CA", phone: "+16475128096" });
+    expect(valueFromDraft(phone, phoneDraft)).toEqual({ ok: true, value: number });
+
+    const fileField: FormField = {
+      key: "resume",
+      label: "Resume",
+      kind: "file",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const fileValue = { kind: "file" as const, asset: "tailored_resume" as const };
+    const fileDraft = draftFromValue(fileValue);
+    expect(fileDraft.asset).toBe("tailored_resume");
+    expect(valueFromDraft(fileField, fileDraft)).toEqual({ ok: true, value: fileValue });
+
+    const dateField: FormField = {
+      key: "start_date",
+      label: "Earliest start date",
+      kind: "date",
+      required: false,
+      source: "api",
+      options: null,
+    };
+    const dateValue = { kind: "date" as const, iso: "2026-06-01" };
+    const dateDraft = draftFromValue(dateValue);
+    expect(dateDraft.date).toBe("2026-06-01");
+    expect(valueFromDraft(dateField, dateDraft)).toEqual({ ok: true, value: dateValue });
   });
 
   it("keeps typeahead labels that contain commas whole", () => {
@@ -63,7 +131,9 @@ describe("answer drafts", () => {
       query: "Toronto, Ontario, Canada",
       accept: ["Toronto, Ontario, Canada", "Toronto, ON"],
     };
-    expect(valueFromDraft(city, draftFromValue(place))).toEqual({ ok: true, value: place });
+    const draft = draftFromValue(place);
+    expect(draft.accept).toBe("Toronto, Ontario, Canada | Toronto, ON");
+    expect(valueFromDraft(city, draft)).toEqual({ ok: true, value: place });
   });
 
   it("reads a typed phone number for the chosen region", () => {

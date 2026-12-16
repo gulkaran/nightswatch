@@ -137,13 +137,25 @@ it("sends the observed edit once after the submitting frame navigates", async ()
 
 it("ignores confirmation for a form that matched another application", async () => {
   probe.mockResolvedValue(success);
-  await click("app-2");
+  expect(await click("app-2")).toEqual({ ok: true, value: null });
   expect(submitted).not.toHaveBeenCalled();
 });
 
-it("expires an unconfirmed click before a later visit to the confirmation page", async () => {
+it("confirms just before the 120-second deadline", async () => {
   const response = click();
-  await vi.advanceTimersByTimeAsync(121000);
+  await vi.advanceTimersByTimeAsync(119_000);
+  probe.mockResolvedValue(success);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await response).toEqual({ ok: true, value: null });
+  expect(submitted).toHaveBeenCalledExactlyOnceWith(
+    "http://localhost:3000/api/extension/applications/app-1/submitted",
+    { reports: [report] },
+  );
+});
+
+it("expires an unconfirmed click after the 120-second deadline", async () => {
+  const response = click();
+  await vi.advanceTimersByTimeAsync(121_000);
   probe.mockResolvedValue(success);
   await vi.advanceTimersByTimeAsync(1000);
   expect(await response).toEqual({ ok: true, value: null });

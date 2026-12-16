@@ -7,6 +7,7 @@ import {
   ApplicationStatusSchema,
   type Board,
   BoardSchema,
+  type BoardTarget,
   type ChatMessage,
   ChatMessageSchema,
   type DaemonState,
@@ -43,7 +44,7 @@ import {
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { BOARD_INSERT_BATCH_SIZE, boardIdFor } from "../../boards/repo.js";
-import { STARTER_BOARDS } from "../../boards/starter.js";
+import { CURATED_STARTER_BOARDS, getStarterBoards } from "../../boards/starter.js";
 import { standardProfileFields } from "../../prepare/capture-form.js";
 import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
@@ -156,6 +157,12 @@ interface ScenarioDataset {
   fields: ApplicationField[];
   traceSteps: TraceStep[];
   chatMessages: ChatMessage[];
+}
+
+export type ScenarioCatalogMode = "full" | "curated";
+
+export interface SeedScenarioOptions {
+  catalog?: ScenarioCatalogMode;
 }
 
 export interface SeedResult {
@@ -1577,10 +1584,11 @@ function buildNotionFinding(options: {
  * never re-adds a board a scenario left out. Overrides are keyed by board ID.
  */
 function buildStarterBoards(
+  starterTargets: readonly BoardTarget[],
   createdAt: string,
   overrides: Readonly<Record<string, Partial<Board>>> = {},
 ): Board[] {
-  return STARTER_BOARDS.map((target) => {
+  return starterTargets.map((target) => {
     const id = boardIdFor(target.source, target.boardToken);
     return BoardSchema.parse({
       ...target,
@@ -1682,9 +1690,13 @@ function buildReadyToSubmitBundles() {
   return [discord, openai, palantir, huggingface];
 }
 
-function buildPolledStarterBoards(createdAt: string, polledAt: string): Board[] {
+function buildPolledStarterBoards(
+  starterTargets: readonly BoardTarget[],
+  createdAt: string,
+  polledAt: string,
+): Board[] {
   const healthy = Object.fromEntries(
-    STARTER_BOARDS.map((target) => [
+    starterTargets.map((target) => [
       boardIdFor(target.source, target.boardToken),
       {
         lastPolledAt: polledAt,
@@ -1695,7 +1707,7 @@ function buildPolledStarterBoards(createdAt: string, polledAt: string): Board[] 
       },
     ]),
   );
-  return buildStarterBoards(createdAt, {
+  return buildStarterBoards(starterTargets, createdAt, {
     ...healthy,
     "board-lever-zoox": { status: "paused", updatedAt: polledAt },
     "board-greenhouse-discord": {
@@ -1711,7 +1723,10 @@ function buildPolledStarterBoards(createdAt: string, polledAt: string): Board[] 
   });
 }
 
-function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
+function buildScenarioDataset(
+  scenario: SeedScenario,
+  starterTargets: readonly BoardTarget[],
+): ScenarioDataset {
   switch (scenario) {
     case "fresh":
       return {
@@ -1725,7 +1740,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         settings: { autoPrepare: false, autoSubmit: false },
         profiles: [],
         knowledgeDocs: [],
-        boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
+        boards: buildStarterBoards(starterTargets, "2026-04-15T18:00:00.000Z"),
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
@@ -1746,7 +1761,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         settings: { autoPrepare: false, autoSubmit: false },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
-        boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
+        boards: buildStarterBoards(starterTargets, "2026-04-15T18:00:00.000Z"),
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
@@ -1843,7 +1858,11 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         settings: { autoPrepare: true, autoSubmit: true },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
-        boards: buildPolledStarterBoards("2026-04-15T18:00:00.000Z", "2026-04-15T19:00:00.000Z"),
+        boards: buildPolledStarterBoards(
+          starterTargets,
+          "2026-04-15T18:00:00.000Z",
+          "2026-04-15T19:00:00.000Z",
+        ),
         jobPostings: [
           stripe.posting,
           linear.posting,
@@ -1972,7 +1991,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         settings: { autoPrepare: true, autoSubmit: false },
         profiles: [createBaseProfile()],
         knowledgeDocs: createBaseKnowledgeDocs(),
-        boards: buildStarterBoards("2026-04-15T18:00:00.000Z"),
+        boards: buildStarterBoards(starterTargets, "2026-04-15T18:00:00.000Z"),
         jobPostings: [
           notion.posting,
           ramp.posting,
@@ -2006,7 +2025,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
         profiles: [{ ...createBaseProfile(), phone: "+1 415 555 0134" }],
         knowledgeDocs: createBaseKnowledgeDocs(),
         boards: (() => {
-          const starter = buildStarterBoards(createdAt);
+          const starter = buildStarterBoards(starterTargets, createdAt);
           const hfId = boardIdFor("workable", "huggingface");
           if (starter.some((board) => board.id === hfId)) {
             return starter;
@@ -2113,9 +2132,12 @@ export function seedScenario(
   db: AppDatabase,
   sqlite: SqliteDatabase,
   rawScenario: SeedScenario,
+  options: SeedScenarioOptions = {},
 ): SeedResult {
   const scenario = SeedScenarioSchema.parse(rawScenario);
-  const dataset = buildScenarioDataset(scenario);
+  const catalog = options.catalog ?? "full";
+  const starterTargets = catalog === "curated" ? CURATED_STARTER_BOARDS : getStarterBoards();
+  const dataset = buildScenarioDataset(scenario, starterTargets);
 
   const runTransaction = sqlite.transaction(() => {
     db.delete(aiUsage).run();

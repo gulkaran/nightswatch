@@ -4,11 +4,9 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgenticMcpServerConfig,
-  DEFAULT_AGENTIC_TIMEOUT_MS,
   buildAgenticCommand,
   createAgenticStreamTracker,
   createCliAgenticRunner,
-  formatCodexMcpConfigOverride,
   parseAgenticStreamOutput,
 } from "./agentic-runner.js";
 import {
@@ -96,7 +94,12 @@ describe("buildAgenticCommand", () => {
     expect(spec.args).toContain("/tmp/run-1");
     expect(spec.args).toContain("--add-dir");
     expect(spec.args).toContain("/data/knowledge");
-    expect(spec.args).toContain(formatCodexMcpConfigOverride(SAMPLE_MCP));
+    const mcpOverride = spec.args.find((arg) => arg.startsWith("mcp_servers.resume="));
+    expect(mcpOverride).toBeDefined();
+    expect(mcpOverride).toContain('command="/usr/local/bin/node"');
+    expect(mcpOverride).toContain('args=["/app/dist/resume/edit-mcp.js"]');
+    expect(mcpOverride).toContain('"NIGHTSWATCH_RUN_DIR"="/tmp/run-1"');
+    expect(mcpOverride).toContain('"NIGHTSWATCH_DATA_DIR"="/data"');
     expect(spec.args.at(-1)).toBe("-");
     expect(spec.stdin).toContain("SYS");
     expect(spec.stdin).toContain("USER");
@@ -274,6 +277,21 @@ describe("parseAgenticStreamOutput", () => {
         },
       }),
     );
+    tracker.pushLine(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "msg_01",
+          model: "claude-sonnet-4-6",
+          usage: {
+            input_tokens: 1200,
+            cache_read_input_tokens: 3000,
+            output_tokens: 250,
+          },
+          content: [],
+        },
+      }),
+    );
 
     const midSnapshot = tracker.getSnapshot("running");
     expect(midSnapshot.model).toBe("claude-sonnet-4-6");
@@ -403,7 +421,7 @@ describe("createCliAgenticRunner", () => {
 
     expect(executor).toHaveBeenCalledTimes(1);
     expect(capturedSpec).not.toBeNull();
-    expect(capturedTimeout).toBe(DEFAULT_AGENTIC_TIMEOUT_MS);
+    expect(capturedTimeout).toBe(600_000);
     expect(configExistedDuringRun).toBe(true);
     expect(fs.existsSync(configPathUsed)).toBe(false);
     expect(onUsage).toHaveBeenCalledTimes(1);

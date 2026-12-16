@@ -4,14 +4,14 @@ import { fileURLToPath } from "node:url";
 import type { ApplicationField, FieldAnswer, FormField, ResumeDocument } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { type DatabaseHandle, openDatabase } from "../db/client.js";
+import type { DatabaseHandle } from "../db/client.js";
 import {
   listApplicationFields,
   updateFieldAnswerByUser,
   upsertFormFields,
 } from "../db/fields-repo.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
 import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
 import { draftAnswers } from "./draft-answers.js";
@@ -38,9 +38,9 @@ async function setup(
     externalId: "7776330",
   },
 ): Promise<DatabaseHandle> {
-  const handle = openDatabase(":memory:");
+  const handle = openTestDatabase();
   handles.push(handle);
-  seedScenario(handle.db, handle.sqlite, "active-autopilot");
+  seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
   const profile = handle.db.select().from(candidateProfiles).get();
   if (!profile) {
     throw new Error("seed has no profile");

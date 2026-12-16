@@ -93,11 +93,18 @@ export function loadStarterBoards(
   return Object.freeze([...merged.values()]);
 }
 
+let cachedStarterBoards: readonly BoardTarget[] | null = null;
+
 /**
  * Starter boards inserted into the SQLite `boards` catalog on every boot.
  * Existing rows are never overwritten, so pausing or retiring a starter board sticks.
  */
-export const STARTER_BOARDS: readonly BoardTarget[] = loadStarterBoards();
+export function getStarterBoards(): readonly BoardTarget[] {
+  if (cachedStarterBoards === null) {
+    cachedStarterBoards = loadStarterBoards();
+  }
+  return cachedStarterBoards;
+}
 
 /**
  * Extracts active multi-tenant ATS boards from SQLite into a deterministic, deduplicated,

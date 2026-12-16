@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type FormField, FormFieldSchema } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { captureFormSchema, standardProfileFields } from "./capture-form.js";
+import { captureFormSchema } from "./capture-form.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 
@@ -294,18 +294,7 @@ describe("captureFormSchema", () => {
 
   it("starts Lever and assisted boards from the standard profile fields without a request", async () => {
     const requested: string[] = [];
-    for (const source of ["lever", "rippling"] as const) {
-      const captured = await captureFormSchema(
-        { source, boardToken: "acme", externalId: "abc" },
-        { fetchImpl: routeFetch({}, requested) },
-      );
-      expect(captured.source).toBe("profile");
-      expect(captured.fields).toEqual(standardProfileFields());
-    }
-    expect(requested).toEqual([]);
-    expect(
-      standardProfileFields().map((field) => [field.label, field.kind, field.required]),
-    ).toEqual([
+    const expectedFields = [
       ["First name", "text", true],
       ["Last name", "text", true],
       ["Email", "text", true],
@@ -315,6 +304,21 @@ describe("captureFormSchema", () => {
       ["GitHub", "text", false],
       ["Website", "text", false],
       ["Resume/CV", "file", true],
-    ]);
+    ];
+    for (const source of ["lever", "rippling"] as const) {
+      const captured = await captureFormSchema(
+        { source, boardToken: "acme", externalId: "abc" },
+        { fetchImpl: routeFetch({}, requested) },
+      );
+      expect(captured.source).toBe("profile");
+      expect(captured.fields.map((field) => [field.label, field.kind, field.required])).toEqual(
+        expectedFields,
+      );
+      for (const field of captured.fields) {
+        expect(FormFieldSchema.parse(field)).toEqual(field);
+        expect(field.source).toBe("profile");
+      }
+    }
+    expect(requested).toEqual([]);
   });
 });

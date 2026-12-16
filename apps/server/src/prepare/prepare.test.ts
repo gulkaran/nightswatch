@@ -13,9 +13,9 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { type DatabaseHandle, openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
+import type { DatabaseHandle } from "../db/client.js";
 import { jobPostings, prepareJobs } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createPairingCode, pairExtension } from "../extension/pairing.js";
 import { createApp } from "../http/app.js";
@@ -31,10 +31,10 @@ const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testda
 const ASHBY_FORM_URL = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting";
 const ASHBY_FORM = fs.readFileSync(path.join(TESTDATA, "ashby-openai-240d459b.json"), "utf8");
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -91,8 +91,8 @@ function createHarness(options: HarnessOptions = {}) {
   const handle =
     options.handle ??
     (() => {
-      const opened = openDatabase(":memory:");
-      seedScenario(opened.db, opened.sqlite, "manual-review");
+      const opened = openTestDatabase();
+      seedTestScenario(opened.db, opened.sqlite, "manual-review");
       cleanups.push(() => opened.close());
       return opened;
     })();
@@ -214,6 +214,7 @@ function createHarness(options: HarnessOptions = {}) {
     validateFinalTex,
     providerWhichImpl: () => null,
   });
+  cleanups.push(() => app.drainQueues());
 
   const prepare = (postingId: string) =>
     app.request(`/api/postings/${postingId}/prepare`, { method: "POST" });

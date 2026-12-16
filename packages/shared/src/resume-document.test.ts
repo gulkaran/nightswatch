@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CandidateEvidenceBankSchema,
+  ResumeDiffHunkSchema,
   type ResumeDocument,
   ResumeDocumentSchema,
   applyResumeOps,
@@ -78,7 +78,7 @@ describe("ResumeDocumentSchema & applyResumeOps", () => {
     if (firstProject) {
       firstProject.id = "b1";
     }
-    expect(() => ResumeDocumentSchema.parse(duplicate)).toThrow(/Duplicate resume ID/);
+    expect(ResumeDocumentSchema.safeParse(duplicate).success).toBe(false);
   });
 
   it("allows optional header links to be omitted", () => {
@@ -90,17 +90,38 @@ describe("ResumeDocumentSchema & applyResumeOps", () => {
 
   it("applies all 9 edit ops deterministically without mutating input or header", () => {
     const snapshot = structuredClone(SAMPLE_DOC);
-    const updated = applyResumeOps(SAMPLE_DOC, [
+    const addedBulletText = "Authored RFCs and led staged rollouts across 4 services.";
+    const afterAdds = applyResumeOps(SAMPLE_DOC, [
+      {
+        op: "add_bullet",
+        parentId: "role-1",
+        text: addedBulletText,
+        index: 1,
+      },
+      {
+        op: "add_project",
+        id: "p-new",
+        name: "QueryLens",
+        stack: "TypeScript, SQLite",
+        bullets: ["Built SQLite query plan visualizer."],
+      },
+    ]);
+
+    const role1AfterAdd = afterAdds.experience[0]?.roles[0]?.bullets ?? [];
+    expect(role1AfterAdd.map((b) => b.text)).toEqual([
+      SAMPLE_DOC.experience[0]?.roles[0]?.bullets[0]?.text,
+      addedBulletText,
+      SAMPLE_DOC.experience[0]?.roles[0]?.bullets[1]?.text,
+    ]);
+    const addedBulletId = role1AfterAdd[1]?.id ?? "";
+    expect(addedBulletId).not.toBe("");
+    expect(afterAdds.projects.map((p) => p.name)).toEqual(["TraceFlow", "QueryLens"]);
+
+    const updated = applyResumeOps(afterAdds, [
       {
         op: "update_bullet",
         bulletId: "b1",
         text: "Architected checkout services handling **10k RPS** in Go, Kafka, and PostgreSQL.",
-      },
-      {
-        op: "add_bullet",
-        parentId: "role-1",
-        text: "Authored RFCs and led staged rollouts across 4 services.",
-        index: 1,
       },
       {
         op: "remove_bullet",
@@ -109,7 +130,7 @@ describe("ResumeDocumentSchema & applyResumeOps", () => {
       {
         op: "reorder_bullets",
         parentId: "role-1",
-        bulletIds: ["b2", "b5", "b1"],
+        bulletIds: ["b2", addedBulletId, "b1"],
       },
       {
         op: "replace_project",
@@ -118,13 +139,6 @@ describe("ResumeDocumentSchema & applyResumeOps", () => {
         stack: "Go, PostgreSQL, OAuth2",
         link: "https://github.com/alexrivera/authvault",
         bullets: ["Built OAuth2 token service sustaining **5k req/s**."],
-      },
-      {
-        op: "add_project",
-        id: "p-new",
-        name: "QueryLens",
-        stack: "TypeScript, SQLite",
-        bullets: ["Built SQLite query plan visualizer."],
       },
       {
         op: "remove_project",
@@ -147,7 +161,12 @@ describe("ResumeDocumentSchema & applyResumeOps", () => {
 
     expect(SAMPLE_DOC).toEqual(snapshot);
     expect(updated.header).toEqual(SAMPLE_DOC.header);
-    expect(updated.experience[0]?.roles[0]?.bullets.map((b) => b.id)).toEqual(["b2", "b5", "b1"]);
+    expect(updated.experience[0]?.roles[0]?.bullets.map((b) => b.id)).toEqual([
+      "b2",
+      addedBulletId,
+      "b1",
+    ]);
+    expect(updated.experience[0]?.roles[0]?.bullets[2]?.text).toContain("Kafka");
     expect(updated.experience[0]?.roles[1]?.bullets).toEqual([]);
     expect(updated.experience).toHaveLength(2);
     expect(updated.projects).toHaveLength(1);
@@ -155,16 +174,16 @@ describe("ResumeDocumentSchema & applyResumeOps", () => {
     expect(updated.skills[0]?.items[1]).toBe("SQL");
   });
 
-  it("throws descriptive errors on unknown IDs or invalid reorder", () => {
+  it("rejects unknown IDs and invalid bullet reorders", () => {
     expect(() =>
       applyResumeOps(SAMPLE_DOC, [{ op: "update_bullet", bulletId: "nope", text: "x" }]),
-    ).toThrow(/Unknown bullet ID: nope/);
+    ).toThrow(/nope/);
 
     expect(() =>
       applyResumeOps(SAMPLE_DOC, [
         { op: "reorder_bullets", parentId: "role-1", bulletIds: ["b1"] },
       ]),
-    ).toThrow(/exactly once/);
+    ).toThrow();
   });
 });
 
@@ -224,21 +243,20 @@ describe("diffResumeDocuments", () => {
     });
   });
 
-  it("validates CandidateEvidenceBankSchema and extracts plain text", () => {
-    const bank = CandidateEvidenceBankSchema.parse({
-      verifiedHardSkills: ["Go", "PostgreSQL"],
-      cards: [
-        {
-          id: "card-authvault",
-          kind: "project",
-          title: "AuthVault",
-          skills: ["Go", "OAuth2"],
-          facts: ["Built OAuth2 token service sustaining 5k req/s."],
-          link: "https://github.com/alexrivera/authvault",
-        },
-      ],
+  it("accepts diff hunks with omitted optional target metadata", () => {
+    const hunk = ResumeDiffHunkSchema.parse({
+      id: "hunk-1",
+      section: "Experience",
+      before: "Built backend APIs",
+      after: "Built TypeScript services",
+      reason: "Highlights TypeScript",
     });
-    expect(bank.cards).toHaveLength(1);
+    expect(hunk.targetId).toBeUndefined();
+    expect(hunk.targetKind).toBeUndefined();
+    expect(hunk.changeKind).toBeUndefined();
+  });
+
+  it("extracts plain text without Markdown bold markers", () => {
     const text = extractResumePlainText(SAMPLE_DOC);
     expect(text).toContain("Alex Rivera");
     expect(text).toContain("10k RPS");

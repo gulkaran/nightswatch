@@ -43,6 +43,12 @@ describe("the submitting frame after a user click", () => {
   );
 
   it("does not infer success from Workday step changes", () => {
-    expect(confirmationState("workday", form, form, true)).toBe("unrelated");
+    const stepOne = new URL(
+      "https://acme.wd5.myworkdayjobs.com/en-US/External/job/R-123/apply/autofillWithResume",
+    );
+    const stepTwo = new URL(
+      "https://acme.wd5.myworkdayjobs.com/en-US/External/job/R-123/apply/myInformation",
+    );
+    expect(confirmationState("workday", stepOne, stepTwo, true)).toBe("unrelated");
   });
 });

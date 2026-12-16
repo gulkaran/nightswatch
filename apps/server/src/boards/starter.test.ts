@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import type { BoardTarget } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
 import { boards } from "../db/schema.js";
+import { openTestDatabase } from "../db/test-db.js";
 import { addBoard, ensureStarterBoards, findBoard, searchBoards, setBoardStatus } from "./repo.js";
 import {
   BoardSnapshotSchema,
@@ -68,7 +68,7 @@ describe("board starter catalog & snapshot", () => {
   });
 
   it("inserts 1,200+ starter boards in batches and leaves paused/retired boards untouched", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       handle.db.delete(boards).run();
 
@@ -101,7 +101,7 @@ describe("board starter catalog & snapshot", () => {
   });
 
   it("exports active multi-tenant ATS boards deterministically, excluding company and non-active boards", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const dir = createTempDir();
     try {
       handle.db.delete(boards).run();
@@ -164,7 +164,7 @@ describe("board starter catalog & snapshot", () => {
         total: 3,
         bySource: { greenhouse: 2, lever: 1 },
       });
-      expect(fs.existsSync(`${outPath}.tmp`)).toBe(false);
+      expect(fs.readdirSync(dir)).toEqual(["snapshot.json"]);
 
       const parsed = BoardSnapshotSchema.parse(JSON.parse(fs.readFileSync(outPath, "utf8")));
       expect(parsed).toEqual(snapshot);

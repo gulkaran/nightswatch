@@ -9,6 +9,7 @@ import type {
   VerificationCodePrompt,
 } from "@nightswatch/form-driver";
 import {
+  type AnswerValue,
   type ApplicationDetail,
   ApplicationDetailSchema,
   type FillReport,
@@ -21,8 +22,8 @@ import {
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { type DatabaseHandle, openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
+import type { DatabaseHandle } from "../db/client.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { pollGmailVerificationCode } from "../gmail/service.js";
 import { createApp } from "../http/app.js";
@@ -53,10 +54,10 @@ const GREENHOUSE = { app: "app-discord-data-eng", posting: "job-discord-data-eng
 const ASHBY = { app: "app-openai-research-eng", posting: "job-openai-research-eng" };
 const LEVER = { app: "app-palantir-abp", posting: "job-palantir-abp" };
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) {
-    cleanup();
+    await cleanup();
   }
 });
 
@@ -67,6 +68,7 @@ interface PageScript {
   pageOnly?: FormField[];
   /** Reports these fields as holding nothing, whatever the plan says. */
   failing?: string[];
+  observedOverrides?: Record<string, AnswerValue>;
   blockerAfterFill?: PageBlocker;
   confirmation?: ConfirmationWait;
   confirmationSequence?: ConfirmationWait[];
@@ -130,12 +132,13 @@ function fakeBrowser(script: PageScript = {}) {
         stable: true,
         fields: entries.map(({ field, answer }) => {
           const failing = script.failing?.includes(field.key) ?? false;
+          const observed = failing ? null : (script.observedOverrides?.[field.key] ?? answer.value);
           return {
             field,
             status:
               answer.status === "unresolved" ? "unresolved" : failing ? "mismatch" : "verified",
             expected: answer.value,
-            observed: failing ? null : answer.value,
+            observed,
             detail: failing ? "The page held nothing" : null,
           };
         }),
@@ -182,8 +185,8 @@ function createHarness(options: HarnessOptions = {}) {
   const handle =
     options.handle ??
     (() => {
-      const opened = openDatabase(":memory:");
-      seedScenario(opened.db, opened.sqlite, options.scenario ?? "ready-to-submit");
+      const opened = openTestDatabase();
+      seedTestScenario(opened.db, opened.sqlite, options.scenario ?? "ready-to-submit");
       cleanups.push(() => opened.close());
       return opened;
     })();
@@ -250,6 +253,7 @@ function createHarness(options: HarnessOptions = {}) {
       gmailPollIntervalMs: 10,
     },
   });
+  cleanups.push(() => app.drainQueues());
 
   const submit = (applicationId: string) =>
     app.request(`/api/applications/${applicationId}/submit`, { method: "POST" });
@@ -297,6 +301,10 @@ function finished(detailed: ApplicationDetail) {
 
 it("records an external submission once without sending or guessing answers", async () => {
   const harness = createHarness();
+  const before = await harness.detail(WORKABLE.app);
+  const originalKeys = before.fields.map((field) => field.field.key);
+  expect(originalKeys.length).toBeGreaterThan(0);
+
   const mark = () =>
     harness.app.request(`/api/applications/${WORKABLE.app}/submitted`, { method: "POST" });
   expect((await mark()).status).toBe(200);
@@ -304,8 +312,10 @@ it("records an external submission once without sending or guessing answers", as
   const detail = await harness.detail(WORKABLE.app);
   expect(detail.application.status).toBe("submitted");
   expect(detail.readOnly).toBe(true);
+  expect(detail.fields.map((field) => field.field.key)).toEqual(originalKeys);
   expect(detail.fields.every((field) => field.submittedValue === null)).toBe(true);
   expect(detail.submitRun).toBeNull();
+  expect(harness.browser.opened).toHaveLength(0);
   expect(
     harness.events.filter(
       (event) => event.type === "application.updated" && event.status === "submitted",
@@ -316,7 +326,13 @@ it("records an external submission once without sending or guessing answers", as
 
 describe("Submit Runner", () => {
   it("submits on the user's Submit, records what the page held, and keeps the screenshot", async () => {
-    const harness = createHarness();
+    const normalizedEmail: AnswerValue = {
+      kind: "text",
+      text: "ALEX.RIVERA@EXAMPLE.COM",
+    };
+    const harness = createHarness({
+      page: { observedOverrides: { email: normalizedEmail } },
+    });
     const resume = path.join(harness.dataDir, "artifacts/resumes", `${WORKABLE.app}.pdf`);
     fs.mkdirSync(path.dirname(resume), { recursive: true });
     fs.writeFileSync(resume, "%PDF-1.4\n");
@@ -332,8 +348,15 @@ describe("Submit Runner", () => {
     expect(run).toMatchObject({ id: queued.run.id, outcome: "submitted", hasScreenshot: true });
     expect(run.finalUrl).toBe("https://apply.workable.com/huggingface/j/19A136F8E2/apply/");
     expect(run.fillReport?.fields.every((entry) => entry.status === "verified")).toBe(true);
+    expect(done.fields.length).toBeGreaterThan(0);
+    expect(done.fields.map((entry) => entry.field.key)).toContain("email");
     for (const entry of done.fields) {
-      expect(entry.submittedValue).toEqual(entry.answer.value);
+      if (entry.field.key === "email") {
+        expect(entry.submittedValue).toEqual(normalizedEmail);
+        expect(entry.submittedValue).not.toEqual(entry.answer.value);
+      } else {
+        expect(entry.submittedValue).toEqual(entry.answer.value);
+      }
     }
     expect(harness.browser.clicks).toBe(1);
     expect(harness.browser.opened[0]?.input.files.tailored_resume?.name).toBe(
@@ -457,8 +480,8 @@ describe("Submit Runner", () => {
   });
 
   it("marks a click with no confirmation submit_unconfirmed and never runs it again", async () => {
-    const handle = openDatabase(":memory:");
-    seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
     cleanups.push(() => handle.close());
     const harness = createHarness({ handle, page: { confirmation: { kind: "timeout" } } });
     await harness.submit(WORKABLE.app);
@@ -620,8 +643,8 @@ describe("Submit Runner", () => {
   });
 
   it("restarts a run stopped before its click and never repeats one stopped after it", async () => {
-    const handle = openDatabase(":memory:");
-    seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
     cleanups.push(() => handle.close());
     enqueueSubmit(handle.db, WORKABLE.app, "user");
     enqueueSubmit(handle.db, GREENHOUSE.app, "user");
@@ -650,20 +673,77 @@ describe("Submit Runner", () => {
   });
 
   it("counts each board's finished runs by outcome", async () => {
-    const harness = createHarness({ page: { confirmation: { kind: "timeout" } } });
-    await harness.submit(WORKABLE.app);
-    await harness.settled(WORKABLE.app);
-    await harness.submit(GREENHOUSE.app);
-    await harness.settled(GREENHOUSE.app);
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
+    cleanups.push(() => handle.close());
 
-    const res = await harness.app.request("/api/submit/outcomes");
+    const errorHarness = createHarness({
+      handle,
+      page: { openError: new Error("net::ERR_CONNECTION_RESET") },
+    });
+    expect((await errorHarness.submit(GREENHOUSE.app)).status).toBe(202);
+    await errorHarness.settled(GREENHOUSE.app);
+
+    const captchaHarness = createHarness({
+      handle,
+      dataDir: errorHarness.dataDir,
+      page: {
+        form: {
+          kind: "blocked",
+          blocker: { kind: "captcha", detail: "The page shows a reCAPTCHA challenge" },
+        },
+      },
+    });
+    const secondRes = await captchaHarness.submit(GREENHOUSE.app);
+    expect(secondRes.status).toBe(202);
+    const secondQueued = SubmitApplicationResponseSchema.parse(await secondRes.json());
+    await vi.waitFor(
+      async () => {
+        const current = await captchaHarness.detail(GREENHOUSE.app);
+        expect(current.submitRun?.id).toBe(secondQueued.run.id);
+        expect(current.submitRun?.status).toBe("finished");
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+
+    const timeoutHarness = createHarness({
+      handle,
+      dataDir: errorHarness.dataDir,
+      page: { confirmation: { kind: "timeout" } },
+    });
+    expect((await timeoutHarness.submit(WORKABLE.app)).status).toBe(202);
+    await timeoutHarness.settled(WORKABLE.app);
+
+    const res = await timeoutHarness.app.request("/api/submit/outcomes");
     expect(res.status).toBe(200);
     const { boards } = SubmitOutcomesResponseSchema.parse(await res.json());
-    expect(boards.map((board) => [board.source, board.runs, board.outcomes.unconfirmed])).toEqual([
-      ["greenhouse", 1, 1],
-      ["workable", 1, 1],
+    expect(
+      boards.map((board) => ({
+        source: board.source,
+        runs: board.runs,
+        error: board.outcomes.error,
+        captcha: board.outcomes.captcha,
+        unconfirmed: board.outcomes.unconfirmed,
+        captchaRate: board.captchaRate,
+      })),
+    ).toEqual([
+      {
+        source: "greenhouse",
+        runs: 2,
+        error: 1,
+        captcha: 1,
+        unconfirmed: 0,
+        captchaRate: 0.5,
+      },
+      {
+        source: "workable",
+        runs: 1,
+        error: 0,
+        captcha: 0,
+        unconfirmed: 1,
+        captchaRate: 0,
+      },
     ]);
-    expect(boards[0]?.captchaRate).toBe(0);
   });
 
   it("pauses for a manual security code via HTTP and confirms after entering it", async () => {
@@ -721,8 +801,8 @@ describe("Submit Runner", () => {
       inputSelectors: Array.from({ length: 8 }, (_, i) => `#security-input-${i}`),
       submitSelector: 'form#application-form button[type="submit"]',
     };
-    const handle = openDatabase(":memory:");
-    seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
     cleanups.push(() => handle.close());
     updateAppSettings(handle.db, {
       connections: {
@@ -778,8 +858,8 @@ describe("Submit Runner", () => {
   });
 
   it("recovers awaiting_verification_code runs on restart as verification_code_timeout", async () => {
-    const handle = openDatabase(":memory:");
-    seedScenario(handle.db, handle.sqlite, "ready-to-submit");
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
     cleanups.push(() => handle.close());
     enqueueSubmit(handle.db, GREENHOUSE.app, "user");
     const runId = claimNextSubmitRun(handle.db);

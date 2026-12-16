@@ -1,20 +1,17 @@
 import {
   ApiError,
+  type ApiErrorCode,
   type FetchLike,
   completeOnboarding,
   createBoard,
   createExtensionPairingCode,
-  dismissCompany,
   dismissPosting,
   fetchApplicationDetail,
-  fetchApplications,
   fetchBoards,
-  fetchHealth,
   fetchMissionControl,
   fetchPairedExtensions,
   ingestJobUrl,
   loginWithToken,
-  markMissionControlVisited,
   openFinding,
   parseSseEvent,
   preparePosting,
@@ -23,7 +20,6 @@ import {
   submitApplication,
   submitVerificationCode,
   testGmailConnection,
-  triggerBoardScan,
   updateApplicationField,
   updateDaemonState,
   updateProfileSettings,
@@ -32,24 +28,97 @@ import { buildHighlightSegments } from "@/lib/highlight";
 import type {
   ApplicationDetail,
   ApplicationField,
-  HealthResponse,
   KeywordSpan,
   MissionControlResponse,
 } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 
-function createJsonFetch(
+interface RecordedRequest {
+  url: string;
+  method: string;
+  body: unknown;
+}
+
+function createRecordedFetch(
   status: number,
   body: unknown,
-  onRequest?: (url: string, init?: RequestInit) => void,
-): FetchLike {
-  return async (input, init) => {
+): { fetchImpl: FetchLike; requests: RecordedRequest[] } {
+  const requests: RecordedRequest[] = [];
+  const fetchImpl: FetchLike = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    onRequest?.(url, init);
+    requests.push({
+      url,
+      method: init?.method ?? "GET",
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
+    });
     return new Response(JSON.stringify(body), {
       status,
       headers: { "Content-Type": "application/json" },
     });
+  };
+  return { fetchImpl, requests };
+}
+
+async function expectApiError(
+  promise: Promise<unknown>,
+  expected: { status: number; code: ApiErrorCode; message?: string | RegExp },
+): Promise<void> {
+  let caught: unknown;
+  try {
+    await promise;
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(ApiError);
+  if (caught instanceof ApiError) {
+    expect(caught.status).toBe(expected.status);
+    expect(caught.code).toBe(expected.code);
+    if (typeof expected.message === "string") {
+      expect(caught.message).toBe(expected.message);
+    } else if (expected.message instanceof RegExp) {
+      expect(caught.message).toMatch(expected.message);
+    }
+  }
+}
+
+function makeMissionControlResponse(
+  overrides: Partial<MissionControlResponse> = {},
+): MissionControlResponse {
+  return {
+    onboarded: true,
+    daemonState: "running",
+    lastVisitedAt: "2026-12-04T20:00:00Z",
+    sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
+    activity: {
+      days: [{ date: "2026-12-04", count: 2 }],
+      totalSubmitted: 2,
+      totalMatched: 5,
+      totalInterviews: 1,
+    },
+    usage: {
+      totalTokens: 15000,
+      totalRuns: 2,
+      providers: [
+        {
+          provider: "codex",
+          runs: 2,
+          inputTokens: 12000,
+          outputTokens: 3000,
+          totalTokens: 15000,
+        },
+      ],
+    },
+    thisMonth: {
+      submitted: 2,
+      submittedDelta: 2,
+      matched: 5,
+      matchedDelta: 5,
+    },
+    needsInput: [],
+    working: [],
+    submitted: [],
+    findings: [],
+    ...overrides,
   };
 }
 
@@ -58,7 +127,7 @@ describe("buildHighlightSegments", () => {
     expect(buildHighlightSegments("", [])).toEqual([]);
   });
 
-  it("splits text into plain and matched/missing/stretch keyword segments", () => {
+  it("splits text into plain and matched/missing/stretch keyword segments with unique keys", () => {
     const text = "Build TypeScript systems with Rust and Kubernetes.";
     const spans: KeywordSpan[] = [
       {
@@ -92,38 +161,40 @@ describe("buildHighlightSegments", () => {
 
     const segments = buildHighlightSegments(text, spans);
     expect(segments.map((segment) => segment.text).join("")).toBe(text);
-    expect(segments).toEqual([
-      { kind: "plain", key: "plain-0-6", text: "Build " },
+
+    const keys = segments.map((segment) => segment.key);
+    expect(keys.every((key) => key.length > 0)).toBe(true);
+    expect(new Set(keys).size).toBe(segments.length);
+
+    expect(segments.map(({ key: _key, ...rest }) => rest)).toEqual([
+      { kind: "plain", text: "Build " },
       {
         kind: "keyword",
-        key: "span-k1-6-16",
         spanId: "k1",
         matchKind: "matched",
         category: "technology",
         importance: "required",
         text: "TypeScript",
       },
-      { kind: "plain", key: "plain-16-30", text: " systems with " },
+      { kind: "plain", text: " systems with " },
       {
         kind: "keyword",
-        key: "span-k2-30-34",
         spanId: "k2",
         matchKind: "stretch",
         category: "technology",
         importance: "preferred",
         text: "Rust",
       },
-      { kind: "plain", key: "plain-34-39", text: " and " },
+      { kind: "plain", text: " and " },
       {
         kind: "keyword",
-        key: "span-k3-39-49",
         spanId: "k3",
         matchKind: "missing",
         category: "technology",
         importance: "implied",
         text: "Kubernetes",
       },
-      { kind: "plain", key: "plain-49-50", text: "." },
+      { kind: "plain", text: "." },
     ]);
   });
 
@@ -161,109 +232,63 @@ describe("buildHighlightSegments", () => {
 
     const segments = buildHighlightSegments(text, spans);
     expect(segments.map((segment) => segment.text).join("")).toBe(text);
-    expect(segments.filter((segment) => segment.kind === "keyword")).toHaveLength(2);
-    expect(segments[1]).toEqual({
-      kind: "plain",
-      key: "plain-5-32",
-      text: " <script>alert(1)</script> ",
-    });
+    expect(new Set(segments.map((segment) => segment.key)).size).toBe(segments.length);
+    expect(segments.map(({ key: _key, ...rest }) => rest)).toEqual([
+      {
+        kind: "keyword",
+        spanId: "s1",
+        matchKind: "matched",
+        category: "technology",
+        importance: "required",
+        text: "React",
+      },
+      { kind: "plain", text: " <script>alert(1)</script> " },
+      {
+        kind: "keyword",
+        spanId: "s3",
+        matchKind: "stretch",
+        category: "technology",
+        importance: "preferred",
+        text: "Node",
+      },
+    ]);
   });
 });
 
 describe("API boundary validation", () => {
-  it("validates healthy /api/health responses", async () => {
-    const payload: HealthResponse = {
-      status: "ok",
-      service: "nightswatch-server",
-      version: "0.1.0",
-      authMode: "local",
-      schemaVersion: 1,
-      uptimeSeconds: 42,
-    };
-
-    const result = await fetchHealth(createJsonFetch(200, payload));
-    expect(result).toEqual(payload);
-  });
-
   it("throws ApiError with INVALID_RESPONSE when response violates shared schema", async () => {
-    const badFetch = createJsonFetch(200, { status: "ok", service: "wrong-service" });
+    const { fetchImpl, requests } = createRecordedFetch(200, { onboarded: "not-a-boolean" });
 
-    let caught: unknown;
-    try {
-      await fetchHealth(badFetch);
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(ApiError);
-    if (caught instanceof ApiError) {
-      expect(caught.code).toBe("INVALID_RESPONSE");
-      expect(caught.status).toBe(502);
-    }
+    await expectApiError(fetchMissionControl(fetchImpl), {
+      status: 502,
+      code: "INVALID_RESPONSE",
+      message: /Invalid mission control response/,
+    });
+    expect(requests).toEqual([{ url: "/api/mission-control", method: "GET", body: undefined }]);
   });
 
   it("propagates structured HTTP errors from mission control endpoint", async () => {
-    const failingFetch = createJsonFetch(503, { error: "SQLite database locked" });
+    const { fetchImpl, requests } = createRecordedFetch(503, { error: "SQLite database locked" });
 
-    let caught: unknown;
-    try {
-      await fetchMissionControl(failingFetch);
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(ApiError);
-    if (caught instanceof ApiError) {
-      expect(caught.code).toBe("HTTP_ERROR");
-      expect(caught.status).toBe(503);
-      expect(caught.message).toBe("SQLite database locked");
-    }
+    await expectApiError(fetchMissionControl(fetchImpl), {
+      status: 503,
+      code: "HTTP_ERROR",
+      message: "SQLite database locked",
+    });
+    expect(requests).toEqual([{ url: "/api/mission-control", method: "GET", body: undefined }]);
   });
 
   it("parses valid mission control payload", async () => {
-    const payload: MissionControlResponse = {
-      onboarded: true,
-      daemonState: "running",
-      lastVisitedAt: "2026-12-04T20:00:00Z",
-      sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
-      activity: {
-        days: [{ date: "2026-12-04", count: 2 }],
-        totalSubmitted: 2,
-        totalMatched: 5,
-        totalInterviews: 1,
-      },
-      usage: {
-        totalTokens: 15000,
-        totalRuns: 2,
-        providers: [
-          {
-            provider: "codex",
-            runs: 2,
-            inputTokens: 12000,
-            outputTokens: 3000,
-            totalTokens: 15000,
-          },
-        ],
-      },
-      thisMonth: {
-        submitted: 2,
-        submittedDelta: 2,
-        matched: 5,
-        matchedDelta: 5,
-      },
-      needsInput: [],
-      working: [],
-      submitted: [],
-      findings: [],
-    };
+    const payload = makeMissionControlResponse();
+    const { fetchImpl, requests } = createRecordedFetch(200, payload);
 
-    const result = await fetchMissionControl(createJsonFetch(200, payload));
+    const result = await fetchMissionControl(fetchImpl);
+    expect(requests).toEqual([{ url: "/api/mission-control", method: "GET", body: undefined }]);
     expect(result.daemonState).toBe("running");
     expect(result.sinceLastVisited.matched).toBe(5);
   });
 
   it("encodes id and validates ApplicationDetail payload", async () => {
-    let seenUrl = "";
     const detail: ApplicationDetail = {
       application: {
         id: "app/1",
@@ -321,75 +346,46 @@ describe("API boundary validation", () => {
       traceSteps: [],
       chatCounts: { job_posting: 0, resume: 0, answers: 0 },
     };
+    const { fetchImpl, requests } = createRecordedFetch(200, detail);
 
-    const result = await fetchApplicationDetail(
-      "app/1",
-      createJsonFetch(200, detail, (url) => {
-        seenUrl = url;
-      }),
-    );
+    const result = await fetchApplicationDetail("app/1", fetchImpl);
 
-    expect(seenUrl).toBe("/api/applications/app%2F1");
+    expect(requests).toEqual([
+      { url: "/api/applications/app%2F1", method: "GET", body: undefined },
+    ]);
     expect(result.application.company).toBe("Linear");
   });
 
   it("sends PATCH /api/runtime for daemon state updates and validates MissionControlResponse", async () => {
-    let seenUrl = "";
-    let seenMethod = "";
-    let seenBody = "";
-    const responsePayload: MissionControlResponse = {
-      onboarded: true,
-      daemonState: "paused",
-      lastVisitedAt: "2026-12-04T20:00:00Z",
-      sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
-      activity: {
-        days: [{ date: "2026-12-04", count: 2 }],
-        totalSubmitted: 2,
-        totalMatched: 5,
-        totalInterviews: 1,
-      },
-      usage: {
-        totalTokens: 15000,
-        totalRuns: 2,
-        providers: [
-          {
-            provider: "codex",
-            runs: 2,
-            inputTokens: 12000,
-            outputTokens: 3000,
-            totalTokens: 15000,
-          },
-        ],
-      },
-      thisMonth: {
-        submitted: 2,
-        submittedDelta: 2,
-        matched: 5,
-        matchedDelta: 5,
-      },
-      needsInput: [],
-      working: [],
-      submitted: [],
-      findings: [],
-    };
-    const result = await updateDaemonState(
-      { daemonState: "paused" },
-      createJsonFetch(200, responsePayload, (url, init) => {
-        seenUrl = url;
-        seenMethod = init?.method ?? "";
-        seenBody = typeof init?.body === "string" ? init.body : "";
-      }),
+    const { fetchImpl, requests } = createRecordedFetch(
+      200,
+      makeMissionControlResponse({ daemonState: "paused" }),
     );
+    const result = await updateDaemonState({ daemonState: "paused" }, fetchImpl);
 
-    expect(seenUrl).toBe("/api/runtime");
-    expect(seenMethod).toBe("PATCH");
-    expect(JSON.parse(seenBody)).toEqual({ daemonState: "paused" });
+    expect(requests).toEqual([
+      { url: "/api/runtime", method: "PATCH", body: { daemonState: "paused" } },
+    ]);
     expect(result.daemonState).toBe("paused");
   });
 
   it("sends PATCH /api/settings/profile and parses profile and refiltered summary", async () => {
-    let seenUrl = "";
-    let seenMethod = "";
+    const profileInput = {
+      fullName: "Jordan Lee",
+      email: "jordan@example.com",
+      location: "San Francisco, CA",
+      workAuthorization: "US Citizen",
+      skills: ["TypeScript", "React"],
+      targetRoles: ["Staff Frontend Engineer"],
+      discoveryRules: {
+        targetRoles: ["Staff Frontend Engineer"],
+        excludedTitleKeywords: ["Intern"],
+        requiredSeniority: ["Staff"],
+        allowedRemotePolicies: ["remote" as const],
+        targetLocations: ["United States"],
+        minSalaryUsd: 200000,
+      },
+    };
     const responsePayload = {
       profile: {
         id: "profile-1",
@@ -430,32 +426,14 @@ describe("API boundary validation", () => {
         newlySkippedCount: 3,
       },
     };
+    const { fetchImpl, requests } = createRecordedFetch(200, responsePayload);
 
-    const result = await updateProfileSettings(
-      {
-        fullName: "Jordan Lee",
-        email: "jordan@example.com",
-        location: "San Francisco, CA",
-        workAuthorization: "US Citizen",
-        skills: ["TypeScript", "React"],
-        targetRoles: ["Staff Frontend Engineer"],
-        discoveryRules: {
-          targetRoles: ["Staff Frontend Engineer"],
-          excludedTitleKeywords: ["Intern"],
-          requiredSeniority: ["Staff"],
-          allowedRemotePolicies: ["remote"],
-          targetLocations: ["United States"],
-          minSalaryUsd: 200000,
-        },
-      },
-      createJsonFetch(200, responsePayload, (url, init) => {
-        seenUrl = url;
-        seenMethod = init?.method ?? "";
-      }),
-    );
+    const result = await updateProfileSettings(profileInput, fetchImpl);
 
-    expect(seenUrl).toBe("/api/settings/profile");
-    expect(seenMethod).toBe("PATCH");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe("/api/settings/profile");
+    expect(requests[0]?.method).toBe("PATCH");
+    expect(requests[0]?.body).toMatchObject(profileInput);
     expect(result.profile?.fullName).toBe("Jordan Lee");
     expect(result.refiltered).toEqual({
       evaluatedCount: 42,
@@ -465,9 +443,6 @@ describe("API boundary validation", () => {
   });
 
   it("sends PATCH /api/applications/:id/fields/:fieldKey with a typed answer", async () => {
-    let seenUrl = "";
-    let seenMethod = "";
-    let seenBody = "";
     const updated: ApplicationField = {
       applicationId: "app-1",
       field: {
@@ -488,6 +463,7 @@ describe("API boundary validation", () => {
       submittedValue: null,
       updatedAt: "2026-12-04T20:10:00Z",
     };
+    const { fetchImpl, requests } = createRecordedFetch(200, updated);
 
     const result = await updateApplicationField(
       {
@@ -495,272 +471,175 @@ describe("API boundary validation", () => {
         fieldKey: "question_65173355",
         value: { kind: "choice", optionIds: ["1"] },
       },
-      createJsonFetch(200, updated, (url, init) => {
-        seenUrl = url;
-        seenMethod = init?.method ?? "";
-        seenBody = typeof init?.body === "string" ? init.body : "";
-      }),
+      fetchImpl,
     );
 
-    expect(seenUrl).toBe("/api/applications/app-1/fields/question_65173355");
-    expect(seenMethod).toBe("PATCH");
-    expect(JSON.parse(seenBody)).toEqual({ value: { kind: "choice", optionIds: ["1"] } });
+    expect(requests).toEqual([
+      {
+        url: "/api/applications/app-1/fields/question_65173355",
+        method: "PATCH",
+        body: { value: { kind: "choice", optionIds: ["1"] } },
+      },
+    ]);
     expect(result.answer.origin).toBe("user");
   });
 
   it("queues Prepare with POST /api/postings/:id/prepare", async () => {
-    let seenUrl = "";
-    const result = await preparePosting(
-      "job-1",
-      createJsonFetch(
-        202,
-        {
-          applicationId: "app-1",
-          prepare: {
-            applicationId: "app-1",
-            status: "queued",
-            error: null,
-            attempts: 0,
-            queuedAt: "2026-12-04T20:10:00Z",
-            startedAt: null,
-            finishedAt: null,
-          },
-        },
-        (url) => {
-          seenUrl = url;
-        },
-      ),
-    );
-    expect(seenUrl).toBe("/api/postings/job-1/prepare");
+    const { fetchImpl, requests } = createRecordedFetch(202, {
+      applicationId: "app-1",
+      prepare: {
+        applicationId: "app-1",
+        status: "queued",
+        error: null,
+        attempts: 0,
+        queuedAt: "2026-12-04T20:10:00Z",
+        startedAt: null,
+        finishedAt: null,
+      },
+    });
+    const result = await preparePosting("job-1", fetchImpl);
+    expect(requests).toEqual([
+      { url: "/api/postings/job-1/prepare", method: "POST", body: undefined },
+    ]);
     expect(result.prepare.status).toBe("queued");
   });
 
   it("queues the Submit Runner with POST /api/applications/:id/submit", async () => {
-    let seen = { url: "", method: "" };
-    const result = await submitApplication(
-      "app/1",
-      createJsonFetch(
-        202,
-        {
-          run: {
-            id: "submit-1",
-            applicationId: "app/1",
-            trigger: "user",
-            status: "queued",
-            queuedAt: "2026-12-04T20:10:00Z",
-          },
-        },
-        (url, init) => {
-          seen = { url, method: init?.method ?? "" };
-        },
-      ),
-    );
-    expect(seen).toEqual({ url: "/api/applications/app%2F1/submit", method: "POST" });
+    const { fetchImpl, requests } = createRecordedFetch(202, {
+      run: {
+        id: "submit-1",
+        applicationId: "app/1",
+        trigger: "user",
+        status: "queued",
+        queuedAt: "2026-12-04T20:10:00Z",
+      },
+    });
+    const result = await submitApplication("app/1", fetchImpl);
+    expect(requests).toEqual([
+      { url: "/api/applications/app%2F1/submit", method: "POST", body: undefined },
+    ]);
     expect(result.run.status).toBe("queued");
   });
 
   it("surfaces the server's refusal to submit on an assisted board", async () => {
-    await expect(
-      submitApplication(
-        "app-1",
-        createJsonFetch(409, { error: "Workday applications are submitted from your browser" }),
-      ),
-    ).rejects.toThrow("Workday applications are submitted from your browser");
+    const { fetchImpl, requests } = createRecordedFetch(409, {
+      error: "Workday applications are submitted from your browser",
+    });
+    await expectApiError(submitApplication("app-1", fetchImpl), {
+      status: 409,
+      code: "HTTP_ERROR",
+      message: "Workday applications are submitted from your browser",
+    });
+    expect(requests).toEqual([
+      { url: "/api/applications/app-1/submit", method: "POST", body: undefined },
+    ]);
   });
 
-  it("serializes query filters for GET /api/applications", async () => {
-    let seenUrl = "";
-    const result = await fetchApplications(
-      { bucket: "needs_input", source: "greenhouse", company: "Stripe", q: "staff" },
-      createJsonFetch(200, [], (url) => {
-        seenUrl = url;
-      }),
-    );
-    expect(result).toEqual([]);
-    expect(seenUrl).toBe(
-      "/api/applications?bucket=needs_input&source=greenhouse&company=Stripe&q=staff",
-    );
-  });
-
-  it("calls POST /api/scan, POST /api/runtime/visit, POST /api/jobs/ingest-url, and POST /api/auth/login", async () => {
-    const scanResult = await triggerBoardScan(
-      createJsonFetch(200, {
-        isFirstSync: false,
-        boardsPolled: 3,
-        boardsCoolingDown: 0,
-        discoveredCount: 2,
-        existingCount: 5,
-        unreadableCount: 0,
-        passedCount: 1,
-        skippedCount: 1,
-        createdApplicationIds: ["app-1"],
-        queuedPrepareIds: ["app-1"],
-        boardErrors: [],
-        reopenedCount: 0,
-        closedCount: 0,
-        deletedCount: 0,
-      }),
-    );
-    expect(scanResult.boardsPolled).toBe(3);
-
-    const visitResult = await markMissionControlVisited(
-      createJsonFetch(200, {
-        onboarded: true,
-        daemonState: "running",
-        lastVisitedAt: "2026-12-07T15:00:00.000Z",
-        sinceLastVisited: { submitted: 0, needsInput: 0, matched: 0 },
-        activity: {
-          days: [],
-          totalSubmitted: 0,
-          totalMatched: 0,
-          totalInterviews: 0,
-        },
-        usage: {
-          totalTokens: 0,
-          totalRuns: 0,
-          providers: [],
-        },
-        thisMonth: {
-          submitted: 0,
-          submittedDelta: 0,
-          matched: 0,
-          matchedDelta: 0,
-        },
-        needsInput: [],
-        working: [],
-        submitted: [],
-        findings: [],
-      }),
-    );
-    expect(visitResult.sinceLastVisited.submitted).toBe(0);
-
-    const loginResult = await loginWithToken(
-      { token: "secret-token" },
-      createJsonFetch(200, { authenticated: true, authMode: "token" }),
-    );
+  it("sends POST /api/auth/login, POST /api/jobs/ingest-url, and POST /api/postings/:id/application, and rejects invalid onboarding before fetch", async () => {
+    const login = createRecordedFetch(200, { authenticated: true, authMode: "token" });
+    const loginResult = await loginWithToken({ token: "secret-token" }, login.fetchImpl);
+    expect(login.requests).toEqual([
+      { url: "/api/auth/login", method: "POST", body: { token: "secret-token" } },
+    ]);
     expect(loginResult.authenticated).toBe(true);
 
-    let ingestBody = "";
-    await expect(
-      ingestJobUrl(
-        "https://example.com/nope",
-        createJsonFetch(400, { error: "Unsupported job board URL" }, (_url, init) => {
-          ingestBody = typeof init?.body === "string" ? init.body : "";
-        }),
-      ),
-    ).rejects.toThrow("Unsupported job board URL");
-    expect(JSON.parse(ingestBody)).toEqual({ url: "https://example.com/nope" });
+    const ingest = createRecordedFetch(400, { error: "Unsupported job board URL" });
+    await expectApiError(ingestJobUrl("https://example.com/nope", ingest.fetchImpl), {
+      status: 400,
+      code: "HTTP_ERROR",
+      message: "Unsupported job board URL",
+    });
+    expect(ingest.requests).toEqual([
+      { url: "/api/jobs/ingest-url", method: "POST", body: { url: "https://example.com/nope" } },
+    ]);
 
-    let openUrl = "";
-    await expect(
-      openFinding(
-        "job-missing",
-        createJsonFetch(404, { error: "Posting not found" }, (url) => {
-          openUrl = url;
-        }),
-      ),
-    ).rejects.toThrow("Posting not found");
-    expect(openUrl).toBe("/api/postings/job-missing/application");
+    const open = createRecordedFetch(404, { error: "Posting not found" });
+    await expectApiError(openFinding("job-missing", open.fetchImpl), {
+      status: 404,
+      code: "HTTP_ERROR",
+      message: "Posting not found",
+    });
+    expect(open.requests).toEqual([
+      { url: "/api/postings/job-missing/application", method: "POST", body: undefined },
+    ]);
 
-    await expect(
-      completeOnboarding({
-        profile: {
-          fullName: "",
-          email: "not-an-email",
-          location: "",
-          summary: "",
-          workAuthorization: "",
-          targetRoles: [],
-          discoveryRules: {
+    const onboarding = createRecordedFetch(200, makeMissionControlResponse());
+    await expectApiError(
+      completeOnboarding(
+        {
+          profile: {
+            fullName: "",
+            email: "not-an-email",
+            location: "",
+            summary: "",
+            workAuthorization: "",
             targetRoles: [],
-            excludedTitleKeywords: [],
-            requiredSeniority: [],
-            allowedRemotePolicies: [],
-            targetLocations: [],
-            minSalaryUsd: null,
+            discoveryRules: {
+              targetRoles: [],
+              excludedTitleKeywords: [],
+              requiredSeniority: [],
+              allowedRemotePolicies: [],
+              targetLocations: [],
+              minSalaryUsd: null,
+            },
           },
+          baseResume: { title: "Base", content: "" },
         },
-        baseResume: { title: "Base", content: "" },
-      }),
-    ).rejects.toThrow("Invalid onboarding request");
+        onboarding.fetchImpl,
+      ),
+      {
+        status: 400,
+        code: "INVALID_REQUEST",
+        message: /Invalid onboarding request/,
+      },
+    );
+    expect(onboarding.requests).toEqual([]);
   });
 });
 
 describe("dismissal client", () => {
-  it("dismisses a posting or a company and restores the postings a dismissal returned", async () => {
-    const requests: Array<{ url: string; method?: string; body?: unknown }> = [];
-    const record = (url: string, init?: RequestInit) =>
-      requests.push({
-        url,
-        method: init?.method,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
-      });
+  it("dismisses a posting and restores the postings a dismissal returned", async () => {
     const dismissal = { postingIds: ["job/1"], dismissedAt: "2026-12-12T07:00:00.000Z" };
+    const dismiss = createRecordedFetch(200, dismissal);
+    const restore = createRecordedFetch(200, { postingIds: ["job/1"] });
 
-    expect(await dismissPosting("job/1", createJsonFetch(200, dismissal, record))).toEqual(
-      dismissal,
-    );
-    await dismissCompany("AT&T", createJsonFetch(200, dismissal, record));
-    const restored = await restorePostings(
-      dismissal.postingIds,
-      createJsonFetch(200, { postingIds: ["job/1"] }, record),
-    );
+    expect(await dismissPosting("job/1", dismiss.fetchImpl)).toEqual(dismissal);
+    const restored = await restorePostings(dismissal.postingIds, restore.fetchImpl);
     expect(restored.postingIds).toEqual(["job/1"]);
 
-    expect(requests).toEqual([
+    expect(dismiss.requests).toEqual([
       { url: "/api/postings/job%2F1/dismiss", method: "POST", body: undefined },
-      { url: "/api/companies/dismiss", method: "POST", body: { company: "AT&T" } },
+    ]);
+    expect(restore.requests).toEqual([
       { url: "/api/postings/restore", method: "POST", body: { postingIds: ["job/1"] } },
     ]);
   });
 
   it("surfaces the server's refusal to dismiss a submitted application", async () => {
-    await expect(
-      dismissPosting(
-        "job-1",
-        createJsonFetch(409, { error: 'The application on this posting is "submitted"' }),
-      ),
-    ).rejects.toMatchObject({
+    const { fetchImpl, requests } = createRecordedFetch(409, {
+      error: 'The application on this posting is "submitted"',
+    });
+    await expectApiError(dismissPosting("job-1", fetchImpl), {
       status: 409,
+      code: "HTTP_ERROR",
       message: 'The application on this posting is "submitted"',
     });
+    expect(requests).toEqual([
+      { url: "/api/postings/job-1/dismiss", method: "POST", body: undefined },
+    ]);
   });
 });
 
 describe("parseSseEvent", () => {
-  it("parses postings.dismissal_changed for dismissals and restores", () => {
-    for (const dismissedAt of ["2026-12-12T07:00:00.000Z", null]) {
-      const event = { type: "postings.dismissal_changed", postingIds: ["job-1"], dismissedAt };
-      expect(parseSseEvent(JSON.stringify(event))).toEqual(event);
-    }
-  });
-
-  it("parses postings.updated for board poll finding updates", () => {
+  it("decodes a valid JSON SSE event", () => {
     const event = {
-      type: "postings.updated",
-      discoveredCount: 4,
-      reopenedCount: 1,
-      closedCount: 2,
-      deletedCount: 0,
-      updatedAt: "2026-12-14T23:30:00.000Z",
+      type: "application.updated",
+      applicationId: "app-1",
+      status: "submitted",
+      updatedAt: "2026-12-04T20:15:00Z",
     };
+
     expect(parseSseEvent(JSON.stringify(event))).toEqual(event);
-  });
-
-  it("parses valid SSE event envelopes", () => {
-    const raw = JSON.stringify({
-      type: "application.updated",
-      applicationId: "app-1",
-      status: "submitted",
-      updatedAt: "2026-12-04T20:15:00Z",
-    });
-
-    expect(parseSseEvent(raw)).toEqual({
-      type: "application.updated",
-      applicationId: "app-1",
-      status: "submitted",
-      updatedAt: "2026-12-04T20:15:00Z",
-    });
   });
 
   it("parses onboarding.agent_updated SSE events", () => {
@@ -826,26 +705,48 @@ describe("parseSseEvent", () => {
 
 describe("board catalog client", () => {
   it("sends only the set filters as query parameters", async () => {
-    const urls: string[] = [];
-    const fetchImpl = createJsonFetch(200, { boards: [], total: 0 }, (url) => urls.push(url));
+    const { fetchImpl, requests } = createRecordedFetch(200, { boards: [], total: 0 });
     await fetchBoards({ q: "", limit: 50 }, fetchImpl);
     await fetchBoards({ q: "acme", status: "retired", limit: 50 }, fetchImpl);
-    expect(urls).toEqual(["/api/boards?limit=50", "/api/boards?q=acme&status=retired&limit=50"]);
+
+    expect(
+      requests.map((req) => {
+        const parsed = new URL(req.url, "http://localhost");
+        return {
+          method: req.method,
+          pathname: parsed.pathname,
+          params: Object.fromEntries(parsed.searchParams.entries()),
+          body: req.body,
+        };
+      }),
+    ).toEqual([
+      { method: "GET", pathname: "/api/boards", params: { limit: "50" }, body: undefined },
+      {
+        method: "GET",
+        pathname: "/api/boards",
+        params: { q: "acme", status: "retired", limit: "50" },
+        body: undefined,
+      },
+    ]);
   });
 
   it("surfaces the server's error for a board that does not exist", async () => {
-    const fetchImpl = createJsonFetch(404, { error: 'No Ashby board named "nope"' });
-    await expect(createBoard({ url: "https://jobs.ashbyhq.com/nope" }, fetchImpl)).rejects.toThrow(
-      'No Ashby board named "nope"',
-    );
+    const { fetchImpl, requests } = createRecordedFetch(404, {
+      error: 'No Ashby board named "nope"',
+    });
+    await expectApiError(createBoard({ url: "https://jobs.ashbyhq.com/nope" }, fetchImpl), {
+      status: 404,
+      code: "HTTP_ERROR",
+      message: 'No Ashby board named "nope"',
+    });
+    expect(requests).toEqual([
+      { url: "/api/boards", method: "POST", body: { url: "https://jobs.ashbyhq.com/nope" } },
+    ]);
   });
 });
 
 describe("extension pairing client", () => {
   it("issues a pairing code, lists paired browsers, and revokes one", async () => {
-    const requests: Array<{ url: string; method?: string }> = [];
-    const record = (url: string, init?: RequestInit) =>
-      requests.push({ url, method: init?.method });
     const extension = {
       id: "ext-1",
       deviceName: "Chrome on MacBook",
@@ -853,82 +754,68 @@ describe("extension pairing client", () => {
       lastUsedAt: null,
     };
 
-    const code = await createExtensionPairingCode(
-      createJsonFetch(201, { code: "ABCD-EFGH", expiresAt: "2026-12-12T07:10:00.000Z" }, record),
-    );
+    const issue = createRecordedFetch(201, {
+      code: "ABCD-EFGH",
+      expiresAt: "2026-12-12T07:10:00.000Z",
+    });
+    const code = await createExtensionPairingCode(issue.fetchImpl);
     expect(code.code).toBe("ABCD-EFGH");
-    const listed = await fetchPairedExtensions(
-      createJsonFetch(200, { extensions: [extension] }, record),
-    );
+
+    const list = createRecordedFetch(200, { extensions: [extension] });
+    const listed = await fetchPairedExtensions(list.fetchImpl);
     expect(listed.extensions).toEqual([extension]);
-    const afterRevoke = await revokePairedExtension(
-      "ext/1",
-      createJsonFetch(200, { extensions: [] }, record),
-    );
+
+    const revoke = createRecordedFetch(200, { extensions: [] });
+    const afterRevoke = await revokePairedExtension("ext/1", revoke.fetchImpl);
     expect(afterRevoke.extensions).toEqual([]);
 
-    expect(requests).toEqual([
-      { url: "/api/connections/extensions/pairing-code", method: "POST" },
-      { url: "/api/connections/extensions", method: "GET" },
-      { url: "/api/connections/extensions/ext%2F1", method: "DELETE" },
+    expect([...issue.requests, ...list.requests, ...revoke.requests]).toEqual([
+      { url: "/api/connections/extensions/pairing-code", method: "POST", body: undefined },
+      { url: "/api/connections/extensions", method: "GET", body: undefined },
+      { url: "/api/connections/extensions/ext%2F1", method: "DELETE", body: undefined },
     ]);
   });
 });
 
 describe("verification code & Gmail test clients", () => {
   it("posts trimmed verification code to encoded application submit-code endpoint", async () => {
-    let seenUrl = "";
-    let seenMethod = "";
-    let seenBody = "";
+    const { fetchImpl, requests } = createRecordedFetch(200, { accepted: true });
 
-    const result = await submitVerificationCode(
-      "app/42",
-      "  A1B2C3D4  ",
-      createJsonFetch(200, { accepted: true }, (url, init) => {
-        seenUrl = url;
-        seenMethod = init?.method ?? "";
-        seenBody = typeof init?.body === "string" ? init.body : "";
-      }),
-    );
+    const result = await submitVerificationCode("app/42", "  A1B2C3D4  ", fetchImpl);
 
-    expect(seenUrl).toBe("/api/applications/app%2F42/submit-code");
-    expect(seenMethod).toBe("POST");
-    expect(JSON.parse(seenBody)).toEqual({ code: "A1B2C3D4" });
+    expect(requests).toEqual([
+      {
+        url: "/api/applications/app%2F42/submit-code",
+        method: "POST",
+        body: { code: "A1B2C3D4" },
+      },
+    ]);
     expect(result).toEqual({ accepted: true });
   });
 
   it("rejects blank verification codes before issuing a request", async () => {
-    let called = false;
-    await expect(
-      submitVerificationCode(
-        "app-1",
-        "   ",
-        createJsonFetch(200, { accepted: true }, () => {
-          called = true;
-        }),
-      ),
-    ).rejects.toMatchObject({ code: "INVALID_REQUEST", status: 400 });
-    expect(called).toBe(false);
+    const { fetchImpl, requests } = createRecordedFetch(200, { accepted: true });
+    await expectApiError(submitVerificationCode("app-1", "   ", fetchImpl), {
+      status: 400,
+      code: "INVALID_REQUEST",
+      message: /Invalid verification code/,
+    });
+    expect(requests).toEqual([]);
   });
 
   it("posts to /api/connections/gmail/test and parses the result", async () => {
-    let seenUrl = "";
-    let seenMethod = "";
     const payload = {
       ok: true,
       message: "Connected to imap.gmail.com",
       checkedAt: "2026-12-16T00:00:00Z",
     };
+    const { fetchImpl, requests } = createRecordedFetch(200, payload);
 
-    const result = await testGmailConnection(
-      createJsonFetch(200, payload, (url, init) => {
-        seenUrl = url;
-        seenMethod = init?.method ?? "";
-      }),
-    );
+    const result = await testGmailConnection(fetchImpl);
 
-    expect(seenUrl).toBe("/api/connections/gmail/test");
-    expect(seenMethod).toBe("POST");
+    expect(requests).toEqual([
+      { url: "/api/connections/gmail/test", method: "POST", body: undefined },
+    ]);
     expect(result).toEqual(payload);
   });
 });

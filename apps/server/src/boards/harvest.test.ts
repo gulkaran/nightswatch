@@ -8,7 +8,7 @@ import {
   greenhouseJobs,
   leverJobs,
 } from "../ats/harvest/test-web.js";
-import { openDatabase } from "../db/client.js";
+import { openTestDatabase } from "../db/test-db.js";
 import {
   createHarvestRun,
   executeHarvestRun,
@@ -214,7 +214,7 @@ describe("harvestBoards", () => {
 
 describe("executeHarvestRun", () => {
   it("records the run and never duplicates or reactivates boards on a second run", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const firstRun = createHarvestRun(handle.db, {
         trigger: "cli",
@@ -253,7 +253,7 @@ describe("executeHarvestRun", () => {
   });
 
   it("marks the run failed when it is aborted", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const run = createHarvestRun(handle.db, {
         trigger: "cli",

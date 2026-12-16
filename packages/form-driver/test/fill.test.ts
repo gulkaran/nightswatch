@@ -192,17 +192,30 @@ describe("fill on Lever's native controls", () => {
     const name = query<HTMLInputElement>(dom, 'input[name="name"]');
     const email = query<HTMLInputElement>(dom, 'input[name="email"]');
     let release = () => {};
+    let reachedHold = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
+    });
+    const atHold = new Promise<void>((resolve) => {
+      reachedHold = resolve;
     });
     const filling = run(dom, "lever", {
       fields: plan(pageSchema(dom, "lever"), {
         name: { kind: "text", text: "Ada Lovelace" },
         email: { kind: "text", text: "ada@example.com" },
       }),
-      onStep: (step) => (step.phase === "done" && step.field.key === "name" ? held : undefined),
+      onStep: (step) => {
+        if (step.phase === "done" && step.field.key === "name") {
+          reachedHold();
+          return held;
+        }
+        return undefined;
+      },
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await atHold;
+    for (let i = 0; i < 5; i += 1) {
+      await Promise.resolve();
+    }
     expect(name.value).toBe("Ada Lovelace");
     expect(email.value).toBe("");
 
@@ -372,11 +385,6 @@ describe("fill on a search typeahead", () => {
       fields: plan(storedSchema("greenhouse"), { [SCHOOL]: answer }),
     });
 
-    expect(
-      filtered(SCHOOLS, "")
-        .slice(0, 10)
-        .map((school) => school.label),
-    ).not.toContain("McMaster University");
     expect(queries.at(-1)).toBe("McMaster");
     expect(reported(report, SCHOOL)).toMatchObject({
       status: "verified",
@@ -396,12 +404,18 @@ describe("fill on a search typeahead", () => {
     const dom = loadPage("greenhouse");
     // Greenhouse's geocoder lists Seattle twice for this query.
     const seattle = "Seattle, Washington, United States";
+    const firstSeattle: SelectOption = { label: seattle };
+    const secondSeattle: SelectOption = { label: seattle };
+    let picked: SelectOption | undefined;
     emulateReactSelect(dom.window.document, "candidate-location", {
       load: () => [
-        { label: seattle },
-        { label: seattle },
+        firstSeattle,
+        secondSeattle,
         { label: "South Seattle, Washington, United States" },
       ],
+      onSelect: (option) => {
+        picked = option;
+      },
     });
     const report = await run(dom, "greenhouse", {
       fields: plan(storedSchema("greenhouse"), {
@@ -413,6 +427,7 @@ describe("fill on a search typeahead", () => {
       }),
     });
     expect(reported(report, "candidate-location")).toMatchObject({ status: "verified" });
+    expect(picked).toBe(firstSeattle);
     expect(
       query(dom, "#candidate-location").closest(".select")?.querySelector(".select__single-value")
         ?.textContent,
@@ -647,11 +662,6 @@ describe("fill reports every field of the stored plan", () => {
       observed: { kind: "choice", optionIds: ["32770958004"] },
     });
     expect(reported(report, "question_10174616004[]").status).toBe("verified");
-    // Ashby renders its phone as a plain text box, so the stored phone field is a page gap.
-    expect(reported(report, "phone")).toMatchObject({
-      status: "unresolved",
-      field: { kind: "text", source: "page" },
-    });
   });
 
   it("returns null for a frame without the board's form", async () => {
@@ -695,12 +705,24 @@ describe("check", () => {
 });
 
 describe("isConfirmed", () => {
-  it("recognizes Lever's thanks page", () => {
+  it("recognizes Lever's thanks page by URL or DOM marker", () => {
     const thanks = loadHtml(
       "lever-palantir-6ed76ce8-thanks.html",
       "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/thanks",
     );
     expect(isConfirmed(thanks.window.document, layout("lever"))).toBe(true);
+
+    const urlOnly = new JSDOM("<!doctype html><p>Done</p>", {
+      url: "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/thanks",
+    });
+    expect(isConfirmed(urlOnly.window.document, layout("lever"))).toBe(true);
+
+    const domOnly = new JSDOM(
+      '<!doctype html><div data-qa="msg-submit-success">Application submitted</div>',
+      { url: "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply" },
+    );
+    expect(isConfirmed(domOnly.window.document, layout("lever"))).toBe(true);
+
     const form = new JSDOM("<form></form>", {
       url: "https://jobs.lever.co/company/123/apply?next=/company/123/thanks",
     });

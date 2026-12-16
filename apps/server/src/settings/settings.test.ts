@@ -11,15 +11,14 @@ import {
 } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
 import { insertPostingWithDescription } from "../db/posting-storage.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createApp } from "../http/app.js";
 
 function createTestServer(scenario: SeedScenario = "manual-review") {
-  const handle = openDatabase(":memory:");
-  seedScenario(handle.db, handle.sqlite, scenario);
+  const handle = openTestDatabase();
+  seedTestScenario(handle.db, handle.sqlite, scenario);
   const eventBus = new EventBus();
   const config: ServerConfig = {
     host: "127.0.0.1",
@@ -46,24 +45,13 @@ describe("Settings HTTP API", () => {
   it("loads defaults and persists app settings, model routes, prompts, profile, and stories", async () => {
     const { app, handle } = createTestServer();
     try {
-      const initialRes = await app.request("/api/settings");
-      expect(initialRes.status).toBe(200);
-      const initial = (await initialRes.json()) as {
-        settings: {
-          theme: string;
-          font: string;
-          glassOpacity: number;
-          pollingIntervalMinutes: number;
-        };
-        modelRoutes: Array<{
-          stage: string;
-          provider: string;
-          model: string;
-          thinkingLevel: string;
-        }>;
-        prompts: Array<{ stage: string; isCustom: boolean; prompt: string }>;
-        providerUsage: Array<{ provider: string; runs: number }>;
+      const readSettings = async () => {
+        const res = await app.request("/api/settings");
+        expect(res.status).toBe(200);
+        return SettingsResponseSchema.parse(await res.json());
       };
+
+      const initial = await readSettings();
       expect(initial.settings.theme).toBe("system");
       expect(initial.settings.font).toBe("sf-pro");
       expect(initial.settings.glassOpacity).toBe(75);
@@ -87,28 +75,28 @@ describe("Settings HTTP API", () => {
         }),
       });
       expect(patchRes.status).toBe(200);
-      const patched = (await patchRes.json()) as {
-        theme: string;
-        font: string;
-        glassOpacity: number;
-        pollingIntervalMinutes: number;
-        dailySubmissionCap: number | null;
-        schedulesEnabled: boolean;
-      };
-      expect(patched.theme).toBe("dark");
-      expect(patched.font).toBe("inter");
-      expect(patched.glassOpacity).toBe(50);
-      expect(patched.pollingIntervalMinutes).toBe(30);
-      expect(patched.dailySubmissionCap).toBe(12);
-      expect(patched.schedulesEnabled).toBe(true);
+      expect(AppSettingsSchema.parse(await patchRes.json())).toMatchObject({
+        theme: "dark",
+        font: "inter",
+        glassOpacity: 50,
+        pollingIntervalMinutes: 30,
+        dailySubmissionCap: 12,
+        schedulesEnabled: true,
+      });
+      expect((await readSettings()).settings).toMatchObject({
+        theme: "dark",
+        font: "inter",
+        glassOpacity: 50,
+        pollingIntervalMinutes: 30,
+        dailySubmissionCap: 12,
+        schedulesEnabled: true,
+      });
 
       const mcRes = await app.request("/api/mission-control");
       expect(mcRes.status).toBe(200);
-      const mc = (await mcRes.json()) as {
-        usage: { totalTokens: number; totalRuns: number; providers: Array<{ provider: string }> };
-      };
-      expect(mc.usage.totalTokens).toBeGreaterThanOrEqual(0);
-      expect(mc.usage.totalRuns).toBeGreaterThanOrEqual(0);
+      const mc = MissionControlResponseSchema.parse(await mcRes.json());
+      expect(mc.usage.totalTokens).toBeGreaterThan(0);
+      expect(mc.usage.totalRuns).toBeGreaterThan(0);
       expect(mc.usage.providers.length).toBe(3);
 
       // Update model route
@@ -128,6 +116,13 @@ describe("Settings HTTP API", () => {
       expect(routeData.route.provider).toBe("agy");
       expect(routeData.route.model).toBe("gemini-4-neon-high");
       expect(routeData.route.thinkingLevel).toBe("high");
+      expect(
+        (await readSettings()).modelRoutes.find((r) => r.stage === "tailor_resume"),
+      ).toMatchObject({
+        provider: "agy",
+        model: "gemini-4-neon-high",
+        thinkingLevel: "high",
+      });
 
       // Customize prompt and reset to default
       const promptRes = await app.request("/api/settings/prompts/extract_keywords", {
@@ -141,6 +136,12 @@ describe("Settings HTTP API", () => {
       };
       expect(promptData.entry.isCustom).toBe(true);
       expect(promptData.entry.prompt).toBe("Custom keyword prompt for testing");
+      expect(
+        (await readSettings()).prompts.find((p) => p.stage === "extract_keywords"),
+      ).toMatchObject({
+        isCustom: true,
+        prompt: "Custom keyword prompt for testing",
+      });
 
       const resetRes = await app.request("/api/settings/prompts/extract_keywords", {
         method: "DELETE",
@@ -148,6 +149,9 @@ describe("Settings HTTP API", () => {
       expect(resetRes.status).toBe(200);
       const resetData = (await resetRes.json()) as { entry: { isCustom: boolean } };
       expect(resetData.entry.isCustom).toBe(false);
+      expect(
+        (await readSettings()).prompts.find((p) => p.stage === "extract_keywords")?.isCustom,
+      ).toBe(false);
 
       // Update profile with education + skills
       const profileRes = await app.request("/api/settings/profile", {
@@ -178,6 +182,12 @@ describe("Settings HTTP API", () => {
       expect(profileData.profile.fullName).toBe("Alex Mercer");
       expect(profileData.profile.skills).toEqual(["TypeScript", "SQLite"]);
       expect(profileData.profile.education[0]?.school).toBe("University of Waterloo");
+      const persistedProfile = (await readSettings()).profile;
+      expect(persistedProfile).toMatchObject({
+        fullName: "Alex Mercer",
+        skills: ["TypeScript", "SQLite"],
+      });
+      expect(persistedProfile?.education[0]?.school).toBe("University of Waterloo");
 
       // Create & delete a story
       const createStoryRes = await app.request("/api/settings/stories", {
@@ -190,10 +200,16 @@ describe("Settings HTTP API", () => {
       });
       expect(createStoryRes.status).toBe(201);
       const createdStory = (await createStoryRes.json()) as { doc: { id: string } };
+      expect((await readSettings()).stories.map((story) => story.id)).toContain(
+        createdStory.doc.id,
+      );
       const deleteStoryRes = await app.request(`/api/settings/stories/${createdStory.doc.id}`, {
         method: "DELETE",
       });
       expect(deleteStoryRes.status).toBe(200);
+      expect((await readSettings()).stories.map((story) => story.id)).not.toContain(
+        createdStory.doc.id,
+      );
     } finally {
       handle.close();
     }

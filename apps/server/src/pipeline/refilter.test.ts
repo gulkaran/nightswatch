@@ -5,9 +5,9 @@ import {
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { openDatabase } from "../db/client.js";
 import { getPostingDescription, insertPostingWithDescription } from "../db/posting-storage.js";
 import { applications, jobPostings } from "../db/schema.js";
+import { openTestDatabase } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
 import { refilterActiveOpenPostings, startBaselinedRefilter } from "./refilter.js";
@@ -25,7 +25,7 @@ function makeRules(overrides: Partial<DiscoveryFilterRules> = {}): DiscoveryFilt
 }
 
 function ftsPostingIds(
-  sqlite: ReturnType<typeof openDatabase>["sqlite"],
+  sqlite: ReturnType<typeof openTestDatabase>["sqlite"],
   query?: string,
 ): string[] {
   if (query) {
@@ -44,7 +44,7 @@ function ftsPostingIds(
 
 describe("refilterActiveOpenPostings", () => {
   it("resurfaces newly passing postings with decompressed description, skill tags, FTS hit, and SSE event", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     const events: SseEvent[] = [];
     eventBus.subscribe((event) => events.push(event));
@@ -127,7 +127,7 @@ describe("refilterActiveOpenPostings", () => {
   });
 
   it("removes newly skipped postings from FTS while keeping worked applications and closed postings intact", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     const events: SseEvent[] = [];
     eventBus.subscribe((event) => events.push(event));
@@ -295,7 +295,7 @@ describe("refilterActiveOpenPostings", () => {
   });
 
   it("promotes filter-only applications to working when their posting newly passes", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const now = new Date().toISOString();
       insertPostingWithDescription(
@@ -360,7 +360,7 @@ describe("refilterActiveOpenPostings", () => {
 
 describe("startBaselinedRefilter", () => {
   it("updates open baselined postings in chunks without unbaselining or flooding FTS", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const now = new Date().toISOString();
       for (let i = 1; i <= 5; i += 1) {
@@ -432,7 +432,7 @@ describe("startBaselinedRefilter", () => {
   });
 
   it("syncs skill tags, FTS, and application promotion for application-backed baselined postings", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const now = new Date().toISOString();
       insertPostingWithDescription(
@@ -512,7 +512,7 @@ describe("startBaselinedRefilter", () => {
   });
 
   it("picks up applications created mid-sweep between yielded chunks", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const now = new Date().toISOString();
       for (const id of ["post-mid-1", "post-mid-2"]) {
@@ -591,7 +591,7 @@ describe("startBaselinedRefilter", () => {
   });
 
   it("stops cleanly when AbortSignal is aborted", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       const now = new Date().toISOString();
       for (let i = 1; i <= 6; i += 1) {

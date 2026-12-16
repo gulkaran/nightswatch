@@ -22,7 +22,11 @@ Keep **exact** metrics and _slot_ checks for \`resume_validate\`.
     expect(html).toContain("<code>\\_</code>");
     expect(html).toContain("<code>\\&amp;</code>");
     expect(html).toContain("<ul><li>Nested bullet item</li></ul>");
-    expect(html).toContain('<pre data-lang="json" data-unfenced="true"><code>');
+    const preMatch = /<pre\b([^>]*)><code>([\s\S]*?)<\/code><\/pre>/.exec(html);
+    expect(preMatch).not.toBeNull();
+    expect(preMatch?.[1]).toContain('data-lang="json"');
+    expect(preMatch?.[1]).toContain('data-unfenced="true"');
+    expect(preMatch?.[2]).toContain("&quot;keywords&quot;: []");
   });
 
   it("escapes raw HTML tags to prevent injection", () => {

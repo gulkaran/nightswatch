@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { openDatabase } from "./client.js";
-import { seedScenario } from "./fixtures/scenarios.js";
 import {
   buildCandidateContext,
   getBaseResumeDoc,
@@ -8,12 +6,13 @@ import {
   listKnowledgeDocs,
 } from "./knowledge-repo.js";
 import { candidateProfiles, knowledgeDocs } from "./schema.js";
+import { openTestDatabase, seedTestScenario } from "./test-db.js";
 
 describe("knowledge-repo", () => {
   it("returns null and empty collections for the fresh scenario", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "fresh");
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
 
       expect(getCandidateProfile(handle.db)).toBeNull();
       expect(listKnowledgeDocs(handle.db)).toEqual([]);
@@ -32,9 +31,9 @@ describe("knowledge-repo", () => {
   });
 
   it("reads profile, ordered docs, base resume, and FTS5 context for onboarded", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
 
       const profile = getCandidateProfile(handle.db);
       expect(profile).not.toBeNull();
@@ -84,9 +83,9 @@ describe("knowledge-repo", () => {
   });
 
   it("returns the latest base_resume and respects relevantDocs limit after deduplicating baseResume", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
 
       handle.db
         .insert(knowledgeDocs)
@@ -123,7 +122,7 @@ describe("knowledge-repo", () => {
   });
 
   it("applies DiscoveryFilterRulesSchema defaults when discoveryRulesJson is empty", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
       handle.db
         .insert(candidateProfiles)

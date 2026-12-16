@@ -3,30 +3,30 @@ import { launcherJob } from "../src/lib/launcher.js";
 
 describe("job page launcher", () => {
   it.each([
-    "job-boards.eu.greenhouse.io/acme/jobs/123",
-    "careers.example.org/openings?gh_jid=123",
-    "boards.greenhouse.io/embed/job_app?for=acme&token=123",
-    "jobs.ashbyhq.com/acme/123/application",
-    "jobs.eu.lever.co/acme/123/apply",
-    "jobs.lever.co/acme/123/thanks",
-    "job-boards.greenhouse.io/acme/jobs/123/confirmation",
-    "apply.workable.com/acme/j/123/",
-    "ats.rippling.com/acme/jobs/123",
-    "jobs.gem.com/acme/123",
-    "jobs.smartrecruiters.com/acme/123-engineer",
-    "acme.wd5.myworkdayjobs.com/en-US/External/job/123/apply/autofillWithResume",
-    "acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/123",
-    "careers-acme.icims.com/jobs/123/engineer/job",
-    "jobs.jobvite.com/acme/job/123",
-    "acme.applytojob.com/apply/123/Engineer",
-    "www.amazon.jobs/en/jobs/123/engineer",
-    "www.google.com/about/careers/applications/jobs/results/123-engineer",
-    "jobs.apple.com/en-us/details/123/engineer",
-    "careers.ibm.com/en_US/careers/JobDetail?jobId=123",
-    "jobs.uber.com/en/jobs/123",
-    "www.metacareers.com/profile/job_details/123",
-  ])("recognizes %s", (path) => {
-    expect(launcherJob(new URL(`https://${path}`))).toBe("123");
+    ["job-boards.eu.greenhouse.io/acme/jobs/101", "101"],
+    ["careers.example.org/openings?gh_jid=102", "102"],
+    ["boards.greenhouse.io/embed/job_app?for=acme&token=103", "103"],
+    ["jobs.ashbyhq.com/acme/104/application", "104"],
+    ["jobs.eu.lever.co/acme/105/apply", "105"],
+    ["jobs.lever.co/acme/106/thanks", "106"],
+    ["job-boards.greenhouse.io/acme/jobs/107/confirmation", "107"],
+    ["apply.workable.com/acme/j/108/", "108"],
+    ["ats.rippling.com/acme/jobs/109", "109"],
+    ["jobs.gem.com/acme/110", "110"],
+    ["jobs.smartrecruiters.com/acme/111-engineer", "111"],
+    ["acme.wd5.myworkdayjobs.com/en-US/External/job/112/apply/autofillWithResume", "112"],
+    ["acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/113", "113"],
+    ["careers-acme.icims.com/jobs/114/engineer/job", "114"],
+    ["jobs.jobvite.com/acme/job/115", "115"],
+    ["acme.applytojob.com/apply/116/Engineer", "116"],
+    ["www.amazon.jobs/en/jobs/117/engineer", "117"],
+    ["www.google.com/about/careers/applications/jobs/results/118-engineer", "118"],
+    ["jobs.apple.com/en-us/details/119/engineer", "119"],
+    ["careers.ibm.com/en_US/careers/JobDetail?jobId=120", "120"],
+    ["jobs.uber.com/en/jobs/121", "121"],
+    ["www.metacareers.com/profile/job_details/122", "122"],
+  ])("recognizes %s", (path, expectedId) => {
+    expect(launcherJob(new URL(`https://${path}`))).toBe(expectedId);
   });
 
   it.each([

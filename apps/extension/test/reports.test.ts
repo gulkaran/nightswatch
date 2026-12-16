@@ -1,19 +1,14 @@
-import type {
-  AnswerValue,
-  ApplicationField,
-  FieldFillReport,
-  FillReport,
-  FillStatus,
-  FormField,
+import {
+  type AnswerValue,
+  type ApplicationField,
+  type FieldFillReport,
+  type FillReport,
+  type FillStatus,
+  type FormField,
+  MarkSubmittedRequestSchema,
 } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import {
-  MAX_REPORTS,
-  draftableGaps,
-  mergeReport,
-  missingFields,
-  resumeAttached,
-} from "../src/lib/reports.js";
+import { draftableGaps, mergeReport, missingFields, resumeAttached } from "../src/lib/reports.js";
 
 function field(key: string, overrides: Partial<FormField> = {}): FormField {
   return {
@@ -102,12 +97,15 @@ describe("mergeReport", () => {
 
   it("keeps no more reports than the engine takes", () => {
     let reports: FillReport[] = [];
-    for (let step = 0; step < MAX_REPORTS + 5; step += 1) {
+    for (let step = 0; step < 51; step += 1) {
       reports = mergeReport(reports, report(PAGE, [entry(field(`step_${step}`), "verified")]));
     }
 
-    expect(reports).toHaveLength(MAX_REPORTS);
-    expect(reports.at(-1)?.fields[0]?.field.key).toBe(`step_${MAX_REPORTS + 4}`);
+    expect(reports).toHaveLength(50);
+    expect(reports[0]?.fields[0]?.field.key).toBe("step_1");
+    expect(reports.at(-1)?.fields[0]?.field.key).toBe("step_50");
+    expect(reports.some((r) => r.fields[0]?.field.key === "step_0")).toBe(false);
+    expect(MarkSubmittedRequestSchema.parse({ reports }).reports).toHaveLength(50);
   });
 });
 
@@ -123,20 +121,22 @@ describe("the current form", () => {
     ]);
   });
   it("lists only blank required fields after Autofill", () => {
+    const location = field("location");
+    const website = field("website", { required: false });
     expect(
       missingFields(
         [
           report(PAGE, [
             entry(NAME, "verified", TEXT("planned")),
             entry(EMAIL, "mismatch"),
-            entry(field("location"), "mismatch", TEXT("Somewhere else")),
+            entry(location, "mismatch", TEXT("Somewhere else")),
             entry(SPONSOR, "unresolved"),
             entry(field("phone"), "unresolved", TEXT("User supplied")),
             entry(field("pronouns"), "missing"),
-            entry(field("website", { required: false }), "mismatch"),
+            entry(website, "mismatch"),
           ]),
         ],
-        new Set([EMAIL.key]),
+        new Set([EMAIL.key, location.key, website.key]),
       ),
     ).toEqual([EMAIL, SPONSOR]);
   });
@@ -157,11 +157,15 @@ describe("draftableGaps", () => {
   it("sends only unanswered page fields Prepare never stored, and never a file", () => {
     const upload = field("cover_letter", { source: "page", kind: "file" });
     const answeredGap = field("question_7", { source: "page" });
+    const unstoredApiField = field("api_only", { source: "api" });
+    const userFilledPageField = field("question_10", { source: "page" });
     const gaps = draftableGaps(
       [
         report(PAGE, [
           entry(NAME, "unresolved"),
+          entry(unstoredApiField, "unresolved"),
           entry(SPONSOR, "unresolved"),
+          entry(userFilledPageField, "unresolved", TEXT("Typed by user")),
           entry(upload, "unresolved"),
           entry(answeredGap, "unresolved"),
           entry(field("question_8", { source: "page" }), "verified"),

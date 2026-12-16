@@ -15,6 +15,7 @@ import {
   isInput,
   isRendered,
   labelText,
+  nonPlaceholderOptionElements,
   optionLabelText,
   sleep,
   waitUntil,
@@ -164,7 +165,7 @@ function selectAdapter(select: HTMLSelectElement, field: FormField): Adapter {
   const labelOf = (option: HTMLOptionElement) => collapse(option.text);
   return {
     async write(value, actuator) {
-      const options = Array.from(select.options).filter((option) => option.value !== "");
+      const options = nonPlaceholderOptionElements(select);
       const chosen = chooseOptions(field, value, options, labelOf);
       if (typeof chosen === "string") {
         return cannot(chosen);

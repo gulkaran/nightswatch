@@ -37,13 +37,15 @@ describe("domActuator", () => {
     const dom = page('<input id="name">');
     const input = dom.window.document.getElementById("name") as HTMLInputElement;
     const seen = trackLikeReact(input);
-    const changes: string[] = [];
-    input.addEventListener("change", () => changes.push(input.value));
+    const events: string[] = [];
+    input.addEventListener("input", () => events.push("input"));
+    input.addEventListener("change", () => events.push("change"));
 
     await domActuator().setValue(input, "Ada Lovelace");
 
     expect(seen).toEqual(["Ada Lovelace"]);
-    expect(changes).toEqual(["Ada Lovelace"]);
+    expect(events).toEqual(["input", "change"]);
+    expect(input.value).toBe("Ada Lovelace");
   });
 
   it("types one input event per character", async () => {
@@ -57,7 +59,7 @@ describe("domActuator", () => {
     expect(values).toEqual(["M", "Mc", "McM"]);
   });
 
-  it("clicks with the pointer and mouse sequence a widget listens for", async () => {
+  it("clicks with the mouse sequence a widget listens for and toggles checkboxes", async () => {
     const dom = page('<input type="checkbox" id="consent"><div id="option">Canada</div>');
     const doc = dom.window.document;
     const box = doc.getElementById("consent") as HTMLInputElement;

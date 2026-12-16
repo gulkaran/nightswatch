@@ -178,12 +178,14 @@ describe("extract on saved application pages", () => {
   it("skips fields hidden until a condition shows them", () => {
     const dom = loadPage("greenhouse");
     const doc = dom.window.document;
-    const wrapper = doc.getElementById("question_39233360002")?.closest(".field-wrapper");
-    wrapper?.setAttribute("hidden", "");
-    expect(
+    const hasField = () =>
       extract(doc, layout("greenhouse"))?.fields.some(
         ({ field }) => field.key === "question_39233360002",
-      ),
-    ).toBe(false);
+      );
+    expect(hasField()).toBe(true);
+
+    const wrapper = doc.getElementById("question_39233360002")?.closest(".field-wrapper");
+    wrapper?.setAttribute("hidden", "");
+    expect(hasField()).toBe(false);
   });
 });

@@ -2,10 +2,10 @@ import type { BoardTarget } from "@nightswatch/shared";
 import { eq, inArray, isNotNull } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { addBoard, applyBoardSafetyNets, findBoard, setBoardStatus } from "../boards/repo.js";
-import { type AppDatabase, openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
+import type { AppDatabase } from "../db/client.js";
 import { getApplicationDetail, listApplications } from "../db/queries.js";
 import { applications, boards, jobPostings, traceSteps } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { runBoardPoll } from "../pipeline/orchestrator.js";
 import { updateAppSettings } from "../settings/index.js";
 import { dismissPosting } from "./dismissal.js";
@@ -43,8 +43,8 @@ function stripeListing(ids: number[] | null): typeof fetch {
 }
 
 function openStripeOnly() {
-  const handle = openDatabase(":memory:");
-  seedScenario(handle.db, handle.sqlite, "onboarded");
+  const handle = openTestDatabase();
+  seedTestScenario(handle.db, handle.sqlite, "onboarded");
   handle.db.delete(boards).run();
   addBoard(handle.db, STRIPE_BOARD, "seed");
   const poll = (ids: number[] | null) =>
@@ -297,9 +297,15 @@ describe("board safety nets", () => {
 
 describe("retention", () => {
   it("deletes closed postings past retention unless an application past the filter stage protects them", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
+      expect(getApplicationDetail(handle.db, "app-figma-ios-lead")).not.toBeNull();
+      const visibleIds = listApplications(handle.db).map((app) => app.id);
+      expect(visibleIds).not.toContain("app-figma-ios-lead");
+      expect(visibleIds).toContain("app-datadog-rust-kernel");
+      expect(visibleIds).toContain("app-airbnb-staff-infra");
+
       const appIds = () => handle.db.select({ id: applications.id }).from(applications).all();
       const before = appIds().length;
 
@@ -322,18 +328,30 @@ describe("retention", () => {
       expect(getApplicationDetail(handle.db, "app-airbnb-staff-infra")?.jobPosting.closure).toEqual(
         { closedAt: "2026-04-14T09:30:00.000Z", reason: "unseen" },
       );
-      expect(() =>
-        handle.db.delete(jobPostings).where(eq(jobPostings.id, "job-airbnb-staff-infra")).run(),
-      ).toThrow(/FOREIGN KEY constraint failed/);
+      let fkError: unknown;
+      try {
+        handle.db.delete(jobPostings).where(eq(jobPostings.id, "job-airbnb-staff-infra")).run();
+      } catch (error) {
+        fkError = error;
+      }
+      // SQLite enforces ON DELETE RESTRICT via an internal constraint trigger.
+      expect(fkError).toMatchObject({ code: "SQLITE_CONSTRAINT_TRIGGER" });
+      expect(
+        handle.db
+          .select()
+          .from(jobPostings)
+          .where(eq(jobPostings.id, "job-airbnb-staff-infra"))
+          .get(),
+      ).toBeDefined();
     } finally {
       handle.close();
     }
   });
 
   it("treats a dismissed posting like any other posting with no application, and keeps a dismissed posting's application", () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "manual-review");
+      seedTestScenario(handle.db, handle.sqlite, "manual-review");
       dismissPosting(handle.db, "job-notion-editor-swe");
       dismissPosting(handle.db, "job-notion-staff-pe");
       const longAgo = new Date(Date.now() - 30 * DAY_MS).toISOString();
@@ -354,7 +372,10 @@ describe("retention", () => {
       expect(posting(handle.db, "8822")).toBeUndefined();
       expect(posting(handle.db, "8823")).toBeUndefined();
       // An open dismissed posting waits for its own closure, like any open posting.
-      expect(posting(handle.db, "8824")?.dismissedAt).not.toBeNull();
+      const openDismissed = posting(handle.db, "8824");
+      expect(openDismissed).toBeDefined();
+      expect(openDismissed?.dismissedAt).toEqual(expect.any(String));
+      expect(openDismissed?.closedAt).toBeNull();
 
       // The application row keeps its dismissed posting, with its fields and tailored resume.
       const kept = getApplicationDetail(handle.db, "app-notion-staff-pe");
@@ -387,25 +408,12 @@ describe("retention", () => {
       handle.close();
     }
   });
-
-  it("hides filtered applications on closed postings and keeps worked applications listed", () => {
-    const handle = openDatabase(":memory:");
-    try {
-      seedScenario(handle.db, handle.sqlite, "active-autopilot");
-      const ids = listApplications(handle.db).map((app) => app.id);
-      expect(ids).not.toContain("app-figma-ios-lead");
-      expect(ids).toContain("app-datadog-rust-kernel");
-      expect(ids).toContain("app-airbnb-staff-infra");
-    } finally {
-      handle.close();
-    }
-  });
 });
 
 it("requires readable details to reopen a previously closed tenant job", async () => {
-  const handle = openDatabase(":memory:");
+  const handle = openTestDatabase();
   try {
-    seedScenario(handle.db, handle.sqlite, "onboarded");
+    seedTestScenario(handle.db, handle.sqlite, "onboarded");
     handle.db.delete(boards).run();
     addBoard(
       handle.db,

@@ -2,9 +2,8 @@ import type { BoardTarget, ExtractedKeyword } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { addBoard, findBoard, searchBoards, setBoardStatus } from "../boards/repo.js";
-import { STARTER_BOARDS } from "../boards/starter.js";
+import { getStarterBoards } from "../boards/starter.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
-import { seedScenario } from "../db/fixtures/scenarios.js";
 import { getPostingDescription } from "../db/posting-storage.js";
 import {
   getApplicationDetail,
@@ -14,6 +13,7 @@ import {
   updateRuntimeState,
 } from "../db/queries.js";
 import { boards, candidateProfiles, jobPostings } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { resetStagePrompt, updateAppSettings, upsertStagePrompt } from "../settings/index.js";
@@ -70,10 +70,10 @@ function createStubRunner(keywords: ExtractedKeyword[]): StructuredProviderRunne
 
 describe("Phase 1A pipeline orchestrator", () => {
   it("indexes without queueing on first sync, then queues passed & skipped postings with Auto Prepare on", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       expect(getRuntimeState(handle.db).firstSyncCompleted).toBe(false);
 
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
@@ -194,13 +194,13 @@ describe("Phase 1A pipeline orchestrator", () => {
   });
 
   it("ingests a single job URL idempotently and supports re-running keyword extraction", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     const eventBus = new EventBus();
     const published: string[] = [];
     eventBus.subscribe((event) => published.push(event.type));
 
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       const fetchImpl = createMockFetch({
         "https://boards-api.greenhouse.io/v1/boards/vercel/jobs/5500?content=true": {
           id: 5500,
@@ -260,9 +260,9 @@ describe("Phase 1A pipeline orchestrator", () => {
   });
 
   it("uses the saved custom extract_keywords prompt from settings and falls back on reset", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       const fetchImpl = createMockFetch({
         "https://boards-api.greenhouse.io/v1/boards/vercel/jobs/5501?content=true": {
           id: 5501,
@@ -358,12 +358,13 @@ function createCountingFetch(payloads: Record<string, unknown>) {
 
 describe("board catalog polling", () => {
   it("boots fresh databases with the starter catalog from SQLite", () => {
+    const starterBoards = getStarterBoards();
     const handle = openDatabase(":memory:");
     try {
       const catalog = searchBoards(handle.db, {}).boards;
-      expect(catalog).toHaveLength(STARTER_BOARDS.length);
+      expect(catalog).toHaveLength(starterBoards.length);
       expect(new Set(catalog.map((board) => board.source))).toEqual(
-        new Set(STARTER_BOARDS.map((board) => board.source)),
+        new Set(starterBoards.map((board) => board.source)),
       );
       expect(catalog.find((board) => board.source === "ibm")).toMatchObject({
         boardToken: "ibm",
@@ -377,9 +378,9 @@ describe("board catalog polling", () => {
   });
 
   it("polls only active boards, so pause, resume, retire, and add take effect on the next poll", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const { calls, fetchImpl } = createCountingFetch({
         [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] },
@@ -414,9 +415,9 @@ describe("board catalog polling", () => {
   });
 
   it("polls a company board only once its source interval has passed", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [
         STRIPE_BOARD,
         { source: "ibm", boardToken: "ibm", company: "IBM", companyLogoUrl: null },
@@ -441,9 +442,9 @@ describe("board catalog polling", () => {
   });
 
   it("cools a board down after 3 transient failures and resets it on the first success after expiry", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const failing = createCountingFetch({ [STRIPE_LISTING_URL]: null });
       const poll = (fetchImpl: typeof fetch) =>
@@ -490,9 +491,9 @@ describe("board catalog polling", () => {
   });
 
   it("cools a missing board for 24h on its first 404 and reports it as gone", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const missing = (async () =>
         new Response("not found", { status: 404, statusText: "Not Found" })) as typeof fetch;
@@ -517,9 +518,9 @@ describe("board catalog polling", () => {
   });
 
   it("re-polls an unchanged board as seen without duplicating rows", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const { fetchImpl } = createCountingFetch({
         [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), stripeJob(2)] },
@@ -549,9 +550,9 @@ describe("board catalog polling", () => {
   });
 
   it("indexes any new board's backlog on its first poll, then queues its new postings", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateRuntimeState(handle.db, { firstSyncCompleted: true });
       updateAppSettings(handle.db, { autoPrepare: true });
@@ -575,9 +576,9 @@ describe("board catalog polling", () => {
   });
 
   it("keeps new postings as findings until Auto Prepare is on", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateRuntimeState(handle.db, { firstSyncCompleted: true });
       handle.db.update(boards).set({ lastSuccessAt: "2026-04-15T18:00:00.000Z" }).run();
@@ -609,9 +610,9 @@ describe("board catalog polling", () => {
   });
 
   it("links polled postings to their board and claims unlinked stored postings", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       const first = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } });
       await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: first.fetchImpl });
@@ -640,9 +641,9 @@ describe("board catalog polling", () => {
   });
 
   it("links a pasted URL to its catalog board and leaves unknown boards unlinked", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       const fetchImpl = createMockFetch({
         "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/7001?content=true": stripeJob(7001),
         "https://boards-api.greenhouse.io/v1/boards/acme/jobs/7002?content=true": {
@@ -671,39 +672,10 @@ describe("board catalog polling", () => {
     }
   });
 
-  it("re-hydrates a stored posting whose body was empty", async () => {
-    const handle = openDatabase(":memory:");
-    try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
-      useOnlyBoards(handle.db, [STRIPE_BOARD]);
-      const empty = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1, "")] } });
-      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl: empty.fetchImpl });
-      const emptyRow = handle.db.select().from(jobPostings).get();
-      expect(emptyRow?.hasDescription).toBe(false);
-      expect(getPostingDescription(handle.db, emptyRow?.id as string)).toBe("");
-
-      const full = createCountingFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } });
-      const result = await runBoardPoll({
-        db: handle.db,
-        sqlite: handle.sqlite,
-        fetchImpl: full.fetchImpl,
-      });
-      expect(result.discoveredCount).toBe(0);
-      expect(handle.db.select().from(jobPostings).all()).toHaveLength(1);
-      const hydratedRow = handle.db.select().from(jobPostings).get();
-      expect(hydratedRow?.hasDescription).toBe(true);
-      expect(getPostingDescription(handle.db, hydratedRow?.id as string)).toBe(
-        "Craft TypeScript, React, and GraphQL workflows.",
-      );
-    } finally {
-      handle.close();
-    }
-  });
-
   it("baselines first-sync and new-board backlogs out of Recent Findings while surfacing genuinely new postings", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateAppSettings(handle.db, { autoPrepare: false });
 
@@ -782,9 +754,9 @@ describe("board catalog polling", () => {
   });
 
   it("un-baselines a baselined posting when ingested directly via ingestJobByUrl", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateAppSettings(handle.db, { autoPrepare: false });
 
@@ -812,9 +784,9 @@ describe("board catalog polling", () => {
   });
 
   it("keeps a baselined posting hidden when re-hydrated on a later routine poll", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateAppSettings(handle.db, { autoPrepare: false });
 
@@ -826,15 +798,22 @@ describe("board catalog polling", () => {
         })) as typeof fetch;
 
       await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
-      expect(handle.db.select().from(jobPostings).get()?.baselined).toBe(true);
+      const emptyRow = handle.db.select().from(jobPostings).get();
+      expect(emptyRow?.hasDescription).toBe(false);
+      expect(getPostingDescription(handle.db, emptyRow?.id as string)).toBe("");
+      expect(emptyRow?.baselined).toBe(true);
       expect(getMissionControl(handle.db).findings).toEqual([]);
 
       // Second routine poll re-hydrates the empty description; must stay baselined.
       jobs = [stripeJob(301)];
-      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      const result = await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      expect(result.discoveredCount).toBe(0);
+      expect(handle.db.select().from(jobPostings).all()).toHaveLength(1);
       const row = handle.db.select().from(jobPostings).get();
       expect(row?.hasDescription).toBe(true);
-      expect(getPostingDescription(handle.db, row?.id as string)).not.toBe("");
+      expect(getPostingDescription(handle.db, row?.id as string)).toBe(
+        "Craft TypeScript, React, and GraphQL workflows.",
+      );
       expect(row?.baselined).toBe(true);
       expect(getMissionControl(handle.db).findings).toEqual([]);
     } finally {
@@ -843,9 +822,9 @@ describe("board catalog polling", () => {
   });
 
   it("refreshes compiled discovery rules when profile changes mid-poll", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateAppSettings(handle.db, { autoPrepare: false });
 
@@ -889,9 +868,9 @@ describe("board catalog polling", () => {
   });
 
   it("re-evaluates rules and computes skill tags when ingestJobByUrl un-baselines a previously skipped posting", async () => {
-    const handle = openDatabase(":memory:");
+    const handle = openTestDatabase();
     try {
-      seedScenario(handle.db, handle.sqlite, "onboarded");
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
       updateAppSettings(handle.db, { autoPrepare: false });
 
