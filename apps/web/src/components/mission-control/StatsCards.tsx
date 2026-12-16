@@ -1,18 +1,9 @@
-import { ProviderIcon } from "@/components/brand/ProviderIcon";
+import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
 import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
-import type {
-  CliProvider,
-  MissionControlMonthlyStats,
-  MissionControlUsage,
-} from "@nightswatch/shared";
+import { formatCompactTokens } from "@/lib/tokens";
+import type { MissionControlMonthlyStats, MissionControlUsage } from "@nightswatch/shared";
 import { Calendar, Gauge } from "lucide-react";
-
-const PROVIDER_LABELS: Readonly<Record<CliProvider, string>> = {
-  codex: "Codex",
-  claude: "Claude",
-  agy: "Antigravity",
-};
 
 function formatCompactCount(value: number): string {
   const abs = Math.abs(value);
@@ -30,22 +21,6 @@ function formatCompactCount(value: number): string {
     return `${sign}${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}K`;
   }
   return new Intl.NumberFormat().format(value);
-}
-
-function formatCompactTokens(tokens: number): string {
-  if (tokens >= 1_000_000_000) {
-    const scaled = tokens / 1_000_000_000;
-    return `${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}B`;
-  }
-  if (tokens >= 1_000_000) {
-    const scaled = tokens / 1_000_000;
-    return `${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}M`;
-  }
-  if (tokens >= 1_000) {
-    const scaled = tokens / 1_000;
-    return `${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}K`;
-  }
-  return new Intl.NumberFormat().format(tokens);
 }
 
 function formatDeltaText(delta: number): string | null {

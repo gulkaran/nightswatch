@@ -38,7 +38,7 @@ These daemon rules also apply.
 
 - The **Pause** button on Mission Control and the **Background work** switch in **Settings > General** set the same daemon state.
 - The first sync on a fresh instance only discovers and indexes postings. It never queues Prepare for the initial backlog.
-- Mission Control's usage card shows today's submissions against the optional daily submission cap from **Job Discovery**.
+- Mission Control's usage card shows this month's AI runs and tokens for enabled providers.
 - A blocked application ends in your browser. **Open posting** opens the original posting, the extension fills it, and **Mark as Submitted** in the extension records what each field held. Nightswatch does not embed a remote browser or VNC view.
 
 ## Browser extension
@@ -90,8 +90,16 @@ The collapsible sidebar holds the single list of application agents. Nightswatch
 - The top area contains a search input and a filter button for company, status, and related criteria.
 - **Needs Your Input** stays pinned at the top for prepared applications and blocker handoffs. Each row names its reason, such as `Ready for your review`, `Finish in your browser`, or `Blocked by CAPTCHA`.
 - **Working** and **Submitted** anchor near the bottom directly above the bottom icon dock. **Working** sits above **Submitted**, and **Submitted** starts collapsed. A row in **Working** shows its Prepare or Submit Runner progress, such as `Queued to prepare` or `Submitting`.
-- The bottom icon dock opens **Gmail** (a recruiting-only feed linked to applications) and **Settings**.
+- The bottom icon dock opens **Settings**, **Gmail**, and **Usage**.
 - Filtered postings and dismissed postings stay out of the sidebar.
+
+## Usage
+
+Select **Tokens**, **Est. cost**, or **Runs** to chart the last seven days, the last 30 days, or all recorded months. **By stage** uses the same five tasks as Model Routing. Each provider attempt counts as one run, including retries. History starts when tracking is installed.
+
+Costs use the provider's reported amount or an estimate at standard API rates. A plus sign marks a partial total. A dash means no run supplied that metric. **Remaining by plan** shows account-wide limits for enabled providers, independent of the selected dates.
+
+[Weekly tokens](images/usage-week.png) · [Monthly cost](images/usage-cost.png)
 
 ## Mission Control
 

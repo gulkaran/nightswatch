@@ -1,8 +1,9 @@
-import { ProviderIcon } from "@/components/brand/ProviderIcon";
+import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
 import { ProvidersStep } from "@/components/onboarding/ProvidersStep";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import { STAGE_META } from "@/lib/stages";
 import type {
   CliProvider,
   ProviderHealth,
@@ -17,44 +18,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ModelPickerPopover } from "./ModelPickerPopover";
 import { PromptMarkdownEditor } from "./PromptMarkdownEditor";
 import { SettingsRow, SettingsSection } from "./SettingsPrimitives";
-
-const STAGE_META: Readonly<Record<RoutableStage, { label: string; description: string }>> = {
-  extract_keywords: {
-    label: "Keyword Extraction",
-    description: "Fast model to highlight matched and missing skills on each posting.",
-  },
-  tailor_resume: {
-    label: "Resume Tailoring",
-    description: "Agentic LaTeX editing loop with Tectonic PDF layout validation.",
-  },
-  draft_answers: {
-    label: "Answer Drafting",
-    description: "Drafts the form answers the candidate profile can't answer on its own.",
-  },
-  onboarding_conversion: {
-    label: "Resume LaTeX Conversion",
-    description: "Converts uploaded base resumes into the canonical LaTeX template.",
-  },
-  onboarding_research: {
-    label: "Profile Research",
-    description: "Extracts verified candidate facts from GitHub, portfolio, and docs.",
-  },
-};
-
-function formatProviderLabel(provider: CliProvider): string {
-  switch (provider) {
-    case "codex":
-      return "Codex";
-    case "claude":
-      return "Claude";
-    case "agy":
-      return "Antigravity";
-    default: {
-      const _exhaustive: never = provider;
-      return _exhaustive;
-    }
-  }
-}
 
 function formatNumber(value: number): string {
   return new Intl.NumberFormat().format(value);
@@ -110,7 +73,7 @@ export function ProvidersSettingsPage({
         {usage.map((metric) => (
           <SettingsRow
             key={metric.provider}
-            label={formatProviderLabel(metric.provider)}
+            label={PROVIDER_LABELS[metric.provider]}
             description={`${formatNumber(metric.inputTokens)} input · ${formatNumber(metric.outputTokens)} output tokens`}
           >
             <div className="flex items-center gap-4 text-xs tabular-nums">

@@ -44,7 +44,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - Place a search input and a filter trigger at the top of the sidebar to filter by company, status, and related attributes.
 - Pin **Needs Your Input** at the top of the sidebar list so items awaiting review or manual handoff stay visible first. Each row's status line names its reason, as the [Needs Your Input reasons](#needs-your-input-reasons) table lists.
 - Anchor **Working** and **Submitted** at the bottom of the sidebar directly above the bottom icon dock. Place **Working** directly above **Submitted**, and render **Submitted** collapsed by default.
-- Render **Gmail** and **Settings** in the bottom icon dock.
+- Render **Settings**, **Gmail**, and **Usage** in the bottom dock. At `/usage`, highlight the active metric and show the date and totals when a chart bar receives focus or hover. Stack the stage table above plan balances on narrow screens.
 - In **Working**, show a row's Prepare or Submit Runner progress, such as `Queued to prepare`, `Prepare failed`, `Queued to submit`, or `Submitting`.
 - Exclude `filtered` postings and dismissed postings from the sidebar.
 
