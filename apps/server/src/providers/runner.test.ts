@@ -454,6 +454,107 @@ describe("createCliProviderRunner", () => {
     });
     expect(executor).toHaveBeenCalledTimes(1);
   });
+
+  it("enables web search flags only when webSearch is true", async () => {
+    const captured: CliCommandSpec[] = [];
+    const executor: CliExecutor = vi.fn(async (spec) => {
+      captured.push(spec);
+      const stdout =
+        spec.command === "codex"
+          ? JSON.stringify({
+              type: "item.completed",
+              item: {
+                type: "agent_message",
+                text: '{"summary": "ok", "keywords": ["ts"]}',
+              },
+            })
+          : spec.command === "claude"
+            ? JSON.stringify({
+                type: "result",
+                result: '{"summary": "ok", "keywords": ["ts"]}',
+              })
+            : JSON.stringify({
+                event: "result",
+                result: { response: '{"summary": "ok", "keywords": ["ts"]}' },
+              });
+      return makeExecResult({ stdout });
+    });
+
+    const runner = createCliProviderRunner({ executor });
+
+    await runner.runStructured({
+      provider: "codex",
+      model: "gpt-5.4-codex",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+      webSearch: true,
+    });
+    await runner.runStructured({
+      provider: "codex",
+      model: "gpt-5.4-codex",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+      webSearch: false,
+    });
+    await runner.runStructured({
+      provider: "claude",
+      model: "sonnet",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+      webSearch: true,
+    });
+    await runner.runStructured({
+      provider: "claude",
+      model: "sonnet",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+      webSearch: false,
+    });
+    await runner.runStructured({
+      provider: "agy",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+      webSearch: true,
+    });
+
+    expect(captured[0]?.args).toEqual([
+      "--search",
+      "exec",
+      "--json",
+      "--model",
+      "gpt-5.4-codex",
+      "-",
+    ]);
+    expect(captured[1]?.args).toEqual(["exec", "--json", "--model", "gpt-5.4-codex", "-"]);
+    expect(captured[2]?.args).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--allowedTools",
+      "WebSearch,WebFetch",
+      "--model",
+      "sonnet",
+      "--append-system-prompt",
+      "sys",
+    ]);
+    expect(captured[3]?.args).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--model",
+      "sonnet",
+      "--append-system-prompt",
+      "sys",
+    ]);
+    expect(captured[4]?.args.slice(0, -1)).toEqual(["--output-format", "stream-json"]);
+  });
 });
 
 describe("detectInstalledProviders", () => {

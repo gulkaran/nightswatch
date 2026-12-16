@@ -53,6 +53,16 @@ function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: str
   const draftPrompts: string[] = [];
   const structuredRunner: StructuredProviderRunner = {
     async runStructured<T>(request: ProviderRunRequest<T>) {
+      if (!request.userPrompt.includes("## Application form")) {
+        return {
+          data: request.schema.parse({ brief: "- Builds robotics software." }),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 2,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
       draftPrompts.push(request.userPrompt);
       const keys = [
         ...request.userPrompt.matchAll(/^- key ("(?:[^"\\]|\\.)*"):[^\n]*\n {2}TO DRAFT/gm),

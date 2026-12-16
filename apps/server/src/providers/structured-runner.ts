@@ -48,6 +48,7 @@ export function createCliProviderRunner(
         ...(model ? { model } : {}),
         systemPrompt: request.systemPrompt,
         userPrompt: request.userPrompt,
+        ...(request.webSearch ? { webSearch: true } : {}),
       });
 
       let totalDurationMs = 0;

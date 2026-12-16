@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ApplicationField, FieldAnswer, FormField } from "@nightswatch/shared";
+import type { ApplicationField, FieldAnswer, FormField, ResumeDocument } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { type DatabaseHandle, openDatabase } from "../db/client.js";
 import {
@@ -10,7 +11,7 @@ import {
   upsertFormFields,
 } from "../db/fields-repo.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
-import { candidateProfiles } from "../db/schema.js";
+import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from "../db/schema.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
 import { draftAnswers } from "./draft-answers.js";
@@ -76,18 +77,43 @@ async function setup(
 }
 
 /** A model double that records what it was asked and replies with the given answers. */
-function stubRunner(reply: (prompt: string) => unknown): StructuredProviderRunner & {
+function stubRunner(
+  reply: (prompt: string) => unknown,
+  options: { brief?: string | (() => unknown) } = {},
+): StructuredProviderRunner & {
   prompts: string[];
   systemPrompts: string[];
+  webSearches: Array<boolean | undefined>;
+  researchPrompts: string[];
 } {
   const prompts: string[] = [];
   const systemPrompts: string[] = [];
+  const webSearches: Array<boolean | undefined> = [];
+  const researchPrompts: string[] = [];
   return {
     prompts,
     systemPrompts,
+    webSearches,
+    researchPrompts,
     async runStructured<T>(request: ProviderRunRequest<T>) {
+      if (!request.userPrompt.includes("## Application form")) {
+        researchPrompts.push(request.userPrompt);
+        const briefReply =
+          typeof options.brief === "function"
+            ? options.brief()
+            : { brief: options.brief ?? "- Builds developer workflow tools." };
+        return {
+          data: request.schema.parse(briefReply),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 2,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
       prompts.push(request.userPrompt);
       systemPrompts.push(request.systemPrompt);
+      webSearches.push(request.webSearch);
       return {
         data: request.schema.parse(reply(request.userPrompt)),
         provider: request.provider,
@@ -431,6 +457,330 @@ describe("draftAnswers", () => {
       status: "ready",
       value: { kind: "text", text: "LinkedIn" },
       origin: "ai",
+    });
+  });
+
+  it("prefers the application's tailored resume and includes portfolio_snapshot evidence cards", async () => {
+    const handle = await setup();
+    const tailoredDoc: ResumeDocument = {
+      header: {
+        name: "Alex Rivera",
+        email: "alex.rivera@example.com",
+        phone: "(415) 555-0142",
+      },
+      education: [],
+      experience: [
+        {
+          id: "exp-tailored",
+          company: "TailoredCo",
+          location: "San Francisco, CA",
+          roles: [
+            {
+              id: "role-tailored",
+              title: "Staff Frontend Engineer",
+              dates: "2023 - Present",
+              bullets: [
+                {
+                  id: "b-tailored-1",
+                  text: "Tailored bullet: cut GraphQL hydration latency by 48% across 200K users.",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      projects: [],
+      skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript", "GraphQL"] }],
+    };
+    handle.db
+      .update(tailoredResumes)
+      .set({ resumeJson: JSON.stringify(tailoredDoc) })
+      .where(eq(tailoredResumes.applicationId, APP_ID))
+      .run();
+    handle.db
+      .insert(knowledgeDocs)
+      .values({
+        id: "doc-portfolio-snap",
+        kind: "portfolio_snapshot",
+        title: "Portfolio: SyncEngine",
+        content:
+          "# SyncEngine\n- Built a CRDT offline sync engine in TypeScript and SQLite for collaborative editing.\n- Handled 10K concurrent edits per second with deterministic conflict resolution.",
+        sourceUrl: "https://github.com/alex/sync-engine",
+        updatedAt: new Date().toISOString(),
+      })
+      .run();
+
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "q_project",
+          label: "Tell us about a technical project you are proud of.",
+          kind: "textarea",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+
+    const runner = stubRunner(() => ({
+      answers: [
+        {
+          key: "q_project",
+          answer: "value",
+          kind: "text",
+          text: "Built SyncEngine using TypeScript and SQLite.",
+        },
+      ],
+    }));
+    await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      runner,
+      target: { provider: "codex" },
+    });
+
+    const [prompt = ""] = runner.prompts;
+    expect(prompt).toContain("TailoredCo");
+    expect(prompt).toContain("Tailored bullet: cut GraphQL hydration latency by 48%");
+    expect(prompt).toContain("## Candidate evidence");
+    expect(prompt).toContain("SyncEngine");
+    expect(prompt).toContain("CRDT offline sync engine");
+    expect(prompt).not.toContain("## Stories");
+  });
+
+  it("fetches and caches the company brief when external research is needed, and skips it for choice-only forms", async () => {
+    const handle = await setup();
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "q_choice",
+          label: "Have you worked here before?",
+          kind: "single_choice",
+          required: true,
+          source: "api",
+          options: {
+            mode: "static",
+            options: [
+              { id: "y", label: "Yes" },
+              { id: "n", label: "No" },
+            ],
+          },
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+
+    // 1. Choice-only form: no company brief fetch, webSearch not enabled.
+    const choiceRunner = stubRunner(() => ({
+      answers: [{ key: "q_choice", answer: "value", kind: "choice", optionIds: ["n"] }],
+    }));
+    await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      runner: choiceRunner,
+      target: { provider: "codex" },
+    });
+    expect(choiceRunner.researchPrompts).toHaveLength(0);
+    expect(choiceRunner.webSearches).toEqual([undefined]);
+    expect(choiceRunner.prompts[0]).not.toContain("## Company brief");
+
+    // 2. Textarea form: fetches company brief once and caches it.
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "q_why_company",
+          label: "Why do you want to work at Linear?",
+          kind: "textarea",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+    const firstRunner = stubRunner(
+      () => ({
+        answers: [
+          {
+            key: "q_why_company",
+            answer: "value",
+            kind: "text",
+            text: "Linear's local-first sync architecture matches my background.",
+          },
+        ],
+      }),
+      { brief: "- Linear builds issue tracking with a local-first sync engine." },
+    );
+    await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      runner: firstRunner,
+      target: { provider: "codex" },
+    });
+    expect(firstRunner.researchPrompts).toHaveLength(1);
+    expect(firstRunner.webSearches).toEqual([true]);
+    expect(firstRunner.prompts[0]).toContain("## Company brief");
+    expect(firstRunner.prompts[0]).toContain("local-first sync engine");
+
+    // 3. Second call reuses the cached brief without calling the research runner again.
+    const secondRunner = stubRunner(() => ({
+      answers: [
+        {
+          key: "q_why_company",
+          answer: "value",
+          kind: "text",
+          text: "Cached brief still present.",
+        },
+      ],
+    }));
+    await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      fieldKeys: ["q_why_company"],
+      runner: secondRunner,
+      target: { provider: "codex" },
+    });
+    expect(secondRunner.researchPrompts).toHaveLength(0);
+    expect(secondRunner.webSearches).toEqual([true]);
+    expect(secondRunner.prompts[0]).toContain("local-first sync engine");
+
+    // 4. Graceful degradation when company brief fetch fails.
+    handle.db.delete(companyBriefs).run();
+    const failingBriefRunner = stubRunner(
+      () => ({
+        answers: [
+          {
+            key: "q_why_company",
+            answer: "value",
+            kind: "text",
+            text: "Draft still succeeds without brief.",
+          },
+        ],
+      }),
+      {
+        brief: () => {
+          throw new Error("search timed out");
+        },
+      },
+    );
+    const degraded = await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      fieldKeys: ["q_why_company"],
+      runner: failingBriefRunner,
+      target: { provider: "codex" },
+    });
+    expect(failingBriefRunner.researchPrompts).toHaveLength(1);
+    expect(failingBriefRunner.prompts[0]).not.toContain("## Company brief");
+    expect(answerOf(degraded.fields, "q_why_company")).toMatchObject({
+      status: "needs_review",
+      value: { kind: "text", text: "Draft still succeeds without brief." },
+      origin: "ai",
+    });
+  });
+
+  it("sends Passport Country to AI draft while blocking Passport Number and SSN, and resolves Country of Residence", async () => {
+    const handle = await setup();
+    handle.db.update(candidateProfiles).set({ location: "Toronto, ON" }).run();
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "passport_country",
+          label: "Passport Country",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+        {
+          key: "passport_number",
+          label: "Passport Number",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+        {
+          key: "ssn",
+          label: "SSN",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+        {
+          key: "country_of_residence",
+          label: "Country of Residence",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+        {
+          key: "current_location",
+          label: "Current Location",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+
+    const runner = stubRunner(() => ({
+      answers: [
+        {
+          key: "passport_country",
+          answer: "value",
+          kind: "text",
+          text: "Canada",
+          needsReview: true,
+        },
+      ],
+    }));
+    const { fields } = await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      runner,
+      target: { provider: "codex" },
+    });
+
+    expect(draftedKeys(runner.prompts[0] ?? "")).toEqual(["passport_country"]);
+    expect(answerOf(fields, "passport_country")).toEqual({
+      status: "needs_review",
+      value: { kind: "text", text: "Canada" },
+      origin: "ai",
+    });
+    expect(answerOf(fields, "passport_number")).toEqual({
+      status: "unresolved",
+      value: null,
+      origin: null,
+    });
+    expect(answerOf(fields, "ssn")).toEqual({
+      status: "unresolved",
+      value: null,
+      origin: null,
+    });
+    expect(answerOf(fields, "country_of_residence")).toEqual({
+      status: "ready",
+      value: { kind: "text", text: "Canada" },
+      origin: "profile",
+    });
+    expect(answerOf(fields, "current_location")).toEqual({
+      status: "ready",
+      value: { kind: "text", text: "Toronto, ON" },
+      origin: "profile",
     });
   });
 });

@@ -171,7 +171,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(26);
+      expect(health.schemaVersion).toBe(27);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
