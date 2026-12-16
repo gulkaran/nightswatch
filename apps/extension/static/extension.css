@@ -19,10 +19,6 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .bar__brand img {
-    filter: invert(1);
-  }
-
   :root {
     --bg: #18181b;
     --surface: #222226;
@@ -314,6 +310,42 @@ details[open] > summary,
   font-size: 12px;
   margin-bottom: 7px;
 }
+.submitted {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 32px 0 40px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.submitted svg {
+  width: 56px;
+  height: 56px;
+  padding: 9px;
+  border-radius: 50%;
+  background: var(--ok-soft);
+  fill: none;
+  stroke: light-dark(#15803d, #86efac);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .submitted path {
+    stroke-dasharray: 1;
+    animation: draw-check 480ms ease-out;
+  }
+}
+@keyframes draw-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .attached {
   color: light-dark(#15803d, #86efac);
   font-weight: 500;

@@ -57,10 +57,10 @@ function Edit({ reason, children }: { reason?: string; children: ReactNode }) {
         <Tooltip.Content
           sideOffset={6}
           collisionPadding={12}
-          className="z-50 max-w-xs rounded-md bg-foreground px-3 py-1.5 text-xs leading-relaxed text-background"
+          className="z-50 max-w-xs rounded-md bg-zinc-100 px-3 py-1.5 text-xs leading-relaxed text-foreground shadow-md dark:bg-neutral-800"
         >
-          {explanation}
-          <Tooltip.Arrow className="fill-foreground" />
+          {renderMarkdownBold(explanation)}
+          <Tooltip.Arrow className="fill-zinc-100 dark:fill-neutral-800" />
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>

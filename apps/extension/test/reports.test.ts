@@ -112,19 +112,32 @@ describe("mergeReport", () => {
 });
 
 describe("the current form", () => {
-  it("lists only blank required fields, including ones with no planned answer", () => {
+  it("counts planned blanks only after Autofill attempts them", () => {
+    const fields = Array.from({ length: 22 }, (_, i) => entry(field(`planned_${i}`), "mismatch"));
+    const consent = { ...entry(field("consent"), "unresolved"), expected: null };
+    const reports = [report(PAGE, [...fields, consent])];
+    expect(missingFields(reports)).toEqual([consent.field]);
+    expect(missingFields(reports, new Set(["planned_0"]))).toEqual([
+      field("planned_0"),
+      consent.field,
+    ]);
+  });
+  it("lists only blank required fields after Autofill", () => {
     expect(
-      missingFields([
-        report(PAGE, [
-          entry(NAME, "verified", TEXT("planned")),
-          entry(EMAIL, "mismatch"),
-          entry(field("location"), "mismatch", TEXT("Somewhere else")),
-          entry(SPONSOR, "unresolved"),
-          entry(field("phone"), "unresolved", TEXT("User supplied")),
-          entry(field("pronouns"), "missing"),
-          entry(field("website", { required: false }), "mismatch"),
-        ]),
-      ]),
+      missingFields(
+        [
+          report(PAGE, [
+            entry(NAME, "verified", TEXT("planned")),
+            entry(EMAIL, "mismatch"),
+            entry(field("location"), "mismatch", TEXT("Somewhere else")),
+            entry(SPONSOR, "unresolved"),
+            entry(field("phone"), "unresolved", TEXT("User supplied")),
+            entry(field("pronouns"), "missing"),
+            entry(field("website", { required: false }), "mismatch"),
+          ]),
+        ],
+        new Set([EMAIL.key]),
+      ),
     ).toEqual([EMAIL, SPONSOR]);
   });
 

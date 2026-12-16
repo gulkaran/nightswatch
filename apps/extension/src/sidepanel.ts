@@ -62,14 +62,15 @@ interface PreparedView {
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
   reports: FillReport[];
+  attempted: Set<string>;
   busy: { action: Action; label: string | null; done: number } | null;
   notice: Notice | null;
-
   confirmingSubmit: boolean;
 }
 
 type View =
   | { kind: "loading" }
+  | { kind: "submitted"; posting: MatchedPosting }
   | { kind: "connection"; state: ConnectionState }
   | { kind: "closed" }
   | { kind: "not_web" }
@@ -77,7 +78,6 @@ type View =
   | {
       kind: "not_prepared";
       posting: MatchedPosting;
-
       prepareStatus: PrepareJobStatus | null;
       error?: string;
     }
@@ -249,6 +249,10 @@ async function rematch(): Promise<void> {
       }
       return;
     case "prepared": {
+      if (isApplicationReadOnly(result.application.status)) {
+        setView({ kind: "submitted", posting: result.posting });
+        return;
+      }
       const same = prepared()?.application.id === result.application.id ? prepared() : null;
       setView({
         kind: "prepared",
@@ -256,6 +260,7 @@ async function rematch(): Promise<void> {
         application: result.application,
         profile: result.profile,
         tab: same?.tab ?? null,
+        attempted: same?.attempted ?? new Set(),
         reports: same?.reports ?? (await storedReports(result.application.id)),
         busy: same?.busy ?? null,
         notice: same?.notice ?? null,
@@ -322,6 +327,11 @@ async function autofill(draft: boolean): Promise<void> {
     const files = await filesFor(current, job);
     const tab = await askWorker({ kind: "tab.fill", tabId, job, files, draft });
     const reports = tab.forms.map((form) => form.report);
+    for (const report of reports) {
+      for (const entry of report.fields) {
+        if (entry.status !== "missing") current.attempted.add(entry.field.key);
+      }
+    }
     if (
       files.tailored_resume &&
       !resumeAttached(reports) &&
@@ -403,15 +413,9 @@ async function markAsSubmitted(): Promise<void> {
   });
   try {
     const reports = await storedReports(applicationId);
-    const application = await markSubmitted(connection(), applicationId, reports);
-    patch(applicationId, {
-      application,
-      busy: null,
-      notice: {
-        tone: "success",
-        text: "Marked as submitted. Nightswatch recorded what each field held when you sent it.",
-      },
-    });
+    await markSubmitted(connection(), applicationId, reports);
+    if (prepared()?.application.id === applicationId)
+      setView({ kind: "submitted", posting: current.posting });
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
   }
@@ -669,46 +673,54 @@ function busyLine(current: PreparedView): HTMLElement | null {
   );
 }
 
+function submittedStatus(): HTMLElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(ns, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  const check = document.createElementNS(ns, "path");
+  check.setAttribute("d", "M5 12.5 10 17.5 20 7");
+  check.setAttribute("pathLength", "1");
+  icon.append(check);
+  return h("div", { class: "submitted", role: "status" }, icon, "Submitted");
+}
+
 function renderPrepared(current: PreparedView): HTMLElement {
   const { application } = current;
-  const readOnly = isApplicationReadOnly(application.status);
+
   const hasForm = (current.tab?.forms.length ?? 0) > 0;
   const busy = current.busy !== null;
   const gaps = draftableGaps(onScreen(current), application.fields);
-  const missing = missingFields(onScreen(current));
+  const missing = missingFields(onScreen(current), current.attempted);
   const appPath = `/apps/${encodeURIComponent(application.id)}`;
 
-  const submission = readOnly
-    ? null
-    : current.confirmingSubmit
-      ? h(
+  const submission = current.confirmingSubmit
+    ? h(
+        "div",
+        { class: "confirm" },
+        paragraph("Did you press the employer's Submit button?", "text"),
+        h(
           "div",
-          { class: "confirm" },
-          paragraph("Did you press the employer's Submit button?", "text"),
-          h(
-            "div",
-            { class: "actions" },
-            button("Yes, mark as submitted", () => void markAsSubmitted(), { primary: true }),
-            button("Not yet", () => patch(application.id, { confirmingSubmit: false })),
-          ),
-        )
-      : button("Mark as Submitted", () => patch(application.id, { confirmingSubmit: true }), {
-          disabled: busy || current.reports.length === 0,
-          title: "Press after you submit on the employer's page",
-        });
+          { class: "actions" },
+          button("Yes, mark as submitted", () => void markAsSubmitted(), { primary: true }),
+          button("Not yet", () => patch(application.id, { confirmingSubmit: false })),
+        ),
+      )
+    : button("Mark as Submitted", () => patch(application.id, { confirmingSubmit: true }), {
+        disabled: busy || current.reports.length === 0,
+        title: "Press after you submit on the employer's page",
+      });
 
   return h(
     "div",
     {},
     postingHeading(current.posting),
-    readOnly && paragraph("Submitted", "attached"),
-    !readOnly &&
-      button("Autofill", () => void autofill(false), {
-        primary: true,
-        disabled:
-          busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
-      }),
-    !readOnly && formStatus(current),
+    button("Autofill", () => void autofill(false), {
+      primary: true,
+      disabled:
+        busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
+    }),
+    formStatus(current),
     busyLine(current),
     current.notice &&
       h(
@@ -717,8 +729,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
         current.notice.text,
       ),
     renderResume(current),
-    !readOnly &&
-      (missing.length > 0 || gaps.length > 0) &&
+    (missing.length > 0 || gaps.length > 0) &&
       h(
         "details",
         { class: "card", open: missing.length <= 5 },
@@ -771,6 +782,8 @@ function render(): void {
             button("Try again", () => void rematch()),
           ),
         );
+      case "submitted":
+        return h("div", {}, postingHeading(view.posting), submittedStatus());
       case "prepared":
         return renderPrepared(view);
       default: {

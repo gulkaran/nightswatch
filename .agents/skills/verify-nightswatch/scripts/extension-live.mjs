@@ -477,7 +477,7 @@ async function main() {
         writeJson(path.join(evidence, "submitted-request-reports.json"), await reports());
         await panel.getByRole("button", { name: "Mark as Submitted" }).click();
         await panel.getByRole("button", { name: "Yes, mark as submitted" }).click();
-        await panel.getByText(/^Marked as submitted/).waitFor({ timeout: 30_000 });
+        await panel.getByText("Submitted", { exact: true }).waitFor({ timeout: 30_000 });
         const frame = await sse.waitFor(
           (data) =>
             data.type === "application.updated" &&
