@@ -803,6 +803,8 @@ chrome.runtime.onMessage.addListener((message: WorkerEvent | FrameEvent, sender)
   }
   if (message.kind === "tab.changed" && message.tabId === tabId) {
     void readForms();
+  } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
+    patch(message.application.id, { application: message.application, confirmingSubmit: false });
   } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
     const current = prepared();
     if (current?.busy && current.application.id === message.applicationId) {

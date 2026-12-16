@@ -4,7 +4,7 @@
 // writer of the session's fill reports. It holds nothing that must survive its own restart.
 import { loadConnection, pairedConnection } from "./lib/connection.js";
 import { saveToDisk, setFilesWithDebugger } from "./lib/debugger-attach.js";
-import { draftFields } from "./lib/engine.js";
+import { draftFields, markSubmitted, matchTab } from "./lib/engine.js";
 import {
   ATTACH_MARKER,
   type AttachResult,
@@ -25,11 +25,14 @@ import {
   unwrap,
 } from "./lib/messages.js";
 import { recordReports } from "./lib/report-store.js";
+import { confirmationState } from "./lib/submission.js";
 import { type TabQueue, createTabQueue } from "./lib/tab-queue.js";
 
 /** A form announces changes in bursts while a step renders; tell the panel once it settles. */
 const CHANGE_SETTLE_MS = 300;
 
+type SubmitIntent = Extract<FrameEvent, { kind: "frame.submitting" }>;
+const pending = new Map<number, SubmitIntent>();
 const queues = new Map<number, TabQueue>();
 const changeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -43,6 +46,7 @@ function queueFor(tabId: number): TabQueue {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  pending.delete(tabId);
   queues.delete(tabId);
 });
 
@@ -162,6 +166,10 @@ async function attachTab(tabId: number, job: FrameJob, file: WireFile): Promise<
 }
 
 async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelRequest["kind"]]> {
+  const intent = pending.get(request.tabId);
+  if (intent && "job" in request && intent.applicationId !== request.job.applicationId) {
+    pending.delete(request.tabId);
+  }
   switch (request.kind) {
     case "tab.urls": {
       const tab = await chrome.tabs.get(request.tabId);
@@ -211,6 +219,59 @@ async function draftForFrame(
   return drafted.map((entry) => ({ key: entry.field.key, answer: entry.answer }));
 }
 
+/** Follow only the submitting frame across document changes, even with the panel closed. */
+async function trackSubmission(
+  tabId: number,
+  frameId: number,
+  intent: SubmitIntent,
+): Promise<null> {
+  const { applicationId, source, report } = intent;
+  const deadline = Date.now() + 120_000;
+  pending.set(tabId, intent);
+  try {
+    const reports = await recordReports(applicationId, [report]);
+    if (source === "workday") {
+      return null;
+    }
+    const connection = pairedConnection(await loadConnection());
+    if (!connection) {
+      return null;
+    }
+    // Every frame received the job. Verify the submitting frame independently of its siblings.
+    const match = await matchTab(connection, { tabUrl: report.frameUrl, frameUrls: [] });
+    if (
+      match.match !== "prepared" ||
+      match.application.id !== applicationId ||
+      match.posting.source !== source ||
+      match.application.status !== "needs_input"
+    ) {
+      return null;
+    }
+    const form = new URL(report.frameUrl);
+    while (pending.get(tabId) === intent && Date.now() < deadline) {
+      const page = await askFrame(tabId, frameId, { kind: "frame.confirmation", source });
+      if (page) {
+        const state = confirmationState(source, form, new URL(page.url), page.marker);
+        if (state === "unrelated") {
+          break;
+        }
+        if (state === "confirmed" && pending.get(tabId) === intent && Date.now() < deadline) {
+          const application = await markSubmitted(connection, applicationId, reports);
+          const event: WorkerEvent = { kind: "tab.submitted", tabId, application };
+          chrome.runtime.sendMessage(event).catch(() => {});
+          break;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return null;
+  } finally {
+    if (pending.get(tabId) === intent) {
+      pending.delete(tabId);
+    }
+  }
+}
+
 chrome.runtime.onMessage.addListener(
   (message: PanelRequest | FrameEvent, sender, sendResponse: (reply: Reply<unknown>) => void) => {
     if (sender.id !== chrome.runtime.id) {
@@ -234,9 +295,9 @@ chrome.runtime.onMessage.addListener(
         announceChange(tabId);
         return respond(Promise.resolve(null), sendResponse);
       case "frame.submitting":
-        return respond(
-          recordReports(event.applicationId, [event.report]).then(() => null),
-          sendResponse,
+        return (
+          sender.frameId !== undefined &&
+          respond(trackSubmission(tabId, sender.frameId, event), sendResponse)
         );
       case "frame.draft":
         return respond(draftForFrame(event.applicationId, event.fields), sendResponse);

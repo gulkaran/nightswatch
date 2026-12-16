@@ -1,6 +1,7 @@
 import type { PlannedField } from "@nightswatch/form-driver";
 import type {
   AnswerAsset,
+  ExtensionApplication,
   FieldAnswer,
   FillReport,
   FillStatus,
@@ -96,6 +97,7 @@ export interface PanelResponses {
 
 /** Requests the service worker sends one frame's content script. */
 export type FrameRequest =
+  | { kind: "frame.confirmation"; source: SourceId }
   | { kind: "frame.read"; job: FrameJob }
   | { kind: "frame.fill"; job: FrameJob; files: WireFiles; draft: boolean }
   | { kind: "frame.attach"; job: FrameJob; file: WireFile }
@@ -109,6 +111,7 @@ export interface FrameReply {
 }
 
 export interface FrameResponses {
+  "frame.confirmation": { url: string; marker: boolean };
   "frame.read": FrameReply;
   "frame.fill": FrameReply;
   "frame.attach": FrameAttach;
@@ -122,7 +125,7 @@ export type FrameEvent =
   | { kind: "frame.controls_changed" }
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
   /** The person pressed the employer's submit: the form as it was sent. */
-  | { kind: "frame.submitting"; applicationId: string; report: FillReport }
+  | { kind: "frame.submitting"; applicationId: string; source: SourceId; report: FillReport }
   | { kind: "frame.draft"; applicationId: string; fields: FormField[] };
 
 export interface FrameEventResponses {
@@ -134,7 +137,9 @@ export interface FrameEventResponses {
 }
 
 /** What the service worker tells the panel. */
-export type WorkerEvent = { kind: "tab.changed"; tabId: number };
+export type WorkerEvent =
+  | { kind: "tab.changed"; tabId: number }
+  | { kind: "tab.submitted"; tabId: number; application: ExtensionApplication };
 
 /** A reply across extension messaging, which can't carry a thrown error. */
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
