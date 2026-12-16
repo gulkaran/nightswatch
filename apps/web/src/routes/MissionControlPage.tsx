@@ -1,7 +1,7 @@
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { ActivityHeatmapCard } from "@/components/mission-control/ActivityHeatmapCard";
 import {
-  NeedsActionSection,
+  ApplicationSection,
   RecentFindingsSection,
 } from "@/components/mission-control/CompanySections";
 import { JobUrlComposer } from "@/components/mission-control/JobUrlComposer";
@@ -243,18 +243,18 @@ export function MissionControlPage() {
         />
       ) : null}
 
-      <div className="space-y-8">
-        <NeedsActionSection
-          items={data.needsInput}
-          onDismiss={(item) => dismissMutation.mutate({ kind: "application", item })}
-        />
-        <RecentFindingsSection
-          findings={data.findings}
-          onOpen={(postingId) => openFindingMutation.mutate(postingId)}
-          openingPostingId={openFindingMutation.isPending ? openFindingMutation.variables : null}
-          onDismiss={(finding) => dismissMutation.mutate({ kind: "posting", finding })}
-        />
-      </div>
+      <ApplicationSection
+        kind="needsInput"
+        items={data.needsInput}
+        onDismiss={(item) => dismissMutation.mutate({ kind: "application", item })}
+      />
+      <ApplicationSection kind="submitted" items={data.submitted} />
+      <RecentFindingsSection
+        findings={data.findings}
+        onOpen={(postingId) => openFindingMutation.mutate(postingId)}
+        openingPostingId={openFindingMutation.isPending ? openFindingMutation.variables : null}
+        onDismiss={(finding) => dismissMutation.mutate({ kind: "posting", finding })}
+      />
 
       {undoable ? (
         <UndoToast

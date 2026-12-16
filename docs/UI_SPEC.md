@@ -68,12 +68,11 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
-- Render **Needs Your Action** and **Recent Findings** as two stacked sections below the activity, usage, and monthly cards.
-- Group the rows of both sections by company. Each company is a collapsible row with its logo, name, and role count. **Needs Your Action** companies start expanded and **Recent Findings** companies start collapsed.
-- Order **Recent Findings** companies by their best match score. Inside a company, order roles by score.
-- Show each company's best score at the right of its row.
-- Lead each finding row with its score badge, starting under the company chevron, and line the title up with the company name. Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
-- Under the title, show the location, then up to 3 skills you have and up to 2 you lack, such as `Has Go, React +4 · Missing Rust`.
+- Use equal vertical gaps below the cards and between **Needs Your Action**, **Submitted**, and **Recent Findings**.
+- **Needs Your Action** starts open. **Submitted** starts closed. Each heading shows a count and a right-aligned chevron. Animate the chevron and list height when the user toggles the heading. Omit the empty action message.
+- The whole **Submitted** row links to the application. Its arrow moves up and right on hover or keyboard focus. Respect reduced motion for both animations.
+- **Recent Findings** stays open. List the newest postings first, with the higher match score first for ties.
+- Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
 - Hovering or focusing a finding row reveals a **Dismiss** button at its right, and a company row reveals **Dismiss company** in the same column. Findings with a submitted application have none. A dismissal removes its rows at once and shows a toast at the bottom center with **Undo** for 8 seconds.
 - Beside **Dismiss**, show **Prepare** on a finding that has no Prepare job or whose job failed. While a job is queued, running, or failed, the finding's badge reads `Queued`, `Preparing`, or `Prepare failed`.

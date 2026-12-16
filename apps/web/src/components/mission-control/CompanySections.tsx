@@ -24,8 +24,8 @@ import {
   nextApplicationAction,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { Search, Send, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronRight, Search, Send, X } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
   working: "Working",
@@ -140,84 +140,129 @@ function SubmitSlot({ item }: { item: ApplicationSummary }) {
   );
 }
 
-export function NeedsActionSection({
-  items,
-  onDismiss,
-}: {
-  items: readonly ApplicationSummary[];
-  onDismiss: (item: ApplicationSummary) => void;
-}) {
+function ArrowUpRight01Icon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="ml-2 mr-1.5 h-4 w-4 text-icon-muted motion-safe:transition-transform motion-safe:duration-150 motion-safe:group-hover/row:translate-x-0.5 motion-safe:group-hover/row:-translate-y-0.5 motion-safe:group-focus-within/row:translate-x-0.5 motion-safe:group-focus-within/row:-translate-y-0.5"
+    >
+      <path d="M5 19 19 5M6 5h10c1.4 0 2.1 0 2.55.45S19 6.6 19 8v10" />
+    </svg>
+  );
+}
+
+type ApplicationSectionProps = { items: readonly ApplicationSummary[] } & (
+  | { kind: "needsInput"; onDismiss: (item: ApplicationSummary) => void }
+  | { kind: "submitted"; onDismiss?: never }
+);
+
+export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectionProps) {
+  const needsAction = kind === "needsInput";
+  const [open, setOpen] = useState(needsAction);
+  const contentId = useId();
   const sortedItems = useMemo(
     () => [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [items],
   );
 
   return (
-    <section className="space-y-2.5">
-      <div className="flex items-center justify-between gap-3 px-1">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
-            Needs Your Action
-          </h2>
-          <Badge variant={items.length > 0 ? "stretch" : "secondary"}>
+    <section>
+      <h2 className="text-sm font-semibold tracking-tight text-foreground">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={contentId}
+          onClick={() => setOpen((prev) => !prev)}
+          className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {needsAction ? "Needs Your Action" : "Submitted"}
+          <Badge variant={needsAction && items.length > 0 ? "stretch" : "secondary"}>
             <span className="tabular-nums">{items.length}</span>
           </Badge>
-        </div>
-      </div>
-
-      {sortedItems.length === 0 ? (
-        <p className="px-1 py-2 text-[13px] text-muted-foreground">
-          Nothing needs your action right now.
-        </p>
-      ) : (
-        <ul className="space-y-0.5">
-          {sortedItems.map((item) => {
-            const showSubmit = nextApplicationAction(item) === "submit";
-            return (
-              <li key={item.id} className={GHOST_ROW_CLASS}>
-                <Link to="/apps/$id" params={{ id: item.id }} className={ROW_MAIN_LINK_CLASS}>
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <CompanyAvatar
-                      company={item.company}
-                      logoUrl={item.companyLogoUrl}
-                      className="h-7 w-7 shrink-0 rounded-lg text-xs"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium text-foreground">
-                        {item.title}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        <span>{item.company}</span>
-                        <span className="mx-1.5 opacity-50">·</span>
-                        <span>
-                          {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
-                        </span>
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "ml-auto mr-2 h-4 w-4 text-icon-muted motion-safe:transition-transform motion-safe:duration-200",
+              open && "rotate-90",
+            )}
+          />
+        </button>
+      </h2>
+      <div
+        id={contentId}
+        inert={!open}
+        aria-hidden={!open}
+        className={cn(
+          "grid motion-safe:transition-[grid-template-rows] motion-safe:duration-200",
+          open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+      >
+        <div className="overflow-hidden">
+          <ul className="mt-2.5 space-y-0.5 empty:hidden">
+            {sortedItems.map((item) => {
+              const showSubmit = needsAction && nextApplicationAction(item) === "submit";
+              return (
+                <li key={item.id} className={GHOST_ROW_CLASS}>
+                  <Link
+                    to="/apps/$id"
+                    params={{ id: item.id }}
+                    className={cn(ROW_MAIN_LINK_CLASS, "focus-visible:ring-inset")}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <CompanyAvatar
+                        company={item.company}
+                        logoUrl={item.companyLogoUrl}
+                        className="h-7 w-7 shrink-0 rounded-lg text-xs"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium text-foreground">
+                          {item.title}
+                        </div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          <span>{item.company}</span>
+                          <span className="mx-1.5 opacity-50">·</span>
+                          <span>
+                            {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div
-                    className={cn(
-                      "flex shrink-0 items-center gap-2.5",
-                      showSubmit &&
-                        "transition-opacity duration-100 ease-out group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
-                    )}
-                  >
-                    <Badge variant={STATUS_VARIANTS[item.status]}>
-                      {STATUS_LABELS[item.status]}
-                    </Badge>
-                    <ScoreBadge score={item.matchScore} />
-                    <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
-                      {formatRelativeTime(item.updatedAt)}
-                    </span>
-                  </div>
-                </Link>
-                {showSubmit ? <SubmitSlot item={item} /> : null}
-                <DismissRowButton label={`Dismiss ${item.title}`} onClick={() => onDismiss(item)} />
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                    <div
+                      className={cn(
+                        "flex shrink-0 items-center gap-2.5",
+                        showSubmit &&
+                          "transition-opacity duration-100 ease-out group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
+                      )}
+                    >
+                      <Badge variant={STATUS_VARIANTS[item.status]}>
+                        {STATUS_LABELS[item.status]}
+                      </Badge>
+                      <ScoreBadge score={item.matchScore} />
+                      <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
+                        {formatRelativeTime(item.updatedAt)}
+                      </span>
+                      {!needsAction && <ArrowUpRight01Icon />}
+                    </div>
+                  </Link>
+                  {showSubmit ? <SubmitSlot item={item} /> : null}
+                  {onDismiss && (
+                    <DismissRowButton
+                      label={`Dismiss ${item.title}`}
+                      onClick={() => onDismiss(item)}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
     </section>
   );
 }

@@ -45,6 +45,33 @@ try {
       await capture("warning");
       await button("Cancel").click();
     }
+  } else if (action === "sections") {
+    const main = page.getByRole("main");
+    const needs = main.getByRole("button", { name: /^Needs Your Action 3$/ });
+    const submitted = main.getByRole("button", { name: /^Submitted 1$/ });
+    const application = main.getByRole("link", { name: /Design Engineer.*Vercel/ });
+    const findings = role("textbox", "Search recent findings");
+    await needs.waitFor();
+    if (
+      (await needs.getAttribute("aria-expanded")) !== "true" ||
+      (await submitted.getAttribute("aria-expanded")) !== "false" ||
+      (await application.count()) !== 0
+    )
+      throw new Error("Unexpected initial sections");
+    await findings.waitFor();
+    await capture("default");
+    await needs.press("Enter");
+    if ((await needs.getAttribute("aria-expanded")) !== "false")
+      throw new Error("Action list stayed open");
+    await submitted.click();
+    await application.hover();
+    if (await main.getByRole("button", { name: "Dismiss Design Engineer", exact: true }).count())
+      throw new Error("Submitted application can be dismissed");
+    await findings.waitFor();
+    await capture("expanded");
+    await application.click();
+    await page.waitForURL(`${baseUrl}/apps/app-vercel-design-eng`);
+    await page.getByRole("button", { name: /^Trace\b/ }).waitFor();
   } else if (action === "findings") {
     await role("button", `Dismiss company ${name}`).waitFor();
   } else if (["prepare", "dismiss", "submit"].includes(action)) {
@@ -78,7 +105,8 @@ try {
     );
     if (!result.ok()) throw new Error(`HTTP ${result.status()}`);
     if (action === "dismiss") await button("Undo").waitFor();
-  } else throw new Error("Expected canvas, settings, findings, prepare, dismiss or submit");
+  } else
+    throw new Error("Expected canvas, settings, sections, findings, prepare, dismiss or submit");
   await capture("after");
 } finally {
   await browser.close();
