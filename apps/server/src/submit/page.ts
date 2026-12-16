@@ -3,14 +3,13 @@ import { createRequire } from "node:module";
 import type {
   BridgeAction,
   DraftGaps,
-  FormProbe,
   PageBlocker,
   PlannedField,
   RemoteFiles,
 } from "@nightswatch/form-driver";
 import { BOARD_LAYOUTS, BRIDGE_GLOBAL, DRAFT_GLOBAL } from "@nightswatch/form-driver";
 import type { AnswerAsset, FillReport, FormField, SourceId } from "@nightswatch/shared";
-import { type Page, chromium } from "playwright-core";
+import { type Frame, type Page, chromium } from "playwright-core";
 import type { SubmitUrlRewrite } from "../config.js";
 
 export type FormWait =
@@ -95,7 +94,11 @@ interface PageScope {
   NightswatchFormDriver?: DriverGlobal;
 }
 
-async function poll<T>(timeoutMs: number, probe: () => Promise<T | null>): Promise<T | null> {
+async function poll<T>(
+  timeoutMs: number,
+  pollMs: number,
+  probe: () => Promise<T | null>,
+): Promise<T | null> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     let found: T | null = null;
@@ -107,16 +110,31 @@ async function poll<T>(timeoutMs: number, probe: () => Promise<T | null>): Promi
     if (found !== null || Date.now() >= deadline) {
       return found;
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+async function safeEvaluate<T>(
+  frame: Frame,
+  fn: (board: SourceId) => T,
+  board: SourceId,
+): Promise<T | null> {
+  if (frame.isDetached()) {
+    return null;
+  }
+  try {
+    return await frame.evaluate(fn, board);
+  } catch {
+    return null;
   }
 }
 
 async function act(
-  page: Page,
+  frame: Frame,
   action: BridgeAction,
   files: OpenSubmitPageInput["files"],
 ): Promise<void> {
-  const target = page.locator(action.selector);
+  const target = frame.locator(action.selector);
   switch (action.op) {
     case "click":
       await target.click({ timeout: CLICK_TIMEOUT_MS });
@@ -146,10 +164,231 @@ async function act(
   }
 }
 
-/** Opens Google Chrome (the real channel, not bundled Chromium) headless on a kept profile. */
-export const openChromeSubmitPage: OpenSubmitPage = async (input) => {
+export interface PlaywrightSubmitPageInput {
+  page: Page;
+  source: SourceId;
+  files: OpenSubmitPageInput["files"];
+  rewrites: readonly SubmitUrlRewrite[];
+  close: () => Promise<void>;
+  pollMs?: number;
+  formSettleMs?: number;
+}
+
+export async function createPlaywrightSubmitPage(
+  input: PlaywrightSubmitPageInput,
+): Promise<SubmitPage> {
   const layout = BOARD_LAYOUTS[input.source];
   if (!layout) {
+    throw new Error(`The Form Driver has no layout for ${input.source}`);
+  }
+  const { page, source } = input;
+  const pollMs = input.pollMs ?? POLL_MS;
+  const formSettleMs = input.formSettleMs ?? FORM_SETTLE_MS;
+  let draft: DraftGaps = async () => [];
+  let formFrame: Frame | null = null;
+  let activeFillFrame: Frame | null = null;
+  let evidenceUrl: string | null = null;
+  await page.exposeBinding(BRIDGE_GLOBAL, ({ frame }, action: BridgeAction) => {
+    if (!activeFillFrame || frame !== activeFillFrame) {
+      throw new Error("Ignored bridge action outside the active form frame");
+    }
+    return act(frame, action, input.files);
+  });
+  await page.exposeBinding(DRAFT_GLOBAL, ({ frame }, gaps: FormField[]) => {
+    if (!activeFillFrame || frame !== activeFillFrame) {
+      throw new Error("Ignored draft request outside the active form frame");
+    }
+    return draft(gaps);
+  });
+  const remoteFiles: RemoteFiles = {};
+  for (const [asset, file] of Object.entries(input.files) as [AnswerAsset, AttachableFile][]) {
+    remoteFiles[asset] = { name: file.name, type: file.type };
+  }
+
+  const attachedFrames = (): Frame[] => {
+    const attached = page.frames().filter((frame) => !frame.isDetached());
+    if (formFrame && !formFrame.isDetached()) {
+      return [formFrame, ...attached.filter((frame) => frame !== formFrame)];
+    }
+    return attached;
+  };
+
+  const outcomeFrames = (): Frame[] => {
+    const main = page.mainFrame();
+    const targets: Frame[] = [];
+    if (formFrame && !formFrame.isDetached()) {
+      targets.push(formFrame);
+    }
+    if (!main.isDetached() && !targets.includes(main)) {
+      targets.push(main);
+    }
+    return targets;
+  };
+
+  return {
+    async open(url) {
+      formFrame = null;
+      activeFillFrame = null;
+      evidenceUrl = null;
+      draft = async () => [];
+      await page.goto(rewriteUrl(url, input.rewrites), { waitUntil: "load", timeout: 60_000 });
+      await page
+        .waitForLoadState("networkidle", { timeout: NETWORK_IDLE_TIMEOUT_MS })
+        .catch(() => {});
+    },
+    async waitForForm(timeoutMs) {
+      let settling: { frame: Frame; url: string; signature: string; since: number } | null = null;
+      const found = await poll<FormWait>(timeoutMs, pollMs, async () => {
+        const main = page.mainFrame();
+        let candidate: { frame: Frame; url: string; fields: FormField[] } | null = null;
+        let childBlocker: { frame: Frame; blocker: PageBlocker } | null = null;
+        for (const frame of attachedFrames()) {
+          const probe = await safeEvaluate(
+            frame,
+            (board) => (globalThis as PageScope).NightswatchFormDriver?.probeForm(board) ?? null,
+            source,
+          );
+          if (frame === main && probe?.blocker) {
+            evidenceUrl = frame.url();
+            return { kind: "blocked", blocker: probe.blocker };
+          }
+          if (!candidate && probe?.fields && probe.fields.length > 0) {
+            if (probe.blocker) {
+              evidenceUrl = frame.url();
+              return { kind: "blocked", blocker: probe.blocker };
+            }
+            candidate = { frame, url: frame.url(), fields: probe.fields };
+          } else if (!childBlocker && probe?.blocker) {
+            childBlocker = { frame, blocker: probe.blocker };
+          }
+        }
+        if (!candidate) {
+          if (childBlocker) {
+            evidenceUrl = childBlocker.frame.url();
+            return { kind: "blocked", blocker: childBlocker.blocker };
+          }
+          settling = null;
+          return null;
+        }
+        const signature = JSON.stringify(
+          candidate.fields.map((field) => [field.key, field.kind, field.required]),
+        );
+        if (
+          settling?.frame !== candidate.frame ||
+          settling.url !== candidate.url ||
+          settling.signature !== signature
+        ) {
+          settling = {
+            frame: candidate.frame,
+            url: candidate.url,
+            signature,
+            since: Date.now(),
+          };
+          return null;
+        }
+        if (Date.now() - settling.since >= formSettleMs) {
+          formFrame = candidate.frame;
+          evidenceUrl = null;
+          return { kind: "form", fields: candidate.fields };
+        }
+        return null;
+      });
+      return found ?? { kind: "absent" };
+    },
+    async fill(fields, drafter) {
+      const target = formFrame ?? page.mainFrame();
+      if (target.isDetached()) {
+        return null;
+      }
+      draft = drafter;
+      activeFillFrame = target;
+      try {
+        return await target.evaluate(
+          (args) => {
+            const driver = (globalThis as PageScope).NightswatchFormDriver;
+            if (!driver) {
+              throw new Error("The Form Driver bundle isn't on the page");
+            }
+            return driver.fillThroughBridge(args);
+          },
+          { source, fields, files: remoteFiles },
+        );
+      } finally {
+        activeFillFrame = null;
+        draft = async () => [];
+      }
+    },
+    async detectBlocker() {
+      const target = formFrame ?? page.mainFrame();
+      if (target.isDetached()) {
+        throw new Error("The application form's frame detached before blocker check");
+      }
+      const targetProbe = await target.evaluate((board) => {
+        const driver = (globalThis as PageScope).NightswatchFormDriver;
+        if (!driver) {
+          throw new Error("The Form Driver bundle isn't on the page");
+        }
+        return driver.probeConfirmation(board);
+      }, source);
+      if (targetProbe.blocker) {
+        evidenceUrl = target.url();
+        return targetProbe.blocker;
+      }
+      const main = page.mainFrame();
+      if (main !== target) {
+        const mainProbe = await safeEvaluate(
+          main,
+          (board) =>
+            (globalThis as PageScope).NightswatchFormDriver?.probeConfirmation(board) ?? null,
+          source,
+        );
+        if (mainProbe?.blocker) {
+          evidenceUrl = main.url();
+          return mainProbe.blocker;
+        }
+      }
+      return null;
+    },
+    async clickSubmit() {
+      const target = formFrame ?? page.mainFrame();
+      if (target.isDetached()) {
+        throw new Error("The application form's frame detached before submit");
+      }
+      await target.locator(layout.submitButton).first().click({ timeout: CLICK_TIMEOUT_MS });
+    },
+    async waitForConfirmation(timeoutMs) {
+      const found = await poll<ConfirmationWait>(timeoutMs, pollMs, async () => {
+        for (const frame of outcomeFrames()) {
+          const probe = await safeEvaluate(
+            frame,
+            (board) =>
+              (globalThis as PageScope).NightswatchFormDriver?.probeConfirmation(board) ?? null,
+            source,
+          );
+          if (probe?.confirmed) {
+            evidenceUrl = frame.url();
+            return { kind: "confirmed" };
+          }
+          if (probe?.blocker) {
+            evidenceUrl = frame.url();
+            return { kind: "blocked", blocker: probe.blocker };
+          }
+        }
+        return null;
+      });
+      return found ?? { kind: "timeout" };
+    },
+    url: () => evidenceUrl ?? (formFrame && !formFrame.isDetached() ? formFrame.url() : page.url()),
+    async screenshot(file) {
+      await page.screenshot({ path: file, fullPage: true });
+    },
+    close: input.close,
+  } satisfies SubmitPage;
+}
+
+/** Opens Google Chrome (the real channel, not bundled Chromium) headless on a kept profile. */
+export const openChromeSubmitPage: OpenSubmitPage = async (input) => {
+  if (!BOARD_LAYOUTS[input.source]) {
     throw new Error(`The Form Driver has no layout for ${input.source}`);
   }
   fs.mkdirSync(input.profileDir, { recursive: true });
@@ -173,95 +412,13 @@ export const openChromeSubmitPage: OpenSubmitPage = async (input) => {
       path: createRequire(import.meta.url).resolve("@nightswatch/form-driver/bundle"),
     });
     const page = context.pages()[0] ?? (await context.newPage());
-    let draft: DraftGaps = async () => [];
-    await page.exposeFunction(BRIDGE_GLOBAL, (action: BridgeAction) =>
-      act(page, action, input.files),
-    );
-    await page.exposeFunction(DRAFT_GLOBAL, (gaps: FormField[]) => draft(gaps));
-    const remoteFiles: RemoteFiles = {};
-    for (const [asset, file] of Object.entries(input.files) as [AnswerAsset, AttachableFile][]) {
-      remoteFiles[asset] = { name: file.name, type: file.type };
-    }
-    const source = input.source;
-
-    return {
-      async open(url) {
-        await page.goto(rewriteUrl(url, input.rewrites), { waitUntil: "load", timeout: 60_000 });
-        await page
-          .waitForLoadState("networkidle", { timeout: NETWORK_IDLE_TIMEOUT_MS })
-          .catch(() => {});
-      },
-      async waitForForm(timeoutMs) {
-        let settling: { signature: string; since: number } | null = null;
-        const found = await poll<FormWait>(timeoutMs, async () => {
-          const probe = await page.evaluate(
-            (board) => (globalThis as PageScope).NightswatchFormDriver?.probeForm(board) ?? null,
-            source,
-          );
-          if (probe?.blocker) {
-            return { kind: "blocked", blocker: probe.blocker };
-          }
-          if (!probe?.fields) {
-            settling = null;
-            return null;
-          }
-          const signature = JSON.stringify(
-            probe.fields.map((field) => [field.key, field.kind, field.required]),
-          );
-          if (settling?.signature !== signature) {
-            settling = { signature, since: Date.now() };
-            return null;
-          }
-          return Date.now() - settling.since >= FORM_SETTLE_MS
-            ? { kind: "form", fields: probe.fields }
-            : null;
-        });
-        return found ?? { kind: "absent" };
-      },
-      async fill(fields, drafter) {
-        draft = drafter;
-        return page.evaluate(
-          (args) => {
-            const driver = (globalThis as PageScope).NightswatchFormDriver;
-            if (!driver) {
-              throw new Error("The Form Driver bundle isn't on the page");
-            }
-            return driver.fillThroughBridge(args);
-          },
-          { source, fields, files: remoteFiles },
-        );
-      },
-      async detectBlocker() {
-        return page.evaluate(
-          (board) =>
-            (globalThis as PageScope).NightswatchFormDriver?.probeConfirmation(board).blocker ??
-            null,
-          source,
-        );
-      },
-      async clickSubmit() {
-        await page.locator(layout.submitButton).first().click({ timeout: CLICK_TIMEOUT_MS });
-      },
-      async waitForConfirmation(timeoutMs) {
-        const found = await poll<ConfirmationWait>(timeoutMs, async () => {
-          const probe = await page.evaluate(
-            (board) =>
-              (globalThis as PageScope).NightswatchFormDriver?.probeConfirmation(board) ?? null,
-            source,
-          );
-          if (probe?.confirmed) {
-            return { kind: "confirmed" };
-          }
-          return probe?.blocker ? { kind: "blocked", blocker: probe.blocker } : null;
-        });
-        return found ?? { kind: "timeout" };
-      },
-      url: () => page.url(),
-      async screenshot(file) {
-        await page.screenshot({ path: file, fullPage: true });
-      },
+    return await createPlaywrightSubmitPage({
+      page,
+      source: input.source,
+      files: input.files,
+      rewrites: input.rewrites,
       close: () => context.close(),
-    } satisfies SubmitPage;
+    });
   } catch (error) {
     await context.close();
     throw error;
