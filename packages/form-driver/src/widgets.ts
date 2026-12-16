@@ -636,6 +636,9 @@ export async function listOptions(
   return labels.map((label) => ({ id: label, label }));
 }
 
+const GENERIC_LIST_PLACEHOLDER = /^(?:please\s+)?(?:select|choose)(?:\s+(?:one|an?(?:\s+\w+)?))?$/;
+const DASH_ONLY = /^[-–—]+$/;
+
 /** A button that opens a listbox: it shows the chosen option's label, or a placeholder. */
 function listButtonAdapter(
   widget: Extract<Widget, { kind: "list_button" }>,
@@ -645,7 +648,17 @@ function listButtonAdapter(
   const { button, layout } = widget;
   const shown = (): string[] => {
     const text = collapse(button.textContent);
-    return text && normalizeLabel(text) !== normalizeLabel(layout.placeholder) ? [text] : [];
+    if (!text) {
+      return [];
+    }
+    const normalized = normalizeLabel(text);
+    if (layout.placeholder) {
+      return normalized !== normalizeLabel(layout.placeholder) ? [text] : [];
+    }
+    if (DASH_ONLY.test(text) || !normalized || GENERIC_LIST_PLACEHOLDER.test(normalized)) {
+      return [];
+    }
+    return [text];
   };
   const read = () => valueFromLabels(field, shown());
   return {

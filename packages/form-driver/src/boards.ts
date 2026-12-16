@@ -56,6 +56,8 @@ export interface PromptLayout {
  * posting, never inferred from "the element with the most inputs" or a button's wording.
  */
 export interface BoardLayout {
+  /** True for the generic fallback layout used when a board has no recorded recipe. */
+  generic?: boolean;
   /** The element the application form renders under. Fields outside it are never touched. */
   formRoot: string;
   /** The button a person clicks to submit. The Form Driver never clicks it. */
@@ -171,6 +173,32 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
     confirmation: [],
   },
 });
+
+/**
+ * Fallback layout for boards without a recorded recipe (Gem, Rippling, SmartRecruiters, Oracle,
+ * iCIMS, company career pages, etc.). Uses heuristic form-root discovery and standard HTML/ARIA
+ * control keys so the extension can read, fill, and live-draft on any job board.
+ */
+export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze({
+  generic: true,
+  formRoot: "",
+  submitButton: 'button[type="submit"], input[type="submit"]',
+  controlKey: [
+    { attribute: "name" },
+    { attribute: "id" },
+    { closest: "[data-field-path]", attribute: "data-field-path" },
+    { attribute: "data-testid" },
+    { attribute: "data-qa" },
+    { attribute: "data-automation-id" },
+  ],
+  listButton: { button: 'button[aria-haspopup="listbox"]', placeholder: "" },
+  confirmation: [],
+});
+
+/** The recorded layout for a board, or the generic fallback when none is recorded. */
+export function layoutForSource(source: SourceId): BoardLayout {
+  return BOARD_LAYOUTS[source] ?? GENERIC_BOARD_LAYOUT;
+}
 
 /** True when the page shows one of the board's recorded confirmation markers. */
 export function isConfirmed(doc: Document, layout: BoardLayout): boolean {

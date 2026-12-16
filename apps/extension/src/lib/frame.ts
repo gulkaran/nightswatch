@@ -1,5 +1,4 @@
 import {
-  BOARD_LAYOUTS,
   type BoardLayout,
   DEFAULT_TIMING,
   type DraftGaps,
@@ -14,6 +13,7 @@ import {
   extract,
   fill,
   isConfirmed,
+  layoutForSource,
   reconcile,
   widgetAnchor,
 } from "@nightswatch/form-driver";
@@ -33,8 +33,8 @@ const RESUME: AnswerValue = { kind: "file", asset: "tailored_resume" };
 /** How long a resume handed over by the debugger may take to upload. */
 const UPLOAD_WAIT_MS = 20_000;
 
-export function layoutFor(job: FrameJob): BoardLayout | null {
-  return BOARD_LAYOUTS[job.source] ?? null;
+export function layoutFor(job: FrameJob): BoardLayout {
+  return layoutForSource(job.source);
 }
 
 function fileRef(file: WireFile): FileRef {
@@ -63,6 +63,7 @@ function reconciled(doc: Document, layout: BoardLayout, job: FrameJob): Reconcil
     ? reconcile(
         job.fields.map((entry) => entry.field),
         form.fields,
+        { aliases: layout.generic === true },
       ).fields
     : null;
 }
@@ -88,9 +89,6 @@ export function flagReport(
 /** The frame's form against the plan, writing nothing. */
 export function readFrame(doc: Document, job: FrameJob): FrameReply {
   const layout = layoutFor(job);
-  if (!layout) {
-    return { supported: false, report: null, confirmed: false };
-  }
   const report = check({ doc, layout, fields: job.fields, files: filesFor(job) });
   if (report) verifyResume(doc, job, report);
   return {
@@ -118,9 +116,6 @@ export async function fillFrame(
   options: { draft?: DraftGaps; onStep?: (step: FillStep) => void | Promise<void> },
 ): Promise<FrameFill> {
   const layout = layoutFor(job);
-  if (!layout) {
-    return { reply: { supported: false, report: null, confirmed: false }, job };
-  }
   if (!extract(doc, layout)) {
     return { reply: { supported: true, report: null, confirmed: isConfirmed(doc, layout) }, job };
   }
@@ -170,10 +165,8 @@ function resumeField(doc: Document, job: FrameJob) {
       .filter((entry) => entry.answer.value !== null && answersMatch(RESUME, entry.answer.value))
       .map((entry) => entry.field.key),
   );
-  const entry = layout
-    ? reconciled(doc, layout, job)?.find((candidate) => wanted.has(candidate.field.key))
-    : undefined;
-  return entry ? { entry, layout: layout as BoardLayout } : null;
+  const entry = reconciled(doc, layout, job)?.find((candidate) => wanted.has(candidate.field.key));
+  return entry ? { entry, layout } : null;
 }
 
 // A filename alone cannot distinguish two tailored PDFs for the same person.

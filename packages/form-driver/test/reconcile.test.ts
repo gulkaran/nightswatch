@@ -1,6 +1,13 @@
 import type { FormField } from "@nightswatch/shared";
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { BOARD_LAYOUTS, type PageField, extract, reconcile } from "../src/index.js";
+import {
+  BOARD_LAYOUTS,
+  GENERIC_BOARD_LAYOUT,
+  type PageField,
+  extract,
+  reconcile,
+} from "../src/index.js";
 import { type FixtureName, fieldByKey, loadPage, storedSchema } from "./page.js";
 
 function pageFields(name: FixtureName, edit?: (doc: Document) => void): PageField[] {
@@ -113,5 +120,74 @@ describe("reconcile against the schema Prepare stored from the ATS API", () => {
     );
     expect(singlePageSchool?.gap).toBe(true);
     expect(ambiguousStored.absent.filter((field) => field.label === "School")).toHaveLength(2);
+  });
+
+  it("pairs standard profile and resume fields across common wording aliases", () => {
+    const doc = new JSDOM(
+      `<form>
+        <label for="fn">Legal First Name</label><input id="fn" name="fn" type="text">
+        <label for="em">Email Address</label><input id="em" name="em" type="email">
+        <label for="li">LinkedIn URL</label><input id="li" name="li" type="text">
+        <label for="res">Upload Resume (PDF, DOCX)</label><input id="res" name="res" type="file">
+        <label for="cl">Cover Letter</label><input id="cl" name="cl" type="file">
+      </form>`,
+      { url: "https://jobs.gem.com/acme/eng-123/apply" },
+    ).window.document;
+    const form = extract(doc, GENERIC_BOARD_LAYOUT);
+    if (!form) throw new Error("Expected generic form");
+
+    const stored: FormField[] = [
+      {
+        key: "p-fn",
+        label: "First name",
+        kind: "text",
+        required: true,
+        source: "profile",
+        options: null,
+      },
+      {
+        key: "p-em",
+        label: "Email",
+        kind: "text",
+        required: true,
+        source: "profile",
+        options: null,
+      },
+      {
+        key: "p-li",
+        label: "LinkedIn profile",
+        kind: "text",
+        required: false,
+        source: "profile",
+        options: null,
+      },
+      {
+        key: "p-res",
+        label: "Resume/CV",
+        kind: "file",
+        required: true,
+        source: "profile",
+        options: null,
+      },
+    ];
+
+    // Recorded layouts keep aliases off by default so gap-review behavior never changes.
+    const strict = reconcile(stored, form.fields);
+    expect(strict.fields.every((entry) => entry.gap)).toBe(true);
+
+    const result = reconcile(stored, form.fields, { aliases: true });
+    const byPageKey = Object.fromEntries(
+      result.fields.map((entry) => [
+        entry.page.field.key,
+        { key: entry.field.key, gap: entry.gap },
+      ]),
+    );
+    expect(byPageKey).toEqual({
+      fn: { key: "p-fn", gap: false },
+      em: { key: "p-em", gap: false },
+      li: { key: "p-li", gap: false },
+      res: { key: "p-res", gap: false },
+      cl: { key: "cl", gap: true },
+    });
   });
 });

@@ -13,10 +13,12 @@ export {
   type BoardLayout,
   type ConfirmationMarker,
   type FileUploadLayout,
+  GENERIC_BOARD_LAYOUT,
   type KeySource,
   type VerificationCodePrompt,
   detectVerificationCode,
   isConfirmed,
+  layoutForSource,
 } from "./boards.js";
 export {
   type PageField,
@@ -35,7 +37,12 @@ export {
   check,
   fill,
 } from "./fill.js";
-export { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";
+export {
+  type ReconcileOptions,
+  type ReconciledField,
+  type Reconciliation,
+  reconcile,
+} from "./reconcile.js";
 export { answersMatch } from "./values.js";
 export {
   type Adapter,

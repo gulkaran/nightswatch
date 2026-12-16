@@ -21,15 +21,85 @@ export interface Reconciliation {
   absent: FormField[];
 }
 
+const PROFILE_LABEL_GROUPS: Readonly<Record<string, readonly string[]>> = {
+  first_name: ["first name", "legal first name", "given name"],
+  last_name: ["last name", "legal last name", "family name", "surname"],
+  email: ["email", "email address", "e mail", "e mail address"],
+  location: ["location", "current location", "location city"],
+  linkedin: [
+    "linkedin profile",
+    "linkedin",
+    "linkedin url",
+    "linkedin profile url",
+    "linkedin link",
+  ],
+  github: ["github", "github url", "github profile", "github link"],
+  website: [
+    "website",
+    "website url",
+    "personal website",
+    "portfolio",
+    "portfolio url",
+    "portfolio website",
+    "personal website portfolio",
+  ],
+  resume: [
+    "resume cv",
+    "resume",
+    "cv",
+    "resume or cv",
+    "attach resume",
+    "attach resume cv",
+    "upload resume",
+    "upload cv",
+    "upload your resume",
+    "resume file",
+  ],
+};
+
+const ALIAS_TO_GROUP: ReadonlyMap<string, string> = new Map(
+  Object.entries(PROFILE_LABEL_GROUPS).flatMap(([group, aliases]) =>
+    aliases.map((alias) => [alias, group] as const),
+  ),
+);
+
+/** Maps common wording variants of standard profile/resume labels to one canonical group. */
+function canonicalGroup(field: FormField): string | null {
+  const normalized = normalizeLabel(field.label);
+  const direct = ALIAS_TO_GROUP.get(normalized);
+  if (direct) {
+    return direct;
+  }
+  // File upload labels often include format hints like "Upload Resume (PDF, DOCX)".
+  if (
+    field.kind === "file" &&
+    /\b(?:resume|cv)\b/.test(normalized) &&
+    !/\bcover\s+letter\b/.test(normalized)
+  ) {
+    return "resume";
+  }
+  return null;
+}
+
+export interface ReconcileOptions {
+  /**
+   * When true (generic board layouts), also pair unpaired `source: "profile"` fields across
+   * common label wording aliases such as "Email Address" or "Upload Resume (PDF, DOCX)".
+   */
+  aliases?: boolean;
+}
+
 /**
  * Merges the stored schema with the live page. The page decides which fields exist. A stored
  * field pairs with the page field carrying its key, or failing that with the one page field
- * sharing its label, and only when the page's widget can hold its answer. A stored key the page
- * renders with a widget that can't is replaced by the page's field, which comes back as a gap.
+ * sharing its label (or canonical profile alias when `options.aliases` is set), and only when
+ * the page's widget can hold its answer. A stored key the page renders with a widget that can't
+ * is replaced by the page's field, which comes back as a gap.
  */
 export function reconcile(
   schema: readonly FormField[],
   page: readonly PageField[],
+  options: ReconcileOptions = {},
 ): Reconciliation {
   const pairs = new Map<PageField, FormField>();
   const pageKeys = new Set(page.map((entry) => entry.field.key));
@@ -55,6 +125,28 @@ export function reconcile(
       const stored = candidates[0] as FormField;
       pairs.set(entry, stored);
       paired.add(stored);
+    }
+  }
+
+  if (options.aliases) {
+    const stillUnpairedStored = unpairedStored.filter(
+      (field) => !paired.has(field) && field.source === "profile",
+    );
+    const stillUnpairedPage = unpairedPage.filter((entry) => !pairs.has(entry));
+    for (const entry of stillUnpairedPage) {
+      const group = canonicalGroup(entry.field);
+      if (!group) {
+        continue;
+      }
+      const rivals = stillUnpairedPage.filter((other) => canonicalGroup(other.field) === group);
+      const candidates = stillUnpairedStored.filter(
+        (field) => canonicalGroup(field) === group && accepts(entry.widget, field),
+      );
+      if (rivals.length === 1 && candidates.length === 1) {
+        const stored = candidates[0] as FormField;
+        pairs.set(entry, stored);
+        paired.add(stored);
+      }
     }
   }
 

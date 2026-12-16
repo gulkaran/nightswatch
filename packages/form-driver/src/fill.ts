@@ -240,9 +240,10 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     return null;
   }
   const frameUrl = form.frameUrl;
+  const reconcileOptions = { aliases: plan.layout.generic === true };
   let passes = 0;
   for (;;) {
-    const pending = reconcile(schema, form.fields).fields.filter(
+    const pending = reconcile(schema, form.fields, reconcileOptions).fields.filter(
       (entry) => !outcomes.has(entry.field.key),
     );
     if (pending.length === 0 || passes === maxPasses) {
@@ -267,7 +268,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
   }
 
   // The confirming read: a later write can reset an earlier field, or hide a conditional one.
-  const final = reconcile(schema, form.fields);
+  const final = reconcile(schema, form.fields, reconcileOptions);
   return {
     frameUrl,
     passes,
@@ -326,6 +327,7 @@ export function check(plan: CheckPlan): FillReport | null {
   const final = reconcile(
     plan.fields.map((entry) => entry.field),
     form.fields,
+    { aliases: plan.layout.generic === true },
   );
   // Nothing is written, so a field holding another value holds the page's own.
   const unwritten: WriteOutcome = { kind: "skipped" };

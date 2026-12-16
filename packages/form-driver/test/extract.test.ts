@@ -1,6 +1,13 @@
 import { FormFieldSchema } from "@nightswatch/shared";
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { BOARD_LAYOUTS, type BoardLayout, extract } from "../src/index.js";
+import {
+  BOARD_LAYOUTS,
+  type BoardLayout,
+  GENERIC_BOARD_LAYOUT,
+  extract,
+  layoutForSource,
+} from "../src/index.js";
 import { FIXTURES, type FixtureName, fieldByKey, loadPage } from "./page.js";
 
 function layout(name: FixtureName): BoardLayout {
@@ -187,5 +194,95 @@ describe("extract on saved application pages", () => {
     const wrapper = doc.getElementById("question_39233360002")?.closest(".field-wrapper");
     wrapper?.setAttribute("hidden", "");
     expect(hasField()).toBe(false);
+  });
+});
+
+describe("extract with the generic board layout", () => {
+  const domOf = (html: string) =>
+    new JSDOM(html, { url: "https://jobs.gem.com/acme/eng-123/apply" }).window.document;
+
+  it("picks the application form over search and login forms", () => {
+    const doc = domOf(`
+      <header>
+        <form role="search"><input name="q" type="search" aria-label="Search jobs"></form>
+      </header>
+      <form id="login">
+        <label for="login-email">Email</label><input id="login-email" type="email">
+        <label for="login-pw">Password</label><input id="login-pw" type="password">
+      </form>
+      <form id="gem-apply">
+        <label for="fn">Legal First Name*</label><input id="fn" name="firstName" type="text" required>
+        <label for="em">Email Address*</label><input id="em" name="email" type="email" required>
+        <label for="cv">Upload Resume (PDF, DOCX)</label><input id="cv" name="resume" type="file">
+        <textarea name="g-recaptcha-response"></textarea>
+        <button type="submit">Submit Application</button>
+      </form>
+    `);
+
+    const form = extract(doc, layoutForSource("gem"));
+    expect(form).not.toBeNull();
+    expect(form?.fields.map(({ field }) => field.key)).toEqual(["firstName", "email", "resume"]);
+  });
+
+  it("falls back to <main> for form-less SPAs and synthesizes keys for unkeyed inputs", () => {
+    const doc = domOf(`
+      <nav><input type="search" aria-label="Filter"></nav>
+      <main>
+        <div><label>First Name <input type="text"></label></div>
+        <div><label>Last Name <input type="text"></label></div>
+        <div><label>Why Acme? <textarea></textarea></label></div>
+      </main>
+    `);
+
+    const form = extract(doc, GENERIC_BOARD_LAYOUT);
+    expect(form).not.toBeNull();
+    expect(form?.fields.map(({ field }) => [field.key, field.label])).toEqual([
+      ["generic:first_name", "First Name"],
+      ["generic:last_name", "Last Name"],
+      ["generic:why_acme", "Why Acme?"],
+    ]);
+  });
+
+  it("returns null on a job description or standalone login page", () => {
+    const description = domOf("<main><h1>Staff Engineer</h1><p>Apply now</p></main>");
+    expect(extract(description, GENERIC_BOARD_LAYOUT)).toBeNull();
+
+    const login = domOf(`
+      <main>
+        <label for="u">Email</label><input id="u" type="email">
+        <label for="p">Password</label><input id="p" type="password">
+        <label for="r"><input id="r" type="checkbox">Remember me</label>
+      </main>
+    `);
+    expect(extract(login, GENERIC_BOARD_LAYOUT)).toBeNull();
+
+    const newsletter = domOf(`
+      <form>
+        <label for="topic">Topic</label><input id="topic" name="topic" type="text">
+        <label for="opt"><input id="opt" type="checkbox">Subscribe</label>
+      </form>
+    `);
+    expect(extract(newsletter, GENERIC_BOARD_LAYOUT)).toBeNull();
+  });
+
+  it("claims combobox listbox buttons once and keeps repeated text inputs distinct", () => {
+    const doc = domOf(`
+      <form>
+        <label for="fn">First Name</label><input id="fn" name="firstName" type="text">
+        <label for="country">Country</label>
+        <button id="country" type="button" role="combobox" aria-haspopup="listbox">Select a country</button>
+        <label for="s1">School 1</label><input id="s1" name="school" type="text">
+        <label for="s2">School 2</label><input id="s2" name="school" type="text">
+      </form>
+    `);
+
+    const form = extract(doc, GENERIC_BOARD_LAYOUT);
+    expect(form).not.toBeNull();
+    expect(form?.fields.map(({ field, widget }) => [field.key, widget.kind])).toEqual([
+      ["firstName", "text"],
+      ["country", "list_button"],
+      ["school", "text"],
+      ["school#2", "text"],
+    ]);
   });
 });

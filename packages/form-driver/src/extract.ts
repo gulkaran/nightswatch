@@ -1,4 +1,4 @@
-import type { FieldOption, FormField } from "@nightswatch/shared";
+import { type FieldOption, type FormField, normalizeLabel } from "@nightswatch/shared";
 import type { BoardLayout, FileUploadLayout, ListButtonLayout, PromptLayout } from "./boards.js";
 import {
   byDocumentOrder,
@@ -74,8 +74,10 @@ export function widgetAnchor(widget: Widget): HTMLElement {
   }
 }
 
-const SKIPPED_INPUT_TYPES = new Set(["hidden", "submit", "button", "reset", "image"]);
+const SKIPPED_INPUT_TYPES = new Set(["hidden", "submit", "button", "reset", "image", "password"]);
 const CONTROLS = 'input, select, textarea, [role="combobox"]';
+const CHROME_LANDMARKS = 'header, nav, footer, [role="search"], [role="navigation"]';
+const CAPTCHA_FIELD = /(?:g-recaptcha-response|h-captcha-response|cf-turnstile-response)/i;
 
 type Control = HTMLElement;
 
@@ -91,12 +93,25 @@ function keyOf(el: Element, root: Element, layout: BoardLayout): string | null {
 }
 
 /** False for controls nobody answers: buttons, disabled or unrendered controls, widget shadows. */
-function usable(el: Control, root: Element): boolean {
+function usable(el: Control, root: Element, generic = false): boolean {
   if (isInput(el) && SKIPPED_INPUT_TYPES.has(el.type)) {
     return false;
   }
   if ((el as HTMLInputElement).disabled || el.getAttribute("aria-disabled") === "true") {
     return false;
+  }
+  const nameOrId = `${el.getAttribute("name") ?? ""} ${el.getAttribute("id") ?? ""}`;
+  if (CAPTCHA_FIELD.test(nameOrId)) {
+    return false;
+  }
+  if (generic) {
+    if (isInput(el) && el.type === "search" && el.getAttribute("role") !== "combobox") {
+      return false;
+    }
+    const landmark = el.closest(CHROME_LANDMARKS);
+    if (landmark && landmark !== root && root.contains(landmark)) {
+      return false;
+    }
   }
   const owner = (el as HTMLInputElement).form;
   if (owner && owner !== root && !root.contains(owner)) {
@@ -109,6 +124,86 @@ function usable(el: Control, root: Element): boolean {
     return false;
   }
   return isRendered(nativeHidden ? (el.parentElement ?? el) : el);
+}
+
+function hasPasswordInput(container: Element): boolean {
+  return Array.from(container.querySelectorAll<HTMLInputElement>('input[type="password"]')).some(
+    (input) => !input.disabled && isRendered(input),
+  );
+}
+
+function candidateControlsIn(container: Element, layout: BoardLayout): Control[] {
+  const selector = layout.listButton ? `${CONTROLS}, ${layout.listButton.button}` : CONTROLS;
+  return Array.from(container.querySelectorAll<Control>(selector)).filter((el) =>
+    usable(el, container, true),
+  );
+}
+
+const APPLICATION_SIGNAL_LABEL =
+  /\b(?:resume|cv|first\s*name|last\s*name|full\s*name|email|phone|linkedin|portfolio|github|work\s*authori|sponsorship)\b/i;
+
+function looksLikeApplicationControl(el: Control): boolean {
+  if (isInput(el) && (el.type === "file" || el.type === "email" || el.type === "tel")) {
+    return true;
+  }
+  const hints = [
+    el.getAttribute("name"),
+    el.getAttribute("id"),
+    el.getAttribute("aria-label"),
+    el.getAttribute("placeholder"),
+    ownLabel(el)?.text,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return APPLICATION_SIGNAL_LABEL.test(hints);
+}
+
+function qualifiesAsGenericForm(controls: Control[]): boolean {
+  const substantive = controls.filter(
+    (el) => !(isInput(el) && (el.type === "checkbox" || el.type === "radio")),
+  );
+  if (substantive.length >= 3) {
+    return true;
+  }
+  return (
+    controls.length >= 2 && substantive.length >= 1 && controls.some(looksLikeApplicationControl)
+  );
+}
+
+/**
+ * Finds the application form container. Recorded board layouts match their exact `formRoot`
+ * selector; the generic layout picks the largest non-login, non-search `<form>` with application
+ * form signals, or falls back to `<main>` / `<body>` for form-less SPAs once at least 3
+ * substantive controls are rendered.
+ */
+function findFormRoot(doc: Document, layout: BoardLayout): Element | null {
+  if (!layout.generic) {
+    return doc.querySelector(layout.formRoot);
+  }
+  let bestForm: Element | null = null;
+  let bestCount = 0;
+  for (const form of doc.querySelectorAll("form")) {
+    if (!isRendered(form) || form.closest(CHROME_LANDMARKS) !== null || hasPasswordInput(form)) {
+      continue;
+    }
+    const controls = candidateControlsIn(form, layout);
+    if (qualifiesAsGenericForm(controls) && controls.length > bestCount) {
+      bestForm = form;
+      bestCount = controls.length;
+    }
+  }
+  if (bestForm) {
+    return bestForm;
+  }
+  const fallback = doc.querySelector('main, [role="main"]') ?? doc.body;
+  if (!fallback || !isRendered(fallback) || hasPasswordInput(fallback)) {
+    return null;
+  }
+  const controls = candidateControlsIn(fallback, layout);
+  const substantive = controls.filter(
+    (el) => !(isInput(el) && (el.type === "checkbox" || el.type === "radio")),
+  );
+  return substantive.length >= 3 ? fallback : null;
 }
 
 interface QuestionLabel {
@@ -316,35 +411,60 @@ function fieldFor(
  * doesn't render the board's form.
  */
 export function extract(doc: Document, layout: BoardLayout): PageForm | null {
-  const root = doc.querySelector(layout.formRoot);
+  const root = findFormRoot(doc, layout);
   if (!root) {
     return null;
   }
+  const generic = layout.generic === true;
   const claimed = new Set<Element>();
+  const usedKeys = new Set<string>();
   const fields: PageField[] = [];
+  let syntheticIndex = 0;
+
+  const syntheticKey = (controls: Control[], label: QuestionLabel): string => {
+    const slug = normalizeLabel(label.text).replace(/\s+/g, "_").slice(0, 48);
+    const base = slug ? `generic:${slug}` : `generic:field_${++syntheticIndex}`;
+    if (!usedKeys.has(base)) {
+      return base;
+    }
+    let suffix = 2;
+    while (usedKeys.has(`${base}_${suffix}`)) {
+      suffix += 1;
+    }
+    return `${base}_${suffix}`;
+  };
+
   const add = (
     key: string | null,
     widget: Widget,
     controls: Control[],
     knownLabel?: QuestionLabel | null,
   ) => {
-    if (key === null || controls.length === 0) {
+    if (controls.length === 0) {
+      return;
+    }
+    if (key === null && !generic) {
       return;
     }
     const own = new Set<Element>(controls);
     const holdsOthers = (container: Element) =>
       Array.from(container.querySelectorAll<Control>(CONTROLS)).some(
         (el) =>
-          !own.has(el) && !claimed.has(el) && usable(el, root) && keyOf(el, root, layout) !== key,
+          !own.has(el) &&
+          !claimed.has(el) &&
+          usable(el, root, generic) &&
+          (key === null || keyOf(el, root, layout) !== key),
       );
     const label = knownLabel ?? questionLabel(controls, layout, holdsOthers);
-    fields.push({ field: fieldFor(key, widget, label, controls), widget });
+    const resolvedKey = key ?? syntheticKey(controls, label);
+    usedKeys.add(resolvedKey);
+    fields.push({ field: fieldFor(resolvedKey, widget, label, controls), widget });
   };
 
   // Composite widgets first, so their inner controls are never read as fields of their own.
   for (const iti of root.querySelectorAll(".iti")) {
     const input = iti.querySelector<HTMLInputElement>('input[type="tel"]');
-    if (!input || !usable(input, root)) {
+    if (!input || !usable(input, root, generic)) {
       continue;
     }
     for (const inner of iti.querySelectorAll(CONTROLS)) {
@@ -377,7 +497,7 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
     const prompt = layout.prompt;
     for (const container of root.querySelectorAll(prompt.container)) {
       const input = container.querySelector<HTMLInputElement>("input");
-      if (!input || !usable(input, root)) {
+      if (!input || !usable(input, root, generic)) {
         continue;
       }
       for (const inner of container.querySelectorAll(CONTROLS)) {
@@ -390,7 +510,8 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
   if (layout.listButton) {
     const listButton = layout.listButton;
     for (const button of root.querySelectorAll<HTMLElement>(listButton.button)) {
-      if (usable(button, root)) {
+      if (usable(button, root, generic)) {
+        claimed.add(button);
         add(keyOf(button, root, layout), { kind: "list_button", button, layout: listButton }, [
           button,
         ]);
@@ -420,17 +541,27 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
   }
 
   const groups = new Map<string, Control[]>();
+  const standalone: Array<{ key: string | null; control: Control }> = [];
   for (const el of root.querySelectorAll<Control>(CONTROLS)) {
-    if (claimed.has(el) || !usable(el, root)) {
+    if (claimed.has(el) || !usable(el, root, generic)) {
       continue;
     }
     const key = keyOf(el, root, layout);
     if (key === null) {
+      if (generic) {
+        standalone.push({ key: null, control: el });
+      }
       continue;
     }
     const group = groups.get(key);
     if (group) {
-      group.push(el);
+      if (generic && !isCheckable(el)) {
+        // Repeated non-checkable controls sharing a name/testid (e.g. two `school` inputs) are
+        // distinct fields, not a choice group.
+        standalone.push({ key, control: el });
+      } else {
+        group.push(el);
+      }
     } else {
       groups.set(key, [el]);
     }
@@ -438,7 +569,21 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
   for (const [key, controls] of groups) {
     add(key, widgetFor(controls), controls);
   }
+  for (const { key, control } of standalone) {
+    if (key !== null && usedKeys.has(key)) {
+      let suffix = 2;
+      while (usedKeys.has(`${key}#${suffix}`)) {
+        suffix += 1;
+      }
+      add(`${key}#${suffix}`, widgetFor([control]), [control]);
+    } else {
+      add(key, widgetFor([control]), [control]);
+    }
+  }
 
+  if (fields.length === 0 && generic) {
+    return null;
+  }
   fields.sort((a, b) => byDocumentOrder(widgetAnchor(a.widget), widgetAnchor(b.widget)));
   return { frameUrl: doc.URL, fields };
 }

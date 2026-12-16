@@ -2,9 +2,11 @@
 // and it fans each request out to the frames, one task per tab at a time, so reads never race.
 // It relays what frames announce (a form that changed, a gap to draft, a submit) and is the only
 // writer of the session's fill reports. It holds nothing that must survive its own restart.
+import { BOARD_LAYOUTS } from "@nightswatch/form-driver";
 import { loadConnection, pairedConnection } from "./lib/connection.js";
 import { saveToDisk, setFilesWithDebugger } from "./lib/debugger-attach.js";
 import { draftFields, markSubmitted, matchTab } from "./lib/engine.js";
+import { launcherJob } from "./lib/launcher.js";
 import {
   ATTACH_MARKER,
   type AttachResult,
@@ -100,8 +102,35 @@ async function record(job: FrameJob, forms: TabForms): Promise<TabForms> {
   return forms;
 }
 
-async function readTab(tabId: number, job: FrameJob): Promise<TabForms> {
+/**
+ * Frames eligible to be read or filled for `job`. Recorded board layouts fan out to every frame
+ * (e.g. a careers page embedding Greenhouse). Generic layouts stay on the top frame, same-origin
+ * subframes, or subframes whose own URL is a recognized ATS posting, so third-party widgets never
+ * receive profile data or a resume.
+ */
+async function jobFramesOf(
+  tabId: number,
+  job: FrameJob,
+): Promise<chrome.webNavigation.GetAllFrameResultDetails[]> {
   const frames = await framesOf(tabId);
+  if (BOARD_LAYOUTS[job.source]) {
+    return frames;
+  }
+  const topOrigin = URL.parse(frames.find((frame) => frame.frameId === 0)?.url ?? "")?.origin;
+  return frames.filter((frame) => {
+    if (frame.frameId === 0) {
+      return true;
+    }
+    const parsed = URL.parse(frame.url);
+    if (!parsed) {
+      return false;
+    }
+    return (topOrigin !== undefined && parsed.origin === topOrigin) || launcherJob(parsed) !== null;
+  });
+}
+
+async function readTab(tabId: number, job: FrameJob): Promise<TabForms> {
+  const frames = await jobFramesOf(tabId, job);
   const replies = await Promise.all(
     frames.map(async (frame) => ({
       frameId: frame.frameId,
@@ -119,7 +148,7 @@ async function fillTab(
   draft: boolean,
 ): Promise<TabForms> {
   const replies: { frameId: number; reply: FrameReply | null }[] = [];
-  for (const frame of await framesOf(tabId)) {
+  for (const frame of await jobFramesOf(tabId, job)) {
     replies.push({
       frameId: frame.frameId,
       reply: await askFrame(tabId, frame.frameId, { kind: "frame.fill", job, files, draft }),
@@ -133,7 +162,7 @@ async function fillTab(
  * otherwise handed to the person to attach.
  */
 async function attachTab(tabId: number, job: FrameJob, file: WireFile): Promise<AttachResult> {
-  for (const frame of await framesOf(tabId)) {
+  for (const frame of await jobFramesOf(tabId, job)) {
     const attempt = await askFrame(tabId, frame.frameId, { kind: "frame.attach", job, file });
     if (!attempt || attempt.kind === "absent") {
       continue;

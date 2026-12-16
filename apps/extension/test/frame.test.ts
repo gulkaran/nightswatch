@@ -92,12 +92,58 @@ describe("reading a frame", () => {
     expect(missing()).not.toContain("I agree");
   });
 
-  it("says plainly when the board has no form layout to read", () => {
-    expect(readFrame(document, { ...JOB, source: "icims" })).toEqual({
-      supported: false,
-      report: null,
-      confirmed: false,
+  it("falls back to the generic layout on boards without a recorded layout", async () => {
+    document.body.innerHTML = `
+      <form>
+        <label for="legal_first">Legal First Name*</label>
+        <input id="legal_first" name="legal_first" type="text">
+        <label for="work_email">Email Address*</label>
+        <input id="work_email" name="work_email" type="email">
+        <label for="why">Why Gem?</label>
+        <input id="why" name="why" type="text">
+      </form>`;
+
+    const profileJob: FrameJob = {
+      ...JOB,
+      source: "gem",
+      fields: JOB.fields.map((entry) => ({
+        ...entry,
+        field: { ...entry.field, source: "profile" },
+      })),
+    };
+
+    const reply = readFrame(document, profileJob);
+    expect(reply.supported).toBe(true);
+    expect(statuses(reply)).toEqual({
+      first_name: "mismatch",
+      email: "mismatch",
+      why: "unresolved",
     });
+
+    const filled = await fillFrame(
+      document,
+      profileJob,
+      {},
+      {
+        draft: async (gaps) =>
+          gaps.map((gap) => ({
+            key: gap.key,
+            answer: {
+              status: "ready",
+              value: { kind: "text", text: "Great team" },
+              origin: "ai",
+            },
+          })),
+      },
+    );
+    expect(statuses(filled.reply)).toEqual({
+      first_name: "verified",
+      email: "verified",
+      why: "verified",
+    });
+    expect(input("legal_first").value).toBe("Ada");
+    expect(input("work_email").value).toBe("ada@example.com");
+    expect(input("why").value).toBe("Great team");
   });
 });
 
