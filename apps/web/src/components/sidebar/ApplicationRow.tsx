@@ -3,7 +3,7 @@ import { ProviderIcon } from "@/components/brand/ProviderIcon";
 export { CompanyAvatar };
 import { cn } from "@/lib/cn";
 import { describeSubmitProgress } from "@/lib/submit";
-import { formatRelativeTime } from "@/lib/time";
+import { formatRelativeTime } from "@nightswatch/shared";
 import type {
   ApplicationLatestStep,
   ApplicationSummary,

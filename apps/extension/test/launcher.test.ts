@@ -8,6 +8,8 @@ describe("job page launcher", () => {
     "boards.greenhouse.io/embed/job_app?for=acme&token=123",
     "jobs.ashbyhq.com/acme/123/application",
     "jobs.eu.lever.co/acme/123/apply",
+    "jobs.lever.co/acme/123/thanks",
+    "job-boards.greenhouse.io/acme/jobs/123/confirmation",
     "apply.workable.com/acme/j/123/",
     "ats.rippling.com/acme/jobs/123",
     "jobs.gem.com/acme/123",

@@ -79,7 +79,17 @@ beforeEach(async () => {
       return Response.json({
         match: "prepared",
         application,
-        posting: { id: "posting", source: "greenhouse", company: "Discord", title: "Engineer" },
+        posting: {
+          id: "posting",
+          source: "greenhouse",
+          company: "Discord",
+          title: "Engineer",
+          location: "",
+          remotePolicy: "",
+          salaryRange: null,
+          postedAt: null,
+          companyLogoUrl: null,
+        },
         profile: null,
       });
     }

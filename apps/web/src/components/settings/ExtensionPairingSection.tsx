@@ -5,7 +5,7 @@ import {
   queryKeys,
   revokePairedExtension,
 } from "@/lib/api";
-import { formatRelativeTime } from "@/lib/time";
+import { formatRelativeTime } from "@nightswatch/shared";
 import type { ExtensionPairingCode, PairedExtensionsResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Puzzle } from "lucide-react";

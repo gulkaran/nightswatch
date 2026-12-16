@@ -1,7 +1,6 @@
 import type { PlannedField } from "@nightswatch/form-driver";
 import type {
   AnswerAsset,
-  ExtensionApplication,
   FieldAnswer,
   FillReport,
   FillStatus,
@@ -120,7 +119,7 @@ export interface FrameResponses {
 
 /** What a content script tells the extension on its own. */
 export type FrameEvent =
-  | { kind: "frame.open_panel" }
+  | { kind: "frame.tab" }
   /** The number of form controls changed: a step or a conditional question appeared. */
   | { kind: "frame.controls_changed" }
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
@@ -129,7 +128,7 @@ export type FrameEvent =
   | { kind: "frame.draft"; applicationId: string; fields: FormField[] };
 
 export interface FrameEventResponses {
-  "frame.open_panel": null;
+  "frame.tab": number;
   "frame.controls_changed": null;
   "frame.step": null;
   "frame.submitting": null;
@@ -139,7 +138,7 @@ export interface FrameEventResponses {
 /** What the service worker tells the panel. */
 export type WorkerEvent =
   | { kind: "tab.changed"; tabId: number }
-  | { kind: "tab.submitted"; tabId: number; url: string; application: ExtensionApplication };
+  | { kind: "tab.submitted"; tabId: number };
 
 /** A reply across extension messaging, which can't carry a thrown error. */
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };

@@ -22,14 +22,14 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
 const EXTENSION_DIST = path.join(REPO_ROOT, "apps/extension/dist");
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const GREENHOUSE_UPLOAD = /^https:\/\/grnhse-[a-z0-9-]+\.s3\.amazonaws\.com\//;
-const STEPS = new Set(["autofill", "draft", "attach", "next", "submit"]);
+const STEPS = new Set(["autofill", "draft", "next", "submit"]);
 
 function usage() {
   process.stderr.write(
     [
       "Usage:",
       "  extension-live.mjs --run-dir <dir> --url <posting or application page> --evidence-dir <dir>",
-      "    [--steps autofill,draft,attach,next,submit] [--click <name>,<name>] [--upload sink|block]",
+      "    [--steps autofill,draft,next,submit] [--click <name>,<name>] [--upload sink|block]",
       "    [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>]",
       "    [--playwright <module dir>] [--executable <chromium binary>] [--headed]",
       "",
@@ -399,28 +399,10 @@ async function main() {
     }
     // Greenhouse's uploader takes a few seconds after load before it accepts a file.
     await page.waitForTimeout(4_000);
-    const tabs = await worker.evaluate(() => chrome.tabs.query({}));
-    const tab = tabs.find((candidate) => candidate.url === page.url());
-    if (!tab?.id) {
-      throw new Error(`No tab shows ${page.url()}`);
-    }
-
-    // The toolbar button opens a panel bound to the tab; Playwright can't press it, so the
-    // same bound page opens in a window of its own.
-    const opened = context.waitForEvent("page");
-    await worker.evaluate(
-      (tabId) =>
-        chrome.windows.create({
-          url: chrome.runtime.getURL(`sidepanel.html?tab=${tabId}`),
-          type: "popup",
-          width: 420,
-          height: 1100,
-        }),
-      tab.id,
-    );
-    const panel = await opened;
-    await panel.setViewportSize({ width: 420, height: 1100 });
-    await panel.waitForLoadState();
+    const panel = page
+      .frames()
+      .find((frame) => frame.url().startsWith(`chrome-extension://${extensionId}/sidepanel.html`));
+    if (!panel) throw new Error("Nightswatch did not appear on the posting");
     const settle = async () => {
       await panel.locator(".progress").waitFor({ state: "detached", timeout: 300_000 });
       await panel.waitForTimeout(600);
@@ -436,9 +418,8 @@ async function main() {
     const capture = async (name) => {
       const prefix = String(shot).padStart(2, "0");
       shot += 1;
-      await panel.screenshot({
+      await panel.locator("#app").screenshot({
         path: path.join(evidence, `${prefix}-panel-${name}.png`),
-        fullPage: true,
       });
       await page.screenshot({
         path: path.join(evidence, `${prefix}-page-${name}.png`),
@@ -480,13 +461,6 @@ async function main() {
         await settle();
       } else if (step === "draft") {
         await panel.getByRole("button", { name: /^Draft missing answers/ }).click();
-        await panel
-          .locator(".progress")
-          .waitFor({ timeout: 10_000 })
-          .catch(() => {});
-        await settle();
-      } else if (step === "attach") {
-        await panel.getByRole("button", { name: "Attach resume" }).click();
         await panel
           .locator(".progress")
           .waitFor({ timeout: 10_000 })
