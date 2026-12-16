@@ -1762,6 +1762,74 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
       const datadog = buildFilteredDatadogBundle();
       const airbnb = buildClosedAirbnbBundle();
       const figma = buildExpiredFilteredFigmaBundle();
+      const discoveredFindings = [
+        JobPostingSchema.parse({
+          id: "job-apple-cloudos-swe",
+          source: "apple",
+          boardId: null,
+          externalId: "apple-cloudos-2001",
+          company: "Apple",
+          companyLogoUrl: null,
+          title: "Software Engineer, cloudOS Services",
+          location: "Seattle, WA",
+          remotePolicy: "On-site",
+          salaryRange: "$175,000 - $308,500",
+          url: "https://jobs.apple.com/en-us/details/200552001",
+          description:
+            "Build distributed TypeScript and Node.js cloud services and developer platforms powering iCloud.",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpans: [],
+          discoveredAt: "2026-04-15T18:20:00.000Z",
+          missingSince: null,
+          closure: null,
+          dismissedAt: null,
+        }),
+        JobPostingSchema.parse({
+          id: "job-apple-devtools-fe",
+          source: "apple",
+          boardId: null,
+          externalId: "apple-devtools-2002",
+          company: "Apple",
+          companyLogoUrl: null,
+          title: "Senior Frontend Engineer, Developer Tools",
+          location: "Cupertino, CA",
+          remotePolicy: "Hybrid",
+          salaryRange: "$195,000 - $290,000",
+          url: "https://jobs.apple.com/en-us/details/200552002",
+          description:
+            "Build high-performance React and TypeScript interfaces for Apple developer observability workflows.",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpans: [],
+          discoveredAt: "2026-04-15T18:05:00.000Z",
+          missingSince: null,
+          closure: null,
+          dismissedAt: null,
+        }),
+        JobPostingSchema.parse({
+          id: "job-supabase-platform-swe",
+          source: "ashby",
+          boardId: null,
+          externalId: "ashby-supabase-501",
+          company: "Supabase",
+          companyLogoUrl: null,
+          title: "Senior Full-Stack Engineer, Studio",
+          location: "Remote",
+          remotePolicy: "Remote",
+          salaryRange: "$180k - $220k",
+          url: "https://jobs.ashbyhq.com/supabase/501",
+          description:
+            "Ship SQL editor and Postgres dashboard tooling in TypeScript, React, and Next.js.",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpans: [],
+          discoveredAt: "2026-04-15T18:15:00.000Z",
+          missingSince: null,
+          closure: null,
+          dismissedAt: null,
+        }),
+      ];
 
       return {
         runtime: {
@@ -1783,6 +1851,7 @@ function buildScenarioDataset(scenario: SeedScenario): ScenarioDataset {
           datadog.posting,
           airbnb.posting,
           figma.posting,
+          ...discoveredFindings,
         ],
         applications: [
           stripe.application,

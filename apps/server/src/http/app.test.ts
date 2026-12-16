@@ -956,13 +956,14 @@ describe("HTTP API & SSE", () => {
     const findingIds = async (app: ReturnType<typeof createTestHarness>["app"]) =>
       (await readControl(app)).findings.map((finding) => finding.postingId);
 
-    it("hides a prepared finding, keeps its preparation, and restores it on undo", async () => {
+    it("hides a prepared application from needsInput, keeps its preparation, and restores it on undo", async () => {
       const { app, handle, eventBus } = createTestHarness({ scenario: "manual-review" });
       const events: SseEvent[] = [];
       const unsubscribe = eventBus.subscribe((event) => events.push(event));
       try {
         const before = await readControl(app);
-        expect(before.findings.map((finding) => finding.postingId)).toContain(
+        // Needs-action roles belong in needsInput, never duplicated in Recent Findings.
+        expect(before.findings.map((finding) => finding.postingId)).not.toContain(
           "job-notion-staff-pe",
         );
         expect(before.needsInput.map((item) => item.id)).toContain("app-notion-staff-pe");
@@ -1019,7 +1020,7 @@ describe("HTTP API & SSE", () => {
           },
         ]);
         const restored = await readControl(app);
-        expect(restored.findings.map((finding) => finding.postingId)).toContain(
+        expect(restored.findings.map((finding) => finding.postingId)).not.toContain(
           "job-notion-staff-pe",
         );
         expect(restored.needsInput.map((item) => item.id)).toContain("app-notion-staff-pe");
@@ -1050,7 +1051,8 @@ describe("HTTP API & SSE", () => {
         expect(events).toEqual([]);
 
         const control = await readControl(app);
-        expect(control.findings.map((finding) => finding.postingId)).toContain(
+        // Submitted applications are already actioned and do not appear in Recent Findings.
+        expect(control.findings.map((finding) => finding.postingId)).not.toContain(
           "job-vercel-design-eng",
         );
         expect(control.submitted.map((item) => item.id)).toContain("app-vercel-design-eng");
@@ -1058,7 +1060,9 @@ describe("HTTP API & SSE", () => {
         // Dismiss company leaves a submitted application's posting in place.
         const company = await post(app, "/api/companies/dismiss", { company: "Vercel" });
         expect(PostingDismissalSchema.parse(await company.json()).postingIds).toEqual([]);
-        expect(await findingIds(app)).toContain("job-vercel-design-eng");
+        expect((await readControl(app)).submitted.map((item) => item.id)).toContain(
+          "app-vercel-design-eng",
+        );
       } finally {
         unsubscribe();
         handle.close();
@@ -1094,6 +1098,7 @@ describe("HTTP API & SSE", () => {
       const events: SseEvent[] = [];
       const unsubscribe = eventBus.subscribe((event) => events.push(event));
       const openNotion = ["job-notion-ai-pe", "job-notion-editor-swe", "job-notion-staff-pe"];
+      const unactionedNotionFindings = ["job-notion-ai-pe", "job-notion-editor-swe"];
       try {
         expect(await findingIds(app)).not.toContain("job-notion-design-eng");
 
@@ -1121,11 +1126,13 @@ describe("HTTP API & SSE", () => {
         expect(
           [...RestorePostingsResponseSchema.parse(await restore.json()).postingIds].sort(),
         ).toEqual(openNotion);
-        const notionFindings = (await readControl(app)).findings
+        const afterRestore = await readControl(app);
+        const notionFindings = afterRestore.findings
           .filter((finding) => finding.company === "Notion")
           .map((finding) => finding.postingId)
           .sort();
-        expect(notionFindings).toEqual(openNotion);
+        expect(notionFindings).toEqual(unactionedNotionFindings);
+        expect(afterRestore.needsInput.map((item) => item.id)).toContain("app-notion-staff-pe");
 
         expect((await post(app, "/api/companies/dismiss", {})).status).toBe(400);
       } finally {
@@ -1135,15 +1142,43 @@ describe("HTTP API & SSE", () => {
     });
   });
 
-  it("scores every finding locally and lists the best match first", async () => {
+  it("excludes actioned and needs-input roles from Recent Findings", async () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     try {
       const res = await app.request("/api/mission-control");
       expect(res.status).toBe(200);
       const body = MissionControlResponseSchema.parse(await res.json());
-      const scores = body.findings.map((finding) => finding.match.score);
-      expect(scores.length).toBeGreaterThan(1);
-      expect(scores).toEqual([...scores].sort((a, b) => b - a));
+      const findingPostingIds = new Set(body.findings.map((finding) => finding.postingId));
+      const actionedPostingIds = [
+        ...body.needsInput.map((item) => item.jobPostingId),
+        ...body.working.map((item) => item.jobPostingId),
+        ...body.submitted.map((item) => item.jobPostingId),
+      ];
+      for (const postingId of actionedPostingIds) {
+        expect(findingPostingIds.has(postingId)).toBe(false);
+      }
+      // Interviewing application is also excluded from findings.
+      expect(findingPostingIds.has("job-anthropic-fs")).toBe(false);
+      // Newly discovered unactioned postings are present.
+      expect(findingPostingIds.has("job-apple-cloudos-swe")).toBe(true);
+      expect(findingPostingIds.has("job-apple-devtools-fe")).toBe(true);
+      expect(findingPostingIds.has("job-supabase-platform-swe")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("scores every finding locally and lists the newest posted first", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    try {
+      const res = await app.request("/api/mission-control");
+      expect(res.status).toBe(200);
+      const body = MissionControlResponseSchema.parse(await res.json());
+      const timestamps = body.findings.map(
+        (finding) => finding.publishedAt ?? finding.discoveredAt,
+      );
+      expect(timestamps.length).toBeGreaterThan(1);
+      expect(timestamps).toEqual([...timestamps].sort((a, b) => b.localeCompare(a)));
       const matched = body.findings.flatMap((finding) =>
         finding.match.matchedSkills.map((skill) => skill.slug),
       );

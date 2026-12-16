@@ -354,8 +354,11 @@ function toUtcMonthIndex(iso: string | null): number | null {
 }
 
 /**
- * Open, undismissed postings that passed the filter, best match first. Scored now, so profile
- * edits apply.
+ * Open, undismissed postings that passed the filter and have not been actioned on yet, newest
+ * posted first (`publishedAt ?? discoveredAt` descending, breaking ties by match score). Postings
+ * that were merely viewed (a `working` row with no Prepare or Submit run) stay in findings;
+ * anything needing user action or already in progress/submitted is excluded.
+ * Scored now, so profile edits apply.
  */
 function listFindings(
   db: AppDatabase,
@@ -368,6 +371,7 @@ function listFindings(
       applicationId: applications.id,
       applicationStatus: applications.status,
       prepareStatus: prepareJobs.status,
+      submitStatus: latestSubmitStatus,
       company: jobPostings.company,
       companyLogoUrl: jobPostings.companyLogoUrl,
       title: jobPostings.title,
@@ -390,11 +394,31 @@ function listFindings(
         eq(jobPostings.baselined, false),
       ),
     )
-    .all();
+    .all()
+    .filter((row) => {
+      if (row.applicationStatus === null) {
+        return true;
+      }
+      const status = ApplicationStatusSchema.parse(row.applicationStatus);
+      const prepareStatus =
+        row.prepareStatus === null ? null : PrepareJobSchema.shape.status.parse(row.prepareStatus);
+      const submitStatus =
+        row.submitStatus === null
+          ? null
+          : ApplicationSummarySchema.shape.submitStatus.parse(row.submitStatus);
+      return (
+        getApplicationBucket({
+          status,
+          dismissedAt: null,
+          prepareStatus,
+          submitStatus,
+        }) === null
+      );
+    });
   if (rows.length === 0) return [];
 
   const { candidate, relevance } = getScoringContext();
-  const findings = rows.map(({ skillTagsJson, ...row }) =>
+  const findings = rows.map(({ skillTagsJson, submitStatus: _submitStatus, ...row }) =>
     FindingSchema.parse({
       ...row,
       match: scoreFinding({
@@ -410,7 +434,9 @@ function listFindings(
     }),
   );
   return findings.sort(
-    (a, b) => b.match.score - a.match.score || b.discoveredAt.localeCompare(a.discoveredAt),
+    (a, b) =>
+      (b.publishedAt ?? b.discoveredAt).localeCompare(a.publishedAt ?? a.discoveredAt) ||
+      b.match.score - a.match.score,
   );
 }
 

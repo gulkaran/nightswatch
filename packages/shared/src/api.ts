@@ -217,7 +217,7 @@ export const MissionControlResponseSchema = z.object({
   needsInput: z.array(ApplicationSummarySchema),
   working: z.array(ApplicationSummarySchema),
   submitted: z.array(ApplicationSummarySchema),
-  /** Highest match score first. */
+  /** Newest posted first (`publishedAt ?? discoveredAt` descending). */
   findings: z.array(FindingSchema),
 });
 export type MissionControlResponse = z.infer<typeof MissionControlResponseSchema>;

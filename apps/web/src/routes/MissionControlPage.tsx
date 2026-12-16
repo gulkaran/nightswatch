@@ -9,7 +9,6 @@ import { ThisMonthCard, UsageCard } from "@/components/mission-control/StatsCard
 import { UndoToast } from "@/components/mission-control/UndoToast";
 import { Button } from "@/components/ui/button";
 import {
-  dismissCompany,
   dismissPosting,
   fetchMissionControl,
   ingestJobUrl,
@@ -17,20 +16,22 @@ import {
   queryKeys,
   restorePostings,
 } from "@/lib/api";
-import { usePrepareCompany, usePreparePosting } from "@/lib/prepare";
-import type { Finding, MissionControlResponse } from "@nightswatch/shared";
+import type { ApplicationSummary, Finding, MissionControlResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, X } from "lucide-react";
 import { type FormEvent, useCallback, useState } from "react";
 
-type DismissTarget = { kind: "posting"; finding: Finding } | { kind: "company"; company: string };
+type DismissTarget =
+  | { kind: "posting"; finding: Finding }
+  | { kind: "application"; item: ApplicationSummary };
 
 /** The last dismissal, held so its toast can restore exactly the postings it hid. */
 interface UndoableDismissal {
   message: string;
   postingIds: string[];
   dismissedAt: string;
+  target: DismissTarget;
 }
 
 function FindingsErrorAlert({ message, onClose }: { message: string; onClose: () => void }) {
@@ -78,16 +79,35 @@ export function MissionControlPage() {
     },
   });
 
-  const prepareMutation = usePreparePosting();
-  const prepareCompanyMutation = usePrepareCompany();
-
   const [undoable, setUndoable] = useState<UndoableDismissal | null>(null);
   const closeUndoToast = useCallback(() => setUndoable(null), []);
 
   const restoreMutation = useMutation({
-    mutationFn: (postingIds: string[]) => restorePostings(postingIds),
-    onSuccess: () => {
+    mutationFn: (dismissal: UndoableDismissal) => restorePostings(dismissal.postingIds),
+    onSuccess: (restored, dismissal) => {
       setUndoable(null);
+      if (restored.postingIds.length > 0) {
+        queryClient.setQueryData<MissionControlResponse>(queryKeys.missionControl, (prev) => {
+          if (!prev) return prev;
+          if (dismissal.target.kind === "posting") {
+            const { finding } = dismissal.target;
+            if (prev.findings.some((item) => item.postingId === finding.postingId)) {
+              return prev;
+            }
+            const nextFindings = [...prev.findings, finding].sort(
+              (a, b) =>
+                (b.publishedAt ?? b.discoveredAt).localeCompare(a.publishedAt ?? a.discoveredAt) ||
+                b.match.score - a.match.score,
+            );
+            return { ...prev, findings: nextFindings };
+          }
+          const { item } = dismissal.target;
+          if (prev.needsInput.some((existing) => existing.id === item.id)) {
+            return prev;
+          }
+          return { ...prev, needsInput: [item, ...prev.needsInput] };
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
     },
   });
@@ -96,7 +116,7 @@ export function MissionControlPage() {
     mutationFn: (target: DismissTarget) =>
       target.kind === "posting"
         ? dismissPosting(target.finding.postingId)
-        : dismissCompany(target.company),
+        : dismissPosting(target.item.jobPostingId),
     onSuccess: (dismissal, target) => {
       // A repeat click dismisses nothing new, so keep the toast that can undo the first.
       if (dismissal.postingIds.length === 0) {
@@ -105,7 +125,11 @@ export function MissionControlPage() {
       const hidden = new Set(dismissal.postingIds);
       queryClient.setQueryData<MissionControlResponse>(queryKeys.missionControl, (prev) =>
         prev
-          ? { ...prev, findings: prev.findings.filter((finding) => !hidden.has(finding.postingId)) }
+          ? {
+              ...prev,
+              findings: prev.findings.filter((finding) => !hidden.has(finding.postingId)),
+              needsInput: prev.needsInput.filter((item) => !hidden.has(item.jobPostingId)),
+            }
           : prev,
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
@@ -114,9 +138,10 @@ export function MissionControlPage() {
         message:
           target.kind === "posting"
             ? `Dismissed ${target.finding.title} at ${target.finding.company}`
-            : `Dismissed ${target.company}`,
+            : `Dismissed ${target.item.title} at ${target.item.company}`,
         postingIds: dismissal.postingIds,
         dismissedAt: dismissal.dismissedAt,
+        target,
       });
     },
   });
@@ -205,18 +230,6 @@ export function MissionControlPage() {
           onClose={() => openFindingMutation.reset()}
         />
       ) : null}
-      {prepareMutation.isError ? (
-        <FindingsErrorAlert
-          message={`Unable to prepare: ${prepareMutation.error.message}`}
-          onClose={() => prepareMutation.reset()}
-        />
-      ) : null}
-      {prepareCompanyMutation.isError ? (
-        <FindingsErrorAlert
-          message={`Unable to prepare company: ${prepareCompanyMutation.error.message}`}
-          onClose={() => prepareCompanyMutation.reset()}
-        />
-      ) : null}
       {dismissMutation.isError ? (
         <FindingsErrorAlert
           message={`Unable to dismiss: ${dismissMutation.error.message}`}
@@ -230,20 +243,16 @@ export function MissionControlPage() {
         />
       ) : null}
 
-      <div className="space-y-4">
-        <NeedsActionSection items={data.needsInput} />
+      <div className="space-y-8">
+        <NeedsActionSection
+          items={data.needsInput}
+          onDismiss={(item) => dismissMutation.mutate({ kind: "application", item })}
+        />
         <RecentFindingsSection
           findings={data.findings}
           onOpen={(postingId) => openFindingMutation.mutate(postingId)}
           openingPostingId={openFindingMutation.isPending ? openFindingMutation.variables : null}
-          onPrepare={(finding) => prepareMutation.mutate(finding.postingId)}
-          preparingPostingId={prepareMutation.isPending ? prepareMutation.variables : null}
-          onPrepareCompany={(company) => prepareCompanyMutation.mutate(company)}
-          preparingCompany={
-            prepareCompanyMutation.isPending ? prepareCompanyMutation.variables : null
-          }
           onDismiss={(finding) => dismissMutation.mutate({ kind: "posting", finding })}
-          onDismissCompany={(company) => dismissMutation.mutate({ kind: "company", company })}
         />
       </div>
 
@@ -252,7 +261,7 @@ export function MissionControlPage() {
           key={undoable.dismissedAt}
           message={undoable.message}
           undoing={restoreMutation.isPending}
-          onUndo={() => restoreMutation.mutate(undoable.postingIds)}
+          onUndo={() => restoreMutation.mutate(undoable)}
           onClose={closeUndoToast}
         />
       ) : null}
