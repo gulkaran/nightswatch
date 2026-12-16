@@ -10,7 +10,7 @@ import {
   updateBoardStatus,
 } from "@/lib/api";
 import { countOf } from "@/lib/plural";
-import { formatRelativeTime } from "@/lib/time";
+import { formatRelativeTime } from "@nightswatch/shared";
 import {
   type AtsSourceId,
   AtsSourceIdSchema,

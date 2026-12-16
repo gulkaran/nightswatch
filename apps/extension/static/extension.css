@@ -54,6 +54,7 @@ ul {
 }
 
 .bar {
+  z-index: 1;
   position: sticky;
   top: 0;
   display: flex;
@@ -123,7 +124,43 @@ ul {
   gap: 12px;
 }
 
+.job,
+.pills {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--surface);
+  position: relative;
+  overflow: hidden;
+  font-weight: 600;
+  font-size: 16px;
+}
+.avatar img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: white;
+}
+.pills {
+  margin-top: 10px;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pill {
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
 .posting__company {
+  margin-top: 2px;
   color: var(--muted);
 }
 
@@ -147,21 +184,6 @@ ul {
   font-weight: 500;
 }
 
-.pill--attention {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.pill--done {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-
-.link {
-  color: var(--accent);
-  text-decoration: none;
-}
-
 .card {
   display: flex;
   flex-direction: column;
@@ -180,31 +202,14 @@ ul {
   font-weight: 600;
 }
 
-.card__count {
-  color: var(--muted);
-  font-weight: 400;
-}
-
 .text--muted {
   color: var(--muted);
-}
-
-.footnote {
-  font-size: 12px;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.actions--stack {
-  flex-direction: column;
-}
-
-.actions--stack > .button {
-  width: 100%;
 }
 
 .button {
@@ -265,7 +270,7 @@ ul {
 }
 
 .notice--info {
-  background: var(--warn-soft);
+  background: var(--surface);
 }
 
 .progress {
@@ -279,57 +284,156 @@ ul {
   color: var(--muted);
 }
 
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details[open] > summary,
+.checklist {
+  margin-bottom: 8px;
+}
+
 .checklist {
   display: flex;
   flex-direction: column;
+  padding-left: 18px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.checklist li::marker {
+  color: light-dark(#92400e, #fbbf24);
+}
+
+.meta {
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+.submitted {
+  color: light-dark(#15803d, #86efac);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 32px 0 40px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.submitted svg {
+  width: 56px;
+  height: 56px;
+  padding: 9px;
+  border-radius: 50%;
+  background: var(--ok-soft);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .submitted path {
+    stroke-dasharray: 1;
+    animation: draw-check 480ms ease-out;
+  }
+}
+@keyframes draw-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.attached {
+  color: light-dark(#15803d, #86efac);
+  font-weight: 500;
+}
+.preview {
+  position: relative;
+  display: block;
+  width: 100%;
   padding: 0;
-  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  user-select: none;
 }
-
-.checklist__item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 0;
-  border-top: 1px solid var(--border);
+.preview canvas {
+  display: block;
+  width: 100%;
+  height: 146px;
+  object-fit: cover;
+  object-position: top;
+  background: white;
 }
-
-.checklist__item:first-child {
-  border-top: 0;
-}
-
-.checklist__label {
-  flex: 1;
-  min-width: 0;
+.filename {
+  display: block;
+  font-size: 12px;
+  padding: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.checklist__status {
+.eye {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: #0004;
+  place-items: center;
+}
+.preview:is(:hover, :focus-visible) .eye {
+  display: grid;
+}
+.eye:before,
+.eye:after {
+  content: "";
+  position: absolute;
+  border: 2px solid white;
+}
+.eye:before {
+  width: 18px;
+  height: 18px;
+  border-radius: 75% 0;
+  transform: rotate(45deg);
+}
+.eye:after {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+[data-action="autofill"]:before {
+  content: "";
+  width: 15px;
+  height: 16px;
+  background: currentColor;
+  clip-path: polygon(63% 0, 8% 58%, 43% 58%, 33% 100%, 92% 39%, 55% 39%);
+  margin-right: 5px;
+}
+.main > div > .button:not(.button--primary) {
+  border: 0;
   color: var(--muted);
-  font-size: 12px;
+}
+.main > div > .button:not(.button--primary):hover {
+  background: var(--surface);
+}
+.panel {
+  font-size: 13px;
 }
 
-.checklist__item--filled .dot {
-  background: var(--ok);
+.panel .button--primary {
+  min-height: 38px;
+  font-weight: 600;
 }
 
-.checklist__item--needs_you .dot,
-.checklist__item--different .dot {
-  background: var(--warn);
-}
-
-.tag {
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 11px;
-}
-
-.plain-list {
-  padding-left: 18px;
+.button:enabled:hover {
+  filter: brightness(0.92);
 }
 
 .options .page {

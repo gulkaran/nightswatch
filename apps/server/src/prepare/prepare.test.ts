@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   type ApplicationDetail,
   ApplicationDetailSchema,
+  MatchTabResponseSchema,
   MissionControlResponseSchema,
   PreparePostingResponseSchema,
   type SseEvent,
@@ -16,6 +17,7 @@ import { type DatabaseHandle, openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
 import { jobPostings, prepareJobs } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
+import { createPairingCode, pairExtension } from "../extension/pairing.js";
 import { createApp } from "../http/app.js";
 import type {
   AgenticProviderRunner,
@@ -236,6 +238,46 @@ function createHarness(options: HarnessOptions = {}) {
 }
 
 describe("Prepare", () => {
+  it("prepares a matched finding through the paired extension and reuses the web queue", async () => {
+    const { app, handle, settled, prepare } = createHarness();
+    const route = "/api/extension/postings/job-notion-editor-swe/prepare";
+    expect((await app.request(route, { method: "POST" })).status).toBe(401);
+    const pairing = pairExtension(handle.db, {
+      code: createPairingCode(handle.db).code,
+      deviceName: "Chrome",
+    });
+    const headers = {
+      Authorization: `Bearer ${pairing?.token}`,
+      "Content-Type": "application/json",
+    };
+    const match = async () => {
+      const response = await app.request("/api/extension/match", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ tabUrl: "https://jobs.ashbyhq.com/notion/8822/application" }),
+      });
+      return MatchTabResponseSchema.parse(await response.json());
+    };
+    expect(await match()).toMatchObject({ match: "not_prepared", applicationId: null });
+    const res = await app.request(route, { method: "POST", headers });
+    expect(res.status).toBe(202);
+    const { applicationId } = PreparePostingResponseSchema.parse(await res.json());
+    const again = await prepare("job-notion-editor-swe");
+    expect(again.status).toBe(200);
+    expect(PreparePostingResponseSchema.parse(await again.json()).applicationId).toBe(
+      applicationId,
+    );
+    const detail = await settled(applicationId);
+    expect(await match()).toMatchObject({
+      match: "prepared",
+      application: {
+        id: applicationId,
+        fields: detail.fields,
+        resumePath: `/api/extension/applications/${applicationId}/resume.pdf`,
+      },
+    });
+  });
+
   it("prepares a finding on an automatic board through every stage into Needs Your Input", async () => {
     const harness = createHarness();
     const res = await harness.prepare("job-notion-editor-swe");

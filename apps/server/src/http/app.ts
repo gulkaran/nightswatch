@@ -948,7 +948,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     );
   });
 
-  app.post("/api/postings/:id/prepare", (c) => {
+  app.on("POST", ["/api/postings/:id/prepare", "/api/extension/postings/:id/prepare"], (c) => {
     const result = preparePosting({ db, eventBus, postingId: c.req.param("id") });
     switch (result.kind) {
       case "not_found":
@@ -1571,7 +1571,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     );
   });
 
-  app.get("/api/logos/:domain", async (c) => {
+  app.on("GET", ["/api/logos/:domain", "/api/extension/logos/:domain"], async (c) => {
     const domain = LogoDomainSchema.safeParse(c.req.param("domain"));
     if (!domain.success) {
       return c.json({ error: "Invalid logo domain" }, 400);

@@ -15,10 +15,12 @@ import {
   type SseEvent,
   fieldKeyForShape,
 } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { openDatabase } from "../db/client.js";
 import { seedScenario } from "../db/fixtures/scenarios.js";
+import { companyLogos, jobPostings } from "../db/schema.js";
 import { EventBus } from "../events/bus.js";
 import { createPairingCode, pairExtension } from "../extension/pairing.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
@@ -413,6 +415,11 @@ describe("extension engine API", () => {
         source: "ashby",
         company: "Notion",
         title: "Senior Software Engineer, Editor",
+        location: "New York, NY",
+        remotePolicy: "Hybrid",
+        salaryRange: null,
+        postedAt: "2026-04-15T18:10:00.000Z",
+        companyLogoUrl: "/api/extension/logos/notion.so",
       },
       applicationId: null,
       prepareStatus: null,
@@ -420,6 +427,58 @@ describe("extension engine API", () => {
     expect(await match(token, "https://jobs.ashbyhq.com/notion/9999")).toEqual({
       match: "unknown",
     });
+  });
+
+  it("prefers the published date and a credential-free HTTPS logo on prepared postings", async () => {
+    const { handle, pair, match } = createHarness();
+    const { token } = await pair();
+    const publishedAt = "2026-04-01T00:00:00.000Z";
+    const companyLogoUrl = "https://cdn.example.com/ramp.png";
+    handle.db
+      .update(jobPostings)
+      .set({ publishedAt, companyLogoUrl })
+      .where(eq(jobPostings.id, "job-ramp-senior-fe"))
+      .run();
+    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
+      posting: {
+        location: "San Francisco, CA",
+        remotePolicy: "Hybrid",
+        salaryRange: "$220k - $280k + equity",
+        postedAt: publishedAt,
+        companyLogoUrl,
+      },
+    });
+  });
+
+  it("serves the cached company logo only to a paired extension", async () => {
+    const { handle, pair, match, extensionRequest } = createHarness();
+    const { token } = await pair();
+    handle.db
+      .update(jobPostings)
+      .set({ companyLogoUrl: "https://user:pass@example.com/logo" })
+      .where(eq(jobPostings.id, "job-ramp-senior-fe"))
+      .run();
+    const bytes = Buffer.from([137, 80, 78, 71]);
+    handle.db
+      .insert(companyLogos)
+      .values({
+        domain: "ramp.com",
+        provider: "hunter",
+        contentType: "image/png",
+        bytes,
+        fetchedAt: new Date().toISOString(),
+      })
+      .run();
+    const route = "/api/extension/logos/ramp.com";
+    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
+      posting: { companyLogoUrl: route },
+    });
+    expect((await extensionRequest(route)).status).toBe(401);
+    expect((await extensionRequest(route, { token: "invalid" })).status).toBe(401);
+    const response = await extensionRequest(route, { token });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
   });
 
   it("serves the tailored resume PDF to a paired extension only", async () => {

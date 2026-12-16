@@ -32,15 +32,18 @@ function countControls(): number {
   return document.querySelectorAll(CONTROLS).length;
 }
 
-/**
- * Starts the frame's watchers the first time it gets a job. Typing never changes the number of
- * controls, so only a new step or a revealed question announces a change.
- */
 function watch(): void {
   if (watching) {
     return;
   }
   watching = true;
+  document.addEventListener(
+    "change",
+    (event) => {
+      if (event.isTrusted) announce({ kind: "frame.controls_changed" });
+    },
+    true,
+  );
   let count = countControls();
   let timer: number | null = null;
   new MutationObserver(() => {

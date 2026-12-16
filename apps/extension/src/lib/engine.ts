@@ -11,6 +11,8 @@ import {
   MatchTabResponseSchema,
   type PairExtensionResponse,
   PairExtensionResponseSchema,
+  type PreparePostingResponse,
+  PreparePostingResponseSchema,
 } from "@nightswatch/shared";
 import type { TabUrls } from "./messages.js";
 
@@ -119,6 +121,19 @@ export function matchTab(connection: Connection, urls: TabUrls): Promise<MatchTa
   );
 }
 
+export function preparePosting(
+  connection: Connection,
+  postingId: string,
+): Promise<PreparePostingResponse> {
+  return json(
+    call(connection.engineUrl, `/api/extension/postings/${encodeURIComponent(postingId)}/prepare`, {
+      token: connection.token,
+      method: "POST",
+    }),
+    PreparePostingResponseSchema,
+  );
+}
+
 /** Drafts answers for fields the page shows that Prepare never saw, and stores them. */
 export async function draftFields(
   connection: Connection,
@@ -163,4 +178,15 @@ export async function markSubmitted(
     MarkSubmittedResponseSchema,
   );
   return reply.application;
+}
+
+export async function companyLogo(connection: Connection, path: string): Promise<string> {
+  if (path.startsWith("/api/extension/logos/")) {
+    const response = await call(connection.engineUrl, path, { token: connection.token });
+    return URL.createObjectURL(await response.blob());
+  }
+  const url = new URL(path);
+  if (url.protocol !== "https:" || url.username || url.password)
+    throw new Error("Invalid logo URL");
+  return url.href;
 }

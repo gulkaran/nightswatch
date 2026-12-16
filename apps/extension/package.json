@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@nightswatch/form-driver": "workspace:*",
-    "@nightswatch/shared": "workspace:*"
+    "@nightswatch/shared": "workspace:*",
+    "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.32",

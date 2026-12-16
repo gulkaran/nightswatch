@@ -64,6 +64,12 @@ export const MatchedPostingSchema = z.object({
   source: SourceIdSchema,
   company: z.string().min(1),
   title: z.string().min(1),
+  location: z.string(),
+  remotePolicy: z.string(),
+  salaryRange: z.string().nullable(),
+  postedAt: TimestampSchema.nullable(),
+  /** Fetch relative paths with the extension token. Never send it to an HTTPS logo URL. */
+  companyLogoUrl: z.string().nullable(),
 });
 export type MatchedPosting = z.infer<typeof MatchedPostingSchema>;
 

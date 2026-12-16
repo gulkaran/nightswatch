@@ -149,6 +149,7 @@ export const FieldFillReportSchema = z.object({
   expected: AnswerValueSchema.nullable(),
   /** The value the page holds, read back from the widget. */
   observed: AnswerValueSchema.nullable(),
+  unverifiedFile: z.literal(true).optional(),
   detail: z.string().nullable(),
 });
 export type FieldFillReport = z.infer<typeof FieldFillReportSchema>;
