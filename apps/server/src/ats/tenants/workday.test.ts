@@ -224,4 +224,112 @@ describe("Workday", () => {
     ).rejects.toBeInstanceOf(AtsRequestError);
     expect(depths).toEqual([0, 1, 2, 3]);
   });
+
+  it("skips stub jobPostings missing externalPath and tolerates minor mid-poll pagination overlap", async () => {
+    const offsets: number[] = [];
+    const seen = new Set([path(1), path(2), path(3), path(4)]);
+    const result = await poll(async (url, init) => {
+      expect(url).toBe(`${base}/jobs`);
+      const { offset } = JSON.parse(String(init?.body));
+      offsets.push(offset);
+      if (offset === 0) {
+        return Response.json({
+          total: 5,
+          jobPostings: [job(1), { bulletFields: ["R00368106"] }, job(2)],
+        });
+      }
+      // Simulates one job shifting onto page 2 while still making forward progress.
+      return Response.json({
+        total: 0,
+        jobPostings: [job(2), job(3), job(4)],
+      });
+    }, seen);
+    expect(offsets).toEqual([0, 3]);
+    expect(result.completedCleanly).toBe(true);
+    expect(result.seenExternalIds.sort()).toEqual([path(1), path(2), path(3), path(4)]);
+  });
+
+  it("still rejects a completely repeated Workday page or heavy overlap that misses coverage", async () => {
+    await expect(
+      poll(async () => Response.json({ total: 4, jobPostings: [job(1), job(2)] })),
+    ).rejects.toThrow("Workday repeated a listing page");
+
+    await expect(
+      poll(async (_, init) => {
+        const { offset } = JSON.parse(String(init?.body));
+        if (offset === 0) {
+          return Response.json({
+            total: 40,
+            jobPostings: Array.from({ length: 20 }, (_, i) => job(i)),
+          });
+        }
+        // Only 1 new job out of 20 on page 2 -> raw offset hits 40, but unique coverage is 21/40.
+        return Response.json({
+          total: 0,
+          jobPostings: [...Array.from({ length: 19 }, (_, i) => job(i)), job(20)],
+        });
+      }),
+    ).rejects.toThrow("Incomplete Workday listing");
+  });
+
+  it("prefers the dimension with the smallest max bucket when all candidates remain capped", async () => {
+    const chosen: string[] = [];
+    const seen = new Set(Array.from({ length: 2000 }, (_, i) => path(i)));
+    const result = await poll(async (_, init) => {
+      const { appliedFacets, offset, limit } = JSON.parse(String(init?.body));
+      if (!Object.keys(appliedFacets).length) {
+        return Response.json({
+          total: 2000,
+          jobPostings: [job(0)],
+          facets: [
+            {
+              // Smaller sum (38100), larger max bucket (38000): old comparator picked this.
+              facetParameter: "timeType",
+              values: [
+                { id: "ft", count: 38000 },
+                { id: "pt", count: 100 },
+              ],
+            },
+            {
+              // Larger sum (45100), smaller max bucket (2100): new comparator must pick this.
+              facetParameter: "workerSubType",
+              values: [
+                { id: "a", count: 2100 },
+                ...Array.from({ length: 22 }, (_, i) => ({ id: `b${i}`, count: 1955 })),
+              ],
+            },
+          ],
+        });
+      }
+      if (appliedFacets.workerSubType && !appliedFacets.locations) {
+        chosen.push(appliedFacets.workerSubType[0]);
+        if (appliedFacets.workerSubType[0] === "a") {
+          return Response.json({
+            total: 2000,
+            jobPostings: [job(0)],
+            facets: [
+              {
+                facetParameter: "locations",
+                values: [
+                  { id: "us", count: 1000 },
+                  { id: "ca", count: 1000 },
+                ],
+              },
+            ],
+          });
+        }
+        return Response.json({ total: 0, jobPostings: [] });
+      }
+      const start = appliedFacets.locations[0] === "us" ? 0 : 1000;
+      return Response.json({
+        total: offset === 0 ? 1000 : 0,
+        jobPostings: Array.from({ length: Math.min(limit, 1000 - offset) }, (_, i) =>
+          job(start + offset + i),
+        ),
+      });
+    }, seen);
+    expect(chosen).toContain("a");
+    expect(chosen).toHaveLength(23);
+    expect(result.completedCleanly).toBe(true);
+  });
 });

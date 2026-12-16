@@ -19,16 +19,30 @@ const HOST = /^(?:[a-z0-9-]+\.)+oraclecloud\.com$/i;
 const SITE = /^[\w-]+$/;
 const OFFSET_LIMIT = 10_000;
 const text = z.string().nullish();
-const id = z.union([z.string().regex(/^[\w.-]+$/), z.number().int()]).transform(String);
+const safeText = z.string().nullish().catch(null);
+const id = z
+  .union([
+    z
+      .string()
+      .trim()
+      .min(1)
+      .regex(/^[^/\\?#";,\r\n]+$/),
+    z.number().int(),
+  ])
+  .transform(String);
 const requisition = z.object({
   Id: id,
-  Title: text,
-  PostedDate: text,
-  PrimaryLocation: text,
-  PrimaryLocationCountry: text,
-  WorkplaceTypeCode: text,
-  WorkplaceType: text,
-  secondaryLocations: z.array(z.object({ Name: text, CountryCode: text })).nullish(),
+  Title: safeText,
+  PostedDate: safeText,
+  PrimaryLocation: safeText,
+  PrimaryLocationCountry: safeText,
+  WorkplaceTypeCode: safeText,
+  WorkplaceType: safeText,
+  secondaryLocations: z
+    .array(z.object({ Name: safeText, CountryCode: safeText }).nullable().catch(null))
+    .nullish()
+    .catch(null)
+    .transform((items) => (items ? items.filter((item) => item !== null) : null)),
 });
 type Requisition = z.infer<typeof requisition>;
 const facet = z
@@ -36,7 +50,7 @@ const facet = z
   .nullish();
 const pageSchema = z.object({
   TotalJobsCount: z.number().int().nonnegative(),
-  requisitionList: z.array(requisition),
+  requisitionList: z.array(requisition.nullable().catch(null)),
   categoriesFacet: facet,
   titlesFacet: facet,
   locationsFacet: facet,
@@ -94,6 +108,13 @@ async function listPage(board: Site, options: AtsFetchOptions, offset: number, f
   return page;
 }
 
+function hasSubstantialCoverage(found: number, reportedTotal: number): boolean {
+  if (found >= reportedTotal) return true;
+  if (found === 0) return false;
+  const missing = reportedTotal - found;
+  return missing <= Math.max(2, Math.floor(reportedTotal * 0.05)) && found / reportedTotal >= 0.9;
+}
+
 async function listRequisitions(board: Site, options: AtsFetchOptions) {
   const jobs = new Map<string, Requisition>();
   async function slice(filter: string) {
@@ -103,27 +124,42 @@ async function listRequisitions(board: Site, options: AtsFetchOptions) {
     const seen = new Set<string>();
     for (;;) {
       const before = seen.size;
+      let skipped = 0;
       for (const job of page.requisitionList) {
+        if (!job) {
+          skipped += 1;
+          continue;
+        }
         seen.add(job.Id);
         jobs.set(job.Id, job);
       }
       offset += page.requisitionList.length;
-      if (seen.size === before || offset >= Math.min(OFFSET_LIMIT, first.TotalJobsCount))
+      if (
+        (seen.size === before && skipped === 0) ||
+        offset >= Math.min(OFFSET_LIMIT, first.TotalJobsCount)
+      )
         return first;
       page = await listPage(board, options, offset, filter);
     }
   }
   const first = await slice("");
-  // Oracle returns empty pages past offset 10,000. Facet listings can recover the missing IDs.
-  for (const key of ["categoriesFacet", "titlesFacet", "locationsFacet"] as const) {
-    for (const value of first[key] ?? []) {
-      if (jobs.size >= first.TotalJobsCount) break;
-      if (value.TotalCount > OFFSET_LIMIT) continue;
-      const param = key.charAt(0).toUpperCase() + key.slice(1);
-      await slice(`,selected${param}=${encodeURIComponent(JSON.stringify(value.Id))}`);
+  // Oracle returns empty pages past offset 10,000, and occasionally under-delivers a slice.
+  // Skip facet recovery when TotalJobsCount <= 10,000 and we already have substantial coverage
+  // (Oracle's TotalJobsCount frequently over-reports by 1-2 stale/unlisted requisitions).
+  if (
+    first.TotalJobsCount > OFFSET_LIMIT ||
+    !hasSubstantialCoverage(jobs.size, first.TotalJobsCount)
+  ) {
+    for (const key of ["categoriesFacet", "titlesFacet", "locationsFacet"] as const) {
+      for (const value of first[key] ?? []) {
+        if (jobs.size >= first.TotalJobsCount) break;
+        if (value.TotalCount > OFFSET_LIMIT) continue;
+        const param = key.charAt(0).toUpperCase() + key.slice(1);
+        await slice(`,selected${param}=${encodeURIComponent(JSON.stringify(value.Id))}`);
+      }
     }
   }
-  return { jobs, complete: jobs.size >= first.TotalJobsCount };
+  return { jobs, complete: hasSubstantialCoverage(jobs.size, first.TotalJobsCount) };
 }
 
 async function fetchDetail(
@@ -133,7 +169,8 @@ async function fetchDetail(
 ) {
   const board = oracleSite(params.boardToken);
   const externalId = id.parse(params.externalId);
-  const url = `${board.api}/recruitingCEJobRequisitionDetails?onlyData=true&expand=all&finder=ById;Id=%22${externalId}%22,siteNumber=${board.site}`;
+  const encodedId = encodeURIComponent(externalId);
+  const url = `${board.api}/recruitingCEJobRequisitionDetails?onlyData=true&expand=all&finder=ById;Id=%22${encodedId}%22,siteNumber=${board.site}`;
   const {
     items: [detail],
   } = await fetchAtsJson({
@@ -180,7 +217,7 @@ async function fetchDetail(
       humanizeBoardToken(board.host.split(".")[0] ?? board.site),
     companyLogoUrl: params.companyLogoUrl ?? null,
     title: detail.Title?.trim() || listed?.Title?.trim(),
-    url: `${board.careers}/job/${externalId}`,
+    url: `${board.careers}/job/${encodedId}`,
     description,
     location,
     remotePolicy: normalizeRemotePolicy(code, detail.WorkplaceType, location),
@@ -200,30 +237,41 @@ export const oracleAdapter: TenantAdapter = {
   parseUrl(url) {
     if (!HOST.test(url.host)) return null;
     const match =
-      /^\/hcmUI\/CandidateExperience\/(?:[a-z-]+\/)?sites\/([\w-]+)(?:\/(?:requisitions\/)?job\/([\w.-]+)(?:\/apply)?)?(?:\/|$)/i.exec(
+      /^\/hcmUI\/CandidateExperience\/(?:[a-z-]+\/)?sites\/([\w-]+)(?:\/(?:requisitions\/)?job\/([^/?#]+)(?:\/apply)?)?(?:\/|$)/i.exec(
         url.pathname,
       );
-    return match?.[1]
-      ? { boardToken: `${url.hostname}/${match[1]}`, externalId: match[2] ?? null }
-      : null;
+    if (!match?.[1]) return null;
+    let externalId: string | null = null;
+    if (match[2]) {
+      try {
+        externalId = decodeURIComponent(match[2]);
+      } catch {
+        return null;
+      }
+    }
+    return { boardToken: `${url.hostname}/${match[1]}`, externalId };
   },
   resolveCompany,
   async probeListing(boardToken, options) {
     const { requisitionList } = await listPage(oracleSite(boardToken), options, 0);
     return {
       listedCompany: null,
-      postings: requisitionList.flatMap((job) => [
-        {
-          locations: [job.PrimaryLocation ?? ""],
-          countryCode: job.PrimaryLocationCountry ?? null,
-          remote: job.WorkplaceTypeCode === "ORA_REMOTE",
-        },
-        ...(job.secondaryLocations ?? []).map((place) => ({
-          locations: [place.Name ?? ""],
-          countryCode: place.CountryCode ?? null,
-          remote: false,
-        })),
-      ]),
+      postings: requisitionList.flatMap((job) =>
+        job
+          ? [
+              {
+                locations: [job.PrimaryLocation ?? ""],
+                countryCode: job.PrimaryLocationCountry ?? null,
+                remote: job.WorkplaceTypeCode === "ORA_REMOTE",
+              },
+              ...(job.secondaryLocations ?? []).map((place) => ({
+                locations: [place.Name ?? ""],
+                countryCode: place.CountryCode ?? null,
+                remote: false,
+              })),
+            ]
+          : [],
+      ),
     };
   },
   async pollBoard(board, context) {

@@ -133,3 +133,82 @@ it("stops scheduling Oracle details when the server asks for a long delay", asyn
   expect(result.unreadableExternalIds).toHaveLength(20);
   expect(result.completedCleanly).toBe(false);
 });
+
+it("accepts special requisition IDs with URL encoding, preserves valid IDs with malformed metadata, and skips rows missing Id", async () => {
+  const requests: string[] = [];
+  const specialId = "EXL_R&D+7(2)";
+  const result = await oracleAdapter.pollBoard(board, {
+    seenExternalIds: new Set(),
+    fetchImpl: async (input) => {
+      const rawUrl = String(input);
+      const url = new URL(rawUrl);
+      const finder = url.searchParams.get("finder") ?? "";
+      requests.push(rawUrl);
+      if (finder.startsWith("ById;")) {
+        if (rawUrl.includes(encodeURIComponent(specialId))) {
+          return response({ ...detail, Id: specialId });
+        }
+        return response({ ...detail, Id: "99", Title: "Recovered Title" });
+      }
+      return response({
+        TotalJobsCount: 3,
+        requisitionList: [
+          { ...role, Id: specialId },
+          // Valid Id with malformed optional metadata must be preserved, not dropped.
+          { Id: "99", Title: 12345, secondaryLocations: "bad" },
+          { Title: "Broken row without Id" },
+        ],
+      });
+    },
+  });
+  expect(result.postings).toMatchObject([
+    {
+      externalId: specialId,
+      url: `https://${host}/hcmUI/CandidateExperience/en/sites/CX_1/job/EXL_R%26D%2B7(2)`,
+    },
+    {
+      externalId: "99",
+      title: "Recovered Title",
+    },
+  ]);
+  const encodedPostingUrl = result.postings[0]?.url;
+  expect(encodedPostingUrl).toBeDefined();
+  expect(oracleAdapter.parseUrl(new URL(encodedPostingUrl as string))).toEqual({
+    boardToken,
+    externalId: specialId,
+  });
+  expect(requests.some((u) => u.includes(`Id=%22${encodeURIComponent(specialId)}%22`))).toBe(true);
+});
+
+it("treats minor TotalJobsCount drift as complete without hammering facets", async () => {
+  const finders: string[] = [];
+  const seen = new Set(Array.from({ length: 117 }, (_, i) => String(i + 1)));
+  const result = await oracleAdapter.pollBoard(board, {
+    seenExternalIds: seen,
+    fetchImpl: async (input) => {
+      const finder = new URL(String(input)).searchParams.get("finder") ?? "";
+      finders.push(finder);
+      if (finder.includes("offset=0,")) {
+        return response({
+          TotalJobsCount: 119,
+          requisitionList: Array.from({ length: 100 }, (_, i) => ({ ...role, Id: String(i + 1) })),
+          categoriesFacet: [{ Id: 1, TotalCount: 50 }],
+        });
+      }
+      if (finder.includes("offset=100,")) {
+        return response({
+          TotalJobsCount: 119,
+          requisitionList: Array.from({ length: 17 }, (_, i) => ({
+            ...role,
+            Id: String(i + 101),
+          })),
+        });
+      }
+      return response({ TotalJobsCount: 119, requisitionList: [] });
+    },
+  });
+  expect(result.completedCleanly).toBe(true);
+  expect(result.seenExternalIds).toHaveLength(117);
+  // Should not have queried any facet slices since 117/119 is within index-drift tolerance.
+  expect(finders.some((f) => f.includes("selectedCategoriesFacet"))).toBe(false);
+});

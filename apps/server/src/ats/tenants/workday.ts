@@ -55,14 +55,16 @@ const Dimension = z.object({
     }),
   ),
 });
+const RawListing = z.object({
+  externalPath: z
+    .string()
+    .nullish()
+    .transform((value) => (value ? jobPath(value) : null)),
+  locationsText: z.string().nullish(),
+});
 const Page = z.object({
   total: z.number().int().nonnegative(),
-  jobPostings: z.array(
-    z.object({
-      externalPath: z.string().transform(jobPath).pipe(z.string()),
-      locationsText: z.string().nullish(),
-    }),
-  ),
+  jobPostings: z.array(RawListing),
   facets: z
     .array(
       z
@@ -87,7 +89,15 @@ const Detail = z.object({
   }),
 });
 type Applied = Record<string, string[]>;
-type Listing = z.infer<typeof Page>["jobPostings"][number];
+type Listing = { externalPath: string; locationsText?: string | null };
+
+const MAX_DRIFT_SHARE = 0.05;
+
+function hasSubstantialCoverage(found: number, reportedTotal: number): boolean {
+  if (found >= reportedTotal) return true;
+  if (found === 0) return false;
+  return found >= Math.ceil(reportedTotal * (1 - MAX_DRIFT_SHARE));
+}
 
 function listPage(base: string, options: AtsFetchOptions, appliedFacets: Applied, offset: number) {
   return fetchAtsJson({
@@ -102,19 +112,22 @@ function listPage(base: string, options: AtsFetchOptions, appliedFacets: Applied
 // Workday wraps location dimensions in locationMainGroup and may count one job in many places.
 function chooseDimension(page: z.infer<typeof Page>, applied: Applied) {
   return page.facets
-    .filter((f) => !Object.hasOwn(applied, f.facetParameter))
+    .filter((f) => !Object.hasOwn(applied, f.facetParameter) && f.values.length > 0)
     .map((f) => ({
       ...f,
       sum: f.values.reduce((total, value) => total + value.count, 0),
       largest: Math.max(...f.values.map((v) => v.count)),
     }))
     .filter((f) => f.sum >= page.total)
-    .sort(
-      (a, b) =>
-        Number(a.largest >= CAP) - Number(b.largest >= CAP) ||
-        a.sum - b.sum ||
-        a.largest - b.largest,
-    )[0];
+    .sort((a, b) => {
+      const aCapped = Number(a.largest >= CAP);
+      const bCapped = Number(b.largest >= CAP);
+      if (aCapped !== bCapped) return aCapped - bCapped;
+      // When every candidate still has a bucket at or above CAP, shrink the biggest bucket first
+      // so we stay within the 3-level recursion cap instead of choosing a near-100% split.
+      if (aCapped === 1) return a.largest - b.largest || a.sum - b.sum;
+      return a.sum - b.sum || a.largest - b.largest;
+    })[0];
 }
 
 async function listSlice(
@@ -139,23 +152,58 @@ async function listSlice(
       });
       for (const [path, job] of child) paths.set(path, job);
     });
-    if (paths.size < first.total || first.jobPostings.some((job) => !paths.has(job.externalPath))) {
+    for (const job of first.jobPostings) {
+      if (job.externalPath !== null) {
+        paths.set(job.externalPath, {
+          externalPath: job.externalPath,
+          locationsText: job.locationsText,
+        });
+      }
+    }
+    if (!hasSubstantialCoverage(paths.size, first.total)) {
       throw new AtsRequestError("workday", base, 200, "Facet slices missed listed jobs");
     }
   } else {
     // Later pages can report total 0 even when more jobs remain.
     let page = first;
+    let offset = 0;
+    let skippedStubs = 0;
     while (true) {
-      const expectedSize = paths.size + page.jobPostings.length;
-      for (const job of page.jobPostings) paths.set(job.externalPath, job);
-      if (paths.size !== expectedSize) {
-        throw new AtsRequestError("workday", base, 200, "Workday repeated a listing page");
-      }
-      if (paths.size === first.total) break;
-      if (!page.jobPostings.length || paths.size > first.total) {
+      if (!page.jobPostings.length) {
+        if (first.total === 0 || hasSubstantialCoverage(paths.size + skippedStubs, first.total)) {
+          break;
+        }
         throw new AtsRequestError("workday", base, 200, "Incomplete Workday listing");
       }
-      page = await listPage(base, options, applied, paths.size);
+      let added = 0;
+      let pageStubs = 0;
+      for (const job of page.jobPostings) {
+        if (job.externalPath === null) {
+          pageStubs += 1;
+          continue;
+        }
+        if (!paths.has(job.externalPath)) {
+          added += 1;
+        }
+        paths.set(job.externalPath, {
+          externalPath: job.externalPath,
+          locationsText: job.locationsText,
+        });
+      }
+      skippedStubs += pageStubs;
+      if (added === 0 && pageStubs === 0) {
+        throw new AtsRequestError("workday", base, 200, "Workday repeated a listing page");
+      }
+      offset += page.jobPostings.length;
+      if (offset >= first.total) {
+        if (hasSubstantialCoverage(paths.size + skippedStubs, first.total)) break;
+        throw new AtsRequestError("workday", base, 200, "Incomplete Workday listing");
+      }
+      if (offset >= CAP) {
+        if (hasSubstantialCoverage(paths.size + skippedStubs, first.total)) break;
+        throw new AtsRequestError("workday", base, 200, "Incomplete Workday listing");
+      }
+      page = await listPage(base, options, applied, offset);
     }
   }
   return paths;
