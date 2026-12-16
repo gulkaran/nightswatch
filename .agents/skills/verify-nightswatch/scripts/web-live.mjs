@@ -32,6 +32,36 @@ try {
   await button("Settings").waitFor();
   if (action === "canvas") {
     await page.getByRole("button", { name: /^Trace\b/ }).waitFor();
+  } else if (action === "answers") {
+    if (scenario !== "manual-review") throw new Error("Answers requires manual-review");
+    await page.goto(`${baseUrl}/apps/app-ramp-senior-fe/answers`);
+    const salary = role("textbox", "What are your salary expectations?");
+    const url = `${baseUrl}/api/applications/app-ramp-senior-fe/fields/ramp-senior-fe-salary`;
+    const edits = [];
+    const held = Promise.withResolvers();
+    await page.route(url, async (route) => {
+      if (!edits.length) await held.promise;
+      const response = await route.fetch();
+      edits.push({ request: route.request().postDataJSON(), response: await response.json() });
+      await route.fulfill({ response });
+    });
+    await Promise.all([page.waitForRequest(url), salary.fill("$200k")]);
+    if (await button("Save").count()) throw new Error("Found a manual Save button");
+    if (!(await salary.isEditable())) throw new Error("Saving locked the editor");
+    await page.getByText("Saving…", { exact: true }).waitFor();
+    await capture("saving");
+    await salary.fill("$240k base");
+    held.resolve();
+    await page.getByText("Saved", { exact: true }).waitFor();
+    await capture("saved");
+    fs.writeFileSync(
+      path.join(out, "answers.json"),
+      JSON.stringify({ scenario, action, edits }, null, 2),
+    );
+    await page.reload();
+    await salary.waitFor();
+    if ((await salary.inputValue()) !== "$240k base") throw new Error("Lost the latest edit");
+    await button("Mark reviewed").waitFor();
   } else if (action === "settings") {
     await button("Settings").click();
     await role("navigation", "Settings sections")
@@ -106,7 +136,9 @@ try {
     if (!result.ok()) throw new Error(`HTTP ${result.status()}`);
     if (action === "dismiss") await button("Undo").waitFor();
   } else
-    throw new Error("Expected canvas, settings, sections, findings, prepare, dismiss or submit");
+    throw new Error(
+      "Expected canvas, answers, settings, sections, findings, prepare, dismiss or submit",
+    );
   await capture("after");
 } finally {
   await browser.close();
