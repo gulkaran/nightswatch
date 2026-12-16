@@ -311,6 +311,7 @@ details[open] > summary,
   margin-bottom: 7px;
 }
 .submitted {
+  color: light-dark(#15803d, #86efac);
   display: grid;
   justify-items: center;
   gap: 12px;
@@ -326,7 +327,7 @@ details[open] > summary,
   border-radius: 50%;
   background: var(--ok-soft);
   fill: none;
-  stroke: light-dark(#15803d, #86efac);
+  stroke: currentColor;
   stroke-width: 2.25;
   stroke-linecap: round;
   stroke-linejoin: round;
