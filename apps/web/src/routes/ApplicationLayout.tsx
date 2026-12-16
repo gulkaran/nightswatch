@@ -193,8 +193,8 @@ export function ApplicationLayout() {
   );
 
   const handlePanelWheel = useCallback(
-    (panelIndex: number, event: WheelEvent<HTMLDivElement>, canBounce = false) => {
-      if (panelIndex !== activeIndex || (unprepared && (!canBounce || event.ctrlKey))) {
+    (panelIndex: number, event: WheelEvent<HTMLDivElement>) => {
+      if (panelIndex !== activeIndex || unprepared) {
         return;
       }
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
@@ -218,24 +218,8 @@ export function ApplicationLayout() {
       };
 
       if (atBottom && event.deltaY > 0 && activeIndex < SECTION_ORDER.length - 1) {
-        const starting = overscrollRef.current <= 0;
         overscrollRef.current = Math.max(0, overscrollRef.current) + event.deltaY;
         scheduleReset();
-
-        if (unprepared) {
-          if (!starting || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            return;
-          }
-          panel.firstElementChild?.animate(
-            [
-              { transform: "translateY(0)", easing: "ease-out" },
-              { transform: "translateY(-42px)", offset: 0.3, easing: "ease-in-out" },
-              { transform: "translateY(0)" },
-            ],
-            360,
-          );
-          return;
-        }
 
         if (overscrollRef.current >= OVERSCROLL_SNAP_THRESHOLD_PX) {
           const nextSection = SECTION_ORDER[activeIndex + 1];
@@ -458,7 +442,7 @@ export function ApplicationLayout() {
               data-section="job_posting"
               aria-hidden={activeSection !== "job_posting"}
               inert={activeSection !== "job_posting"}
-              onWheel={(event) => handlePanelWheel(0, event, prepareAction !== null)}
+              onWheel={(event) => handlePanelWheel(0, event)}
               className="h-full w-full overflow-y-auto overscroll-y-contain"
             >
               <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
