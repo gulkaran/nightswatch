@@ -713,8 +713,14 @@ function renderPrepared(current: PreparedView): HTMLElement {
     renderResume(current),
     !readOnly &&
       (missing.length > 0 || gaps.length > 0) &&
-      section(
-        missing.length ? "Missing fields" : "Optional answers",
+      h(
+        "details",
+        { class: "card", open: missing.length <= 5 },
+        h(
+          "summary",
+          {},
+          missing.length ? `Missing fields (${missing.length})` : "Optional answers",
+        ),
         missing.length > 0 &&
           h("ul", { class: "checklist" }, ...missing.map(({ label }) => h("li", {}, label))),
         h(

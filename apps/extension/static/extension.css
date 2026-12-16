@@ -259,6 +259,16 @@ ul {
   color: var(--muted);
 }
 
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details[open] > summary,
+.checklist {
+  margin-bottom: 8px;
+}
+
 .checklist {
   display: flex;
   flex-direction: column;
