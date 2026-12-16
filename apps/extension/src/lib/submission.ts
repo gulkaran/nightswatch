@@ -48,8 +48,19 @@ export function confirmationState(
         return "unrelated";
       }
       break;
-    default:
+    case "workday":
       return "unrelated";
+    default: {
+      const base = start.replace(/\/apply$/, "");
+      const samePosting =
+        path === start ||
+        path === base ||
+        /\/(?:confirmation|thanks|thank-you|submitted)\/?$/i.test(path);
+      if (!samePosting) {
+        return "unrelated";
+      }
+      break;
+    }
   }
   return marker ? "confirmed" : "waiting";
 }

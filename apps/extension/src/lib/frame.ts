@@ -94,7 +94,7 @@ export function readFrame(doc: Document, job: FrameJob): FrameReply {
   return {
     supported: true,
     report,
-    confirmed: isConfirmed(doc, layout),
+    confirmed: (!layout.generic || report === null) && isConfirmed(doc, layout),
   };
 }
 
@@ -154,7 +154,14 @@ export async function fillFrame(
     verifyResume(doc, after, report, !prior && !!files.tailored_resume);
     flagReport(doc, layout, after, report);
   }
-  return { reply: { supported: true, report, confirmed: isConfirmed(doc, layout) }, job: after };
+  return {
+    reply: {
+      supported: true,
+      report,
+      confirmed: (!layout.generic || report === null) && isConfirmed(doc, layout),
+    },
+    job: after,
+  };
 }
 
 /** The field the plan answers with the tailored resume, as this frame renders it. */

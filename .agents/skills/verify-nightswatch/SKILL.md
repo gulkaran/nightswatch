@@ -133,7 +133,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 `pnpm run build` writes the unpacked extension to `apps/extension/dist`. Drive it with `scripts/extension-live.mjs` (see `./features/extension.md`):
 
 - The options page (`chrome-extension://<id>/options.html`) has fields `Nightswatch address`, `Pairing code`, and `This browser's name`, buttons `Pair` and `Forget this pairing`, and status `#connection-status`.
-- The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify missing fields, the PDF preview, and **Mark as Submitted**.
+- The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify **Autofilling…** with its inline spinner, automatic drafting, DOM values, missing fields, the PDF preview, and **Mark as Submitted**.
 
 ### HTTP API and SSE stream
 
@@ -203,9 +203,9 @@ All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/script
 
 `.agents/skills/verify-nightswatch/scripts/extension-live.mjs` loads the unpacked `apps/extension/dist` into Chromium with a fresh profile, pairs it through **Settings** and the options page, opens the posting, and presses the side panel's buttons in order. It never submits. It aborts every request except GET, HEAD, and OPTIONS, reroutes Greenhouse's S3 resume upload to a loopback HTTPS sink, and cancels any `submit` event.
 
-- `--run-dir <dir> --url <page> --evidence-dir <dir> [--steps autofill,draft,next,submit] [--click <name>,...] [--upload sink|block] [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>] [--playwright <dir>] [--executable <chromium>] [--headed]` writes numbered panel and page screenshots with ARIA snapshots, `fill-reports-after-<step>.json`, `summary.json` (timings, sink receipts, blocked requests, cancelled submits), and for `submit` the sent reports, the SSE frame, and the re-read application. `next` presses `Save and Continue` and runs only with `--fixture`. Branded Chrome 137 and later ignore `--load-extension`, so pass Playwright's cached Chromium as `--executable`. See `./features/extension.md`.
+- `--run-dir <dir> --url <page> --evidence-dir <dir> [--steps autofill,next,submit] [--click <name>,...] [--upload sink|block] [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>] [--playwright <dir>] [--executable <chromium>] [--headed]` writes numbered panel and page screenshots with ARIA snapshots, `fill-reports-after-<step>.json`, `summary.json` (timings, sink receipts, blocked requests, cancelled submits), and for `submit` the sent reports, the SSE frame, and the re-read application. `next` presses `Save and Continue` and runs only with `--fixture`. Branded Chrome 137 and later ignore `--load-extension`, so pass Playwright's cached Chromium as `--executable`. See `./features/extension.md`.
 
-`.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
+`.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It indexes recorded layouts directly. For Gem and other generic layouts use [the extension checklist](features/extension.md#gem-and-other-generic-boards). It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
 
 - `--url <page> --board <greenhouse|lever|ashby|workable> (--plan <plan.json> | --run-dir <dir> --application <id>) --evidence-dir <dir> [--answers <answers.json>] [--resume <file.pdf>] [--playwright <dir>] [--channel <chrome|chromium>]` injects `packages/form-driver/dist/form-driver.iife.js` and runs `extract` and `fill`. It writes `fill-report.json`, `extracted.json`, `plan.json`, `summary.json` (pass count, status counts, blocked requests, cancelled submits), and a full-page `fill.png`. Playwright comes from `--playwright` or `NIGHTSWATCH_PLAYWRIGHT`, because the `playwright` package is not a workspace dependency (the server depends only on `playwright-core`).
 

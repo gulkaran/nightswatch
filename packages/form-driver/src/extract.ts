@@ -230,14 +230,65 @@ function ownLabel(el: Control): QuestionLabel | null {
 }
 
 /**
+ * Walks up from `controls` through single-field wrapper containers and checks preceding siblings
+ * for a visual label element (e.g. React/Tailwind/Gem `<span>First name *</span>` above an input
+ * wrapper without a `<label for>` attribute).
+ */
+function ancestorSiblingLabel(
+  controls: Control[],
+  root: Element,
+  holdsOthers: (container: Element) => boolean,
+): QuestionLabel | null {
+  const [first] = controls as [Control, ...Control[]];
+  const encloses = (container: Element | null): boolean =>
+    container !== null && controls.every((control) => container.contains(control));
+
+  // Start at the lowest common ancestor of all controls in this field.
+  let branch: Element = first;
+  while (branch.parentElement && !encloses(branch) && branch !== root) {
+    branch = branch.parentElement;
+  }
+
+  for (let depth = 0; depth < 6 && branch !== root; depth++) {
+    const parent = branch.parentElement;
+    if (!parent) {
+      break;
+    }
+    const parentHoldsOthers = parent !== root && holdsOthers(parent);
+    if (parentHoldsOthers) {
+      break;
+    }
+    for (let sib = branch.previousElementSibling; sib; sib = sib.previousElementSibling) {
+      if (sib.matches(CONTROLS) || sib.querySelector(CONTROLS) !== null) {
+        break;
+      }
+      if (!isRendered(sib) || sib.getAttribute("role") === "alert") {
+        continue;
+      }
+      const found = fromLabelElement(sib);
+      if (found && found.text.length <= 300) {
+        return found;
+      }
+    }
+    if (parent === root) {
+      break;
+    }
+    branch = parent;
+  }
+  return null;
+}
+
+/**
  * The question a field's controls answer, in decreasing reliability: the board's recorded label
- * spot, a group or fieldset holding only this field, the control's own label, its placeholder.
+ * spot, a group or fieldset holding only this field, the control's own label, a generic
+ * single-field wrapper's preceding label sibling, or its placeholder.
  * A lone text-like control's own label comes before its group, which may be a whole section
  * that holds only it, such as Workday's "Social Network URLs" around its LinkedIn box.
  */
 function questionLabel(
   controls: Control[],
   layout: BoardLayout,
+  root: Element,
   holdsOthers: (container: Element) => boolean,
 ): QuestionLabel {
   const [first] = controls as [Control, ...Control[]];
@@ -274,6 +325,12 @@ function questionLabel(
   }
   if (controls.length === 1 && !lone) {
     const found = ownLabel(first);
+    if (found) {
+      return found;
+    }
+  }
+  if (layout.generic) {
+    const found = ancestorSiblingLabel(controls, root, holdsOthers);
     if (found) {
       return found;
     }
@@ -455,7 +512,7 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
           usable(el, root, generic) &&
           (key === null || keyOf(el, root, layout) !== key),
       );
-    const label = knownLabel ?? questionLabel(controls, layout, holdsOthers);
+    const label = knownLabel ?? questionLabel(controls, layout, root, holdsOthers);
     const resolvedKey = key ?? syntheticKey(controls, label);
     usedKeys.add(resolvedKey);
     fields.push({ field: fieldFor(resolvedKey, widget, label, controls), widget });
@@ -541,10 +598,47 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
   }
 
   const groups = new Map<string, Control[]>();
+  const namelessRadioGroups = new Map<Element, HTMLInputElement[]>();
   const standalone: Array<{ key: string | null; control: Control }> = [];
+
+  const namelessRadioContainer = (radio: HTMLInputElement): Element | null => {
+    let best: Element | null = null;
+    let cur = radio.parentElement;
+    for (let depth = 0; depth < 4 && cur && cur !== root; depth++, cur = cur.parentElement) {
+      const all = Array.from(cur.querySelectorAll<Control>(CONTROLS)).filter(
+        (c) => !claimed.has(c) && usable(c, root, true),
+      );
+      if (all.length === 0) {
+        continue;
+      }
+      const allNamelessRadios = all.every(
+        (c) => isInput(c) && c.type === "radio" && !collapse(c.getAttribute("name")),
+      );
+      if (!allNamelessRadios) {
+        break;
+      }
+      if (all.length >= 2) {
+        best = cur;
+      }
+    }
+    return best;
+  };
+
   for (const el of root.querySelectorAll<Control>(CONTROLS)) {
     if (claimed.has(el) || !usable(el, root, generic)) {
       continue;
+    }
+    if (generic && isInput(el) && el.type === "radio" && !collapse(el.getAttribute("name"))) {
+      const container = namelessRadioContainer(el);
+      if (container) {
+        const list = namelessRadioGroups.get(container);
+        if (list) {
+          list.push(el);
+        } else {
+          namelessRadioGroups.set(container, [el]);
+        }
+        continue;
+      }
     }
     const key = keyOf(el, root, layout);
     if (key === null) {
@@ -568,6 +662,9 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
   }
   for (const [key, controls] of groups) {
     add(key, widgetFor(controls), controls);
+  }
+  for (const radios of namelessRadioGroups.values()) {
+    add(null, widgetFor(radios), radios);
   }
   for (const { key, control } of standalone) {
     if (key !== null && usedKeys.has(key)) {
