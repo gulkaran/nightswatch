@@ -4,7 +4,7 @@ Mission Control is the home page at `/` where you review filter-passing postings
 
 ## Sub-features
 
-- `mc-overview` loads daemon state, application lists, and scored `findings` from `/api/mission-control`, and renders **Needs Your Action** and **Recent Findings** grouped into collapsible companies.
+- `mc-overview` loads daemon state, application lists, and scored `findings` from `/api/mission-control`, and renders the two collapsible application lists above **Recent Findings**.
 - `mc-daemon-toggle` pauses and resumes the daemon via `PATCH /api/runtime`, emits `daemon.state_changed` over `/api/events`, and flips the composer button between **Pause** and **Resume**.
 - `mc-sidebar` toggles the left sidebar, searches applications via **Search applications**, and filters by status, ATS, and company via **Filter applications**.
 - `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
@@ -31,6 +31,7 @@ Preconditions:
 - `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 
+- **Check application sections.** Run `node .agents/skills/verify-nightswatch/scripts/web-live.mjs "$RUN_DIR" "$EVIDENCE_DIR/sections" sections`. Check the default view, collapse **Needs Your Action**, expand **Submitted**, and open the Vercel application.
 - **Read baseline state.** Fetch the Mission Control snapshot. Run `curl -fsS "$BASE_URL/api/mission-control" | tee "$EVIDENCE_DIR/mission-control.json"`. The response returns HTTP `200` with `onboarded: true`, `daemonState: "running"`, three `needsInput` entries, and one `submitted` entry.
 - **Pause the daemon with live SSE capture.** Pause while subscribed to `/api/events`. Run `node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs sse-probe --run-dir "$RUN_DIR" --timeout-ms 4000 --trigger-cmd 'curl -fsS -X PATCH -H "Content-Type: application/json" -d "{\"daemonState\":\"paused\"}" "$NIGHTSWATCH_BASE_URL/api/runtime"' > "$EVIDENCE_DIR/sse-probe.json"`. The output reports `ok: true`, `connected: true`, `trigger.exitCode: 0`, and a `daemon.state_changed` event with `daemonState: "paused"`.
 - **Confirm persistence and resume.** Run `curl -fsS "$BASE_URL/api/mission-control"` and confirm `daemonState: "paused"`. Then run `curl -fsS -X PATCH -H "Content-Type: application/json" -d '{"daemonState":"running"}' "$BASE_URL/api/runtime"`, which returns `daemonState: "running"`. A body without `daemonState` returns HTTP `400`.

@@ -107,8 +107,9 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 
 - The top bar holds the **Paste a job URL** input with **Scan now**, **Pause** or **Resume**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
-- **Needs Your Action** lists applications waiting on you, grouped by company. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
-- **Recent Findings** lists every open posting that passed your filters and is not dismissed, grouped into collapsible companies. Each finding shows a match score from 0 to 100 and the skills you have and lack. The best match comes first.
+- **Needs Your Action** lists applications waiting on you. It starts open. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
+- **Submitted** starts collapsed. Expand it and select a role to open its application.
+- **Recent Findings** stays open and lists undismissed postings that passed your filters, newest first. Each finding shows a match score from 0 to 100.
 - The score comes from your profile skills, base resume, stories, and target roles. It makes no AI call, so an edit to your profile re-scores every finding on the next load.
 - Opening a finding creates its application. Hovering a finding shows **Prepare** and **Dismiss**, and hovering a company shows **Dismiss company**.
 
