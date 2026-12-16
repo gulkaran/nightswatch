@@ -65,18 +65,28 @@ ul {
 }
 
 .bar__brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.025em;
 }
 
-.bar__status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
+.close {
   background: none;
+  border: 0;
+  border-radius: 6px;
   color: var(--muted);
-  font: inherit;
+  width: 26px;
+  height: 26px;
+  font-size: 20px;
   cursor: pointer;
+}
+
+.close:hover {
+  background: var(--surface);
+  color: var(--text);
 }
 
 .dot {
@@ -88,17 +98,14 @@ ul {
   background: var(--muted);
 }
 
-.bar__status--ok .dot,
 .status--ok .dot {
   background: var(--ok);
 }
 
-.bar__status--warn .dot,
 .status--warn .dot {
   background: var(--warn);
 }
 
-.bar__status--down .dot,
 .status--down .dot {
   background: var(--down);
 }
