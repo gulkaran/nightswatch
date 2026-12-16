@@ -12,7 +12,14 @@ import { ResumeSection } from "@/routes/ResumeSection";
 import { type ApplicationDetail, hasStartedPreparing } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { AlertTriangle, Archive, ChevronRight, Lock, PanelRight } from "lucide-react";
+import {
+  AlertTriangle,
+  Archive,
+  ChevronRight,
+  Zap as FlashIcon,
+  Lock,
+  PanelRight,
+} from "lucide-react";
 import {
   type WheelEvent,
   createContext,
@@ -186,8 +193,8 @@ export function ApplicationLayout() {
   );
 
   const handlePanelWheel = useCallback(
-    (panelIndex: number, event: WheelEvent<HTMLDivElement>) => {
-      if (panelIndex !== activeIndex || unprepared) {
+    (panelIndex: number, event: WheelEvent<HTMLDivElement>, canBounce = false) => {
+      if (panelIndex !== activeIndex || (unprepared && (!canBounce || event.ctrlKey))) {
         return;
       }
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
@@ -211,8 +218,24 @@ export function ApplicationLayout() {
       };
 
       if (atBottom && event.deltaY > 0 && activeIndex < SECTION_ORDER.length - 1) {
+        const starting = overscrollRef.current <= 0;
         overscrollRef.current = Math.max(0, overscrollRef.current) + event.deltaY;
         scheduleReset();
+
+        if (unprepared) {
+          if (!starting || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            return;
+          }
+          panel.firstElementChild?.animate(
+            [
+              { transform: "translateY(0)", easing: "ease-out" },
+              { transform: "translateY(-42px)", offset: 0.3, easing: "ease-in-out" },
+              { transform: "translateY(0)" },
+            ],
+            360,
+          );
+          return;
+        }
 
         if (overscrollRef.current >= OVERSCROLL_SNAP_THRESHOLD_PX) {
           const nextSection = SECTION_ORDER[activeIndex + 1];
@@ -435,15 +458,17 @@ export function ApplicationLayout() {
               data-section="job_posting"
               aria-hidden={activeSection !== "job_posting"}
               inert={activeSection !== "job_posting"}
-              onWheel={(event) => handlePanelWheel(0, event)}
+              onWheel={(event) => handlePanelWheel(0, event, prepareAction !== null)}
               className="h-full w-full overflow-y-auto overscroll-y-contain"
             >
               <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
                 <div className="mx-auto max-w-[720px]">
                   <JobPostingSection />
                   {prepareAction ? (
-                    <div className="mt-6 space-y-2 text-center">
+                    <div className="mt-6 flex flex-col items-center gap-2 text-center">
+                      <img src="/nightswatch-prepare.png" alt="" width={96} height={96} />
                       <Button disabled={prepareAction.pending} onClick={prepareAction.start}>
+                        <FlashIcon className="size-4" aria-hidden="true" />
                         Prepare Application
                       </Button>
                       {prepareAction.error ? (
