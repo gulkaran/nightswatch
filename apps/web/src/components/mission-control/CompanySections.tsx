@@ -5,7 +5,7 @@ import {
 } from "@/components/mission-control/FindingsFilterBar";
 import { describeApplicationStatus } from "@/components/sidebar/ApplicationRow";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   EMPTY_FINDINGS_FILTER,
@@ -24,7 +24,7 @@ import {
   nextApplicationAction,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ExternalLink, Search, Send, X } from "lucide-react";
+import { Search, Send, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
@@ -149,16 +149,8 @@ function formatLocationPill(location: string, remotePolicy: string): string | nu
   return cleanLocation || policy;
 }
 
-/**
- * The row's next step, shown on hover: Submit queues the Submit Runner on an automatic board,
- * and Open posting sends the user to finish in the browser.
- */
-function NextActionSlot({ item }: { item: ApplicationSummary }) {
+function SubmitSlot({ item }: { item: ApplicationSummary }) {
   const submit = useSubmitApplication();
-  const action = nextApplicationAction(item);
-  if (action === null) {
-    return null;
-  }
   return (
     <span
       className={cn(
@@ -166,31 +158,17 @@ function NextActionSlot({ item }: { item: ApplicationSummary }) {
         "pointer-events-none absolute inset-y-0 right-11 gap-1 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 pointer-coarse:pointer-events-auto",
       )}
     >
-      {action === "submit" ? (
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label={`Submit ${item.title}`}
-          title={submit.isError ? submit.error.message : "Fill and submit the application"}
-          disabled={submit.isPending}
-          onClick={() => submit.mutate(item.id)}
-        >
-          <Send className="h-3.5 w-3.5" aria-hidden="true" />
-          Submit
-        </Button>
-      ) : (
-        <a
-          href={item.postingUrl}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`Open posting ${item.title}`}
-          title="Finish the application in your browser"
-          className={buttonVariants({ variant: "secondary", size: "sm" })}
-        >
-          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          Open posting
-        </a>
-      )}
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-label={`Submit ${item.title}`}
+        title={submit.isError ? submit.error.message : "Fill and submit the application"}
+        disabled={submit.isPending}
+        onClick={() => submit.mutate(item.id)}
+      >
+        <Send className="h-3.5 w-3.5" aria-hidden="true" />
+        Submit
+      </Button>
     </span>
   );
 }
@@ -227,7 +205,7 @@ export function NeedsActionSection({
       ) : (
         <ul className="space-y-0.5">
           {sortedItems.map((item) => {
-            const hasHoverAction = nextApplicationAction(item) !== null;
+            const showSubmit = nextApplicationAction(item) === "submit";
             return (
               <li key={item.id} className={GHOST_ROW_CLASS}>
                 <Link to="/apps/$id" params={{ id: item.id }} className={ROW_MAIN_LINK_CLASS}>
@@ -253,7 +231,7 @@ export function NeedsActionSection({
                   <div
                     className={cn(
                       "flex shrink-0 items-center gap-2.5",
-                      hasHoverAction &&
+                      showSubmit &&
                         "transition-opacity duration-100 ease-out group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
                     )}
                   >
@@ -266,7 +244,7 @@ export function NeedsActionSection({
                     </span>
                   </div>
                 </Link>
-                <NextActionSlot item={item} />
+                {showSubmit ? <SubmitSlot item={item} /> : null}
                 <DismissRowButton label={`Dismiss ${item.title}`} onClick={() => onDismiss(item)} />
               </li>
             );

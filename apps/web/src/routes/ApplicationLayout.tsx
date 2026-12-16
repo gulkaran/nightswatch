@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, fetchApplicationDetail, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { canPrepare, usePreparePosting } from "@/lib/prepare";
 import { AnswersSection } from "@/routes/AnswersSection";
 import { JobPostingSection } from "@/routes/JobPostingSection";
 import { ResumeSection } from "@/routes/ResumeSection";
@@ -122,12 +123,17 @@ export function ApplicationLayout() {
     retry: (failureCount, error) => !isNotFound(error) && failureCount < 1,
   });
 
+  const { mutate, reset, isPending, error } = usePreparePosting();
+  const application = detailQuery.data?.application;
+  const unprepared = application?.status === "working" && !hasStartedPreparing(application);
+
   // Reset overscroll state and scroll positions when switching applications.
   useEffect(() => {
     if (prevAppIdRef.current === id) {
       return;
     }
     prevAppIdRef.current = id;
+    reset();
     overscrollRef.current = 0;
     cooldownUntilRef.current = 0;
     for (const panel of panelRefs.current) {
@@ -135,7 +141,7 @@ export function ApplicationLayout() {
         panel.scrollTop = 0;
       }
     }
-  }, [id]);
+  }, [id, reset]);
 
   // Clear pending timer on unmount.
   useEffect(() => {
@@ -181,7 +187,7 @@ export function ApplicationLayout() {
 
   const handlePanelWheel = useCallback(
     (panelIndex: number, event: WheelEvent<HTMLDivElement>) => {
-      if (panelIndex !== activeIndex) {
+      if (panelIndex !== activeIndex || unprepared) {
         return;
       }
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
@@ -236,7 +242,7 @@ export function ApplicationLayout() {
 
       overscrollRef.current = 0;
     },
-    [activeIndex, navigateToSection],
+    [activeIndex, navigateToSection, unprepared],
   );
 
   if (detailQuery.isPending) {
@@ -299,6 +305,25 @@ export function ApplicationLayout() {
   }
 
   const detail = detailQuery.data;
+  const prepareAction =
+    !detail.readOnly &&
+    detail.jobPosting.dismissedAt === null &&
+    canPrepare({
+      applicationStatus: detail.application.status,
+      prepareStatus: detail.application.prepareStatus,
+    })
+      ? {
+          pending: isPending,
+          error: error?.message,
+          start: () =>
+            mutate(detail.jobPosting.id, {
+              onSuccess: () => {
+                setMobileContextOpen(false);
+                handleExplicitSelectSection("resume");
+              },
+            }),
+        }
+      : null;
   const appBreadcrumbLabel = `${detail.application.company} - ${detail.application.title}`;
 
   return (
@@ -390,10 +415,12 @@ export function ApplicationLayout() {
 
         {/* Snap Viewport */}
         <div className="relative flex-1 overflow-hidden">
-          <LeftSectionToc
-            activeSection={activeSection}
-            onSelectSection={handleExplicitSelectSection}
-          />
+          {!unprepared ? (
+            <LeftSectionToc
+              activeSection={activeSection}
+              onSelectSection={handleExplicitSelectSection}
+            />
+          ) : null}
 
           {/* Vertical Snap Track */}
           <div
@@ -414,6 +441,18 @@ export function ApplicationLayout() {
               <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
                 <div className="mx-auto max-w-[720px]">
                   <JobPostingSection />
+                  {prepareAction ? (
+                    <div className="mt-6 space-y-2 text-center">
+                      <Button disabled={prepareAction.pending} onClick={prepareAction.start}>
+                        Prepare Application
+                      </Button>
+                      {prepareAction.error ? (
+                        <p role="alert" className="text-xs text-error-foreground">
+                          {prepareAction.error}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -459,6 +498,8 @@ export function ApplicationLayout() {
           <div className="pointer-events-none absolute top-5 right-5 z-20 hidden lg:block">
             <FloatingContextCard
               detail={detail}
+              prepareAction={prepareAction}
+              unprepared={unprepared}
               activeSection={activeSection}
               onSelectSection={handleExplicitSelectSection}
               className="pointer-events-auto w-[280px]"
@@ -469,6 +510,8 @@ export function ApplicationLayout() {
             <div className="absolute top-3 right-3 z-30 lg:hidden">
               <FloatingContextCard
                 detail={detail}
+                prepareAction={prepareAction}
+                unprepared={unprepared}
                 activeSection={activeSection}
                 onSelectSection={(section) => {
                   setMobileContextOpen(false);
