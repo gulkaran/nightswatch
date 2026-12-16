@@ -34,8 +34,8 @@ export {
 export {
   type CliProviderRunnerOptions,
   createCliProviderRunner,
-  spawnCliExecutor,
-} from "./runner.js";
+} from "./structured-runner.js";
+export { spawnCliExecutor } from "./runner.js";
 export {
   type CliCommandSpec,
   type CliExecOptions,

@@ -11,8 +11,9 @@ import {
   TailorTraceSnapshotSchema,
   type TailorTraceSpan,
 } from "@nightswatch/shared";
+import type { UsageEvent } from "../usage/record.js";
 import { getProviderEntry } from "./registry.js";
-import { spawnCliExecutor } from "./runner.js";
+import { isErrnoException, spawnCliExecutor } from "./runner.js";
 import {
   type CliCommandSpec,
   type CliExecutor,
@@ -82,15 +83,6 @@ export interface BuildAgenticCommandInput {
   mcpConfigPath?: string;
   strippedHarness?: boolean;
   minimalInstructionsPath?: string;
-}
-
-function isErrnoException(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === code
-  );
 }
 
 function combinePrompts(systemPrompt: string, userPrompt: string): string {
@@ -310,6 +302,7 @@ function normalizeTimestamp(raw: unknown, fallback: string): string {
 }
 
 export interface ParsedAgenticStream {
+  usage: UsageEvent;
   finalText: string;
   detectedModel: string | null;
   toolTrace: TailorToolTraceEvent[];
@@ -532,6 +525,7 @@ export function createAgenticStreamTracker(
   let llmTurnCount = 0;
   const usageByMessageId = new Map<string, UsageNumbers>();
   let resultUsage: UsageNumbers | null = null;
+  let costUsd: number | null = null;
 
   const elapsedMs = (): number =>
     Math.max(0, Math.round(performance.now() - options.startedAtPerfMs));
@@ -759,7 +753,7 @@ export function createAgenticStreamTracker(
         const itemId = typeof item.id === "string" ? item.id : null;
 
         if (itemType === "agent_message" && typeof item.text === "string") {
-          assistantMessages.push(item.text);
+          if (eventType === "item.completed") explicitResultText = item.text;
           pushTrace({ kind: "message", summary: item.text, timestamp }, nowIso);
           closeLlmSpan({
             detail: truncateSummary(item.text, 72),
@@ -1160,6 +1154,13 @@ export function createAgenticStreamTracker(
     }
 
     if (eventType === "result") {
+      if (
+        typeof event.total_cost_usd === "number" &&
+        Number.isFinite(event.total_cost_usd) &&
+        event.total_cost_usd >= 0
+      ) {
+        costUsd = event.total_cost_usd;
+      }
       if (typeof event.result === "string" && event.result.trim().length > 0) {
         explicitResultText = event.result;
       }
@@ -1536,7 +1537,16 @@ export function createAgenticStreamTracker(
           ? ""
           : rawStdout.trim());
 
+    const totals = resultUsage || usageByMessageId.size ? computeTotals() : null;
     return {
+      usage: {
+        provider: options.provider,
+        model: detectedModel,
+        inputTokens: totals?.inputTokens ?? null,
+        cachedInputTokens: totals?.cachedInputTokens ?? null,
+        outputTokens: totals?.outputTokens ?? null,
+        costUsd,
+      },
       finalText,
       detectedModel,
       toolTrace,
@@ -1570,6 +1580,7 @@ export function parseAgenticStreamOutput(
 
 export interface CliAgenticRunnerOptions {
   executor?: CliExecutor;
+  onUsage?: (event: UsageEvent) => void;
   defaultTimeoutMs?: number;
 }
 
@@ -1684,6 +1695,14 @@ export function createCliAgenticRunner(
           );
         }
 
+        const parsedStream = streamedAnyLine
+          ? tracker.finalize(execResult.stdout)
+          : parseAgenticStreamOutput(entry.provider, execResult.stdout);
+        options.onUsage?.({
+          ...parsedStream.usage,
+          model: parsedStream.detectedModel ?? requestedModel ?? null,
+        });
+
         if (execResult.timedOut) {
           throw new ProviderTimeoutError({
             provider: entry.provider,
@@ -1692,10 +1711,6 @@ export function createCliAgenticRunner(
             durationMs: execResult.durationMs,
           });
         }
-
-        const parsedStream = streamedAnyLine
-          ? tracker.finalize(execResult.stdout)
-          : parseAgenticStreamOutput(entry.provider, execResult.stdout);
 
         if (execResult.exitCode !== 0) {
           const stderrSnippet = execResult.stderr.trim();

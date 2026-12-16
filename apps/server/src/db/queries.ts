@@ -54,6 +54,7 @@ import {
   scoreFinding,
 } from "../skills/match.js";
 import { latestSubmitRun } from "../submit/runs.js";
+import { getProviderUsageMetrics } from "../usage/report.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
 import { getPostingDescription } from "./posting-storage.js";
@@ -528,78 +529,8 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
   };
 
   const prefs = getProviderPreferences(db);
-  const enabledProviders = CliProviderSchema.options.filter(
-    (provider) => prefs.get(provider)?.enabled ?? true,
-  );
-  const usageByProvider = new Map<
-    CliProvider,
-    { runs: number; inputTokens: number; outputTokens: number; totalTokens: number }
-  >();
-  for (const provider of enabledProviders) {
-    usageByProvider.set(provider, { runs: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 });
-  }
-
-  const stepRows = db
-    .select({ provider: traceSteps.provider, startedAt: traceSteps.startedAt })
-    .from(traceSteps)
-    .all();
-  for (const step of stepRows) {
-    if (toUtcMonthIndex(step.startedAt) !== currentMonthIndex) {
-      continue;
-    }
-    const parsed = CliProviderSchema.safeParse(step.provider);
-    if (!parsed.success) {
-      continue;
-    }
-    const bucket = usageByProvider.get(parsed.data);
-    if (bucket) {
-      bucket.runs += 1;
-    }
-  }
-
-  const traceRows = db
-    .select({ snapshotJson: tailorTraces.snapshotJson, updatedAt: tailorTraces.updatedAt })
-    .from(tailorTraces)
-    .all();
-  for (const row of traceRows) {
-    if (toUtcMonthIndex(row.updatedAt) !== currentMonthIndex) {
-      continue;
-    }
-    try {
-      const snap = JSON.parse(row.snapshotJson) as {
-        provider?: string;
-        inputTokens?: number;
-        outputTokens?: number;
-        totalTokens?: number;
-      };
-      const parsed = CliProviderSchema.safeParse(snap.provider);
-      if (!parsed.success) {
-        continue;
-      }
-      const bucket = usageByProvider.get(parsed.data);
-      if (bucket) {
-        const input = Math.max(0, Math.round(Number(snap.inputTokens ?? 0) || 0));
-        const output = Math.max(0, Math.round(Number(snap.outputTokens ?? 0) || 0));
-        const total = Math.max(0, Math.round(Number(snap.totalTokens ?? input + output) || 0));
-        bucket.inputTokens += input;
-        bucket.outputTokens += output;
-        bucket.totalTokens += total;
-      }
-    } catch {
-      // Skip malformed trace JSON.
-    }
-  }
-
-  const providerUsageRows = enabledProviders
-    .map((provider) => {
-      const bucket = usageByProvider.get(provider) ?? {
-        runs: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        totalTokens: 0,
-      };
-      return { provider, ...bucket };
-    })
+  const providerUsageRows = getProviderUsageMetrics(db, currentMonthStartIso)
+    .filter(({ provider }) => prefs.get(provider)?.enabled ?? true)
     .sort((a, b) => b.totalTokens - a.totalTokens || b.runs - a.runs);
 
   const usage = {

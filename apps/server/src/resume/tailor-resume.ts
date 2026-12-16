@@ -36,6 +36,7 @@ import {
   createCliAgenticRunner,
 } from "../providers/agentic-runner.js";
 import { parseSkillTagsJson } from "../skills/match.js";
+import { usageRecorder } from "../usage/record.js";
 import {
   BASE_RESUME_JSON_FILENAME,
   LAST_PASSING_JSON_FILENAME,
@@ -312,7 +313,9 @@ export async function tailorResumeForApplication(
     });
 
     const mcpLaunch = resolveEditMcpLaunchSpec();
-    const runner = input.agenticRunner ?? createCliAgenticRunner();
+    const runner =
+      input.agenticRunner ??
+      createCliAgenticRunner({ onUsage: usageRecorder(input.db, "tailor_resume") });
 
     const agentResult = await runner.runAgentic({
       provider,

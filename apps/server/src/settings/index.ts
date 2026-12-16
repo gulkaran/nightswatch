@@ -4,14 +4,11 @@ import {
   AppSettingsSchema,
   CandidateProfileDetailsSchema,
   type CliProvider,
-  CliProviderSchema,
   ConnectionsConfigSchema,
   DiscoveryFilterRulesSchema,
   type GmailConnectionConfig,
   type KnowledgeDoc,
   KnowledgeDocSchema,
-  type ProviderUsageMetric,
-  ProviderUsageMetricSchema,
   type RoutableStage,
   RoutableStageSchema,
   ScheduleWindowSchema,
@@ -34,8 +31,6 @@ import {
   knowledgeDocs,
   stageModelRoutes,
   stagePrompts,
-  tailorTraces,
-  traceSteps,
 } from "../db/schema.js";
 import { buildConvertResumeSystemPrompt } from "../onboarding/convert-prompt.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "../onboarding/research-prompt.js";
@@ -432,63 +427,6 @@ export function resetStagePrompt(db: AppDatabase, stage: RoutableStage): StagePr
     defaultPrompt,
     isCustom: false,
     updatedAt: null,
-  });
-}
-
-export function getProviderUsageMetrics(db: AppDatabase): ProviderUsageMetric[] {
-  const totals = new Map<
-    CliProvider,
-    { runs: number; inputTokens: number; outputTokens: number; totalTokens: number }
-  >();
-  for (const provider of CliProviderSchema.options) {
-    totals.set(provider, { runs: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 });
-  }
-
-  const steps = db.select({ provider: traceSteps.provider }).from(traceSteps).all();
-  for (const step of steps) {
-    const parsed = CliProviderSchema.safeParse(step.provider);
-    if (parsed.success) {
-      const bucket = totals.get(parsed.data);
-      if (bucket) {
-        bucket.runs += 1;
-      }
-    }
-  }
-
-  const traces = db.select({ snapshotJson: tailorTraces.snapshotJson }).from(tailorTraces).all();
-  for (const row of traces) {
-    try {
-      const snap = JSON.parse(row.snapshotJson) as {
-        provider?: string;
-        inputTokens?: number;
-        outputTokens?: number;
-        totalTokens?: number;
-      };
-      const parsed = CliProviderSchema.safeParse(snap.provider);
-      if (parsed.success) {
-        const bucket = totals.get(parsed.data);
-        if (bucket) {
-          bucket.inputTokens += Math.max(0, Number(snap.inputTokens ?? 0));
-          bucket.outputTokens += Math.max(0, Number(snap.outputTokens ?? 0));
-          bucket.totalTokens += Math.max(0, Number(snap.totalTokens ?? 0));
-        }
-      }
-    } catch {
-      // Skip malformed trace JSON.
-    }
-  }
-
-  return CliProviderSchema.options.map((provider) => {
-    const bucket = totals.get(provider) ?? {
-      runs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-    };
-    return ProviderUsageMetricSchema.parse({
-      provider,
-      ...bucket,
-    });
   });
 }
 

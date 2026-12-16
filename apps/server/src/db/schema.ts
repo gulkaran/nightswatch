@@ -1,3 +1,4 @@
+import type { CliProvider, RoutableStage } from "@nightswatch/shared";
 import { sql } from "drizzle-orm";
 import {
   blob,
@@ -5,6 +6,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -460,7 +462,24 @@ export const companyLogos = sqliteTable(
   ],
 );
 
+export const aiUsage = sqliteTable(
+  "ai_usage",
+  {
+    id: integer("id").primaryKey(),
+    recordedAt: text("recorded_at").notNull(),
+    stage: text("stage").$type<RoutableStage>().notNull(),
+    provider: text("provider").$type<CliProvider>().notNull(),
+    model: text("model"),
+    inputTokens: integer("input_tokens"),
+    cachedInputTokens: integer("cached_input_tokens"),
+    outputTokens: integer("output_tokens"),
+    costUsd: real("cost_usd"),
+  },
+  (table) => [index("ai_usage_recorded_at").on(table.recordedAt)],
+);
+
 export const schema = {
+  aiUsage,
   runtimeState,
   candidateProfiles,
   providerPreferences,

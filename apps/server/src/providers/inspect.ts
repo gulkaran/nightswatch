@@ -23,7 +23,7 @@ interface ModelCatalogItem {
 }
 
 const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ["low", "medium", "high", "extra"];
-const AGY_THINKING_ID_SUFFIX_RE = /-(low|medium|high|xhigh|extra)$/i;
+export const AGY_THINKING_ID_SUFFIX_RE = /-(low|medium|high|xhigh|extra)$/i;
 const AGY_THINKING_LABEL_SUFFIX_RE = /\s*\((low|medium|high|xhigh|extra)\)\s*$/i;
 
 function normalizeThinkingSuffix(raw: string): ThinkingLevel | null {

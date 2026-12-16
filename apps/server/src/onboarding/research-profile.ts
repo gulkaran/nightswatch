@@ -30,6 +30,7 @@ import {
 } from "../providers/index.js";
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { getCustomStagePrompt } from "../settings/index.js";
+import { usageRecorder } from "../usage/record.js";
 import { selectOnboardingProvider } from "./provider-select.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "./research-prompt.js";
 import { type ResearchPage, publicResearchUrl, readResearchPage } from "./research-web.js";
@@ -1049,7 +1050,9 @@ export async function runOnboardingProfileResearch(
       3,
     );
 
-    const runner = input.structuredRunner ?? createCliProviderRunner();
+    const runner =
+      input.structuredRunner ??
+      createCliProviderRunner({ onUsage: usageRecorder(input.db, "onboarding_research") });
     const mergedSuggestions: OnboardingContactSuggestions = {};
     const allFacts: OnboardingResearchFact[] = [];
     const extractedEducation: EducationEntry[] = [];

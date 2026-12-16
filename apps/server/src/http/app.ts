@@ -62,6 +62,9 @@ import {
   UpdateStageModelRouteResponseSchema,
   UpdateStagePromptRequestSchema,
   UpdateStagePromptResponseSchema,
+  UsagePlansResponseSchema,
+  UsageRangeSchema,
+  UsageResponseSchema,
   tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { type Context, Hono } from "hono";
@@ -165,7 +168,6 @@ import {
   deleteKnowledgeStory,
   getAppSettings,
   getCustomStagePrompt,
-  getProviderUsageMetrics,
   getStageModelRoute,
   listStageModelRoutes,
   listStagePrompts,
@@ -187,6 +189,8 @@ import {
   recoverInterruptedSubmitRuns,
 } from "../submit/runs.js";
 import { VerificationCodeBroker } from "../submit/verification-codes.js";
+import { readPlans } from "../usage/plans.js";
+import { getProviderUsageMetrics, usageReport } from "../usage/report.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
@@ -1356,6 +1360,20 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       preferences,
     });
     return c.json(ProviderStatusResponseSchema.parse({ provider }), 200);
+  });
+
+  app.get("/api/usage", (c) => {
+    const range = UsageRangeSchema.safeParse(c.req.query("range") ?? "7d");
+    if (!range.success) return c.json({ error: "Invalid usage range" }, 400);
+    return c.json(UsageResponseSchema.parse(usageReport(db, range.data)));
+  });
+
+  app.get("/api/usage/plans", async (c) => {
+    const preferences = getProviderPreferences(db);
+    const enabled = CliProviderSchema.options.filter(
+      (provider) => preferences.get(provider)?.enabled ?? true,
+    );
+    return c.json(UsagePlansResponseSchema.parse({ plans: await readPlans(enabled) }));
   });
 
   app.get("/api/settings", (c) => {

@@ -25,6 +25,7 @@ import {
   type SseEvent,
   SseEventSchema,
   TailorResumeResponseSchema,
+  UsageResponseSchema,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -41,6 +42,7 @@ import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
+import { usageRecorder } from "../usage/record.js";
 import { createApp } from "./app.js";
 
 const tempDirs: string[] = [];
@@ -124,6 +126,42 @@ function parseSseDataLines(chunk: string): unknown[] {
 }
 
 describe("HTTP API & SSE", () => {
+  it("reports cache-adjusted costs and distinguishes missing usage from zero", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    try {
+      expect((await app.request("/api/usage?range=invalid")).status).toBe(400);
+      const record = usageRecorder(handle.db, "draft_answers");
+      const event = {
+        provider: "agy" as const,
+        model: "gemini-4-neon-high",
+        inputTokens: 10000,
+        cachedInputTokens: 8000,
+        outputTokens: 1000,
+        costUsd: null,
+      };
+      record(event);
+      record({ ...event, model: "unknown", costUsd: 0.5 });
+      record({ ...event, model: "unknown" });
+      record({ ...event, inputTokens: null, cachedInputTokens: null, outputTokens: null });
+      const report = UsageResponseSchema.parse(await (await app.request("/api/usage")).json());
+      expect(report.totals).toEqual({
+        runs: 4,
+        tokens: 33000,
+        costUsd: 0.5222,
+        unmeteredRuns: 1,
+        unpricedRuns: 2,
+      });
+      expect(report.series).toHaveLength(7);
+      expect(report.series.at(-1)).toMatchObject(report.totals);
+      expect(report.stages.find((row) => row.stage === "draft_answers")).toMatchObject(
+        report.totals,
+      );
+      expect(report.stages).toHaveLength(5);
+    } finally {
+      handle.close();
+    }
+  });
+
   it("serves /api/health and /api/mission-control across fresh and active-autopilot scenarios", async () => {
     const { app, handle } = createTestHarness({ scenario: "fresh" });
     try {
@@ -133,7 +171,7 @@ describe("HTTP API & SSE", () => {
       expect(health.status).toBe("ok");
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
-      expect(health.schemaVersion).toBe(25);
+      expect(health.schemaVersion).toBe(26);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);

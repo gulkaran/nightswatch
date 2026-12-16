@@ -176,6 +176,13 @@
       "when": 1740000024000,
       "tag": "0024_submit_verification_code",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1740000025000,
+      "tag": "0025_ai_usage",
+      "breakpoints": true
     }
   ]
 }
