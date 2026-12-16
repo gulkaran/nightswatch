@@ -57,7 +57,8 @@ function latestEntries(reports: readonly FillReport[]): FieldFillReport[] {
 export function missingFields(reports: readonly FillReport[]): FormField[] {
   return latestEntries(reports)
     .filter(
-      ({ field, status, observed }) => field.required && status !== "verified" && observed === null,
+      ({ field, status, observed, unverifiedFile }) =>
+        field.required && !unverifiedFile && status !== "verified" && observed === null,
     )
     .map(({ field }) => field);
 }

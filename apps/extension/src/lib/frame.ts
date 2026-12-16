@@ -91,9 +91,11 @@ export function readFrame(doc: Document, job: FrameJob): FrameReply {
   if (!layout) {
     return { supported: false, report: null, confirmed: false };
   }
+  const report = check({ doc, layout, fields: job.fields, files: filesFor(job) });
+  if (report) verifyResume(doc, job, report);
   return {
     supported: true,
-    report: check({ doc, layout, fields: job.fields, files: filesFor(job) }),
+    report,
     confirmed: isConfirmed(doc, layout),
   };
 }
@@ -125,6 +127,7 @@ export async function fillFrame(
   clearFlags(doc);
   const drafted: PlannedField[] = [];
   const { draft } = options;
+  const prior = heldResume(doc, job);
   const report = await fill({
     doc,
     layout,
@@ -153,6 +156,7 @@ export async function fillFrame(
     ],
   };
   if (report) {
+    verifyResume(doc, after, report, !prior && !!files.tailored_resume);
     flagReport(doc, layout, after, report);
   }
   return { reply: { supported: true, report, confirmed: isConfirmed(doc, layout) }, job: after };
@@ -170,6 +174,34 @@ function resumeField(doc: Document, job: FrameJob) {
     ? reconciled(doc, layout, job)?.find((candidate) => wanted.has(candidate.field.key))
     : undefined;
   return entry ? { entry, layout: layout as BoardLayout } : null;
+}
+
+// A filename alone cannot distinguish two tailored PDFs for the same person.
+const uploads = new WeakMap<File | Element, string>();
+
+function heldResume(doc: Document, job: FrameJob) {
+  if (!job.fileNames.tailored_resume) return null;
+  const widget = resumeField(doc, job)?.entry.page.widget;
+  if (widget?.kind !== "file") return null;
+  return widget.uploader
+    ? widget.uploader.container.querySelector(widget.uploader.layout.filename)
+    : (widget.input?.files?.[0] ?? null);
+}
+
+function verifyResume(doc: Document, job: FrameJob, report: FillReport, uploaded = false) {
+  const entry = report.fields.find(
+    ({ expected }) => expected?.kind === "file" && expected.asset === "tailored_resume",
+  );
+  if (!entry || entry.status === "missing") return;
+  const held = heldResume(doc, job);
+  if (!held) return;
+  if (uploaded && entry.status === "verified") uploads.set(held, job.applicationId);
+  if (uploads.get(held) !== job.applicationId) {
+    entry.observed = null;
+    entry.status = "mismatch";
+    entry.unverifiedFile = true;
+    entry.detail = "Remove the existing file to attach the tailored resume.";
+  }
 }
 
 function fileInput(entry: ReconciledField): HTMLInputElement | null {
@@ -196,6 +228,10 @@ export async function attachInFrame(
   if (!found) {
     return { kind: "absent" };
   }
+  const prior = heldResume(doc, job);
+  if (prior && uploads.get(prior) !== job.applicationId) {
+    return { kind: "rejected", reason: "Remove the existing file first.", marker: null };
+  }
   const { entry } = found;
   const target = visibleTarget(widgetAnchor(entry.page.widget));
   target.scrollIntoView({ block: "center", inline: "nearest" });
@@ -221,6 +257,8 @@ export async function attachInFrame(
     after &&
     answersMatch(RESUME, adapterFor(after.entry.page.widget, after.entry.field, env).read())
   ) {
+    const held = heldResume(doc, job);
+    if (held) uploads.set(held, job.applicationId);
     outline(target, "verified");
     return { kind: "verified" };
   }
@@ -251,6 +289,8 @@ export async function awaitUpload(doc: Document, job: FrameJob): Promise<boolean
       found &&
       answersMatch(RESUME, adapterFor(found.entry.page.widget, found.entry.field, env).read())
     ) {
+      const held = heldResume(doc, job);
+      if (held) uploads.set(held, job.applicationId);
       outline(visibleTarget(widgetAnchor(found.entry.page.widget)), "verified");
       return true;
     }

@@ -547,7 +547,9 @@ function renderUnknown(tabUrl: string): HTMLElement {
 function renderResume(current: PreparedView): HTMLElement | null {
   const { application, previewOpen } = current;
   if (!application.resumePath) return null;
-  const attached = resumeAttached(onScreen(current));
+  const reports = onScreen(current);
+  const attached = resumeAttached(reports);
+  const otherFile = reports.some((report) => report.fields.some((entry) => entry.unverifiedFile));
   const preview = resumeCache;
   return h(
     "section",
@@ -577,7 +579,9 @@ function renderResume(current: PreparedView): HTMLElement | null {
         "Tailored resume",
       ),
       attached && h("span", { class: "attached", role: "status" }, "✓ Attached"),
+      otherFile && h("span", { role: "status" }, "Existing file · unverified"),
       !attached &&
+        !otherFile &&
         !isApplicationReadOnly(application.status) &&
         button("Attach resume", () => void attachResume(), {
           disabled: Boolean(current.busy) || !current.tab?.forms.length,

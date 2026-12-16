@@ -3,6 +3,7 @@ import type { AnswerValue, FieldAnswer, FormField } from "@nightswatch/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fillFrame, readFrame } from "../src/lib/frame.js";
 import type { FrameJob } from "../src/lib/messages.js";
+import { missingFields, resumeAttached } from "../src/lib/reports.js";
 
 // A Greenhouse application form, reduced to the markup the board renders for these fields.
 const FORM = `
@@ -153,3 +154,38 @@ describe("filling a frame", () => {
     expect(input("question_9").style.outline).toBe("");
   });
 });
+
+it.each(["Ada-Resume.pdf", "other.pdf"])(
+  "never identifies an existing %s as the tailored upload",
+  (name) => {
+    document
+      .querySelector("form")
+      ?.insertAdjacentHTML(
+        "afterbegin",
+        '<div class="field"><label for="resume">Resume*</label><input type="file" name="resume" id="resume"></div>',
+      );
+    Object.defineProperty(input("resume"), "files", { value: [new File(["other"], name)] });
+    const job: FrameJob = {
+      ...JOB,
+      fileNames: { tailored_resume: "Ada-Resume.pdf" },
+      fields: [
+        {
+          field: { ...textField("resume", "Resume"), kind: "file", options: null },
+          answer: {
+            status: "ready",
+            value: { kind: "file", asset: "tailored_resume" },
+            origin: "profile",
+          },
+        },
+      ],
+    };
+    const { report } = readFrame(document, job);
+    if (!report) throw new Error("Missing form");
+    expect(report.fields.find((entry) => entry.field.key === "resume")).toMatchObject({
+      unverifiedFile: true,
+      observed: null,
+    });
+    expect(resumeAttached([report])).toBe(false);
+    expect(missingFields([report]).map((field) => field.key)).not.toContain("resume");
+  },
+);
