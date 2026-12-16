@@ -102,8 +102,7 @@ const STRONG_NORTH_AMERICA_TERMS = [
 ];
 
 /** Weaker evidence, checked after foreign terms so "Berlin, DE" stays foreign. */
-const NORTH_AMERICA_CITIES = [
-  "americas",
+const US_CITIES = [
   "san francisco",
   "sf",
   "bay area",
@@ -146,6 +145,9 @@ const NORTH_AMERICA_CITIES = [
   "raleigh",
   "durham",
   "nashville",
+];
+
+const CANADIAN_CITIES = [
   "toronto",
   "vancouver",
   "montreal",
@@ -354,7 +356,7 @@ function termSet(terms: readonly string[]): readonly string[] {
 }
 
 const STRONG_NA = termSet(STRONG_NORTH_AMERICA_TERMS);
-const NA_CITIES = termSet(NORTH_AMERICA_CITIES);
+const NA_CITIES = termSet(["americas", ...US_CITIES, ...CANADIAN_CITIES]);
 const EXCLUDES_US = termSet(EXCLUDES_US_TERMS);
 const FOREIGN = termSet(FOREIGN_TERMS);
 const REMOTE = termSet(REMOTE_TERMS);
@@ -396,6 +398,43 @@ function classifyPart(part: string): PartKind {
 
 function splitParts(location: string): string[] {
   return location.split(/[;|\n/]|\s+or\s+/i).filter((part) => part.trim().length > 0);
+}
+
+type Country = "US" | "CA";
+
+function countryForPart(part: string): Country | undefined {
+  const place = part
+    .trim()
+    .replace(/\s*\((?:hybrid|on-?site|remote)\)$/i, "")
+    .replace(/^remote[ (:-]+(.+?)\)?$/i, "$1");
+  const comma = place.lastIndexOf(",");
+  const region = place.slice(comma + 1).trim();
+  if (region === "CAN") return "CA";
+
+  const code = place.match(/[,\s]([A-Z]{2})$/)?.[1];
+  if (code && (US_STATE_CODES.has(code) || CANADIAN_PROVINCE_CODES.has(code))) {
+    const city = place
+      .slice(0, -2)
+      .replace(/[,\s]+$/, "")
+      .toLowerCase();
+    if (comma < 0 && !US_CITIES.includes(city) && !CANADIAN_CITIES.includes(city)) return undefined;
+    if (code === "ON" && city === "london") return "CA";
+    if (mentionsAny(normalize(place), FOREIGN)) return undefined;
+    return US_STATE_CODES.has(code) ? "US" : "CA";
+  }
+
+  const name = region.toLowerCase().replace(/ hq$/, "");
+  if (CANADIAN_PROVINCES.includes(name)) return "CA";
+  if (US_STATES.includes(name) && name !== "georgia") return "US";
+  if (comma < 0 && US_CITIES.includes(name)) return "US";
+  if (comma < 0 && CANADIAN_CITIES.includes(name)) return "CA";
+  return undefined;
+}
+
+export function locationCountries(location: string): Country[] {
+  return splitParts(location)
+    .map(countryForPart)
+    .filter((country) => country !== undefined);
 }
 
 /**

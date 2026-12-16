@@ -4,6 +4,7 @@ import type {
   NormalizedAtsPosting,
   RemotePolicyKind,
 } from "@nightswatch/shared";
+import { locationCountries } from "../boards/north-america.js";
 
 export type FilterablePosting = Pick<
   NormalizedAtsPosting,
@@ -27,20 +28,12 @@ const LOCATION_ALIAS_GROUPS: readonly (readonly string[])[] = [
   ["european union", "eu", "europe"],
 ];
 
-const US_LOCATION_ALIASES = new Set(["united states", "us", "usa"]);
+const UNRESTRICTED_TERMS = ["north america", "americas", "global", "worldwide", "anywhere"];
 
-const UNRESTRICTED_OR_US_INCLUSIVE_TERMS = [
+const LOCATION_RESTRICTION_TERMS = [
   "united states",
   "us",
   "usa",
-  "north america",
-  "americas",
-  "global",
-  "worldwide",
-  "anywhere",
-];
-
-const NON_US_RESTRICTION_TERMS = [
   "eu",
   "europe",
   "european union",
@@ -124,12 +117,11 @@ function compilePhraseBoundaryPattern(normalizedNeedle: string): RegExp | null {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(normalizedNeedle)}(?![\\p{L}\\p{N}])`, "u");
 }
 
-const UNRESTRICTED_OR_US_INCLUSIVE_PATTERNS: readonly RegExp[] =
-  UNRESTRICTED_OR_US_INCLUSIVE_TERMS.map((term) => compilePhraseBoundaryPattern(term)).filter(
-    (pattern): pattern is RegExp => pattern !== null,
-  );
+const UNRESTRICTED_PATTERNS: readonly RegExp[] = UNRESTRICTED_TERMS.map((term) =>
+  compilePhraseBoundaryPattern(term),
+).filter((pattern): pattern is RegExp => pattern !== null);
 
-const NON_US_RESTRICTION_PATTERNS: readonly RegExp[] = NON_US_RESTRICTION_TERMS.map((term) =>
+const LOCATION_RESTRICTION_PATTERNS: readonly RegExp[] = LOCATION_RESTRICTION_TERMS.map((term) =>
   compilePhraseBoundaryPattern(term),
 ).filter((pattern): pattern is RegExp => pattern !== null);
 
@@ -230,18 +222,16 @@ function expandLocationAliases(normalizedTarget: string): string[] {
   return [...candidates];
 }
 
-function includesUsTarget(targetLocations: readonly string[]): boolean {
-  return targetLocations.some((target) => US_LOCATION_ALIASES.has(normalizeLocationText(target)));
-}
-
-function hasExplicitNonUsRestrictionNormalized(normalizedLocation: string): boolean {
+function hasExplicitLocationRestriction(normalizedLocation: string, hasCountry: boolean): boolean {
   if (normalizedLocation.length === 0) {
     return false;
   }
-  if (UNRESTRICTED_OR_US_INCLUSIVE_PATTERNS.some((pattern) => pattern.test(normalizedLocation))) {
+  if (UNRESTRICTED_PATTERNS.some((pattern) => pattern.test(normalizedLocation))) {
     return false;
   }
-  return NON_US_RESTRICTION_PATTERNS.some((pattern) => pattern.test(normalizedLocation));
+  return (
+    hasCountry || LOCATION_RESTRICTION_PATTERNS.some((pattern) => pattern.test(normalizedLocation))
+  );
 }
 
 function extractUsdSegment(input: string): string | null {
@@ -398,7 +388,9 @@ export function compilePostingFilter(
   }
   const targetLocationsLabel = rules.targetLocations.join(", ");
   const remoteAllowed = !hasAllowedRemotePolicies || allowedRemotePolicySet.has("remote");
-  const includesUs = hasTargetLocations && includesUsTarget(rules.targetLocations);
+  const countries = new Set<string>();
+  if (targetLocationCandidates.has("us")) countries.add("US");
+  if (targetLocationCandidates.has("canada")) countries.add("CA");
 
   const minSalaryUsd = rules.minSalaryUsd;
   const minSalaryLabel = minSalaryUsd !== null ? minSalaryUsd.toLocaleString("en-US") : "";
@@ -474,7 +466,9 @@ export function compilePostingFilter(
         normalizedLocation.length > 0 &&
         targetLocationPatterns.some((pattern) => pattern.test(normalizedLocation));
 
-      if (!locationMatched) {
+      const inferred =
+        !locationMatched && countries.size > 0 ? locationCountries(posting.location) : [];
+      if (!locationMatched && !inferred.some((country) => countries.has(country))) {
         const canPassAsRemote = normalizedPolicy === "remote" && remoteAllowed;
 
         if (!canPassAsRemote) {
@@ -484,7 +478,10 @@ export function compilePostingFilter(
           };
         }
 
-        if (includesUs && hasExplicitNonUsRestrictionNormalized(normalizedLocation)) {
+        if (
+          countries.size > 0 &&
+          hasExplicitLocationRestriction(normalizedLocation, inferred.length > 0)
+        ) {
           return {
             verdict: "skipped",
             reason: `Remote location "${posting.location}" restricts outside target locations (${targetLocationsLabel})`,
