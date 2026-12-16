@@ -3,10 +3,20 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import {
+  DEFAULT_DEMOGRAPHICS,
+  EEO_ETHNICITY_OPTIONS,
+  EEO_GENDER_OPTIONS,
+  EEO_STATUS_OPTIONS,
+} from "@/lib/eeo-options";
 import type {
   AppSettings,
+  CandidateDemographics,
   CandidateProfile,
   EducationEntry,
+  EeoEthnicity,
+  EeoGender,
+  EeoStatus,
   KnowledgeDoc,
   RemotePolicyKind,
   SalaryCurrency,
@@ -51,12 +61,15 @@ function createProfileDraft(profile: CandidateProfile | null): UpdateProfileSett
     experienceMinYears: profile?.experienceMinYears ?? 0,
     experienceMaxYears: profile?.experienceMaxYears ?? null,
     salaryCurrency: profile?.salaryCurrency ?? "USD",
+    citizenship: profile?.citizenship ?? "",
     workAuthorization: profile?.workAuthorization ?? "Authorized to work",
     authorizedCountries: profile?.authorizedCountries ?? [],
+    unauthorizedCountries: profile?.unauthorizedCountries ?? [],
     sponsorshipNow: profile?.sponsorshipNow ?? "unknown",
     sponsorshipLater: profile?.sponsorshipLater ?? "unknown",
     willingToRelocate: profile?.willingToRelocate ?? "unknown",
     noticePeriod: profile?.noticePeriod ?? "",
+    demographics: profile?.demographics ?? { ...DEFAULT_DEMOGRAPHICS },
     education: profile?.education ?? [],
     skills: profile?.skills ?? [],
     targetRoles: profile?.targetRoles ?? [],
@@ -109,6 +122,17 @@ export function ProfileSettingsPage({
     value: UpdateProfileSettingsInput[K],
   ) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const updateDemographics = (patch: Partial<CandidateDemographics>) => {
+    setDraft((prev) => ({
+      ...prev,
+      demographics: {
+        ...DEFAULT_DEMOGRAPHICS,
+        ...prev.demographics,
+        ...patch,
+      },
+    }));
   };
 
   const addEducation = () => {
@@ -372,6 +396,16 @@ export function ProfileSettingsPage({
       </SettingsSection>
 
       <SettingsSection title="Work authorization & logistics">
+        <SettingsRow label="Citizenship / Passport country">
+          <Input
+            size="sm"
+            aria-label="Citizenship / Passport country"
+            value={draft.citizenship ?? ""}
+            placeholder="e.g. Canada"
+            onChange={(event) => updateField("citizenship", event.target.value)}
+            className="w-60"
+          />
+        </SettingsRow>
         <SettingsRow label="Work authorization summary">
           <Input
             size="sm"
@@ -381,7 +415,7 @@ export function ProfileSettingsPage({
             className="w-60"
           />
         </SettingsRow>
-        <div className="p-4">
+        <div className="space-y-4 p-4">
           <TagPillInput
             id="settings-auth-countries"
             label="Authorized countries"
@@ -390,6 +424,16 @@ export function ProfileSettingsPage({
             values={draft.authorizedCountries ?? []}
             placeholder="United States, Canada..."
             onChange={(countries) => updateField("authorizedCountries", countries)}
+          />
+          <TagPillInput
+            id="settings-unauth-countries"
+            label="Not authorized to work in"
+            variant="default"
+            tone="gray"
+            compact
+            values={draft.unauthorizedCountries ?? []}
+            placeholder="United Kingdom, Germany..."
+            onChange={(countries) => updateField("unauthorizedCountries", countries)}
           />
         </div>
         <SettingsRow label="Requires sponsorship now">
@@ -424,6 +468,52 @@ export function ProfileSettingsPage({
             placeholder="e.g. 2 weeks, Immediately"
             onChange={(event) => updateField("noticePeriod", event.target.value)}
             className="w-52"
+          />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Demographics & EEO"
+        description="Optional defaults used to autofill voluntary EEO questions. Leave unset to decline on forms."
+      >
+        <SettingsRow label="Race / Ethnicity">
+          <SettingsSelect
+            ariaLabel="Race / Ethnicity"
+            value={draft.demographics?.ethnicity ?? "unset"}
+            options={EEO_ETHNICITY_OPTIONS}
+            onChange={(value) => updateDemographics({ ethnicity: value as EeoEthnicity })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Gender">
+          <SettingsSelect
+            ariaLabel="Gender"
+            value={draft.demographics?.gender ?? "unset"}
+            options={EEO_GENDER_OPTIONS}
+            onChange={(value) => updateDemographics({ gender: value as EeoGender })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Veteran status">
+          <SettingsSelect
+            ariaLabel="Veteran status"
+            value={draft.demographics?.veteranStatus ?? "unset"}
+            options={EEO_STATUS_OPTIONS}
+            onChange={(value) => updateDemographics({ veteranStatus: value as EeoStatus })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Disability status">
+          <SettingsSelect
+            ariaLabel="Disability status"
+            value={draft.demographics?.disabilityStatus ?? "unset"}
+            options={EEO_STATUS_OPTIONS}
+            onChange={(value) => updateDemographics({ disabilityStatus: value as EeoStatus })}
+          />
+        </SettingsRow>
+        <SettingsRow label="LGBTQ+">
+          <SettingsSelect
+            ariaLabel="LGBTQ+"
+            value={draft.demographics?.lgbtqStatus ?? "unset"}
+            options={EEO_STATUS_OPTIONS}
+            onChange={(value) => updateDemographics({ lgbtqStatus: value as EeoStatus })}
           />
         </SettingsRow>
       </SettingsSection>

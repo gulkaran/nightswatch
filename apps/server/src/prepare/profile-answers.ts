@@ -1,6 +1,8 @@
 import {
   type AnswerValue,
   type CandidateProfile,
+  type EeoEthnicity,
+  type EeoGender,
   type FieldAnswer,
   type FieldOption,
   type FormField,
@@ -192,6 +194,8 @@ interface Country {
   displayName: string;
   /** Normalized names a question or option may use for the country. */
   names: readonly string[];
+  /** Normalized demonyms used in citizenship questions (e.g. "Canadian citizen"). */
+  demonyms: readonly string[];
 }
 
 const COUNTRIES: readonly Country[] = [
@@ -199,20 +203,22 @@ const COUNTRIES: readonly Country[] = [
     region: "US",
     displayName: "United States",
     names: ["us", "u s", "usa", "u s a", "united states", "united states of america", "america"],
+    demonyms: ["american"],
   },
-  { region: "CA", displayName: "Canada", names: ["canada", "ca"] },
+  { region: "CA", displayName: "Canada", names: ["canada", "ca"], demonyms: ["canadian"] },
   {
     region: "GB",
     displayName: "United Kingdom",
     names: ["uk", "u k", "united kingdom", "great britain", "britain", "england"],
+    demonyms: ["british"],
   },
-  { region: "IE", displayName: "Ireland", names: ["ireland"] },
-  { region: "AU", displayName: "Australia", names: ["australia"] },
-  { region: "DE", displayName: "Germany", names: ["germany"] },
-  { region: "FR", displayName: "France", names: ["france"] },
-  { region: "NL", displayName: "Netherlands", names: ["netherlands"] },
-  { region: "IN", displayName: "India", names: ["india"] },
-  { region: "SG", displayName: "Singapore", names: ["singapore"] },
+  { region: "IE", displayName: "Ireland", names: ["ireland"], demonyms: ["irish"] },
+  { region: "AU", displayName: "Australia", names: ["australia"], demonyms: ["australian"] },
+  { region: "DE", displayName: "Germany", names: ["germany"], demonyms: ["german"] },
+  { region: "FR", displayName: "France", names: ["france"], demonyms: ["french"] },
+  { region: "NL", displayName: "Netherlands", names: ["netherlands"], demonyms: ["dutch"] },
+  { region: "IN", displayName: "India", names: ["india"], demonyms: ["indian"] },
+  { region: "SG", displayName: "Singapore", names: ["singapore"], demonyms: ["singaporean"] },
 ];
 
 function containsWord(haystack: string, word: string): boolean {
@@ -258,15 +264,41 @@ function geocoderPlace(location: string): string | null {
 }
 
 /** The single country a question asks about, or null when it names none or several. */
-function countryInLabel(label: string): Country | null {
-  const named = COUNTRIES.filter((country) =>
-    country.names.some((name) => name !== "ca" && containsWord(label, name)),
-  );
+function countryInLabel(label: string, options?: { includeDemonyms?: boolean }): Country | null {
+  const named = COUNTRIES.filter((country) => {
+    if (country.names.some((name) => name !== "ca" && containsWord(label, name))) {
+      return true;
+    }
+    if (options?.includeDemonyms) {
+      return country.demonyms.some((demonym) => containsWord(label, demonym));
+    }
+    return false;
+  });
   return named.length === 1 ? (named[0] ?? null) : null;
 }
 
+function countryForValue(value: string): Country | null {
+  const normalized = normalizeLabel(value);
+  if (normalized.length === 0) {
+    return null;
+  }
+  return (
+    COUNTRIES.find(
+      (country) => country.names.includes(normalized) || country.demonyms.includes(normalized),
+    ) ?? null
+  );
+}
+
 function isAuthorizedIn(profile: CandidateProfile, country: Country): boolean {
-  return profile.authorizedCountries.some((entry) => country.names.includes(normalizeLabel(entry)));
+  return (profile.authorizedCountries ?? []).some((entry) =>
+    country.names.includes(normalizeLabel(entry)),
+  );
+}
+
+function isUnauthorizedIn(profile: CandidateProfile, country: Country): boolean {
+  return (profile.unauthorizedCountries ?? []).some((entry) =>
+    country.names.includes(normalizeLabel(entry)),
+  );
 }
 
 function splitName(fullName: string): { first: string; last: string } {
@@ -288,6 +320,12 @@ const GOVERNMENT_ID_PATTERN =
 
 const WORK_AUTHORIZATION_PATTERN =
   /\b(authori[sz]ed to work|work authori[sz]ation|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|permitted to work|work permit|citizen|citizenship)\b/;
+
+const PASSPORT_COUNTRY_PATTERN =
+  /\b(country of passport|passport (issuing )?(country|nationality))\b/;
+
+const CITIZENSHIP_COUNTRY_PATTERN =
+  /^(country of )?citizenship( country)?$|\b(country of citizenship|citizenship country|what is your (country of )?citizenship)\b/;
 
 const SPONSORSHIP_PATTERN = /\b(sponsor|sponsorship|visa)\b/;
 
@@ -333,10 +371,79 @@ function sponsorshipNeed(label: string, profile: CandidateProfile): boolean | nu
   return parts.includes(true) ? true : parts.includes(null) ? null : false;
 }
 
-/** True when the profile lists the one country the question names. Never a guessed no. */
+/**
+ * True when the profile lists the country as authorized, false when explicitly listed as
+ * unauthorized (and not authorized), and null for unlisted countries. Never a guessed no.
+ */
 function authorizedFor(label: string, profile: CandidateProfile): boolean | null {
   const country = countryInLabel(label);
-  return country && isAuthorizedIn(profile, country) ? true : null;
+  if (!country) {
+    return null;
+  }
+  if (isAuthorizedIn(profile, country)) {
+    return true;
+  }
+  if (isUnauthorizedIn(profile, country)) {
+    return false;
+  }
+  return null;
+}
+
+function countryAnswer(field: FormField, rawCountry: string): ProfilePlan {
+  const trimmed = rawCountry.trim();
+  if (trimmed.length === 0) {
+    return blankOrUnresolved(field);
+  }
+  const matched = countryForValue(trimmed);
+  if (field.kind === "text" || field.kind === "textarea") {
+    return fromProfile({ kind: "text", text: trimmed });
+  }
+  if (field.kind === "single_choice" || field.kind === "multi_choice") {
+    if (field.options.mode === "search") {
+      const query = matched?.displayName ?? trimmed;
+      return fromProfile({
+        kind: "search_choice",
+        query,
+        accept: query === trimmed ? [query] : [query, trimmed],
+      });
+    }
+    const normalized = normalizeLabel(trimmed);
+    const aliases = matched ? matched.names : [normalized];
+    const option = pickOption(
+      field,
+      (optionLabel) => optionLabel === normalized || aliases.includes(optionLabel),
+    );
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : DRAFT;
+  }
+  return DRAFT;
+}
+
+function citizenshipAnswer(
+  field: FormField,
+  label: string,
+  profile: CandidateProfile,
+): ProfilePlan {
+  const citizenship = (profile.citizenship ?? "").trim();
+  if (citizenship.length === 0) {
+    return UNRESOLVED;
+  }
+  if (
+    CITIZENSHIP_COUNTRY_PATTERN.test(label) ||
+    ((field.kind === "text" || field.kind === "textarea") &&
+      countryInLabel(label, { includeDemonyms: true }) === null)
+  ) {
+    return countryAnswer(field, citizenship);
+  }
+  const askedCountry = countryInLabel(label, { includeDemonyms: true });
+  const profileCountry = countryForValue(citizenship);
+  if (!askedCountry || !profileCountry) {
+    return UNRESOLVED;
+  }
+  const matches = profileCountry.region === askedCountry.region;
+  if (!matches && /\b(permanent resident|green card|authorized|eligible|resident)\b/.test(label)) {
+    return UNRESOLVED;
+  }
+  return yesNoAnswer(field, matches) ?? UNRESOLVED;
 }
 
 /** Work authorization and sponsorship questions, the sensitive pair the profile owns. */
@@ -348,17 +455,17 @@ function authorizationAnswer(
   const asksAuthorization = WORK_AUTHORIZATION_PATTERN.test(label);
   const asksSponsorship = SPONSORSHIP_PATTERN.test(label);
   if (/\bcitizen/.test(label)) {
-    // Citizenship isn't authorization, and the profile doesn't record it.
-    return UNRESOLVED;
+    return citizenshipAnswer(field, label, profile);
   }
   let yes: boolean | null;
   if (asksAuthorization && asksSponsorship && /\bwithout\b/.test(label)) {
     // "Authorized to work in the US without sponsorship?" is yes only when both hold.
     const needs = sponsorshipNeed(label, profile);
+    const authorized = authorizedFor(label, profile);
     yes =
-      needs === true
+      needs === true || authorized === false
         ? false
-        : needs === false && authorizedFor(label, profile) === true
+        : needs === false && authorized === true
           ? true
           : null;
   } else if (
@@ -376,12 +483,176 @@ function authorizationAnswer(
   return (yes === null ? null : yesNoAnswer(field, yes)) ?? UNRESOLVED;
 }
 
-function eeoAnswer(field: FormField): ProfilePlan {
+type EeoDimension = "hispanic_latino" | "ethnicity" | "gender" | "veteran" | "disability" | "lgbtq";
+type OptionMatcher = (label: string) => boolean;
+
+const EEO_DIMENSION_PATTERNS: readonly { dimension: EeoDimension; pattern: RegExp }[] = [
+  { dimension: "ethnicity", pattern: /\b(race|racial|ethnicity|ethnic)\b/ },
+  { dimension: "gender", pattern: /\b(gender|sex)\b/ },
+  { dimension: "veteran", pattern: /\b(veteran|military status)\b/ },
+  { dimension: "disability", pattern: /\b(disability|disabled)\b/ },
+  { dimension: "lgbtq", pattern: /\b(sexual orientation|lgbt\w*|transgender)\b/ },
+];
+
+const GENDER_MATCHERS: Record<Exclude<EeoGender, "unset" | "decline">, readonly OptionMatcher[]> = {
+  male: [
+    (l) => l === "male" || l === "man",
+    (l) => /\b(male|man)\b/.test(l) && !/\b(female|woman|non binary|nonbinary|trans)\b/.test(l),
+  ],
+  female: [
+    (l) => l === "female" || l === "woman",
+    (l) => /\b(female|woman)\b/.test(l) && !/\b(non binary|nonbinary|trans)\b/.test(l),
+  ],
+  non_binary: [(l) => /\b(non binary|nonbinary|genderqueer)\b/.test(l)],
+};
+
+const ETHNICITY_MATCHERS: Record<
+  Exclude<EeoEthnicity, "unset" | "decline">,
+  readonly OptionMatcher[]
+> = {
+  south_asian: [
+    (l) => /\bsouth asian\b/.test(l),
+    (l) => /\basian\b/.test(l) && !/\b(east|southeast|south east)\b/.test(l),
+  ],
+  east_asian: [
+    (l) => /\beast asian\b/.test(l),
+    (l) => /\basian\b/.test(l) && !/\b(south|southeast|south east)\b/.test(l),
+  ],
+  southeast_asian: [
+    (l) => /\b(southeast|south east) asian\b/.test(l),
+    (l) => /\basian\b/.test(l) && !/\b(east|south)\b/.test(l),
+  ],
+  asian: [
+    (l) => /\basian\b/.test(l) && !/\b(south|east|southeast|south east)\b/.test(l),
+    (l) => /\basian\b/.test(l),
+  ],
+  hispanic_latino: [(l) => /\b(hispanic|latino|latinx)\b/.test(l) && !/\bnot hispanic\b/.test(l)],
+  black_african_american: [(l) => /\b(black|african american)\b/.test(l)],
+  white: [(l) => /\b(white|caucasian)\b/.test(l)],
+  american_indian_alaska_native: [(l) => /\b(american indian|alaska native|indigenous)\b/.test(l)],
+  native_hawaiian_pacific_islander: [(l) => /\b(native hawaiian|pacific islander)\b/.test(l)],
+  middle_eastern_north_african: [(l) => /\b(middle eastern|north african|mena)\b/.test(l)],
+  two_or_more: [(l) => /\b(two or more|multiracial|multi racial)\b/.test(l)],
+};
+
+const STATUS_MATCHERS: Record<
+  "veteran" | "disability" | "lgbtq",
+  Record<"yes" | "no", readonly OptionMatcher[]>
+> = {
+  veteran: {
+    yes: [
+      (l) =>
+        (/\b(i am a|protected veteran|yes)\b/.test(l) ||
+          /\bi identify as\b.*\bveteran\b/.test(l)) &&
+        !/\b(not a|i am not|no)\b/.test(l),
+    ],
+    no: [(l) => /\b(not a|i am not|no)\b/.test(l)],
+  },
+  disability: {
+    yes: [(l) => /\byes\b/.test(l) && !/\bno\b/.test(l)],
+    no: [(l) => /\b(no|do not have|don t have)\b/.test(l)],
+  },
+  lgbtq: {
+    yes: [(l) => /\byes\b/.test(l) && !/\bno\b/.test(l)],
+    no: [(l) => /\b(no|heterosexual|straight)\b/.test(l)],
+  },
+};
+
+function isYesNoChoice(field: FormField): boolean {
+  const options = staticOptions(field);
+  if (!options) {
+    return false;
+  }
+  const labels = options.map((option) => normalizeLabel(option.label));
+  return (
+    labels.some((label) => label === "yes" || label.startsWith("yes ")) &&
+    labels.some((label) => label === "no" || label.startsWith("no "))
+  );
+}
+
+function classifyEeoDimension(field: FormField): EeoDimension | null {
+  if (
+    mentions(field, /\b(hispanic|latino|latinx)\b/) &&
+    (field.kind === "boolean" || !mentions(field, /\b(race|racial)\b/) || isYesNoChoice(field))
+  ) {
+    return "hispanic_latino";
+  }
+  return EEO_DIMENSION_PATTERNS.find((entry) => mentions(field, entry.pattern))?.dimension ?? null;
+}
+
+function pickOptionByLayers(
+  field: FormField,
+  layers: readonly OptionMatcher[],
+): FieldOption | null {
+  for (const layer of layers) {
+    const matched = pickOption(field, (label) => !DECLINE_PATTERN.test(label) && layer(label));
+    if (matched) {
+      return matched;
+    }
+  }
+  return null;
+}
+
+function eeoDeclineOrBlank(field: FormField): ProfilePlan {
   const decline = pickOption(field, (label) => DECLINE_PATTERN.test(label));
   if (decline) {
     return fromProfile({ kind: "choice", optionIds: [decline.id] });
   }
   return blankOrUnresolved(field);
+}
+
+function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
+  const demographics = profile.demographics;
+  const dimension = demographics ? classifyEeoDimension(field) : null;
+  if (!demographics || !dimension) {
+    return eeoDeclineOrBlank(field);
+  }
+
+  if (dimension === "hispanic_latino") {
+    if (demographics.ethnicity === "unset" || demographics.ethnicity === "decline") {
+      return eeoDeclineOrBlank(field);
+    }
+    return (
+      yesNoAnswer(field, demographics.ethnicity === "hispanic_latino") ?? eeoDeclineOrBlank(field)
+    );
+  }
+
+  if (dimension === "gender") {
+    if (demographics.gender === "unset" || demographics.gender === "decline") {
+      return eeoDeclineOrBlank(field);
+    }
+    const option = pickOptionByLayers(field, GENDER_MATCHERS[demographics.gender]);
+    return option
+      ? fromProfile({ kind: "choice", optionIds: [option.id] })
+      : eeoDeclineOrBlank(field);
+  }
+
+  if (dimension === "ethnicity") {
+    if (demographics.ethnicity === "unset" || demographics.ethnicity === "decline") {
+      return eeoDeclineOrBlank(field);
+    }
+    const option = pickOptionByLayers(field, ETHNICITY_MATCHERS[demographics.ethnicity]);
+    return option
+      ? fromProfile({ kind: "choice", optionIds: [option.id] })
+      : eeoDeclineOrBlank(field);
+  }
+
+  const statusValue =
+    dimension === "veteran"
+      ? demographics.veteranStatus
+      : dimension === "disability"
+        ? demographics.disabilityStatus
+        : demographics.lgbtqStatus;
+  if (statusValue === "unset" || statusValue === "decline") {
+    return eeoDeclineOrBlank(field);
+  }
+  if (field.kind === "boolean") {
+    return fromProfile({ kind: "boolean", value: statusValue === "yes" });
+  }
+  const option = pickOptionByLayers(field, STATUS_MATCHERS[dimension][statusValue]);
+  return option
+    ? fromProfile({ kind: "choice", optionIds: [option.id] })
+    : eeoDeclineOrBlank(field);
 }
 
 function residenceAnswer(field: FormField, label: string, profile: CandidateProfile): ProfilePlan {
@@ -545,7 +816,11 @@ const RULES: readonly Rule[] = [
         ? textAnswer(field, profile.education[0].field)
         : DRAFT
       : null,
-  (field) => (mentions(field, EEO_PATTERN) ? eeoAnswer(field) : null),
+  (field, _label, profile) => (mentions(field, EEO_PATTERN) ? eeoAnswer(field, profile) : null),
+  (field, label, profile) =>
+    PASSPORT_COUNTRY_PATTERN.test(label) && (profile.citizenship ?? "").trim().length > 0
+      ? countryAnswer(field, profile.citizenship)
+      : null,
   (field, label, profile) =>
     WORK_AUTHORIZATION_PATTERN.test(label) || SPONSORSHIP_PATTERN.test(label)
       ? authorizationAnswer(field, label, profile)

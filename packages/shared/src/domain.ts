@@ -528,6 +528,38 @@ export type DiscoveryFilterRules = z.infer<typeof DiscoveryFilterRulesSchema>;
 export const YesNoUnknownSchema = z.enum(["yes", "no", "unknown"]);
 export type YesNoUnknown = z.infer<typeof YesNoUnknownSchema>;
 
+export const EeoGenderSchema = z.enum(["male", "female", "non_binary", "decline", "unset"]);
+export type EeoGender = z.infer<typeof EeoGenderSchema>;
+
+export const EeoEthnicitySchema = z.enum([
+  "american_indian_alaska_native",
+  "east_asian",
+  "south_asian",
+  "southeast_asian",
+  "asian",
+  "black_african_american",
+  "hispanic_latino",
+  "middle_eastern_north_african",
+  "native_hawaiian_pacific_islander",
+  "white",
+  "two_or_more",
+  "decline",
+  "unset",
+]);
+export type EeoEthnicity = z.infer<typeof EeoEthnicitySchema>;
+
+export const EeoStatusSchema = z.enum(["yes", "no", "decline", "unset"]);
+export type EeoStatus = z.infer<typeof EeoStatusSchema>;
+
+export const CandidateDemographicsSchema = z.object({
+  gender: EeoGenderSchema.default("unset"),
+  ethnicity: EeoEthnicitySchema.default("unset"),
+  veteranStatus: EeoStatusSchema.default("unset"),
+  disabilityStatus: EeoStatusSchema.default("unset"),
+  lgbtqStatus: EeoStatusSchema.default("unset"),
+});
+export type CandidateDemographics = z.infer<typeof CandidateDemographicsSchema>;
+
 export const SalaryCurrencySchema = z.enum(["USD", "CAD", "EUR", "GBP"]);
 export type SalaryCurrency = z.infer<typeof SalaryCurrencySchema>;
 
@@ -551,11 +583,14 @@ export const CandidateProfileDetailsSchema = z.object({
   experienceMinYears: z.number().min(0).max(65).default(0),
   experienceMaxYears: z.number().min(0).max(65).nullable().default(null),
   salaryCurrency: SalaryCurrencySchema.default("USD"),
+  citizenship: z.string().default(""),
   authorizedCountries: z.array(z.string().min(1)).default([]),
+  unauthorizedCountries: z.array(z.string().min(1)).default([]),
   sponsorshipNow: YesNoUnknownSchema.default("unknown"),
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().default(""),
+  demographics: CandidateDemographicsSchema.default({}),
   education: z.array(EducationEntrySchema).default([]),
   skills: z.array(z.string().min(1)).default([]),
 });
@@ -575,12 +610,15 @@ export const CandidateProfileSchema = z.object({
   experienceMinYears: z.number().min(0).max(65).default(0),
   experienceMaxYears: z.number().min(0).max(65).nullable().default(null),
   salaryCurrency: SalaryCurrencySchema.default("USD"),
+  citizenship: z.string().default(""),
   workAuthorization: z.string().min(1),
   authorizedCountries: z.array(z.string().min(1)).default([]),
+  unauthorizedCountries: z.array(z.string().min(1)).default([]),
   sponsorshipNow: YesNoUnknownSchema.default("unknown"),
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().default(""),
+  demographics: CandidateDemographicsSchema.default({}),
   education: z.array(EducationEntrySchema).default([]),
   skills: z.array(z.string().min(1)).default([]),
   targetRoles: z.array(z.string().min(1)),

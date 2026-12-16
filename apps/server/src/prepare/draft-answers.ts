@@ -184,6 +184,7 @@ function describeProfile(profile: CandidateProfile): string {
     `Location: ${profile.location}`,
     `Summary: ${profile.summary}`,
     `Years of experience: ${profile.yearsExperience}`,
+    `Citizenship: ${profile.citizenship || "not recorded"}`,
     `Work authorization: ${profile.workAuthorization}`,
     `Authorized to work in: ${profile.authorizedCountries.join(", ") || "not recorded"}`,
     `Needs sponsorship now: ${profile.sponsorshipNow}; later: ${profile.sponsorshipLater}`,

@@ -3,7 +3,14 @@ import { TagPillInput } from "@/components/onboarding/TagPillInput";
 import type { ProfileFormState } from "@/components/onboarding/types";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import type { SalaryCurrency, YesNoUnknown } from "@nightswatch/shared";
+import { EEO_ETHNICITY_OPTIONS, EEO_GENDER_OPTIONS, EEO_STATUS_OPTIONS } from "@/lib/eeo-options";
+import type {
+  EeoEthnicity,
+  EeoGender,
+  EeoStatus,
+  SalaryCurrency,
+  YesNoUnknown,
+} from "@nightswatch/shared";
 import { ChevronDown } from "lucide-react";
 
 const CURRENCY_OPTIONS: ReadonlyArray<{
@@ -176,6 +183,23 @@ export function ExperienceLogisticsStep({
           />
         </div>
 
+        <div className="space-y-1.5 sm:col-span-2">
+          <label
+            htmlFor="onboard-citizenship"
+            className="block text-sm font-medium text-foreground"
+          >
+            Citizenship / Passport country
+          </label>
+          <Input
+            id="onboard-citizenship"
+            variant="glass"
+            size="lg"
+            value={form.citizenship}
+            onChange={(event) => onChange({ citizenship: event.target.value })}
+            placeholder="Canada"
+          />
+        </div>
+
         <div className="sm:col-span-2">
           <TagPillInput
             id="onboard-auth-countries"
@@ -208,6 +232,193 @@ export function ExperienceLogisticsStep({
           options={YES_NO_OPTIONS}
           onChange={(next) => onChange({ willingToRelocate: next })}
         />
+      </div>
+
+      <div className="space-y-3 border-t border-border/60 pt-4 dark:border-white/10">
+        <div>
+          <h3 className="text-sm font-medium text-foreground">
+            Demographics &amp; EEO defaults (optional)
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Used to autofill voluntary EEO questions. Leave unset to decline on forms.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="onboard-eeo-ethnicity"
+              className="block text-sm font-medium text-foreground"
+            >
+              Race / Ethnicity
+            </label>
+            <div className="relative">
+              <select
+                id="onboard-eeo-ethnicity"
+                aria-label="Race / Ethnicity"
+                value={form.demographics.ethnicity}
+                onChange={(event) =>
+                  onChange({
+                    demographics: {
+                      ...form.demographics,
+                      ethnicity: event.target.value as EeoEthnicity,
+                    },
+                  })
+                }
+                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                {EEO_ETHNICITY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="onboard-eeo-gender"
+              className="block text-sm font-medium text-foreground"
+            >
+              Gender
+            </label>
+            <div className="relative">
+              <select
+                id="onboard-eeo-gender"
+                aria-label="Gender"
+                value={form.demographics.gender}
+                onChange={(event) =>
+                  onChange({
+                    demographics: {
+                      ...form.demographics,
+                      gender: event.target.value as EeoGender,
+                    },
+                  })
+                }
+                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                {EEO_GENDER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="onboard-eeo-veteran"
+              className="block text-sm font-medium text-foreground"
+            >
+              Veteran status
+            </label>
+            <div className="relative">
+              <select
+                id="onboard-eeo-veteran"
+                aria-label="Veteran status"
+                value={form.demographics.veteranStatus}
+                onChange={(event) =>
+                  onChange({
+                    demographics: {
+                      ...form.demographics,
+                      veteranStatus: event.target.value as EeoStatus,
+                    },
+                  })
+                }
+                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                {EEO_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="onboard-eeo-disability"
+              className="block text-sm font-medium text-foreground"
+            >
+              Disability status
+            </label>
+            <div className="relative">
+              <select
+                id="onboard-eeo-disability"
+                aria-label="Disability status"
+                value={form.demographics.disabilityStatus}
+                onChange={(event) =>
+                  onChange({
+                    demographics: {
+                      ...form.demographics,
+                      disabilityStatus: event.target.value as EeoStatus,
+                    },
+                  })
+                }
+                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                {EEO_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5 sm:col-span-2">
+            <label
+              htmlFor="onboard-eeo-lgbtq"
+              className="block text-sm font-medium text-foreground"
+            >
+              LGBTQ+
+            </label>
+            <div className="relative">
+              <select
+                id="onboard-eeo-lgbtq"
+                aria-label="LGBTQ+"
+                value={form.demographics.lgbtqStatus}
+                onChange={(event) =>
+                  onChange({
+                    demographics: {
+                      ...form.demographics,
+                      lgbtqStatus: event.target.value as EeoStatus,
+                    },
+                  })
+                }
+                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                {EEO_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

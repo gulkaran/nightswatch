@@ -22,6 +22,7 @@ import {
   uploadSupportingDoc,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { DEFAULT_DEMOGRAPHICS } from "@/lib/eeo-options";
 import type {
   CliProvider,
   MissionControlResponse,
@@ -82,12 +83,15 @@ const DEFAULT_PROFILE_FORM: ProfileFormState = {
   requiredSeniority: [],
   targetLocations: ["San Francisco", "New York", "United States"],
   allowedRemotePolicies: ["remote", "hybrid"],
+  citizenship: "",
   workAuthorization: "Authorized to work without sponsorship",
   authorizedCountries: ["United States"],
+  unauthorizedCountries: [],
   sponsorshipNow: "no",
   sponsorshipLater: "no",
   willingToRelocate: "unknown",
   noticePeriod: "",
+  demographics: { ...DEFAULT_DEMOGRAPHICS },
 };
 
 function parseNonNegativeNumber(value: string, fallback = 0): number {
@@ -164,15 +168,18 @@ export function OnboardingFlow({
         experienceMinYears: profile.experienceMinYears,
         experienceMaxYears: profile.experienceMaxYears,
         salaryCurrency: profile.salaryCurrency,
+        citizenship: profile.citizenship,
         workAuthorization: profile.workAuthorization,
         authorizedCountries:
           profile.authorizedCountries.length > 0
             ? profile.authorizedCountries
             : prev.authorizedCountries,
+        unauthorizedCountries: profile.unauthorizedCountries,
         sponsorshipNow: profile.sponsorshipNow,
         sponsorshipLater: profile.sponsorshipLater,
         willingToRelocate: profile.willingToRelocate,
         noticePeriod: profile.noticePeriod,
+        demographics: profile.demographics,
         targetRoles:
           profile.discoveryRules.targetRoles.length > 0
             ? profile.discoveryRules.targetRoles
@@ -484,12 +491,15 @@ export function OnboardingFlow({
           experienceMinYears: profileForm.experienceMinYears,
           experienceMaxYears: profileForm.experienceMaxYears,
           salaryCurrency: profileForm.salaryCurrency,
+          citizenship: profileForm.citizenship.trim(),
           workAuthorization: profileForm.workAuthorization.trim() || "Unspecified",
           authorizedCountries: profileForm.authorizedCountries,
+          unauthorizedCountries: profileForm.unauthorizedCountries,
           sponsorshipNow: profileForm.sponsorshipNow,
           sponsorshipLater: profileForm.sponsorshipLater,
           willingToRelocate: profileForm.willingToRelocate,
           noticePeriod: profileForm.noticePeriod.trim(),
+          demographics: profileForm.demographics,
           targetRoles: profileForm.targetRoles,
           discoveryRules: {
             targetRoles: profileForm.targetRoles,
