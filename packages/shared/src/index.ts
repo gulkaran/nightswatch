@@ -1,4 +1,5 @@
 export * from "./domain.js";
+export * from "./company-domain.js";
 export * from "./resume-document.js";
 export * from "./form.js";
 export * from "./api.js";

@@ -1571,7 +1571,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     );
   });
 
-  app.get("/api/logos/:domain", async (c) => {
+  app.on("GET", ["/api/logos/:domain", "/api/extension/logos/:domain"], async (c) => {
     const domain = LogoDomainSchema.safeParse(c.req.param("domain"));
     if (!domain.success) {
       return c.json({ error: "Invalid logo domain" }, 400);

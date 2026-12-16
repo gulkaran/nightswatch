@@ -1,4 +1,5 @@
-import { buildCompanyLogoCandidates, deriveCompanyDomain } from "@/lib/company-logo";
+import { buildCompanyLogoCandidates } from "@/lib/company-logo";
+import { deriveCompanyDomain } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 
 describe("company-logo", () => {
