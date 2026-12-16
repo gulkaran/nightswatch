@@ -8,7 +8,7 @@
   Self-hosted job search app that finds roles on company boards, tailors your resume, and helps you apply.
 </p>
 
-![Nightswatch Mission Control](./.github/readme/hero.png)
+![Nightswatch Mission Control](./apps/sites/assets/screens/mission.webp)
 
 Nightswatch checks company job boards for you and shows roles that match your profile. It runs on your own machine using the Claude, Codex, or Antigravity subscription you already pay for. You do not need API keys or another subscription.
 
@@ -19,7 +19,22 @@ Nightswatch checks company job boards for you and shows roles that match your pr
 3. **Prepare applications.** Pick a role and Nightswatch tailors your resume, shows you every edit, and drafts answers to the application questions.
 4. **Review and submit.** Approve what looks right, then submit in one click on supported boards or autofill the page with the Chrome extension.
 
-![Nightswatch inline resume diff](./.github/readme/application-view.png)
+![Nightswatch inline resume diff](./apps/sites/assets/screens/resume.webp)
+
+<details>
+<summary>See the job posting and prepared answers</summary>
+
+![Skills highlighted in the Stripe job posting](./apps/sites/assets/screens/posting.webp)
+
+![Draft answers for the same Stripe role](./apps/sites/assets/screens/answers.webp)
+
+</details>
+
+## Browser extension
+
+Open a prepared application on the employer’s site and select **Autofill**. The Chrome extension fills in your answers and attaches your tailored resume. Review the form and submit it yourself, then select **Mark as Submitted** in Nightswatch.
+
+![Nightswatch Autofill on an example Stripe application](./.github/readme/extension-ready.webp)
 
 ## Quick start
 
