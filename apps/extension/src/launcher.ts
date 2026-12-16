@@ -18,7 +18,12 @@ style.textContent = `
 `;
 root.append(style);
 
+const observer = new MutationObserver(() => {
+  if (panel && !host.isConnected) show();
+});
+
 function hide() {
+  observer.disconnect();
   if (!panel) return;
   host.remove();
   panel.remove();
@@ -36,6 +41,8 @@ function show() {
   root.append(panel);
   document.adoptedStyleSheets.push(space);
   document.body.append(host);
+  observer.observe(document.body, { childList: true });
+  observer.observe(document.documentElement, { childList: true });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
