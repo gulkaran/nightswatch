@@ -10,6 +10,10 @@
     <link rel="icon" href="assets/crow.webp" type="image/webp">
     <link rel="stylesheet" href="site.css">
     <link rel="stylesheet" href="workflow.css">
+    <link rel="preload" as="image" href="assets/valley.webp" fetchpriority="low">
+    <link rel="preload" as="image" href="assets/coast.webp" fetchpriority="low">
+    <link rel="preload" as="image" href="assets/highlands.webp" fetchpriority="low">
+    <link rel="preload" as="image" href="assets/aurora.webp" fetchpriority="low">
     <script defer src="site.js"></script>
     <script defer src="workflow.js"></script>
   </head>
@@ -89,7 +93,7 @@
             </div>
             <div class="dashboard window">
               <div class="titlebar" aria-hidden="true"><i></i><i></i><i></i></div>
-              <img src="assets/screens/mission.webp" width="2432" height="1520" alt="Nightswatch Mission Control with recent findings and applications waiting for review." fetchpriority="high">
+              <img src="assets/screens/mission.webp" width="2720" height="1700" alt="Nightswatch Mission Control with recent findings and applications waiting for review." fetchpriority="high">
             </div>
             <div class="pipeline wrap">
               <a href="#app" class="skip">Skip the workflow</a>
@@ -198,31 +202,38 @@
           <button type="button" id="tab-posting" role="tab" aria-selected="false" aria-controls="screen-posting" tabindex="-1">Job posting</button>
           <button type="button" id="tab-resume" role="tab" aria-selected="false" aria-controls="screen-resume" tabindex="-1">Resume</button>
           <button type="button" id="tab-answers" role="tab" aria-selected="false" aria-controls="screen-answers" tabindex="-1">Answers</button>
+          <button type="button" id="tab-extension" role="tab" aria-selected="false" aria-controls="screen-extension" tabindex="-1">Extension</button>
         </div>
         <div class="gallery">
           <figure id="screen-home" role="tabpanel" aria-labelledby="tab-home">
             <div class="wallpaper">
-              <img src="assets/screens/mission.webp" loading="lazy" width="2432" height="1520" alt="Mission Control showing new job matches, activity and tasks to review.">
+              <img src="assets/screens/mission.webp" width="2720" height="1700" alt="Mission Control showing new job matches, activity and tasks to review.">
             </div>
             <figcaption>See your best matches and what needs your attention.</figcaption>
           </figure>
           <figure id="screen-posting" role="tabpanel" aria-labelledby="tab-posting" hidden>
             <div class="wallpaper">
-              <img src="assets/screens/posting.webp" loading="lazy" width="2432" height="1520" alt="The Stripe job description with matched and missing skills highlighted.">
+              <img src="assets/screens/posting.webp" fetchpriority="low" width="2720" height="1700" alt="The Stripe job description with matched and missing skills highlighted.">
             </div>
             <figcaption>Read the posting with key skills highlighted in context.</figcaption>
           </figure>
           <figure id="screen-resume" role="tabpanel" aria-labelledby="tab-resume" hidden>
             <div class="wallpaper">
-              <img src="assets/screens/resume.webp" loading="lazy" width="2432" height="1520" alt="Tailored resume with changes to Alex Rivera’s experience.">
+              <img src="assets/screens/resume.webp" fetchpriority="low" width="2720" height="1700" alt="Tailored resume with changes to Alex Rivera’s experience.">
             </div>
             <figcaption>Compare your original resume with the version tailored to this role.</figcaption>
           </figure>
           <figure id="screen-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
             <div class="wallpaper">
-              <img src="assets/screens/answers.webp" loading="lazy" width="2432" height="1520" alt="Application answers prepared for review.">
+              <img src="assets/screens/answers.webp" fetchpriority="low" width="2720" height="1700" alt="Application answers prepared for review.">
             </div>
             <figcaption>Review each answer and make it sound like you.</figcaption>
+          </figure>
+          <figure id="screen-extension" role="tabpanel" aria-labelledby="tab-extension" hidden>
+            <div class="wallpaper">
+              <img src="assets/screens/extension.webp" fetchpriority="low" width="2720" height="1700" alt="The Nightswatch Chrome extension beside a sample Stripe form with a prepared answer filled in and a tailored resume attached.">
+            </div>
+            <figcaption>Fill the form with your answers and tailored resume in one click.</figcaption>
           </figure>
           <button type="button" aria-label="Enlarge screenshot" class="round enlarge"><svg class="icon" aria-hidden="true"><use href="#expand"/></svg></button>
           <button type="button" aria-label="Previous screen" class="round previous"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
