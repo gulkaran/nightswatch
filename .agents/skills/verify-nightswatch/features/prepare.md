@@ -67,8 +67,11 @@ Steps:
   - Posting again while the job runs returns HTTP `200` with the same job.
 - **Follow the run.** Run a second `sse-probe` with no trigger and `--timeout-ms 420000`. It captures `tailor.trace_updated` frames, and then an `application.updated` frame with `status: "needs_input"` when the job settles.
   - Poll `GET /api/applications/<appId>` until `prepare.status` is `succeeded` or `failed`.
-  - A success has trace steps `capture_form`, `extract_keywords`, `tailor_resume`, and `draft_answers`, and a `needsInputReason`.
+  - A success on a board with a form API has trace steps `capture_form`, `extract_keywords`, `tailor_resume`, and `draft_answers`, and a `needsInputReason`.
   - `GET /api/applications/<appId>/resume.pdf` returns `application/pdf`.
+- **Compare form sources (separate seeds).** Use the launch and doctor steps for each seed. Compare new trace IDs with the pre-run detail, since seeded applications already have traces.
+  - On fresh `manual-review`, POST `/api/postings/job-acme-senior-swe/prepare` before sending page fields. Require HTTP 202, then a successful `app-acme-senior-swe` detail with `extension_required`, empty fields, and no new capture or draft step.
+  - On fresh `ready-to-submit`, clear the Discord essay via `PATCH /api/applications/app-discord-data-eng/fields/question_39233357002` with `{"value":null}`. Confirm it is unresolved. POST `/api/postings/job-discord-data-eng/prepare`. Use the live Greenhouse API while available or replay the saved `apps/server/src/prepare/testdata/greenhouse-discord-*.json` responses at the fetch boundary. Use an authenticated provider or a structured CLI double for drafting. Expect successful capture and draft steps, API fields and a new ready AI essay. With the saved responses, Discipline expands from 9 to 72 options. The seed also retains one page-only consent field. Before and after Prepare, require `sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" 'SELECT count(*) FROM company_briefs'` to return zero. Do this before extension revision, which can fetch a brief.
 - **Check the typed answers.** Read `fields` in the detail.
   - Choice answers are `{"kind":"choice","optionIds":[...]}` using ids from `field.options.options`.
   - Greenhouse conditional follow-ups such as `If located in the US, in what city and state do you reside?` are fields of their own.

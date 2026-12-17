@@ -69,6 +69,19 @@ Steps:
   - `{"tabUrl":"https://acme.wd5.myworkdayjobs.com/en-US/External_Careers/job/Canada-Toronto/Senior-Software-Engineer_JR2041/apply/applyManually"}` returns `prepared` for `app-acme-senior-swe`.
   - `https://jobs.ashbyhq.com/notion/8822/application` returns `not_prepared` with `applicationId: null`.
   - `https://boards.greenhouse.io/ramp/jobs/9999999` returns `unknown`.
+- **Resolve without drafting (fresh manual-review).** Launch with the [provider probe](../SKILL.md#count-provider-attempts), confirm all three paths, and pair. Under `sse-probe`, POST the following body to `/api/extension/applications/app-acme-senior-swe/resolve-profile` with the extension headers.
+  ```json
+  {"fields":[
+    {"key":"first","label":"First name","kind":"text","required":true,"source":"page","options":null},
+    {"key":"salary","label":"Desired salary","kind":"text","required":true,"source":"page","options":null},
+    {"key":"privacy","label":"I have read the privacy policy","kind":"boolean","required":true,"source":"page","options":null},
+    {"key":"marketing","label":"I agree to receive marketing emails","kind":"boolean","required":false,"source":"page","options":null},
+    {"key":"why","label":"Why Acme Robotics?","kind":"textarea","required":true,"source":"page","options":null}
+  ]}
+  ```
+  - Expect HTTP 200, `ready` profile answers `Alex`, `250000` (midpoint of $220k–$280k), `true`, `false`, then an unresolved essay. Require `pendingAiKeys: ["why"]`, an `application.updated` frame, matching fields in `GET /api/applications/app-acme-senior-swe`, and an empty `calls.log` even after repeating the POST.
+- **Revise one question.** With a working provider or an isolated CLI double that returns structured responses, POST `{"instruction":"Make this more specific","currentText":"I build fleet tools."}` to `/api/extension/applications/app-acme-senior-swe/fields/why/revise` under `sse-probe`. Expect `application.updated` and a ready AI answer whose value matches the response text. GET the same field's `/chat` and check the user instruction and assistant text in order. Repeat with another instruction and expect four turns. Require empty `/fields/first/chat`, the latest answer in application detail and a matching `value_json` in `application_fields`. Check `SELECT field_key,role,content FROM chat_messages WHERE application_id='app-acme-senior-swe' AND field_key IS NOT NULL ORDER BY rowid` on the isolated database. The default fail-closed probe cannot produce successful revisions.
+- **Compare the two Answers states.** On a separate `ready-to-submit` seed with a working provider or structured CLI double, pair and repeat resolution for `app-palantir-abp` with the label `Why Palantir?`. Open `/apps/app-palantir-abp/answers`. Require `Alex`, `250000`, privacy **Yes**, marketing **No** and one required unresolved question. Revise `why` with the paired token. Reload and verify the saved text replaces the empty editor, **Submit** appears, and Mission Control shows **Ready for your review**. Check both pages for console errors and obsolete **Needs review** or **Mark reviewed** controls. Leave **Submit** untouched.
 - **Draft gap fields.** Under `sse-probe --timeout-ms 300000 --max-events 4 --trigger-cmd "<curl>"`, POST `{"fields":[{"key":"wd-preferred-first-name","label":"Preferred first name","kind":"text","required":false,"source":"page","options":null},{"key":"wd-why-acme","label":"Why do you want to build fleet software at Acme Robotics?","kind":"textarea","required":true,"source":"page","options":null}]}` to `/api/extension/applications/app-acme-senior-swe/draft`.
   - The first field comes back `ready` with `origin: "profile"`. The second comes back `ready` with `origin: "ai"`.
   - The probe captures `application.updated` for `app-acme-senior-swe`.

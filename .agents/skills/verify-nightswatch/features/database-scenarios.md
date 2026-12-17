@@ -24,6 +24,18 @@ Preconditions:
 - `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 2`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 
+- **Upgrade answered fields (separate run).** Create an isolated pre-0027 seed with the last revision before the migration. Run from the current repository root.
+  ```bash
+  OLD_ROOT="$(mktemp -d)"
+  OLD_DATA="$OLD_ROOT/data"
+  git archive d3d8b76e | tar -xf - -C "$OLD_ROOT"
+  pnpm --dir "$OLD_ROOT" install --frozen-lockfile
+  pnpm --dir "$OLD_ROOT" --filter @nightswatch/shared run build
+  NIGHTSWATCH_DATA_DIR="$OLD_DATA" pnpm --dir "$OLD_ROOT" run db:seed -- manual-review
+  ```
+  - With the seed process finished and the file closed, save the rows from `sqlite3 -readonly "file:$OLD_DATA/nightswatch.sqlite?immutable=1" "SELECT application_id,field_key,value_json,origin FROM application_fields WHERE status='needs_review' ORDER BY 1,2"` and require a nonempty result. Launch the current build with `--from-db "$OLD_DATA/nightswatch.sqlite"` and run doctor. Expect schema version at least 28.
+  - On the **copy**, run `sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" "SELECT count(*) FROM application_fields WHERE status='needs_review'; SELECT count(*) FROM pragma_table_info('chat_messages') WHERE name='field_key'; PRAGMA foreign_key_check;"`. Expect `0`, `1` and no violations. Re-read each affected application through `GET /api/applications/<id>` and verify the same keys, values and origins with status `ready`.
+  - Open Mission Control and `/apps/app-ramp-senior-fe/answers`. Verify populated rows and the saved essay, with no old review badges or page exceptions. Record all console errors. A missing Acme logo can produce a 404 on both revisions. Compare with the base and check the [ready-to-submit Answers flow](extension-api.md) for a clean console. Stop the copy and remove the temporary archive and seed. Use [per-question revisions](extension-api.md) to exercise new field-scoped writes on a fresh seed.
 - **Query FTS5 knowledge search.** Search for indexed terms from the seeded candidate documents. Run `curl -fsS "$BASE_URL/api/knowledge/search?q=OpenTelemetry"`. The response returns HTTP `200` with `results` containing `doc-story-latency` (`Checkout Latency and Observability Overhaul`). Run `curl -fsS "$BASE_URL/api/knowledge/search?q=SQLite"` and confirm `doc-base-resume` and `doc-portfolio-systems` return.
 - **Filter applications by bucket and query.** List needs-input items matching `Notion`. Run `curl -fsS "$BASE_URL/api/applications?bucket=needs_input&q=Notion"`. The response returns an array containing `app-notion-staff-pe`.
 - **Save and list a checkpoint.** Snapshot the isolated database without touching the repo `data/` folder. Run `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data" pnpm run db:checkpoint -- save baseline` and `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data" pnpm run db:checkpoint -- list`. Both commands exit `0` and list `baseline`.
