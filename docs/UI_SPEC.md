@@ -40,6 +40,7 @@ Prefer slot-based compound components over duplicating markup and classes across
 The application shell pairs a collapsible left sidebar with a single main canvas.
 
 - Collapse or expand the sidebar without losing navigation context.
+- In the signed Mac app, show download progress at the right end of the sidebar dock. When ready, **Update** restarts the app. The collapsed dock uses icons with accessible labels. Keep the dock unchanged in browsers and when no update is pending.
 - Keep all application agents in the sidebar. Do not add a separate Applications page.
 - Place a search input and a filter trigger at the top of the sidebar to filter by company, status, and related attributes.
 - Pin **Needs Your Input** at the top of the sidebar list so items awaiting review or manual handoff stay visible first. Each row's status line names its reason, as the [Needs Your Input reasons](#needs-your-input-reasons) table lists.

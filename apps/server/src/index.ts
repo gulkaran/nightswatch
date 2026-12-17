@@ -8,7 +8,9 @@ const config = loadConfig();
 const dbHandle = openDatabase(config.dbPath);
 const eventBus = new EventBus();
 const startedAtMs = Date.now();
+const shutdownController = new AbortController();
 const app = createApp({
+  shutdownSignal: shutdownController.signal,
   db: dbHandle.db,
   sqlite: dbHandle.sqlite,
   config,
@@ -46,6 +48,7 @@ function shutdown(signal: string): void {
   process.stdout.write(`${JSON.stringify({ event: "server.stopping", signal })}\n`);
   const serverClosed = new Promise<void>((resolve) => {
     server.close(() => resolve());
+    shutdownController.abort();
   });
   void Promise.all([app.scheduler.stop(), serverClosed]).finally(() => {
     dbHandle.close();

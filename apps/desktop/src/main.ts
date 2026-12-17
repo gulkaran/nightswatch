@@ -1,16 +1,39 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AttentionSnapshotSchema } from "@nightswatch/shared";
-import { BrowserWindow, Menu, Notification, app, ipcMain, shell } from "electron";
+import {
+  BrowserWindow,
+  Menu,
+  Notification,
+  app,
+  ipcMain,
+  autoUpdater as nativeUpdater,
+  shell,
+} from "electron";
+import { autoUpdater } from "electron-updater";
 import { createAttention } from "./attention";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
+import { createUpdates, signedBuild } from "./updates";
 import { focusWindow, navigation, partition } from "./window";
 
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
 const file = join(app.getPath("userData"), "connection.json");
 let quitting = false;
 let current: BrowserWindow | undefined;
+
+const updates = createUpdates(
+  signedBuild(app.isPackaged, process.execPath) ? autoUpdater : undefined,
+  (state) => {
+    const contents = current?.webContents;
+    if (!contents || !webUrl(contents.getURL())) return;
+    contents.send("update-state", state);
+    if (state.kind === "error" && !owned && !stopping && readConnection(file)?.mode === "local") {
+      void openConnection({ mode: "local" });
+    }
+  },
+  stopLocal,
+);
 
 function show(origin: string | null, error = false) {
   const win = new BrowserWindow({
@@ -50,15 +73,23 @@ function show(origin: string | null, error = false) {
         notification.show();
       },
     );
-    contents.ipc.on("attention", (event, input: unknown) => {
+    function authorized(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
       const frame = event.senderFrame;
-      if (
-        current !== win ||
-        !frame ||
-        frame !== contents.mainFrame ||
-        navigation(origin, frame.url) !== "allow"
-      )
-        return;
+      return (
+        current === win &&
+        frame &&
+        frame === contents.mainFrame &&
+        navigation(origin, frame.url) === "allow"
+      );
+    }
+    contents.ipc.handle("get-update-state", (event) =>
+      authorized(event) ? updates.state() : { kind: "disabled" },
+    );
+    contents.ipc.handle("install-update", (event) => {
+      if (authorized(event)) return updates.install();
+    });
+    contents.ipc.on("attention", (event, input: unknown) => {
+      if (!authorized(event)) return;
       const snapshot = AttentionSnapshotSchema.safeParse(input);
       if (snapshot.success) attention.update(snapshot.data);
     });
@@ -169,6 +200,8 @@ ipcMain.handle("connect", (event, input: unknown) => {
 });
 
 app.whenReady().then(() => {
+  void updates.check();
+  setInterval(() => void updates.check(), 6 * 60 * 60 * 1000).unref();
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
@@ -189,6 +222,9 @@ app.whenReady().then(() => {
   const saved = readConnection(file);
   if (saved) void openConnection(saved);
   else show(null);
+});
+nativeUpdater.on("before-quit-for-update", () => {
+  quitting = true;
 });
 app.on("activate", () => {
   if (current) focusWindow(current);

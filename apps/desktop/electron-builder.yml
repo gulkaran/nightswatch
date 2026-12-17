@@ -6,9 +6,12 @@ files:
   - dist/**
   - "!dist/*.test.js"
   - "!node_modules/**"
+publish:
+  provider: github
+  owner: gulkaran
+  repo: nightswatch
 mac:
-  target: dmg
-  identity: null
+  target: [dmg, zip]
 extraResources:
   - from: release/runtime
     to: runtime

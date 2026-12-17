@@ -2,8 +2,10 @@ import {
   type ApplicationSummary,
   type AttentionSnapshot,
   type NightswatchDesktop,
+  type UpdateState,
   nextApplicationAction,
 } from "@nightswatch/shared";
+import { useEffect, useState } from "react";
 
 declare global {
   interface Window {
@@ -27,4 +29,25 @@ export function attentionSnapshot(needsInput: AttentionApplication[]): Attention
       )
       .map(({ id, company, title }) => ({ id, company, title })),
   };
+}
+
+export function useDesktopUpdate() {
+  const desktop = typeof window === "undefined" ? undefined : window.nightswatchDesktop;
+  const [state, setState] = useState<UpdateState>({ kind: "disabled" });
+  useEffect(() => {
+    if (!desktop) return;
+    let pending = true;
+    const unsubscribe = desktop.onUpdateState((next) => {
+      pending = false;
+      setState(next);
+    });
+    void desktop.getUpdateState().then((initial) => {
+      if (pending) setState(initial);
+    });
+    return () => {
+      pending = false;
+      unsubscribe();
+    };
+  }, [desktop]);
+  return { state, install: () => desktop?.installUpdate() };
 }

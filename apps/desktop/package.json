@@ -5,9 +5,9 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc && esbuild src/main.ts --bundle --platform=node --external:electron --outfile=dist/main.js && cp src/connect.html dist/",
+    "build": "tsc && esbuild src/main.ts --bundle --platform=node --external:electron --outfile=dist/main.js && esbuild src/preload.ts --bundle --platform=node --external:electron --outfile=dist/preload.js && cp src/connect.html dist/",
     "start": "electron .",
-    "package": "node scripts/stage-server.mjs && electron-builder --mac",
+    "package": "node scripts/stage-server.mjs && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src"
   },
@@ -16,13 +16,14 @@
     "node-darwin-x64": "24.22.3"
   },
   "devDependencies": {
-    "playwright-core": "^1.66.0",
+    "@nightswatch/shared": "workspace:*",
+    "@types/node": "^24",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
-    "@types/node": "^24",
+    "electron-updater": "^6.8.11",
+    "esbuild": "^0.25.12",
+    "playwright-core": "^1.66.0",
     "typescript": "^5.8.2",
-    "vitest": "^3.1.1",
-    "@nightswatch/shared": "workspace:*",
-    "esbuild": "^0.25.12"
+    "vitest": "^3.1.1"
   }
 }

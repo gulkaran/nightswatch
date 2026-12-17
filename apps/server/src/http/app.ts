@@ -240,6 +240,7 @@ export interface CreateAppDependencies {
   eventBus: EventBus;
   startedAtMs?: number;
   heartbeatIntervalMs?: number;
+  shutdownSignal?: AbortSignal;
   fetchImpl?: typeof fetch;
   agenticRunner?: AgenticProviderRunner;
   structuredRunner?: StructuredProviderRunner;
@@ -1755,7 +1756,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     c.header("Cache-Control", "no-cache");
     c.header("X-Accel-Buffering", "no");
 
-    return streamSSE(c, async (stream) => {
+    const response = streamSSE(c, async (stream) => {
       let writeQueue = Promise.resolve();
       const enqueueEvent = (event: SseEvent) => {
         if (stream.aborted || stream.closed) {
@@ -1804,15 +1805,23 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       try {
         await writeQueue;
         await new Promise<void>((resolve) => {
-          stream.onAbort(() => {
+          const signal = deps.shutdownSignal;
+          if (signal?.aborted || stream.aborted) return resolve();
+          const finish = () => {
+            signal?.removeEventListener("abort", finish);
             resolve();
-          });
+          };
+          signal?.addEventListener("abort", finish);
+          stream.onAbort(finish);
         });
       } finally {
         clearInterval(heartbeatTimer);
         unsubscribe();
       }
     });
+    // Once SSE ends, release the socket immediately so shutdown can finish.
+    response.headers.set("Connection", "close");
+    return response;
   });
 
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

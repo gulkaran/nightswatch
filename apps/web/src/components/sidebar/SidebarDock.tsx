@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { ChartNoAxesColumn, Mail, Settings } from "lucide-react";
+import { DesktopUpdateButton } from "./DesktopUpdateButton";
 
 /** Bottom icon dock. Stacks vertically when the sidebar is collapsed. */
 export function SidebarDock({
@@ -46,6 +47,7 @@ export function SidebarDock({
       >
         <ChartNoAxesColumn className="h-4 w-4" aria-hidden="true" />
       </Button>
+      <DesktopUpdateButton collapsed={collapsed} />
     </nav>
   );
 }

@@ -1,4 +1,4 @@
-import type { NightswatchDesktop } from "@nightswatch/shared";
+import { type NightswatchDesktop, UpdateStateSchema } from "@nightswatch/shared";
 import { contextBridge, ipcRenderer } from "electron";
 
 if (process.isMainFrame && location.protocol === "file:") {
@@ -11,6 +11,20 @@ if (process.isMainFrame && location.protocol === "file:") {
   process.argv.includes(`--nightswatch-origin=${location.origin}`)
 ) {
   contextBridge.exposeInMainWorld("nightswatchDesktop", {
+    async getUpdateState() {
+      return UpdateStateSchema.parse(await ipcRenderer.invoke("get-update-state"));
+    },
+    onUpdateState(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, input: unknown) =>
+        callback(UpdateStateSchema.parse(input));
+      ipcRenderer.on("update-state", listener);
+      return () => {
+        ipcRenderer.off("update-state", listener);
+      };
+    },
+    installUpdate() {
+      return ipcRenderer.invoke("install-update");
+    },
     setAttention(snapshot) {
       ipcRenderer.send("attention", snapshot);
     },
