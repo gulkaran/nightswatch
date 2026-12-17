@@ -85,3 +85,12 @@ it("keeps mail from before submission unlinked and omits internal IDs", () => {
   expect(feed().messages[0]).not.toHaveProperty("messageId");
   expect(status()).toBe("submitted");
 });
+
+it("links a confirmation up to one minute early without advancing the application", () => {
+  const { receive, status, feed } = setup();
+  receive("1", "confirmation", "2026-04-15T18:54:00Z");
+  receive("2", "confirmation", "2026-04-15T18:53:59Z");
+  receive("3", "interview", "2026-04-15T18:54:59Z");
+  expect(feed().messages.map((m) => m.applicationId)).toEqual([null, appId, null]);
+  expect(status()).toBe("submitted");
+});

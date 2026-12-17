@@ -9,6 +9,7 @@ const role: Candidate = {
   url: "https://jobs.lever.co/acme/42",
   submittedAt: "2026-09-01T00:00:00Z",
 };
+const receivedAt = new Date(role.submittedAt);
 const roles = [
   role,
   { ...role, id: "design", title: "Designer", url: "https://jobs.lever.co/acme/43" },
@@ -42,6 +43,16 @@ describe("recruiting headers", () => {
 });
 
 describe("recruiting mail", () => {
+  it("allows early receipts but not early invitations for the same role", () => {
+    const early = new Date(receivedAt.getTime() - 16_000);
+    const subject = "Acme - Backend Engineer";
+    expect(analyze(early, email("Thanks for applying.", subject), roles, null)?.applicationId).toBe(
+      role.id,
+    );
+    expect(
+      analyze(early, email("Please schedule an interview.", subject), roles, null)?.applicationId,
+    ).toBeNull();
+  });
   it.each([
     ["We have received your application.", "confirmation"],
     ["Thank you for your application", "confirmation"],
@@ -55,7 +66,7 @@ describe("recruiting mail", () => {
     ["We're catching up!\nOn Mon, Dana wrote:\nPlease schedule an interview.", "unknown"],
     ["No change.\n> We have decided to pursue other candidates.", "unknown"],
   ])("classifies the current message: %s", (body, category) => {
-    expect(analyze(email(body, "Acme - Backend Engineer"), roles, null)).toMatchObject({
+    expect(analyze(receivedAt, email(body, "Acme - Backend Engineer"), roles, null)).toMatchObject({
       category,
       applicationId: role.id,
     });
@@ -67,7 +78,8 @@ describe("recruiting mail", () => {
     "Please schedule an interview only if you are selected.",
   ])("queues an uncertain invitation for review: %s", (body) => {
     expect(
-      analyze(email(body, "Interview invitation - Acme Backend Engineer"), roles, null)?.category,
+      analyze(receivedAt, email(body, "Interview invitation - Acme Backend Engineer"), roles, null)
+        ?.category,
     ).toBe("unknown");
   });
 
@@ -77,7 +89,10 @@ describe("recruiting mail", () => {
       "Next steps",
       "recruiting@acme.com",
     ).replace("header.from=lever.co", "header.from=acme.com");
-    expect(analyze(raw, roles, null)).toMatchObject({ category: "unknown", applicationId: null });
+    expect(analyze(receivedAt, raw, roles, null)).toMatchObject({
+      category: "unknown",
+      applicationId: null,
+    });
   });
 
   it("reads HTML without quoted content or link tracking in the snippet", () => {
@@ -85,7 +100,7 @@ describe("recruiting mail", () => {
       '<p>Please schedule an interview.</p><a href="https://jobs.lever.co/acme/42">Role</a><blockquote>We will not be moving forward.</blockquote>',
       "Acme application update\r\nContent-Type: text/html",
     );
-    expect(analyze(raw, roles, null)).toMatchObject({
+    expect(analyze(receivedAt, raw, roles, null)).toMatchObject({
       snippet: "Please schedule an interview. Role",
       category: "interview",
       applicationId: role.id,
@@ -108,7 +123,7 @@ describe("recruiting mail", () => {
       ].join("\r\n"),
       "Acme application update\r\nContent-Type: multipart/mixed; boundary=parts",
     );
-    expect(analyze(raw, roles, null)).toMatchObject({
+    expect(analyze(receivedAt, raw, roles, null)).toMatchObject({
       category: "confirmation",
       snippet: "We received your application. �",
     });
@@ -116,11 +131,18 @@ describe("recruiting mail", () => {
 
   it("leaves a generic rejection unresolved unless the thread identifies the role", () => {
     const raw = email("We have decided to pursue other candidates.");
-    expect(analyze(raw, roles, null)).toMatchObject({ category: "rejection", applicationId: null });
-    expect(analyze(raw, roles, "design")?.applicationId).toBe("design");
+    expect(analyze(receivedAt, raw, roles, null)).toMatchObject({
+      category: "rejection",
+      applicationId: null,
+    });
+    expect(analyze(receivedAt, raw, roles, "design")?.applicationId).toBe("design");
     expect(
-      analyze(email("Please schedule an interview for Backend Engineer"), roles, "design")
-        ?.applicationId,
+      analyze(
+        receivedAt,
+        email("Please schedule an interview for Backend Engineer"),
+        roles,
+        "design",
+      )?.applicationId,
     ).toBeNull();
   });
 
@@ -128,6 +150,7 @@ describe("recruiting mail", () => {
     const raw = email("Please schedule an interview for Backend Engineer");
     expect(
       analyze(
+        receivedAt,
         raw.replace(
           auth,
           `Authentication-Results: mx.google.com; dmarc=fail header.from=lever.co\r\n${auth}`,
@@ -137,20 +160,24 @@ describe("recruiting mail", () => {
       )?.applicationId,
     ).toBeNull();
     expect(
-      analyze(raw.replace("jobs@lever.co", "x@other.test"), roles, role.id)?.applicationId,
+      analyze(receivedAt, raw.replace("jobs@lever.co", "x@other.test"), roles, role.id)
+        ?.applicationId,
     ).toBeNull();
-    expect(analyze(raw.replaceAll("lever.co", "acme.com"), roles, null)?.applicationId).toBe(
-      role.id,
-    );
     expect(
-      analyze(raw.replaceAll("lever.co", "fakeacme.com"), roles, null)?.applicationId,
+      analyze(receivedAt, raw.replaceAll("lever.co", "acme.com"), roles, null)?.applicationId,
+    ).toBe(role.id);
+    expect(
+      analyze(receivedAt, raw.replaceAll("lever.co", "fakeacme.com"), roles, null)?.applicationId,
     ).toBeNull();
   });
 
   it("keeps verification codes and unrelated mail out of the feed", () => {
-    expect(analyze(email("Your verification code is 234567"), roles, role.id)).toBeNull();
+    expect(
+      analyze(receivedAt, email("Your verification code is 234567"), roles, role.id),
+    ).toBeNull();
     expect(
       analyze(
+        receivedAt,
         email("Your receipt is attached.", "Payment received", "sales@acme.com"),
         roles,
         null,
