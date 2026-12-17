@@ -21,7 +21,7 @@ import {
 } from "@/lib/api";
 import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useNavigate } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
@@ -99,6 +99,16 @@ function AuthenticatedOnboarding({
 }
 
 function AuthenticatedShell() {
+  const navigate = useNavigate();
+  useEffect(
+    () =>
+      window.nightswatchDesktop?.onOpenApplication((id) => {
+        setSettingsTab(null);
+        void navigate({ to: "/apps/$id", params: { id } });
+      }),
+    [navigate],
+  );
+
   // Keeps the SSE stream open so live events invalidate cached queries app-wide.
   useNightswatchEvents();
   const queryClient = useQueryClient();

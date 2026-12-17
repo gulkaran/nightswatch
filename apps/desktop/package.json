@@ -5,7 +5,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc && cp src/connect.html dist/",
+    "build": "tsc && esbuild src/main.ts --bundle --platform=node --external:electron --outfile=dist/main.js && cp src/connect.html dist/",
     "start": "electron .",
     "package": "node scripts/stage-server.mjs && electron-builder --mac",
     "typecheck": "tsc --noEmit",
@@ -21,6 +21,8 @@
     "electron-builder": "26.18.0",
     "@types/node": "^24",
     "typescript": "^5.8.2",
-    "vitest": "^3.1.1"
+    "vitest": "^3.1.1",
+    "@nightswatch/shared": "workspace:*",
+    "esbuild": "^0.25.12"
   }
 }

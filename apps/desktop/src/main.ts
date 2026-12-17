@@ -1,12 +1,15 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BrowserWindow, Menu, app, ipcMain, shell } from "electron";
+import { AttentionSnapshotSchema } from "@nightswatch/shared";
+import { BrowserWindow, Menu, Notification, app, ipcMain, shell } from "electron";
+import { createAttention } from "./attention";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
-import { navigation, partition } from "./window";
+import { focusWindow, navigation, partition } from "./window";
 
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
 const file = join(app.getPath("userData"), "connection.json");
+let quitting = false;
 let current: BrowserWindow | undefined;
 
 function show(origin: string | null, error = false) {
@@ -20,13 +23,53 @@ function show(origin: string | null, error = false) {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      ...(origin ? { partition: partition(origin) } : { preload: join(__dirname, "preload.js") }),
+      preload: join(__dirname, "preload.js"),
+      ...(origin
+        ? { partition: partition(origin), additionalArguments: [`--nightswatch-origin=${origin}`] }
+        : {}),
     },
   });
   const old = current;
   current = win;
   old?.destroy();
   const contents = win.webContents;
+  if (origin) {
+    const attention = createAttention(
+      (label) => app.dock?.setBadge(label),
+      ({ id, title, company }) => {
+        if (!Notification.isSupported()) return;
+        const notification = new Notification({
+          title: "Nightswatch",
+          body: `Application to ${title} at ${company} is ready to submit`,
+        });
+        notification.once("click", () => {
+          if (current !== win || navigation(origin, contents.getURL()) !== "allow") return;
+          focusWindow(win);
+          contents.send("open-application", id);
+        });
+        notification.show();
+      },
+    );
+    contents.ipc.on("attention", (event, input: unknown) => {
+      const frame = event.senderFrame;
+      if (
+        current !== win ||
+        !frame ||
+        frame !== contents.mainFrame ||
+        navigation(origin, frame.url) !== "allow"
+      )
+        return;
+      const snapshot = AttentionSnapshotSchema.safeParse(input);
+      if (snapshot.success) attention.update(snapshot.data);
+    });
+    win.once("closed", attention.reset);
+  }
+  win.on("close", (event) => {
+    if (process.platform === "darwin" && !quitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   contents.session.setPermissionRequestHandler((_wc, _permission, respond) => respond(false));
   contents.session.setPermissionCheckHandler(() => false);
   contents.setWindowOpenHandler(({ url }) => {
@@ -147,8 +190,12 @@ app.whenReady().then(() => {
   if (saved) void openConnection(saved);
   else show(null);
 });
+app.on("activate", () => {
+  if (current) focusWindow(current);
+});
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (event) => {
+  quitting = true;
   const pending = stopLocal();
   if (!pending) return;
   event.preventDefault();
