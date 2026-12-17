@@ -137,16 +137,16 @@ const AUTOSAVE_DELAY_MS = 600;
 
 type PromptSaveStatus = "idle" | "pending" | "saving" | "saved" | "empty" | "error";
 
+export type PromptChange = { stage: RoutableStage; prompt: string | null };
+
 export function PromptsSettingsPage({
   prompts,
-  isResetting,
+  inFlight,
   onSavePrompt,
-  onResetPrompt,
 }: {
   prompts: readonly StagePromptEntry[];
-  isResetting: boolean;
-  onSavePrompt: (stage: RoutableStage, prompt: string) => Promise<StagePromptEntry>;
-  onResetPrompt: (stage: RoutableStage) => Promise<StagePromptEntry>;
+  inFlight: PromptChange | undefined;
+  onSavePrompt: (input: PromptChange) => Promise<StagePromptEntry>;
 }) {
   const [selectedStage, setSelectedStage] = useState<RoutableStage>(
     prompts[0]?.stage ?? "extract_keywords",
@@ -155,19 +155,10 @@ export function PromptsSettingsPage({
   const activeStage = active?.stage ?? "extract_keywords";
   const activePrompt = active?.prompt ?? "";
 
-  const [draft, setDraft] = useState(activePrompt);
+  const [draft, setDraft] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<PromptSaveStatus>("idle");
-
   const pendingSave = useRef<{ timer: number; save: () => Promise<void> } | null>(null);
-  const savedBadgeTimerRef = useRef<number | null>(null);
-  const lastPersistedRef = useRef<{ stage: RoutableStage; prompt: string }>({
-    stage: activeStage,
-    prompt: activePrompt,
-  });
-  const latestDraftRef = useRef<{ stage: RoutableStage; prompt: string }>({
-    stage: activeStage,
-    prompt: activePrompt,
-  });
+  const revision = useRef(0);
 
   const clearPendingSave = useCallback(() => {
     const pending = pendingSave.current;
@@ -182,97 +173,59 @@ export function PromptsSettingsPage({
     if (save) void save();
   }, [clearPendingSave]);
 
-  const persistPrompt = async (stage: RoutableStage, promptText: string) => {
-    const trimmed = promptText.trim();
-    if (trimmed.length === 0) {
-      setSaveStatus("empty");
-      return;
-    }
-    if (
-      lastPersistedRef.current.stage === stage &&
-      lastPersistedRef.current.prompt.trim() === trimmed
-    ) {
-      return;
-    }
-
+  const persistPrompt = async (prompt: string | null) => {
+    const edit = revision.current;
     setSaveStatus("saving");
     try {
-      const entry = await onSavePrompt(stage, promptText);
-      if (lastPersistedRef.current.stage === stage) {
-        lastPersistedRef.current = { stage, prompt: entry.prompt };
-      }
-      if (
-        latestDraftRef.current.stage === stage &&
-        latestDraftRef.current.prompt.trim() === trimmed
-      ) {
-        setSaveStatus("saved");
-        if (savedBadgeTimerRef.current !== null) {
-          window.clearTimeout(savedBadgeTimerRef.current);
-        }
-        savedBadgeTimerRef.current = window.setTimeout(() => {
-          setSaveStatus((prev) => (prev === "saved" ? "idle" : prev));
-        }, 1800);
-      }
+      await onSavePrompt({ stage: activeStage, prompt });
+      if (edit !== revision.current) return;
+      if (prompt === null) setDraft(null);
+      setSaveStatus(prompt === null ? "idle" : "saved");
     } catch {
-      setSaveStatus("error");
+      if (edit === revision.current) setSaveStatus("error");
     }
   };
+
+  useEffect(() => flushPendingSave, [flushPendingSave]);
 
   useEffect(() => {
-    return () => {
-      flushPendingSave();
-      if (savedBadgeTimerRef.current !== null) {
-        window.clearTimeout(savedBadgeTimerRef.current);
-      }
-    };
-  }, [flushPendingSave]);
+    if (saveStatus !== "saved") return;
+    const timer = window.setTimeout(() => setSaveStatus("idle"), 1800);
+    return () => window.clearTimeout(timer);
+  }, [saveStatus]);
 
-  const handleSelectStage = (nextStage: RoutableStage) => {
-    if (nextStage === activeStage) {
-      return;
-    }
+  const handleSelectStage = (stage: RoutableStage) => {
+    if (stage === activeStage) return;
     flushPendingSave();
-    const nextEntry = prompts.find((item) => item.stage === nextStage);
-    const nextPrompt = nextEntry?.prompt ?? "";
-    setSelectedStage(nextStage);
-    setDraft(nextPrompt);
+    revision.current++;
+    setSelectedStage(stage);
+    setDraft(null);
     setSaveStatus("idle");
-    lastPersistedRef.current = { stage: nextStage, prompt: nextPrompt };
-    latestDraftRef.current = { stage: nextStage, prompt: nextPrompt };
   };
 
-  const handleDraftChange = (nextValue: string) => {
-    setDraft(nextValue);
-    latestDraftRef.current = { stage: activeStage, prompt: nextValue };
+  const handleDraftChange = (value: string) => {
+    revision.current++;
+    setDraft(value);
     clearPendingSave();
-
-    if (nextValue.trim().length === 0) {
+    if (!value.trim()) {
       setSaveStatus("empty");
       return;
     }
-
-    if (
-      lastPersistedRef.current.stage === activeStage &&
-      lastPersistedRef.current.prompt.trim() === nextValue.trim()
-    ) {
+    if (value.trim() === activePrompt.trim() && inFlight?.stage !== activeStage) {
       setSaveStatus("idle");
       return;
     }
-
     setSaveStatus("pending");
     pendingSave.current = {
       timer: window.setTimeout(flushPendingSave, AUTOSAVE_DELAY_MS),
-      save: () => persistPrompt(activeStage, nextValue),
+      save: () => persistPrompt(value),
     };
   };
 
-  const handleReset = async () => {
+  const handleReset = () => {
     clearPendingSave();
-    const entry = await onResetPrompt(activeStage);
-    setDraft(entry.prompt);
-    lastPersistedRef.current = { stage: activeStage, prompt: entry.prompt };
-    latestDraftRef.current = { stage: activeStage, prompt: entry.prompt };
-    setSaveStatus("idle");
+    revision.current++;
+    void persistPrompt(null);
   };
 
   if (!active) {
@@ -309,7 +262,7 @@ export function PromptsSettingsPage({
       <div className="overflow-hidden rounded-xl border border-border bg-card/60">
         <PromptMarkdownEditor
           resetKey={active.stage}
-          value={draft}
+          value={draft ?? activePrompt}
           ariaLabel={`${STAGE_META[active.stage].label} system prompt`}
           onChange={handleDraftChange}
           onBlur={flushPendingSave}
@@ -350,8 +303,8 @@ export function PromptsSettingsPage({
                 variant="ghost"
                 size="sm"
                 className="h-6 px-2 text-[11px]"
-                disabled={isResetting || !active.isCustom}
-                onClick={() => void handleReset()}
+                disabled={inFlight?.prompt === null || !active.isCustom}
+                onClick={handleReset}
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 Reset to default

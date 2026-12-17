@@ -86,11 +86,22 @@ try {
     await page.getByText("Saved", { exact: true }).waitFor();
     const saved = await readPrompt();
     await capture("custom");
-    const [reset] = await Promise.all([
-      page.waitForResponse(url),
-      button("Reset to default").click(),
-    ]);
-    await button("Raven Assistant").waitFor();
+    const held = Promise.withResolvers();
+    await page.route(url, async (route) => {
+      await held.promise;
+      await route.continue();
+    });
+    await Promise.all([page.waitForRequest(url), button("Reset to default").click()]);
+    await button("Keyword Extraction").click();
+    const other = role("textbox", "Keyword Extraction system prompt");
+    const before = await other.innerText();
+    const response = page.waitForResponse(url);
+    held.resolve();
+    const reset = await response;
+    await page.locator("header").getByText("Reset to default", { exact: true }).waitFor();
+    if ((await other.innerText()) !== before)
+      throw new Error("Raven reset replaced another prompt");
+    await button("Raven Assistant").click();
     const restored = await readPrompt();
     fs.writeFileSync(
       path.join(out, "raven-prompt.json"),

@@ -51,6 +51,7 @@ import { NotificationsSettingsPage } from "./NotificationsSettingsPage";
 import { JobDiscoverySettingsPage, ProfileSettingsPage } from "./ProfileDiscoveryPages";
 import {
   ModelRoutingSettingsPage,
+  type PromptChange,
   PromptsSettingsPage,
   ProvidersSettingsPage,
 } from "./ProvidersRoutingPromptsPages";
@@ -355,24 +356,15 @@ export function SettingsModal({
     },
   });
 
-  const { mutateAsync: savePrompt } = useMutation({
-    mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
-      updateStagePrompt(input.stage, { prompt: input.prompt }),
-    onSuccess: ({ entry }) => {
-      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-        prev
-          ? {
-              ...prev,
-              prompts: prev.prompts.map((item) => (item.stage === entry.stage ? entry : item)),
-            }
-          : prev,
-      );
+  const promptMutation = useMutation({
+    scope: { id: "stage-prompts" },
+    mutationFn: async ({ stage, prompt }: PromptChange) => {
+      const result = await (prompt === null
+        ? resetStagePrompt(stage)
+        : updateStagePrompt(stage, { prompt }));
+      return result.entry;
     },
-  });
-
-  const resetPromptMutation = useMutation({
-    mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
-    onSuccess: ({ entry }) => {
+    onSuccess: (entry, { prompt }) => {
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev
           ? {
@@ -381,7 +373,7 @@ export function SettingsModal({
             }
           : prev,
       );
-      flashSaved("Reset to default");
+      if (prompt === null) flashSaved("Reset to default");
     },
   });
 
@@ -759,14 +751,8 @@ export function SettingsModal({
                 {activeTab === "prompts" ? (
                   <PromptsSettingsPage
                     prompts={data.prompts}
-                    isResetting={resetPromptMutation.isPending}
-                    onSavePrompt={async (stage, prompt) =>
-                      (await savePrompt({ stage, prompt })).entry
-                    }
-                    onResetPrompt={async (stage) => {
-                      const result = await resetPromptMutation.mutateAsync(stage);
-                      return result.entry;
-                    }}
+                    inFlight={promptMutation.isPending ? promptMutation.variables : undefined}
+                    onSavePrompt={promptMutation.mutateAsync}
                   />
                 ) : null}
 

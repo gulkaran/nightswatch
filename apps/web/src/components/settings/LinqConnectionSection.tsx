@@ -13,8 +13,8 @@ import {
 } from "@/lib/api";
 import {
   type LinqConnectionConfig,
+  LinqRecipientSchema,
   type UpdateAppSettingsRequest,
-  UpdateAppSettingsRequestSchema,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, Copy, Download, KeyRound, Save, Terminal } from "lucide-react";
@@ -46,7 +46,7 @@ function connectionHint(linq: LinqConnectionConfig, keySaved: boolean) {
   return "Use a one-time code to pair your phone.";
 }
 
-function CopyButton({ value }: { value: string }) {
+function CopyButton({ value, label = value }: { value: string; label?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state === "idle") return;
@@ -63,7 +63,7 @@ function CopyButton({ value }: { value: string }) {
       <Button
         size="icon-sm"
         variant="ghost"
-        aria-label={state === "copied" ? "Copied" : `Copy ${value}`}
+        aria-label={state === "copied" ? "Copied" : `Copy ${label}`}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value);
@@ -150,17 +150,15 @@ function PairPhone({
         >
           {data.code}
         </output>
-        <CopyButton value={data.code} />
+        <CopyButton value={data.code} label="pairing code" />
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => code.mutate()}>
           New code
         </Button>
       </SettingsRow>
     );
   }
-  const changed = phone.trim() !== recipient;
-  const valid = UpdateAppSettingsRequestSchema.safeParse({
-    connections: { linq: { recipientHandle: phone } },
-  }).success;
+  const number = LinqRecipientSchema.safeParse(phone);
+  const changed = !number.success || number.data !== recipient;
   return (
     <div className="space-y-2 px-4 py-3">
       <label className="text-xs font-medium" htmlFor="linq-recipient">
@@ -180,8 +178,8 @@ function PairPhone({
         {changed ? (
           <Button
             size="sm"
-            disabled={disabled || !valid}
-            onClick={() => onChange({ recipientHandle: phone.trim() })}
+            disabled={disabled || !number.success}
+            onClick={() => number.success && onChange({ recipientHandle: number.data })}
           >
             Save number
           </Button>
@@ -192,7 +190,7 @@ function PairPhone({
         )}
       </div>
       <p className="text-2xs text-muted-foreground">
-        {valid
+        {number.success
           ? "Leave blank to pair the first private chat that sends the code."
           : "Include the country code, starting with +."}
       </p>
