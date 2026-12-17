@@ -9,12 +9,12 @@ Mission Control is the home page at `/` where you review filter-passing postings
 - `mc-sidebar` toggles the left sidebar, searches applications via **Search applications**, and filters by status, ATS, and company via **Filter applications**.
 - `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
 - `mc-paste-url` ingests a single supported ATS or company posting URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
-- `mc-dismiss` dismisses a finding or a whole company from **Recent Findings** with an undo toast. See [Dismiss and Dismiss company](./dismiss.md).
+- `mc-dismiss` dismisses a finding from **Recent Findings** with an undo toast. See [Dismiss and Dismiss company](./dismiss.md).
 - `mc-open-finding` opens a finding from **Recent Findings**. The first click creates its application through `POST /api/postings/<id>/application` and routes to `/apps/<id>`.
 - `mc-match-scores` shows each finding's deterministic match score, with companies and rows ordered by score. No model runs.
 - `mc-visit-checkpoint` advances `lastVisitedAt` via **Mark caught up** (`POST /api/runtime/visit`) and resets `sinceLastVisited` counters.
 - `mc-scan-now` triggers a manual board poll via **Scan Now** (`POST /api/scan`). While Auto Prepare is on, its `queuedPrepareIds` lists the new applications queued for Prepare.
-- `mc-prepare` queues a finding for Prepare from button `Prepare <title>` and shows its **Queued**, **Preparing**, or **Prepare failed** badge. Queued and running jobs list under `working` with `prepareStatus`. See [Prepare](./prepare.md).
+- `mc-prepare` opens a finding on the canvas. Click **Prepare Application** to queue it. See [Prepare](./prepare.md).
 - `mc-next-action` reveals each **Needs Your Action** row's next step on hover: button `Submit <title>` for an automatic board ready to submit, which queues the Submit Runner and reads **Queued to submit**, then **Submitting**, or link `Open posting <title>` for an assisted board or a CAPTCHA, sign-in, or unconfirmed submit. A row with unanswered fields shows neither. See [Submit Runner](./submit-runner.md).
 
 ## How to get to it (user POV)
@@ -47,5 +47,5 @@ Preconditions:
 - `PATCH /api/runtime` returns the full Mission Control payload, not only the runtime row.
 - Each `needsInput` entry carries a `needsInputReason`: `review_before_submit`, `extension_required`, `unresolved_fields`, `blocker_captcha`, `blocker_auth`, `blocker_submission_error`, or `submit_unconfirmed`. In `manual-review`, `app-ramp-senior-fe` reads `unresolved_fields` (**Answers need your input**), `app-notion-staff-pe` reads `review_before_submit` (**Ready for your review**), and the Workday application `app-acme-senior-swe` reads `extension_required` (**Finish in your browser**).
 - In `manual-review`, the sidebar **Working** group shows a count of `0` with no rows because seeded items are `app-notion-staff-pe`, `app-ramp-senior-fe`, and `app-acme-senior-swe` (all `needs_input`), and `app-vercel-design-eng` (`submitted`). Use `active-autopilot` when you need a `working` application (`app-linear-senior-pe`) in the sidebar.
-- `manual-review` also seeds Notion findings with no application and one dismissed Notion posting, so **Recent Findings** shows `Notion, 3 roles` while the seed holds four Notion postings.
+- `manual-review` also seeds Notion findings with no application and one dismissed Notion posting, so **Recent Findings** shows two individual Notion rows while the seed holds four Notion postings.
 - Collapsing the sidebar via **Toggle sidebar** hides the **Search applications** input until you expand the sidebar again.
