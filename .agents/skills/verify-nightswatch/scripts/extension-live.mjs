@@ -292,6 +292,7 @@ export async function driveExtension(flags, inspectFixture) {
         : []),
     ],
     viewport: { width: 1280, height: 1000 },
+    deviceScaleFactor: flags.deviceScaleFactor ?? 1,
   });
   try {
     // Playwright saves downloads under random names, and the debugger hands the page the saved
