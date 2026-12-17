@@ -1,4 +1,4 @@
-import { postingPath } from "@nightswatch/shared/submission-url";
+import { postingPath, smartRecruitersOneClick } from "@nightswatch/shared/submission-url";
 const greenhouseHost = /^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/;
 const routes: [RegExp, RegExp][] = [
   [greenhouseHost, /^\/[^/]+\/jobs\/(\d+)\/?$/],
@@ -33,8 +33,11 @@ const routes: [RegExp, RegExp][] = [
   ],
 ];
 
-export function launcherJob({ hostname, pathname, searchParams }: URL): string | null {
-  pathname = postingPath(pathname);
+export function launcherJob(url: URL): string | null {
+  const oneClick = smartRecruitersOneClick(url);
+  if (oneClick) return oneClick.externalId;
+  const { hostname, searchParams } = url;
+  const pathname = postingPath(url.pathname);
   const greenhouse =
     greenhouseHost.test(hostname) && pathname === "/embed/job_app" && searchParams.get("for")
       ? searchParams.get("token")
