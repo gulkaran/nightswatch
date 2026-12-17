@@ -1,0 +1,41 @@
+name: Desktop release
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Set desktop version from release tag
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm pkg set version="${GITHUB_REF_NAME#v}" --prefix apps/desktop
+      - run: pnpm run build
+      - run: node apps/desktop/scripts/stage-server.mjs
+      - name: Sign and notarize
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          pnpm --filter @nightswatch/desktop exec electron-builder --mac --arm64 --publish never -c.forceCodeSigning=true
+          app=apps/desktop/release/mac-arm64/Nightswatch.app
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: apps/desktop/release
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.dmg *.zip latest-mac.yml *.blockmap
