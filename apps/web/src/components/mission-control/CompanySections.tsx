@@ -263,7 +263,7 @@ function FindingRowBody({ finding }: { finding: Finding }) {
         <CompanyAvatar
           company={finding.company}
           logoUrl={finding.companyLogoUrl}
-          className="h-7 w-7 shrink-0 rounded-lg text-xs"
+          className="h-8 w-8 shrink-0 rounded-lg text-xs"
         />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="truncate text-[13px] font-medium text-foreground">{finding.title}</div>
