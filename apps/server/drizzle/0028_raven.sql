@@ -41,7 +41,6 @@ CREATE TABLE linq_pairing_codes (
   expires_at TEXT NOT NULL
 );
 --> statement-breakpoint
--- Capture every transition, including interrupted submit recovery, in the source transaction.
 CREATE TRIGGER application_needs_input AFTER UPDATE OF status ON applications
 WHEN OLD.status <> 'needs_input' AND NEW.status = 'needs_input' AND NEW.needs_input_reason IS NOT NULL
 BEGIN

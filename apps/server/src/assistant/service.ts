@@ -17,7 +17,6 @@ import { usageRecorder } from "../usage/record.js";
 import { type Conversation, history } from "./history.js";
 import { ActionSchema, executeTool } from "./tools.js";
 
-// Run the model in an empty working directory. Nightswatch executes the validated queries.
 const restrictedCli: CliExecutor = async (spec, options) => {
   const cwd = await mkdtemp(join(tmpdir(), "nw-raven-"));
   const flags =
@@ -49,7 +48,6 @@ const restrictedCli: CliExecutor = async (spec, options) => {
             '{"mcpServers":{}}',
           ]
         : ["--mode", "plan", "--sandbox", "--disable-slash-commands"];
-  // Use the provider’s subscription session even on a developer machine with API keys set.
   const env = { ...process.env };
   for (const key of [
     "OPENAI_API_KEY",

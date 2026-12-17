@@ -1,25 +1,24 @@
-import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import { runListener } from "./listener.js";
 
-vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
+const spawn = vi.hoisted(() => vi.fn<() => ReturnType<typeof child>>());
+vi.mock("node:child_process", () => ({ spawn }));
+
+function child() {
+  return Object.assign(new EventEmitter(), { stdout: new PassThrough(), kill: vi.fn() });
+}
 
 it("runs only the saved credential, backs off after crashes and stops the current CLI", async () => {
   vi.useFakeTimers();
-  const child = () =>
-    Object.assign(new EventEmitter(), { stdout: new PassThrough(), kill: vi.fn() });
   const first = child();
   const second = child();
-  const start = vi.mocked(spawn);
-  start
-    .mockReturnValueOnce(first as unknown as ReturnType<typeof spawn>)
-    .mockReturnValueOnce(second as unknown as ReturnType<typeof spawn>);
+  spawn.mockReturnValueOnce(first).mockReturnValueOnce(second);
   const health = vi.fn();
   const stop = runListener("mock-token", vi.fn(), health);
   try {
-    expect(start).toHaveBeenCalledWith(
+    expect(spawn).toHaveBeenCalledWith(
       "linq",
       ["webhooks", "listen", "--events", "message.received", "--json"],
       expect.objectContaining({
@@ -32,9 +31,9 @@ it("runs only the saved credential, backs off after crashes and stops the curren
     first.emit("close", 1);
     expect(health).toHaveBeenCalledWith(false);
     await vi.advanceTimersByTimeAsync(999);
-    expect(start).toHaveBeenCalledOnce();
+    expect(spawn).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
-    expect(start).toHaveBeenCalledTimes(2);
+    expect(spawn).toHaveBeenCalledTimes(2);
     second.stdout.write("Listening for events...\n");
     expect(health).toHaveBeenLastCalledWith(true);
   } finally {
@@ -44,5 +43,5 @@ it("runs only the saved credential, backs off after crashes and stops the curren
     vi.useRealTimers();
   }
   expect(second.kill).toHaveBeenCalledWith("SIGTERM");
-  expect(start).toHaveBeenCalledTimes(2);
+  expect(spawn).toHaveBeenCalledTimes(2);
 });

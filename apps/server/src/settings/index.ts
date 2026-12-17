@@ -194,13 +194,6 @@ export function getAppSettings(db: AppDatabase): AppSettings {
   return defaults;
 }
 
-/** The configured destination at enqueue time. A new pairing cannot inherit unsent mail. */
-export function notificationRoute(settings: AppSettings) {
-  const { linq } = settings.connections;
-  return { channel: "linq", pairedAt: linq.enabled && linq.chatId ? linq.pairedAt : null };
-}
-
-/** Only the pairing flow may bind a chat. Settings edits may revoke that binding. */
 export function patchAppSettings(db: AppDatabase, input: UpdateAppSettingsRequest) {
   const patch = input.connections?.linq;
   if (!patch) return updateAppSettings(db, input);

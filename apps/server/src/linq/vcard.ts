@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 
-// 192px copy of the Nightswatch crow, shipped with the server.
 const photo = readFileSync(new URL("../../assets/raven.png", import.meta.url)).toString("base64");
 export function ravenVCard(senderPhoneNumber: string) {
   if (!/^\+[1-9]\d{6,14}$/.test(senderPhoneNumber)) throw new Error("Invalid sender number");

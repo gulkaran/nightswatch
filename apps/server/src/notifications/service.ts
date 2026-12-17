@@ -4,20 +4,21 @@ import { asc, desc, eq } from "drizzle-orm";
 
 import type { AppDatabase } from "../db/client.js";
 import { notifications as alerts } from "../db/schema.js";
-import { getAppSettings, notificationRoute } from "../settings/index.js";
+import { getAppSettings } from "../settings/index.js";
 import { type DeliveryChannel, type Draft, preferences } from "./types.js";
 
-// Durable outbox. Inserts participate in the source transaction. Only committed rows are sent.
 export function enqueue(db: AppDatabase, draft: Draft) {
   const settings = getAppSettings(db);
-  const route = notificationRoute(settings);
-  const enabled = settings.notifications[preferences[draft.kind]] && route.pairedAt;
+  const { linq } = settings.connections;
+  const pairedAt = linq.enabled && linq.chatId ? linq.pairedAt : null;
+  const enabled = settings.notifications[preferences[draft.kind]] && pairedAt;
   db.insert(alerts)
     .values({
       ...draft,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
-      ...route,
+      channel: "linq",
+      pairedAt,
       status: enabled ? "pending" : "skipped",
     })
     .onConflictDoNothing()
