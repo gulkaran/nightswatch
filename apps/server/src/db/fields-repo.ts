@@ -26,6 +26,7 @@ function toApplicationField(row: FieldRow): ApplicationField {
     field: {
       key: row.fieldKey,
       label: row.label,
+      helpText: row.helpText ?? undefined,
       kind: row.kind,
       required: row.required,
       source: row.schemaSource,
@@ -113,6 +114,7 @@ export function upsertFormFields(
     fields.forEach((field, index) => {
       const schemaColumns = {
         label: field.label,
+        helpText: field.helpText ?? null,
         kind: field.kind,
         required: field.required,
         optionsJson: field.options === null ? null : JSON.stringify(field.options),
@@ -246,6 +248,7 @@ export function recordSubmittedValues(
           fieldKey,
           position: nextPosition++,
           label: field.label,
+          helpText: field.helpText ?? null,
           kind: field.kind,
           required: field.required,
           optionsJson: field.options === null ? null : JSON.stringify(field.options),

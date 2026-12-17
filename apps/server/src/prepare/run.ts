@@ -205,10 +205,6 @@ function storePageFields(db: AppDatabase, applicationId: string, pageFields: rea
     replace: false,
     now: new Date().toISOString(),
   });
-  const requested = new Set(pageFields.map((field) => field.key));
-  return listApplicationFields(db, applicationId)
-    .filter((entry) => requested.has(entry.field.key) && entry.answer.origin === null)
-    .map((entry) => entry.field.key);
 }
 
 function requestedFields(db: AppDatabase, applicationId: string, pageFields: readonly FormField[]) {
@@ -224,8 +220,13 @@ export function resolvePageProfile(
   pageFields: readonly FormField[],
 ): ResolveProfileResponse {
   const result = deps.db.transaction(() => {
-    const fieldKeys = storePageFields(deps.db, applicationId, pageFields);
-    const { toDraft } = resolveProfileAnswers({ db: deps.db, applicationId, fieldKeys });
+    storePageFields(deps.db, applicationId, pageFields);
+    const { toDraft } = resolveProfileAnswers({
+      db: deps.db,
+      applicationId,
+      fieldKeys: pageFields.map((field) => field.key),
+      refreshProfile: true,
+    });
     refreshPreparedNeedsInput(deps.db, applicationId);
     const pending = new Set(toDraft.map((field) => field.key));
     return {
@@ -247,7 +248,10 @@ export async function draftPageFields(
   applicationId: string,
   pageFields: readonly FormField[],
 ): Promise<ApplicationField[]> {
-  const unanswered = storePageFields(deps.db, applicationId, pageFields);
+  storePageFields(deps.db, applicationId, pageFields);
+  const unanswered = requestedFields(deps.db, applicationId, pageFields)
+    .filter((entry) => entry.answer.origin === null)
+    .map((entry) => entry.field.key);
   try {
     if (unanswered.length > 0) {
       await draftApplicationAnswers(deps, applicationId, unanswered, true);

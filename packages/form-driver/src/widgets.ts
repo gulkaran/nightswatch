@@ -50,7 +50,7 @@ export interface AdapterEnv {
 }
 
 /** `ok: false` means the page offers nothing that answers the value, so nothing was chosen. */
-export type WriteResult = { ok: true } | { ok: false; reason: string };
+export type WriteResult = { ok: true } | { ok: false; reason: string; offered?: FieldOption[] };
 
 /** Drives one field's widget: writes a typed value and reads back the typed value it holds. */
 export interface Adapter {
@@ -472,10 +472,13 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
           option = await query(fallback, [fallback], actuator);
         }
         if (!option) {
+          const offered = offeredOptions(input);
           await dismiss(actuator);
-          return cannot(
-            `Searching "${search.query}" offered none of ${JSON.stringify(search.accept)}${search.fallbackOptionLabel ? ` and no "${search.fallbackOptionLabel}"` : ""}`,
-          );
+          return {
+            ok: false,
+            offered,
+            reason: `Searching "${search.query}" offered none of ${JSON.stringify(search.accept)}${search.fallbackOptionLabel ? ` and no "${search.fallbackOptionLabel}"` : ""}`,
+          };
         }
         await commit(option, actuator);
         return OK;
@@ -609,23 +612,34 @@ async function openList(button: HTMLElement, actuator: Actuator, timing: Timing)
   }
 }
 
+function offeredOptions(input: HTMLElement): FieldOption[] {
+  const rows = optionsOf(input);
+  if (rows.some((row) => Number(row.getAttribute("aria-setsize")) > rows.length)) return [];
+  const labels = rows.map(optionText).filter(Boolean);
+  return new Set(labels).size === labels.length
+    ? labels.map((label) => ({ id: label, label }))
+    : [];
+}
+
 /**
  * The options a list button offers. Its listbox renders only while it is open, so this opens it,
  * reads each option's label as its id, and closes it again.
  */
 export async function listOptions(
-  widget: Extract<Widget, { kind: "list_button" }>,
+  widget: Extract<Widget, { kind: "list_button" | "combobox" }>,
   actuator: Actuator,
   timing: Timing,
 ): Promise<FieldOption[]> {
-  const { button } = widget;
-  await openList(button, actuator, timing);
-  const labels = optionsOf(button)
-    .map(optionText)
-    .filter((label) => label.length > 0);
-  await actuator.press(button, "Escape");
-  await waitUntil(() => optionsOf(button).length === 0, timing);
-  return labels.map((label) => ({ id: label, label }));
+  const button = widget.kind === "combobox" ? widget.input : widget.button;
+  const probe = widget.kind === "combobox" ? { ...timing, timeoutMs: timing.quietMs } : timing;
+  if (isOpen(button)) return offeredOptions(button);
+  try {
+    await openList(button, actuator, probe);
+    return offeredOptions(button);
+  } finally {
+    await actuator.press(button, "Escape");
+    await waitUntil(() => optionsOf(button).length === 0, probe);
+  }
 }
 
 function listButtonAdapter(

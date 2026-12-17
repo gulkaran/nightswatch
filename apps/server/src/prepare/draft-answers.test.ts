@@ -9,12 +9,13 @@ import {
   listApplicationFields,
   updateFieldAnswerByUser,
   upsertFormFields,
+  writeFieldAnswers,
 } from "../db/fields-repo.js";
 import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
-import { draftAnswers, reviseAnswerText } from "./draft-answers.js";
+import { draftAnswers, resolveProfileAnswers, reviseAnswerText } from "./draft-answers.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 const APP_ID = "app-linear-senior-pe";
@@ -422,6 +423,7 @@ describe("draftAnswers", () => {
         {
           key: "worked_here",
           label: "Have you previously worked at Linear?",
+          helpText: "Include temporary and contingent roles.",
           required: true,
           source: "api",
           kind: "single_choice",
@@ -447,11 +449,86 @@ describe("draftAnswers", () => {
 
     const [prompt = "", system = ""] = [runner.prompts[0], runner.systemPrompts[0]];
     expect(draftedKeys(prompt)).toEqual(["worked_here"]);
+    expect(prompt).toContain("Include temporary and contingent roles.");
     expect(prompt).toContain("## Resume\nAlex Rivera");
     expect(prompt).toContain("Led frontend architecture for a multi-tenant developer console");
     // Absence from the resume answers the question; it isn't a missing fact.
     expect(system).toContain("The resume's experience is the candidate's employment history.");
     expect(system).toContain('answer "No" for a company it doesn\'t list');
+  });
+
+  it("refreshes profile facts without redrafting cached text or overwriting manual edits", async () => {
+    const { db } = await setup();
+    const fields = ["ZIP Code", "Address Line 1", "Why this role?", "County"].map(
+      (label): FormField => ({
+        key: label,
+        label,
+        source: "page",
+        kind: "text",
+        required: true,
+        options: null,
+      }),
+    );
+    upsertFormFields(db, APP_ID, fields, { replace: false, now: new Date().toISOString() });
+    writeFieldAnswers(
+      db,
+      APP_ID,
+      new Map<string, FieldAnswer>([
+        ["ZIP Code", { status: "ready", origin: "ai", value: { kind: "text", text: "M" } }],
+        [
+          "Address Line 1",
+          { status: "ready", origin: "profile", value: { kind: "text", text: "Old address" } },
+        ],
+        [
+          "Why this role?",
+          { status: "ready", origin: "ai", value: { kind: "text", text: "Already drafted" } },
+        ],
+        [
+          "County",
+          { status: "ready", origin: "user", value: { kind: "text", text: "Manual county" } },
+        ],
+      ]),
+      new Date().toISOString(),
+    );
+    db.update(candidateProfiles)
+      .set({
+        detailsJson: JSON.stringify({
+          address: {
+            line1: "12 Oak St",
+            line2: "",
+            city: "Ottawa",
+            region: "Ontario",
+            postalCode: "K1A 0B1",
+            country: "Canada",
+            county: "",
+          },
+        }),
+      })
+      .run();
+    const refreshed = resolveProfileAnswers({
+      db,
+      applicationId: APP_ID,
+      fieldKeys: fields.map((field) => field.key),
+      refreshProfile: true,
+    });
+    expect(refreshed.toDraft).toEqual([]);
+    const saved = listApplicationFields(db, APP_ID);
+    expect(answerOf(saved, "ZIP Code")).toMatchObject({
+      origin: "profile",
+      value: { text: "K1A 0B1" },
+    });
+    expect(answerOf(saved, "Address Line 1")).toMatchObject({
+      origin: "profile",
+      value: { text: "12 Oak St" },
+    });
+    expect(answerOf(saved, "Why this role?")).toMatchObject({
+      origin: "ai",
+      value: { text: "Already drafted" },
+    });
+    expect(answerOf(saved, "County")).toMatchObject({
+      origin: "user",
+      value: { text: "Manual county" },
+    });
   });
 
   it("never overwrites a user's answer and drafts only the requested fields", async () => {

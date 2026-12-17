@@ -13,6 +13,7 @@ import {
   reconciled,
   retryResume,
 } from "./lib/frame.js";
+import { NUMBERED_LINK, expandLinkRows } from "./lib/link-rows.js";
 import {
   type FillReply,
   type FrameEvent,
@@ -166,6 +167,7 @@ function updateOverlays() {
 async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Promise<FillReply> {
   const { applicationId } = job;
   const previous = new Map(pending);
+  if (!drafting) await expandLinkRows(document, layoutFor(job), job.linkCount ?? 0);
   if (drafting) {
     const fields = job.fields
       .filter(({ field }) => previous.has(field.key))
@@ -207,6 +209,12 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
     },
     shouldFill: ({ field, page, gap }) => {
       if (pending.has(field.key)) return false;
+      if (
+        page.widget.kind === "text" &&
+        NUMBERED_LINK.test(field.label.trim()) &&
+        page.widget.input.value.trim()
+      )
+        return false;
       if (!drafting || gap) {
         if (field.kind === "file") wroteResume = true;
         return true;

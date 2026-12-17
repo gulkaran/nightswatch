@@ -576,6 +576,21 @@ export const EducationEntrySchema = z.object({
 });
 export type EducationEntry = z.infer<typeof EducationEntrySchema>;
 
+export const ApplicationFacts = {
+  address: z
+    .object({
+      line1: z.string().trim(),
+      line2: z.string().trim(),
+      city: z.string().trim(),
+      region: z.string().trim(),
+      postalCode: z.string().trim(),
+      country: z.string().trim(),
+      county: z.string().trim(),
+    })
+    .optional(),
+  conflictOfInterest: YesNoUnknownSchema.optional(),
+};
+
 export const CandidateProfileDetailsSchema = z.object({
   phone: z.string().default(""),
   linkedin: z.string().default(""),
@@ -592,6 +607,7 @@ export const CandidateProfileDetailsSchema = z.object({
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().default(""),
+  ...ApplicationFacts,
   demographics: CandidateDemographicsSchema.default({}),
   education: z.array(EducationEntrySchema).default([]),
   skills: z.array(z.string().min(1)).default([]),
@@ -620,6 +636,7 @@ export const CandidateProfileSchema = z.object({
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().default(""),
+  ...ApplicationFacts,
   demographics: CandidateDemographicsSchema.default({}),
   education: z.array(EducationEntrySchema).default([]),
   skills: z.array(z.string().min(1)).default([]),

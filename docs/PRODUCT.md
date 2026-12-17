@@ -52,6 +52,7 @@ The Nightswatch Chrome extension (`apps/extension`) fills prepared applications 
 The side panel matches the tab and its frames to a stored posting. For a prepared application, it lists the step’s missing required fields.
 
 - **Autofill** fills profile details and stored answers and attaches the tailored resume across frames. Nightswatch then drafts remaining questions in the background. The panel shows how many answers are in progress. A spinning ring marks each pending text question. Verified fields flash green and fields needing attention get an amber outline.
+- On generic forms, Autofill reads field instructions and available choices. Numbered links use your website, LinkedIn and GitHub in order. Set **Profile > Conflict of interest** to **No** to answer direct disclosure questions with “No”. An unspecified preference leaves the decision to you.
 - Click the crow on an AI-filled text answer to see its edit history. Type an instruction and press Enter to revise the current text, including any manual edits. Shift+Enter adds a line. **Undo** restores the previous text on the page. The engine keeps the revision and chat history.
 - **Mark as Submitted** records an application you already sent if the extension missed the employer’s confirmation. It also works after a reload when no fill reports remain.
 
@@ -130,10 +131,10 @@ The floating context card shows **Prepare** while the application has not been p
 
 ## Settings
 
-Settings exposes ten configuration areas for the daemon and candidate profile.
+Settings saves edits automatically. Connection credentials save when you leave the field or press Enter. Actions such as testing a connection, pairing a browser, and resetting a prompt still require a click.
 
 - **General** controls background work, **Auto Prepare**, **Auto Submit**, time zone, and language.
-- **Profile** stores a single candidate profile in the initial build. It holds contact information, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
+- **Profile** stores a single candidate profile in the initial build. It holds contact information, mailing address, conflict-of-interest and demographic preferences, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
 - **Job Discovery** configures target roles, seniority, locations, remote and hybrid preferences, compensation, polling interval (default 15 minutes), how many days closed postings are kept before deletion (default 7), and optional daily submission cap.
 - **Appearance** selects light, dark, or custom themes with SF Pro typography and crisp density.
 - **Notifications** sends Linq alerts only when an application enters **Needs Your Input**. Email alerts and periodic recaps are out of scope for the initial build.
