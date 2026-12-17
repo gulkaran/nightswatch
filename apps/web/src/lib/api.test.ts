@@ -90,6 +90,8 @@ function makeMissionControlResponse(
     lastVisitedAt: "2026-12-04T20:00:00Z",
     sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
     activity: {
+      today: "2026-12-16",
+      nextDayAt: "2026-12-17T05:00:00.000Z",
       days: [{ date: "2026-12-04", count: 2 }],
       totalSubmitted: 2,
       totalMatched: 5,

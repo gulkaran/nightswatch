@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { Temporal } from "@js-temporal/polyfill";
 import {
   type ApplicationBucket,
   type ApplicationDetail,
@@ -46,6 +47,7 @@ import {
 } from "@nightswatch/shared";
 import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { getAppSettings } from "../settings/index.js";
 import {
   type CandidateSignals,
   parseSkillTagsJson,
@@ -332,28 +334,6 @@ export function listApplications(
   return listApplicationsWithScoring(db, filters, createScoringContextLoader(db), Date.now());
 }
 
-function toUtcDateKey(iso: string | null): string | null {
-  if (!iso) {
-    return null;
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return date.toISOString().slice(0, 10);
-}
-
-function toUtcMonthIndex(iso: string | null): number | null {
-  if (!iso) {
-    return null;
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return date.getUTCFullYear() * 12 + date.getUTCMonth();
-}
-
 /**
  * Open, undismissed postings that passed the filter and have not been actioned on yet, newest
  * posted first (`publishedAt ?? discoveredAt` descending, breaking ties by match score). Postings
@@ -465,13 +445,18 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     return timestamp > lastVisited;
   };
 
-  const currentYear = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth();
-  const currentMonthIndex = currentYear * 12 + currentMonth;
-  const previousMonthIndex = currentMonthIndex - 1;
-  const currentMonthStartIso = new Date(Date.UTC(currentYear, currentMonth, 1)).toISOString();
-  const nextMonthStartIso = new Date(Date.UTC(currentYear, currentMonth + 1, 1)).toISOString();
-  const prevMonthStartIso = new Date(Date.UTC(currentYear, currentMonth - 1, 1)).toISOString();
+  const { timezone } = getAppSettings(db);
+  const today = Temporal.Instant.fromEpochMilliseconds(nowMs)
+    .toZonedDateTimeISO(timezone)
+    .toPlainDate();
+  const month = today.with({ day: 1 });
+  const previousMonth = month.subtract({ months: 1 });
+  const nextMonth = month.add({ months: 1 });
+  const startIso = (date: Temporal.PlainDate) =>
+    date.toZonedDateTime(timezone).toInstant().toString({ fractionalSecondDigits: 3 });
+  const currentMonthStartIso = startIso(month);
+  const nextMonthStartIso = startIso(nextMonth);
+  const prevMonthStartIso = startIso(previousMonth);
 
   const matchedStats = db
     .select({
@@ -499,27 +484,32 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     matched: matchedStats?.sinceLastVisitedMatched ?? 0,
   };
 
+  const monthKey = month.toString();
+  const previousMonthKey = previousMonth.toString();
+  const nextMonthKey = nextMonth.toString();
   const dailyCounts = new Map<string, number>();
   let totalSubmitted = 0;
   let submittedThisMonth = 0;
   let submittedPrevMonth = 0;
 
   for (const app of allApps) {
-    const dateKey = toUtcDateKey(app.submittedAt);
-    if (!dateKey) {
-      continue;
-    }
+    if (!app.submittedAt) continue;
+    const dateKey = Temporal.Instant.from(app.submittedAt)
+      .toZonedDateTimeISO(timezone)
+      .toPlainDate()
+      .toString();
     totalSubmitted += 1;
     dailyCounts.set(dateKey, (dailyCounts.get(dateKey) ?? 0) + 1);
-    const monthIndex = toUtcMonthIndex(app.submittedAt);
-    if (monthIndex === currentMonthIndex) {
+    if (dateKey >= monthKey && dateKey < nextMonthKey) {
       submittedThisMonth += 1;
-    } else if (monthIndex === previousMonthIndex) {
+    } else if (dateKey >= previousMonthKey && dateKey < monthKey) {
       submittedPrevMonth += 1;
     }
   }
 
   const activity = {
+    today: today.toString(),
+    nextDayAt: startIso(today.add({ days: 1 })),
     days: Array.from(dailyCounts.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, count]) => ({ date, count })),

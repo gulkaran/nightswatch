@@ -245,7 +245,10 @@ export function SettingsModal({
         };
       });
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, patch) => {
+      if (patch.timezone) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      }
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev ? { ...prev, settings: updated } : prev,
       );

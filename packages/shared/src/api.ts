@@ -127,6 +127,8 @@ export const ActivityDaySchema = z.object({
 export type ActivityDay = z.infer<typeof ActivityDaySchema>;
 
 export const MissionControlActivitySchema = z.object({
+  today: ActivityDaySchema.shape.date,
+  nextDayAt: z.string().datetime(),
   days: z.array(ActivityDaySchema),
   totalSubmitted: z.number().int().nonnegative(),
   totalMatched: z.number().int().nonnegative(),
@@ -550,7 +552,19 @@ export const SettingsResponseSchema = ConnectionSecretsResponseSchema.extend({
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
 export const UpdateAppSettingsRequestSchema = z.object({
-  timezone: z.string().trim().min(1).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((timeZone) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone });
+        return true;
+      } catch {
+        return false;
+      }
+    }, "Invalid time zone")
+    .optional(),
   language: z.string().trim().min(1).optional(),
   theme: ThemePreferenceSchema.optional(),
   font: FontPreferenceSchema.optional(),

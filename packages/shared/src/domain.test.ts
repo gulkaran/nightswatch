@@ -238,6 +238,8 @@ describe("API schemas", () => {
       lastVisitedAt: NOW,
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
       activity: {
+        today: "2026-12-16",
+        nextDayAt: "2026-12-17T05:00:00.000Z",
         days: [{ date: "2026-04-15", count: 2 }],
         totalSubmitted: 2,
         totalMatched: 5,

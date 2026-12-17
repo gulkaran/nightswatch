@@ -27,7 +27,7 @@ import {
   TailorResumeResponseSchema,
   UsageResponseSchema,
 } from "@nightswatch/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs } from "../ats/harvest/test-web.js";
 import { addBoard } from "../boards/repo.js";
@@ -133,6 +133,52 @@ function parseSseDataLines(chunk: string): unknown[] {
 }
 
 describe("HTTP API & SSE", () => {
+  it("groups activity and month totals by the configured calendar across midnight and DST", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    const setZone = (timezone: string) =>
+      app.request("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ timezone }),
+      });
+    const read = async () =>
+      MissionControlResponseSchema.parse(await (await app.request("/api/mission-control")).json());
+    try {
+      expect((await setZone("Invalid/Zone")).status).toBe(400);
+      expect((await setZone("America/Toronto")).status).toBe(200);
+      const submit = handle.sqlite.prepare("UPDATE applications SET submitted_at = ? WHERE id = ?");
+      submit.run("2026-12-17T02:29:39.730Z", "app-vercel-design-eng");
+      submit.run("2026-12-01T04:59:59.999Z", "app-anthropic-fs");
+      submit.run("2026-12-01T05:00:00.000Z", "app-airbnb-staff-infra");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-17T02:30:00Z"));
+      const local = await read();
+      expect(local.activity).toMatchObject({
+        today: "2026-12-16",
+        nextDayAt: "2026-12-17T05:00:00.000Z",
+        days: [
+          { date: "2026-11-30", count: 1 },
+          { date: "2026-12-01", count: 1 },
+          { date: "2026-12-16", count: 1 },
+        ],
+      });
+      expect(local.thisMonth).toMatchObject({ submitted: 2, submittedDelta: 1 });
+      vi.setSystemTime(new Date("2026-03-08T05:00:00Z"));
+      expect((await read()).activity.nextDayAt).toBe("2026-03-09T04:00:00.000Z");
+      vi.setSystemTime(new Date("2026-11-01T04:00:00Z"));
+      expect((await read()).activity.nextDayAt).toBe("2026-11-02T05:00:00.000Z");
+      vi.setSystemTime(new Date("2026-12-17T02:30:00Z"));
+      expect((await setZone("UTC")).status).toBe(200);
+      const utc = await read();
+      expect(utc.activity.today).toBe("2026-12-17");
+      expect(utc.thisMonth.submitted).toBe(3);
+    } finally {
+      vi.useRealTimers();
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
   it("reports cache-adjusted costs and distinguishes missing usage from zero", async () => {
     const { app, handle } = createTestHarness({ scenario: "onboarded" });
     try {
