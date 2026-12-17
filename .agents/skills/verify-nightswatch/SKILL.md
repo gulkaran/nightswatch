@@ -135,6 +135,15 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - The options page (`chrome-extension://<id>/options.html`) has fields `Nightswatch address`, `Pairing code`, and `This browser's name`, buttons `Pair` and `Forget this pairing`, and status `#connection-status`.
 - The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify **Autofilling…** with its inline spinner, automatic drafting, DOM values, missing fields, the PDF preview, and **Mark as Submitted**.
 
+For a [live board sweep](features/extension.md#live-board-sweep), build once, then run one worker per posting with a distinct output directory. The worker manages launch, doctor, pairing, Autofill and teardown. It uses a synthetic onboarded profile and local provider doubles. Set `CHROMIUM` if Chrome for Testing is outside the Playwright cache.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/verify-board.mjs \
+  --source "$SOURCE" --url "$POSTING_URL" --out-dir "$EVIDENCE_DIR"
+```
+
+Run `node --test .agents/skills/verify-nightswatch/scripts/board-guard.test.mjs` after changing request handling. Read `scorecard.json`, `page.png` and `audit.json`. Check local upload receipts and compare final answers with the page. Stop at authentication or CAPTCHA. Never relax the write guard to get past a blocked call.
+
 For [generic applications](features/extension.md#generic-application-fixture), use a fresh `generic-apply` instance per mode. Run `node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EVIDENCE_DIR" "$CHROMIUM" change` and repeat with `keep`, `drop`, `debugger` and `reject`. Each uses the unpacked extension and a local shadow DOM fixture.
 
 For [progressive Autofill and inline chat](features/extension.md#progressive-autofill-and-inline-chat), set up the Atlas probe before launching a fresh `generic-apply` server, then run `node .agents/skills/verify-nightswatch/scripts/extension-inline.mjs "$RUN_DIR" "$CHROMIUM" change`. Repeat on a fresh instance with `debugger`.

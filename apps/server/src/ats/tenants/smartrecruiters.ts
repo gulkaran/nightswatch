@@ -1,4 +1,5 @@
 import { NormalizedAtsPostingSchema } from "@nightswatch/shared";
+import { smartRecruitersOneClick } from "@nightswatch/shared/submission-url";
 import { z } from "zod";
 import {
   type AtsFetchOptions,
@@ -110,9 +111,14 @@ async function detail(params: FetchPostingParams, options?: AtsFetchOptions, lis
   });
 }
 
+const board = pathBoard(hosts, /^\/(\d+)(?:-[^/]+)?(?:\/apply)?\/?$/);
+
 export const smartrecruitersAdapter: TenantAdapter = {
   source: "smartrecruiters",
-  ...pathBoard(hosts, /^\/(\d+)(?:-[^/]+)?(?:\/apply)?\/?$/),
+  crawlPatterns: board.crawlPatterns,
+  parseUrl(url) {
+    return smartRecruitersOneClick(url) ?? board.parseUrl(url);
+  },
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
   pollIntervalMs: 60 * 60_000,

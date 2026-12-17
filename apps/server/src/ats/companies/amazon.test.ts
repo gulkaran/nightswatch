@@ -222,6 +222,8 @@ describe("amazon adapter", () => {
       "https://www.amazon.jobs/jobs/10626059",
       "https://www.amazon.jobs/en-gb/jobs/10626059/sr-software-development-engineer?cmpid=SPLICX0248M",
       "https://amazon.jobs/en/jobs/10626059",
+      "https://atoz.amazon/en-us/jobs/job/10626059#origurl=ignored",
+      "https://atoz.amazon/jobs/job/10626059",
       "https://account.amazon.jobs/jobs/10626059/apply",
       "https://account.amazon.jobs/en-US/applicant/jobs/10626059/apply",
     ]) {

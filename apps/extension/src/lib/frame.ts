@@ -137,7 +137,7 @@ export async function fillFrame(
     };
   }
   clearFlags(doc);
-  const drafted: PlannedField[] = [];
+  const drafted = new Map<string, PlannedField>();
   const { draft } = options;
   const prior = heldResume(doc, job);
   const report = await fill({
@@ -152,7 +152,7 @@ export async function fillFrame(
           for (const { key, answer } of answers) {
             const field = gaps.find((gap) => gap.key === key);
             if (field) {
-              drafted.push({ field, answer });
+              drafted.set(key, { field, answer });
             }
           }
           return answers;
@@ -164,13 +164,10 @@ export async function fillFrame(
   });
   const after: FrameJob = {
     ...job,
-    fields: [
-      ...job.fields.filter((entry) => !drafted.some((d) => d.field.key === entry.field.key)),
-      ...drafted,
-    ],
+    fields: [...job.fields.filter((entry) => !drafted.has(entry.field.key)), ...drafted.values()],
   };
   if (report) {
-    verifyResume(doc, after, report, !prior && !!files.tailored_resume);
+    verifyResume(doc, after, report, prior, !!files.tailored_resume);
     flagReport(doc, layout, after, report, options.pending);
   }
   return {
@@ -205,15 +202,25 @@ function heldResume(doc: Document, job: FrameJob) {
   return heldFile(widget, job.fileNames.tailored_resume);
 }
 
-function verifyResume(doc: Document, job: FrameJob, report: FillReport, uploaded = false) {
+function verifyResume(
+  doc: Document,
+  job: FrameJob,
+  report: FillReport,
+  prior = heldResume(doc, job),
+  uploaded = false,
+) {
   const entry = report.fields.find(
     ({ expected }) => expected?.kind === "file" && expected.asset === "tailored_resume",
   );
   if (!entry || entry.status === "missing") return;
-  const held = heldResume(doc, job);
-  if (!held) return;
-  if (uploaded && entry.status === "verified") uploads.set(held, job.applicationId);
-  if (uploads.get(held) !== job.applicationId) {
+  if (!prior) {
+    if (uploaded && entry.status === "verified") {
+      const held = heldResume(doc, job);
+      if (held) uploads.set(held, job.applicationId);
+    }
+    return;
+  }
+  if (uploads.get(prior) !== job.applicationId) {
     entry.observed = null;
     entry.status = "mismatch";
     entry.unverifiedFile = true;

@@ -26,6 +26,7 @@ export type WireFiles = Partial<Record<AnswerAsset, WireFile>>;
 
 /** What a frame needs to read or fill the application form it renders. */
 export interface FrameJob {
+  linkCount?: number;
   applicationId: string;
   /** Picks the board's recorded layout. */
   source: SourceId;

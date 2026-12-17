@@ -69,23 +69,29 @@ function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
     ref.boardToken !== null && ref.source in TENANTS
       ? `${ref.boardToken.toLowerCase()}:${ref.externalId}`
       : null;
+  // Oracle redirects between site aliases. Its requisition belongs to the host.
+  const oracleHost =
+    ref.source === "oracle" && ref.boardToken ? ref.boardToken.split("/")[0] : null;
   const rows = postingQuery(db)
     .where(
       and(
         eq(jobPostings.source, ref.source),
-        suffix !== null
-          ? sql`substr(${jobPostings.externalId}, ${-suffix.length}) = ${suffix}`
-          : qualifiedExternalId !== null
-            ? or(
-                eq(jobPostings.externalId, qualifiedExternalId),
-                eq(jobPostings.externalId, ref.externalId),
-              )
-            : eq(jobPostings.externalId, ref.externalId),
+        oracleHost
+          ? sql`substr(${jobPostings.externalId}, instr(${jobPostings.externalId}, ':') + 1) = ${ref.externalId}`
+          : suffix !== null
+            ? sql`substr(${jobPostings.externalId}, ${-suffix.length}) = ${suffix}`
+            : qualifiedExternalId !== null
+              ? or(
+                  eq(jobPostings.externalId, qualifiedExternalId),
+                  eq(jobPostings.externalId, ref.externalId),
+                )
+              : eq(jobPostings.externalId, ref.externalId),
       ),
     )
     .all();
   const match = rows.find((row) => {
     const token = row.boardToken ?? parsePostingRef(row.url)?.boardToken ?? null;
+    if (oracleHost) return token?.split("/")[0]?.toLowerCase() === oracleHost.toLowerCase();
     return (
       ref.boardToken === null ||
       token === null ||

@@ -45,19 +45,24 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppearanceSettingsPage,
   GeneralSettingsPage,
   NotificationsSettingsPage,
 } from "./GeneralAppearancePages";
-import { JobDiscoverySettingsPage, ProfileSettingsPage } from "./ProfileDiscoveryPages";
+import {
+  JobDiscoverySettingsPage,
+  ProfileSettingsPage,
+  createProfileDraft,
+} from "./ProfileDiscoveryPages";
 import {
   ModelRoutingSettingsPage,
   PromptsSettingsPage,
   ProvidersSettingsPage,
 } from "./ProvidersRoutingPromptsPages";
 import { ConnectionsSettingsPage, SchedulesSettingsPage } from "./SchedulesConnectionsPages";
+import { useAutosave } from "./useAutosave";
 
 export type SettingsTabId =
   | "general"
@@ -104,7 +109,7 @@ const NAV_ITEMS: readonly NavItem[] = [
     group: "Candidate",
     icon: User,
     keywords:
-      "contact experience education skills work authorization sponsorship stories resume docs",
+      "contact address city province postal zip conflict experience education skills work authorization sponsorship stories resume docs",
   },
   {
     id: "discovery",
@@ -204,6 +209,7 @@ export function SettingsModal({
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
         onClose();
       } else if (
         event.key === "/" &&
@@ -230,21 +236,8 @@ export function SettingsModal({
   };
 
   const appSettingsMutation = useMutation({
+    scope: { id: "settings" },
     mutationFn: (patch: UpdateAppSettingsRequest) => updateAppSettings(patch),
-    onMutate: (patch) => {
-      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
-        if (!prev) {
-          return prev;
-        }
-        return {
-          ...prev,
-          settings: {
-            ...prev.settings,
-            ...patch,
-          },
-        };
-      });
-    },
     onSuccess: (updated) => {
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev ? { ...prev, settings: updated } : prev,
@@ -265,6 +258,7 @@ export function SettingsModal({
   });
 
   const profileMutation = useMutation({
+    scope: { id: "profile" },
     mutationFn: (input: UpdateProfileSettingsInput) => updateProfileSettings(input),
     onSuccess: (result) => {
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
@@ -284,7 +278,13 @@ export function SettingsModal({
     },
   });
 
+  const profileSave = useAutosave(profileMutation.mutateAsync, open);
+  const appSave = useAutosave(appSettingsMutation.mutateAsync, open);
+  const editSettings = (patch: UpdateAppSettingsRequest) =>
+    appSave.edit({ ...appSave.draft, ...patch });
+
   const modelRouteMutation = useMutation({
+    scope: { id: "model-routes" },
     mutationFn: (input: {
       stage: RoutableStage;
       provider: CliProvider;
@@ -330,7 +330,8 @@ export function SettingsModal({
     },
   });
 
-  const savePromptMutation = useMutation({
+  const { mutateAsync: savePrompt } = useMutation({
+    scope: { id: "prompts" },
     mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
       updateStagePrompt(input.stage, { prompt: input.prompt }),
     onSuccess: ({ entry }) => {
@@ -345,7 +346,13 @@ export function SettingsModal({
     },
   });
 
+  const handleSavePrompt = useCallback(
+    async (stage: RoutableStage, prompt: string) => (await savePrompt({ stage, prompt })).entry,
+    [savePrompt],
+  );
+
   const resetPromptMutation = useMutation({
+    scope: { id: "prompts" },
     mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
     onSuccess: ({ entry }) => {
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
@@ -515,6 +522,9 @@ export function SettingsModal({
 
   const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
   const data = settingsQuery.data;
+  const profileDraft = profileSave.draft ?? createProfileDraft(data?.profile ?? null);
+  const failedSave = profileSave.failed ? profileSave : appSave.failed ? appSave : null;
+  const saving = profileSave.draft || appSave.draft || appSettingsMutation.isPending;
 
   // Group nav items preserving order
   const groupedSections: Array<{ group: string | null; items: NavItem[] }> = [];
@@ -621,7 +631,20 @@ export function SettingsModal({
             </div>
 
             <div className="flex items-center gap-3">
-              {statusMessage ? (
+              {failedSave ? (
+                <div role="alert" className="text-xs text-error-foreground">
+                  {profileSave.failed ? "Profile" : "Settings"} not saved. Check your entries.
+                  <Button size="sm" variant="ghost" onClick={() => failedSave.retry()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : saving ? (
+                <output className="text-xs text-muted-foreground">Saving…</output>
+              ) : appSettingsMutation.isError ? (
+                <span role="alert" className="text-xs text-error-foreground">
+                  Settings not saved.
+                </span>
+              ) : statusMessage ? (
                 <span className="text-xs text-success-foreground">{statusMessage}</span>
               ) : null}
               <Button variant="ghost" size="icon-sm" aria-label="Close settings" onClick={onClose}>
@@ -670,12 +693,11 @@ export function SettingsModal({
 
                 {activeTab === "profile" ? (
                   <ProfileSettingsPage
-                    profile={data.profile}
+                    draft={profileDraft}
                     baseResume={data.baseResume}
                     supportingDocs={data.supportingDocs}
                     stories={data.stories}
-                    isSaving={profileMutation.isPending}
-                    onSaveProfile={(input) => profileMutation.mutate(input)}
+                    onSaveProfile={profileSave.edit}
                     onUploadSupportingDoc={(file) => uploadDocMutation.mutate(file)}
                     onDeleteSupportingDoc={(id) => deleteDocMutation.mutate(id)}
                     onCreateStory={(input) => createStoryMutation.mutate(input)}
@@ -685,11 +707,10 @@ export function SettingsModal({
 
                 {activeTab === "discovery" ? (
                   <JobDiscoverySettingsPage
-                    profile={data.profile}
-                    settings={data.settings}
-                    isSaving={appSettingsMutation.isPending || profileMutation.isPending}
-                    onSaveProfile={(input) => profileMutation.mutate(input)}
-                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                    draft={profileDraft}
+                    settings={{ ...data.settings, ...appSave.draft }}
+                    onSaveProfile={profileSave.edit}
+                    onUpdateSettings={editSettings}
                   />
                 ) : null}
 
@@ -726,10 +747,7 @@ export function SettingsModal({
                   <PromptsSettingsPage
                     prompts={data.prompts}
                     isResetting={resetPromptMutation.isPending}
-                    onSavePrompt={async (stage, prompt) => {
-                      const result = await savePromptMutation.mutateAsync({ stage, prompt });
-                      return result.entry;
-                    }}
+                    onSavePrompt={handleSavePrompt}
                     onResetPrompt={async (stage) => {
                       const result = await resetPromptMutation.mutateAsync(stage);
                       return result.entry;
@@ -739,19 +757,19 @@ export function SettingsModal({
 
                 {activeTab === "schedules" ? (
                   <SchedulesSettingsPage
-                    settings={data.settings}
+                    settings={{ ...data.settings, ...appSave.draft }}
                     isSaving={appSettingsMutation.isPending}
-                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                    onUpdateSettings={editSettings}
                   />
                 ) : null}
 
                 {activeTab === "connections" ? (
                   <ConnectionsSettingsPage
-                    settings={data.settings}
+                    settings={{ ...data.settings, ...appSave.draft }}
                     connectionSecrets={data.connectionSecrets}
                     profile={data.profile}
-                    isSaving={appSettingsMutation.isPending}
-                    onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
+                    persistGmailDraft={appSave.flush}
+                    onUpdateSettings={editSettings}
                   />
                 ) : null}
               </div>

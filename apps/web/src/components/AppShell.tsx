@@ -1,5 +1,6 @@
 import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { FindingsFilterContext } from "@/components/mission-control/FindingsFilterContext";
 import { SettingsModal, type SettingsTabId } from "@/components/settings/SettingsModal";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import {
   queryKeys,
   useNightswatchEvents,
 } from "@/lib/api";
+import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
@@ -95,6 +97,7 @@ function AuthenticatedShell() {
   // Keeps the SSE stream open so live events invalidate cached queries app-wide.
   useNightswatchEvents();
   const queryClient = useQueryClient();
+  const findingsFilter = useState(EMPTY_FINDINGS_FILTER);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
 
@@ -137,7 +140,9 @@ function AuthenticatedShell() {
         }}
       />
       <main className="min-w-0 flex-1 overflow-x-hidden">
-        <Outlet />
+        <FindingsFilterContext.Provider value={findingsFilter}>
+          <Outlet />
+        </FindingsFilterContext.Provider>
       </main>
       <SettingsModal
         open={settingsOpen}

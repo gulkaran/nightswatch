@@ -3,6 +3,7 @@ import {
   type FieldOption,
   type FormField,
   normalizeLabel,
+  parsePhoneForRegion,
   placeScore,
 } from "@nightswatch/shared";
 
@@ -70,6 +71,16 @@ export function valueFromLabels(field: FormField, shown: readonly string[]): Ans
   return { kind: "choice", optionIds: ids };
 }
 
+/** US and Canadian numbers can be shown with or without their shared +1 prefix. */
+export function nationalPhoneDigits(field: FormField, text: string): string | null {
+  if (
+    !/\b(phone|telephone|mobile|cell|tel)\b/i.test(field.label) ||
+    !/^\s*\+?[\d ().-]+\s*$/.test(text)
+  )
+    return null;
+  return parsePhoneForRegion(text, "US")?.e164.slice(2) ?? null;
+}
+
 /**
  * Whether the page holds the expected answer. Typed values are compared, never display text, and
  * a search answer holds when the picked label is one it accepts or its fallback.
@@ -83,14 +94,17 @@ export function answersMatch(
     return false;
   }
   switch (expected.kind) {
-    case "text":
+    case "text": {
+      if (observed.kind !== "text") return false;
+      if (observed.text === expected.text) return true;
+      if (!field) return false;
+      const digits = nationalPhoneDigits(field, expected.text);
+      if (digits) return digits === nationalPhoneDigits(field, observed.text);
       return (
-        observed.kind === "text" &&
-        (observed.text === expected.text ||
-          (!!field &&
-            /\b(location|city|country)\b/i.test(field.label) &&
-            placeScore(expected.text, observed.text) > 0))
+        /\b(location|city|country)\b/i.test(field.label) &&
+        placeScore(expected.text, observed.text) > 0
       );
+    }
     case "choice": {
       if (observed.kind !== "choice") return false;
       const wanted = new Set(expected.optionIds);

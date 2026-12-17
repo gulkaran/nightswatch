@@ -14,6 +14,7 @@ import {
   locationQueries,
   normalizeLabel,
   parsePhoneForRegion,
+  profileLinks,
   subdivisionNamed,
 } from "@nightswatch/shared";
 
@@ -186,6 +187,72 @@ const DECLINE_PATTERN =
 const EEO_PATTERN =
   /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latinx|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
 
+const RACE_OPTION =
+  /^(?:(?:south |east |south east |southeast )?asian|white|caucasian|black(?: or african american)?|african american|american indian or alaska native|native hawaiian or (?:other )?pacific islander|two or more races|middle eastern or north african)$/;
+
+const CONFLICT_PATTERN = /\bconflicts? of interests?\b/;
+
+const ADDRESS_PARTS: readonly [RegExp, keyof NonNullable<CandidateProfile["address"]>][] = [
+  [/^(?:(?:street |home |mailing |current |residential )?address(?: line)? ?1?|street)$/, "line1"],
+  [/^(?:(?:street )?address(?: line)? ?2|apt|apartment|suite|unit)(?: number)?$/, "line2"],
+  [
+    /^(?:zip(?: code)?|postal code|post ?code|zip postal code|postal code zip code|zip code postal code)$/,
+    "postalCode",
+  ],
+  [
+    /^(?:state|province|region|state province|province state|state province region|province territory)$/,
+    "region",
+  ],
+  [/^county$/, "county"],
+  [/^(?:current |home )?city(?: of residence)?$/, "city"],
+  [/^(?:current )?country(?: region| of residence)?$/, "country"],
+];
+
+function addressPart(label: string) {
+  return ADDRESS_PARTS.find(([pattern]) => pattern.test(label))?.[1];
+}
+
+function addressAnswer(
+  field: FormField,
+  label: string,
+  profile: CandidateProfile,
+): ProfilePlan | null {
+  const part = addressPart(label);
+  if (!part) return null;
+  const value = profile.address?.[part]?.trim();
+  if (!value) {
+    if (part === "city" || part === "country") return null;
+    return blankOrUnresolved(field);
+  }
+  if (part === "postalCode") {
+    const country = countryForValue(profile.address?.country ?? "")?.region;
+    if (
+      (country === "CA" && !/^[a-z]\d[a-z] ?\d[a-z]\d$/i.test(value)) ||
+      (country === "US" && !/^\d{5}(?:-?\d{4})?$/.test(value))
+    )
+      return blankOrUnresolved(field);
+  }
+  if (part === "country") return countryAnswer(field, value);
+  if (part === "region" && staticOptions(field)) return locationAnswer(field, value);
+  return textAnswer(field, value);
+}
+
+function conflictAnswer(field: FormField, label: string, profile: CandidateProfile): ProfilePlan {
+  const preference = profile.conflictOfInterest;
+  if (
+    !preference ||
+    preference === "unknown" ||
+    /\b(no (?:potential )?conflicts?|not|free of|without|certify|acknowledge|agree|confirm|comply)\b/.test(
+      label,
+    )
+  )
+    return UNRESOLVED;
+  if (field.kind === "text" || field.kind === "textarea") {
+    return preference === "no" ? textAnswer(field, "No") : UNRESOLVED;
+  }
+  return yesNoAnswer(field, preference === "yes") ?? UNRESOLVED;
+}
+
 const SALARY_PATTERN =
   /\b(salary|compensation|pay expectations?|expected pay|desired pay|pay range|rate expectations?|hourly rate)\b/;
 
@@ -208,6 +275,7 @@ const RESIDENCE_PATTERN =
 
 const SENSITIVE_PATTERNS = [
   EEO_PATTERN,
+  CONFLICT_PATTERN,
   GOVERNMENT_ID_PATTERN,
   WORK_AUTHORIZATION_PATTERN,
   SPONSORSHIP_PATTERN,
@@ -232,7 +300,12 @@ function mentions(field: FormField, pattern: RegExp): boolean {
 
 /** A sensitive field is never drafted: the profile answers it or it stays unresolved. */
 export function isSensitiveField(field: FormField): boolean {
-  return SENSITIVE_PATTERNS.some((pattern) => mentions(field, pattern));
+  const label = normalizeLabel(field.label);
+  return (
+    !!addressPart(label) ||
+    (field.kind === "boolean" && RACE_OPTION.test(label)) ||
+    SENSITIVE_PATTERNS.some((pattern) => mentions(field, pattern))
+  );
 }
 
 /** Whether the candidate needs sponsorship at the time a question asks about, or null. */
@@ -775,6 +848,11 @@ const RULES: readonly Rule[] = [
     )
       ? textAnswer(field, profile.website)
       : null,
+  (field, label, profile) => {
+    const slot = /^(?:link|url|website) ?(\d+)$/.exec(label);
+    return slot ? textAnswer(field, profileLinks(profile)[Number(slot[1]) - 1] ?? "") : null;
+  },
+  addressAnswer,
   (field, label, profile) =>
     /^(current |home )?(location|city)( city| state| province| country| of residence)?$/.test(
       label,
@@ -830,6 +908,8 @@ export function planProfileAnswer(
 ): ProfilePlan {
   if (isGovernmentIdField(field)) return UNRESOLVED;
   const label = normalizeLabel(field.label);
+  if (CONFLICT_PATTERN.test(label)) return conflictAnswer(field, label, profile);
+  if (field.kind === "boolean" && RACE_OPTION.test(label)) return blankOrUnresolved(field);
   const consent = consentAnswer(field, label);
   if (consent) return consent;
   if (mentions(field, SALARY_PATTERN)) return salaryAnswer(field, profile, posting);

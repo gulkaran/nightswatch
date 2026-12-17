@@ -62,6 +62,37 @@ try {
     await salary.waitFor();
     if ((await salary.inputValue()) !== "$240k base") throw new Error("Lost the latest edit");
     if (await button("Mark reviewed").count()) throw new Error("Unexpected review button");
+  } else if (action === "autosave") {
+    if (scenario !== "manual-review") throw new Error("Autosave requires manual-review");
+    const profile = async () => {
+      await button("Settings").click();
+      await role("navigation", "Settings sections")
+        .getByRole("button", { name: "Profile", exact: true })
+        .click();
+    };
+    await profile();
+    await button("Add education").click();
+    const address = role("textbox", "Street address");
+    const saved = page.waitForResponse(
+      (r) => r.url() === `${baseUrl}/api/settings/profile` && r.request().method() === "PATCH",
+    );
+    await address.fill("45 Example Street");
+    if (!(await saved).ok()) throw new Error("Incomplete education row blocked address save");
+    await page.getByText("Profile saved", { exact: true }).waitFor();
+    await capture("address");
+    await role("textbox", "School").last().fill("Example University");
+    const flushed = page.waitForResponse(
+      (r) => r.url() === `${baseUrl}/api/settings/profile` && r.request().method() === "PATCH",
+    );
+    await button("Close settings").click();
+    if (!(await flushed).ok()) throw new Error("Close failed to flush profile");
+    await page.reload();
+    await profile();
+    if (
+      (await address.inputValue()) !== "45 Example Street" ||
+      (await role("textbox", "School").last().inputValue()) !== "Example University"
+    )
+      throw new Error("Profile changes lost");
   } else if (action === "settings") {
     await button("Settings").click();
     await role("navigation", "Settings sections")
@@ -102,6 +133,37 @@ try {
     await application.click();
     await page.waitForURL(`${baseUrl}/apps/app-vercel-design-eng`);
     await page.getByRole("button", { name: /^Trace\b/ }).waitFor();
+  } else if (action === "filters") {
+    if (scenario !== "manual-review") throw new Error("Filters requires manual-review");
+    const query = role("textbox", "Search recent findings");
+    const chip = button("Remove Company filter");
+    await button("Filters").click();
+    await role("menuitem", "Company").click();
+    await page.getByRole("menuitemcheckbox", { name: /Notion/ }).click();
+    await query.click();
+    await query.fill("Product");
+    await chip.waitFor();
+    await capture("filtered");
+    await page.getByRole("button", { name: /^Product Engineer, Notion AI/ }).click();
+    await page.waitForURL("**/apps/*");
+    await page.getByRole("button", { name: /^Trace\b/ }).waitFor();
+    await capture("posting");
+    await page.goBack();
+    await query.waitFor();
+    if ((await query.inputValue()) !== "Product" || !(await chip.isVisible()))
+      throw new Error("Back lost the search or Company filter");
+    await capture("restored");
+    await chip.click();
+    await query.fill("");
+    await page
+      .getByRole("link", { name: /Ramp.*Frontend|Frontend.*Ramp/ })
+      .first()
+      .click();
+    await page.waitForURL("**/apps/*");
+    await page.goBack();
+    await query.waitFor();
+    if ((await query.inputValue()) || (await chip.count()))
+      throw new Error("Cleared filters returned");
   } else if (action === "findings") {
     await role("button", `Dismiss company ${name}`).waitFor();
   } else if (["prepare", "dismiss", "submit"].includes(action)) {
@@ -137,7 +199,7 @@ try {
     if (action === "dismiss") await button("Undo").waitFor();
   } else
     throw new Error(
-      "Expected canvas, answers, settings, sections, findings, prepare, dismiss or submit",
+      "Expected canvas, answers, settings, autosave, sections, findings, filters, prepare, dismiss or submit",
     );
   await capture("after");
 } finally {

@@ -9,13 +9,12 @@
 // Playwright is not a workspace dependency; pass its module with --playwright or
 // NIGHTSWATCH_PLAYWRIGHT.
 
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { serveUploadSink } from "./upload-sink.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
@@ -138,69 +137,6 @@ export function openSse(baseUrl) {
       await done;
     },
   };
-}
-
-/**
- * An HTTPS server on loopback that answers like S3's form upload. The browser really sends the
- * file, so the page's upload progress reaches 100%, and the bytes stay on this machine. Chromium
- * accepts its self-signed certificate through --ignore-certificate-errors.
- */
-async function serveUploadSink(dir) {
-  const key = path.join(dir, "sink.key");
-  const cert = path.join(dir, "sink.crt");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-      "-days",
-      "1",
-      "-subj",
-      "/CN=127.0.0.1",
-    ],
-    { stdio: "ignore" },
-  );
-  const received = [];
-  const server = https.createServer(
-    { key: fs.readFileSync(key), cert: fs.readFileSync(cert) },
-    (request, response) => {
-      const cors = {
-        "access-control-allow-origin": request.headers.origin ?? "*",
-        "access-control-allow-credentials": "true",
-        "access-control-allow-headers": "*",
-        "access-control-allow-methods": "POST, OPTIONS",
-      };
-      if (request.method === "OPTIONS") {
-        response.writeHead(204, cors);
-        response.end();
-        return;
-      }
-      let bytes = 0;
-      request.on("data", (chunk) => {
-        bytes += chunk.length;
-      });
-      request.on("end", () => {
-        received.push({ method: request.method, bytes, at: new Date().toISOString() });
-        response.writeHead(201, { ...cors, "content-type": "application/xml" });
-        response.end(
-          [
-            '<?xml version="1.0" encoding="UTF-8"?>',
-            "<PostResponse><Location>sink</Location><Bucket>sink</Bucket>",
-            '<Key>sink</Key><ETag>"sink"</ETag></PostResponse>',
-          ].join(""),
-        );
-      });
-    },
-  );
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, received, url: `https://127.0.0.1:${server.address().port}/` };
 }
 
 /** A careers page on loopback that embeds the posting's form the way a company site does. */

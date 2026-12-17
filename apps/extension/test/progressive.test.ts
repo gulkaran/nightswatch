@@ -41,6 +41,7 @@ const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 let root: ShadowRoot;
 let animate: FrameRequestCallback;
 beforeEach(async () => {
+  vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(() => {});
   const attach = Element.prototype.attachShadow;
   vi.spyOn(Element.prototype, "attachShadow").mockImplementation(function (this: Element, options) {
     root = attach.call(this, options);
@@ -357,4 +358,103 @@ it("keeps text the person typed while a draft was in flight", async () => {
     expected: { kind: "text", text: "The AI draft" },
     status: "mismatch",
   });
+});
+
+it("sends rendered options to the second pass instead of reusing a cached No", async () => {
+  document.body.innerHTML = `<form><input type="email" name="email"><input name="first_name" aria-label="First name">
+ <input readonly id="prior" role="combobox" aria-label="Prior employment" aria-controls="choices">
+ <div role="listbox" id="choices" hidden><div role="option">Never employed here</div><div role="option">Current employee</div></div></form>`;
+  const choices = input("choices");
+  const prior = input("prior");
+  prior.onclick = () => {
+    choices.hidden = false;
+  };
+  prior.onkeydown = (event) => {
+    if (event.key === "Escape") choices.hidden = true;
+  };
+  choices.onclick = (event) => {
+    prior.value = (event.target as HTMLElement).textContent ?? "";
+    choices.hidden = true;
+  };
+  let observed: FormField[] = [];
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile")
+      return { ...profile(event.fields), pendingAiKeys: ["prior"] };
+    if (event.kind === "frame.draft") {
+      observed = event.fields;
+      return [
+        {
+          key: "prior",
+          answer: {
+            status: "ready",
+            origin: "ai",
+            value: { kind: "choice", optionIds: ["Never employed here"] },
+          },
+        },
+      ];
+    }
+  });
+  const result = await send({
+    kind: "frame.fill",
+    job: {
+      ...job,
+      source: "oracle",
+      fields: [
+        {
+          field: {
+            key: "prior",
+            kind: "single_choice",
+            label: "Prior employment",
+            source: "page",
+            required: true,
+            options: { mode: "search" },
+          },
+          answer: {
+            origin: "ai",
+            status: "ready",
+            value: { kind: "search_choice", query: "No", accept: ["No"] },
+          },
+        },
+      ],
+    },
+    files: {},
+  });
+  expect(result.pending).toBe(1);
+  expect(prior.value).toBe("");
+  const completed = await send({
+    kind: "frame.fill_drafts",
+    applicationId: job.applicationId,
+    files: {},
+  });
+  expect(observed).toMatchObject([
+    {
+      key: "prior",
+      options: {
+        mode: "static",
+        options: [{ label: "Never employed here" }, { label: "Current employee" }],
+      },
+    },
+  ]);
+  expect(prior.value).toBe("Never employed here");
+  expect(completed.report?.fields.find((entry) => entry.field.key === "prior")?.status).toBe(
+    "verified",
+  );
+});
+
+it("keeps manually entered links while filling empty rows", async () => {
+  document.body.innerHTML =
+    '<form><input name="first_name" aria-label="First name"><label>Link 1<input id="one" value="https://manual.example"></label><label>Link 2<input id="two"></label></form>';
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile")
+      return {
+        fields: event.fields.map((field) => ({
+          field,
+          answer: answer("https://profile.example", "profile"),
+        })),
+        pendingAiKeys: [],
+      };
+  });
+  await send({ kind: "frame.fill", job: { ...job, source: "oracle" }, files: {} });
+  expect(input("one").value).toBe("https://manual.example");
+  expect(input("two").value).toBe("https://profile.example");
 });
