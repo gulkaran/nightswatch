@@ -178,6 +178,21 @@ function wireGreenhouseSecurityCode(expectedCode) {
   );
 }
 
+// These saved pages lost their upload handlers when their client scripts were stripped.
+// Only announce a filename when the browser actually delivered a nonempty file.
+function wireResume() {
+  const input = document.querySelector(
+    'input[type="file"]:is(#_systemfield_resume, [data-ui="resume"], [data-qa="input-resume"])',
+  );
+  if (!input) throw new Error("Missing resume picker in saved page");
+  const name = input.parentElement.querySelector(".filename") ?? document.createElement("span");
+  if (!name.isConnected) input.after(name);
+  input.addEventListener("change", () => {
+    const file = input.files[0];
+    name.textContent = file?.size ? file.name : "";
+  });
+}
+
 function renderPage(board, variant, bundle, school = false, expectedCode = DEFAULT_SECURITY_CODE) {
   const spec = BOARDS[board];
   const config = {
@@ -193,6 +208,7 @@ function renderPage(board, variant, bundle, school = false, expectedCode = DEFAU
       ? `(${wireGreenhouseSecurityCode})(${JSON.stringify(expectedCode)});`
       : "",
     `NightswatchSavedPage.playSavedPage(document, ${JSON.stringify(config).replaceAll("</", "<\\/")});`,
+    board === "greenhouse" ? "" : `(${wireResume})();`,
     school && board === "greenhouse" ? `(${revealSchool})();` : "",
     "</script>",
   ].join("\n");

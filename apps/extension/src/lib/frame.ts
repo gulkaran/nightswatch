@@ -1,9 +1,8 @@
 import {
   type BoardLayout,
   DEFAULT_TIMING,
-  type DraftGaps,
   type FileRef,
-  type FillStep,
+  type FillPlan,
   type PlannedField,
   type ReconciledField,
   adapterFor,
@@ -11,13 +10,16 @@ import {
   check,
   domActuator,
   extract,
+  fileInput,
   fill,
-  isConfirmed,
+  heldFile,
   layoutForSource,
   reconcile,
+  submissionConfirmed,
   widgetAnchor,
 } from "@nightswatch/form-driver";
 import type { AnswerAsset, AnswerValue, FillReport } from "@nightswatch/shared";
+import { CONFIRMATION_PATH } from "@nightswatch/shared/submission-url";
 import {
   ATTACH_MARKER,
   type FrameAttach,
@@ -26,8 +28,9 @@ import {
   type WireFile,
   type WireFiles,
   bytesFromBase64,
+  tellExtension,
 } from "./messages.js";
-import { clearFlags, needsAttention, outline, visibleTarget } from "./walk.js";
+import { clearFlags, flashVerified, needsAttention, outline, visibleTarget } from "./walk.js";
 
 const RESUME: AnswerValue = { kind: "file", asset: "tailored_resume" };
 /** How long a resume handed over by the debugger may take to upload. */
@@ -57,7 +60,11 @@ function filesFor(job: FrameJob, wire: WireFiles = {}): Partial<Record<AnswerAss
 }
 
 /** The page's fields paired with the stored ones, or null when this frame renders no form. */
-function reconciled(doc: Document, layout: BoardLayout, job: FrameJob): ReconciledField[] | null {
+export function reconciled(
+  doc: Document,
+  layout: BoardLayout,
+  job: FrameJob,
+): ReconciledField[] | null {
   const form = extract(doc, layout);
   return form
     ? reconcile(
@@ -74,13 +81,14 @@ export function flagReport(
   layout: BoardLayout,
   job: FrameJob,
   report: FillReport,
+  pending?: ReadonlyMap<string, string | undefined>,
 ): void {
   clearFlags(doc);
   const attention = new Set(
     report.fields.filter((entry) => needsAttention(entry.status)).map((entry) => entry.field.key),
   );
   for (const entry of reconciled(doc, layout, job) ?? []) {
-    if (attention.has(entry.field.key)) {
+    if (attention.has(entry.field.key) && !pending?.has(entry.field.key)) {
       outline(visibleTarget(widgetAnchor(entry.page.widget)), "flagged");
     }
   }
@@ -89,12 +97,16 @@ export function flagReport(
 /** The frame's form against the plan, writing nothing. */
 export function readFrame(doc: Document, job: FrameJob): FrameReply {
   const layout = layoutFor(job);
+  // A receipt can have its own survey. Never treat its inputs as the application.
+  if (CONFIRMATION_PATH.test(doc.location.pathname)) {
+    return { supported: true, report: null, confirmed: true };
+  }
   const report = check({ doc, layout, fields: job.fields, files: filesFor(job) });
   if (report) verifyResume(doc, job, report);
   return {
     supported: true,
     report,
-    confirmed: isConfirmed(doc, layout),
+    confirmed: report === null && submissionConfirmed(doc, layout, []),
   };
 }
 
@@ -113,14 +125,19 @@ export async function fillFrame(
   doc: Document,
   job: FrameJob,
   files: WireFiles,
-  options: { draft?: DraftGaps; onStep?: (step: FillStep) => void | Promise<void> },
+  options: Pick<FillPlan, "draft" | "draftUnresolved" | "shouldFill" | "onStep"> & {
+    pending?: ReadonlyMap<string, string | undefined>;
+  },
 ): Promise<FrameFill> {
   const layout = layoutFor(job);
-  if (!extract(doc, layout)) {
-    return { reply: { supported: true, report: null, confirmed: isConfirmed(doc, layout) }, job };
+  if (CONFIRMATION_PATH.test(doc.location.pathname) || !extract(doc, layout)) {
+    return {
+      reply: { supported: true, report: null, confirmed: submissionConfirmed(doc, layout, []) },
+      job,
+    };
   }
   clearFlags(doc);
-  const drafted: PlannedField[] = [];
+  const drafted = new Map<string, PlannedField>();
   const { draft } = options;
   const prior = heldResume(doc, job);
   const report = await fill({
@@ -135,26 +152,32 @@ export async function fillFrame(
           for (const { key, answer } of answers) {
             const field = gaps.find((gap) => gap.key === key);
             if (field) {
-              drafted.push({ field, answer });
+              drafted.set(key, { field, answer });
             }
           }
           return answers;
         }
       : undefined,
+    draftUnresolved: options.draftUnresolved,
+    shouldFill: options.shouldFill,
     onStep: options.onStep,
   });
   const after: FrameJob = {
     ...job,
-    fields: [
-      ...job.fields.filter((entry) => !drafted.some((d) => d.field.key === entry.field.key)),
-      ...drafted,
-    ],
+    fields: [...job.fields.filter((entry) => !drafted.has(entry.field.key)), ...drafted.values()],
   };
   if (report) {
-    verifyResume(doc, after, report, !prior && !!files.tailored_resume);
-    flagReport(doc, layout, after, report);
+    verifyResume(doc, after, report, prior, !!files.tailored_resume);
+    flagReport(doc, layout, after, report, options.pending);
   }
-  return { reply: { supported: true, report, confirmed: isConfirmed(doc, layout) }, job: after };
+  return {
+    reply: {
+      supported: true,
+      report,
+      confirmed: report === null && submissionConfirmed(doc, layout, []),
+    },
+    job: after,
+  };
 }
 
 /** The field the plan answers with the tailored resume, as this frame renders it. */
@@ -176,35 +199,33 @@ function heldResume(doc: Document, job: FrameJob) {
   if (!job.fileNames.tailored_resume) return null;
   const widget = resumeField(doc, job)?.entry.page.widget;
   if (widget?.kind !== "file") return null;
-  return widget.uploader
-    ? widget.uploader.container.querySelector(widget.uploader.layout.filename)
-    : (widget.input?.files?.[0] ?? null);
+  return heldFile(widget, job.fileNames.tailored_resume);
 }
 
-function verifyResume(doc: Document, job: FrameJob, report: FillReport, uploaded = false) {
+function verifyResume(
+  doc: Document,
+  job: FrameJob,
+  report: FillReport,
+  prior = heldResume(doc, job),
+  uploaded = false,
+) {
   const entry = report.fields.find(
     ({ expected }) => expected?.kind === "file" && expected.asset === "tailored_resume",
   );
   if (!entry || entry.status === "missing") return;
-  const held = heldResume(doc, job);
-  if (!held) return;
-  if (uploaded && entry.status === "verified") uploads.set(held, job.applicationId);
-  if (uploads.get(held) !== job.applicationId) {
+  if (!prior) {
+    if (uploaded && entry.status === "verified") {
+      const held = heldResume(doc, job);
+      if (held) uploads.set(held, job.applicationId);
+    }
+    return;
+  }
+  if (uploads.get(prior) !== job.applicationId) {
     entry.observed = null;
     entry.status = "mismatch";
     entry.unverifiedFile = true;
     entry.detail = "Remove the existing file to attach the tailored resume.";
   }
-}
-
-function fileInput(entry: ReconciledField): HTMLInputElement | null {
-  const { widget } = entry.page;
-  if (widget.kind !== "file") {
-    return null;
-  }
-  return widget.uploader
-    ? widget.uploader.container.querySelector<HTMLInputElement>('input[type="file"]')
-    : widget.input;
 }
 
 /**
@@ -252,11 +273,12 @@ export async function attachInFrame(
   ) {
     const held = heldResume(doc, job);
     if (held) uploads.set(held, job.applicationId);
-    outline(target, "verified");
+    flashVerified(target);
     return { kind: "verified" };
   }
   outline(target, "flagged");
-  const input = after ? fileInput(after.entry) : null;
+  const widget = after?.entry.page.widget;
+  const input = widget?.kind === "file" ? fileInput(widget) : null;
   if (!input) {
     return { kind: "rejected", reason, marker: null };
   }
@@ -284,12 +306,30 @@ export async function awaitUpload(doc: Document, job: FrameJob): Promise<boolean
     ) {
       const held = heldResume(doc, job);
       if (held) uploads.set(held, job.applicationId);
-      outline(visibleTarget(widgetAnchor(found.entry.page.widget)), "verified");
+      flashVerified(visibleTarget(widgetAnchor(found.entry.page.widget)));
       return true;
     }
     if (Date.now() > deadline) {
       return false;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** Finish the upload in the frame that rejected DataTransfer, before AI drafting begins. */
+export async function retryResume(doc: Document, job: FrameJob, file: WireFile) {
+  const attempt = await attachInFrame(doc, job, file);
+  if (attempt.kind !== "rejected") return attempt.kind === "verified";
+  if (!attempt.marker) return false;
+  try {
+    await tellExtension({
+      kind: "frame.debugger_attach",
+      applicationId: job.applicationId,
+      file,
+      marker: attempt.marker,
+    });
+    return await awaitUpload(doc, job);
+  } catch {
+    return false;
   }
 }

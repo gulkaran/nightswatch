@@ -1,4 +1,5 @@
 import type { SourceId } from "@nightswatch/shared";
+import { CONFIRMATION_PATH } from "@nightswatch/shared/submission-url";
 import { collapse, isInput, isRendered, selectorFor } from "./dom.js";
 
 /**
@@ -15,7 +16,9 @@ export type ConfirmationMarker =
   | { kind: "url"; pattern: RegExp }
   | { kind: "element"; selector: string }
   /** An element whose whole text is exactly this phrase. */
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string }
+  /** Visible confirmation wording matched anywhere in the document body. */
+  | { kind: "textPattern"; pattern: RegExp };
 
 export interface FileUploadLayout {
   /** The uploader's root, rendered before, during, and after an upload. */
@@ -179,7 +182,7 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
  * iCIMS, company career pages, etc.). Uses heuristic form-root discovery and standard HTML/ARIA
  * control keys so the extension can read, fill, and live-draft on any job board.
  */
-export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze({
+export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze<BoardLayout>({
   generic: true,
   formRoot: "",
   submitButton: 'button[type="submit"], input[type="submit"]',
@@ -192,7 +195,14 @@ export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze({
     { attribute: "data-automation-id" },
   ],
   listButton: { button: 'button[aria-haspopup="listbox"]', placeholder: "" },
-  confirmation: [],
+  confirmation: [
+    { kind: "url", pattern: CONFIRMATION_PATH },
+    {
+      kind: "textPattern",
+      pattern:
+        /\b(?:application\s+(?:(?:has\s+been|was|is)\s+)?(?:successfully\s+)?(?:submitted|received|sent)|thank(?:s|\s+you)\s+for\s+(?:applying|your\s+application)|we(?:[’']ve|\s+have)?\s+received\s+your\s+application|successfully\s+applied)\b/i,
+    },
+  ],
 });
 
 /** The recorded layout for a board, or the generic fallback when none is recorded. */
@@ -214,12 +224,44 @@ export function isConfirmed(doc: Document, layout: BoardLayout): boolean {
         return Array.from(doc.body?.querySelectorAll("*") ?? []).some(
           (el) => collapse(el.textContent) === marker.text && isRendered(el),
         );
+      case "textPattern": {
+        if (!doc.body) return false;
+        if (typeof doc.body.innerText === "string")
+          return marker.pattern.test(collapse(doc.body.innerText));
+        // DOM implementations without innerText still need to exclude hidden receipt templates.
+        const walker = doc.createTreeWalker(doc.body, 4);
+        const visible: string[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement && isRendered(node.parentElement))
+            visible.push(node.textContent ?? "");
+        }
+        return marker.pattern.test(collapse(visible.join(" ")));
+      }
       default: {
         const _exhaustive: never = marker;
         return _exhaustive;
       }
     }
   });
+}
+
+/** Other controls can belong to a survey or account signup shown after the application. */
+export function submissionConfirmed(
+  doc: Document,
+  layout: BoardLayout,
+  controls: readonly Element[],
+): boolean {
+  if (CONFIRMATION_PATH.test(doc.location.pathname)) return true;
+  if (
+    controls.some(
+      (control) =>
+        control.isConnected &&
+        !control.matches(":disabled, [aria-disabled=true]") &&
+        isRendered(control),
+    )
+  )
+    return false;
+  return (!layout.generic && isConfirmed(doc, layout)) || isConfirmed(doc, GENERIC_BOARD_LAYOUT);
 }
 
 const GENERIC_VERIFICATION_CODE_SELECTOR =

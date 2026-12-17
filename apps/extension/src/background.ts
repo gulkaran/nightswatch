@@ -5,13 +5,20 @@
 import { BOARD_LAYOUTS } from "@nightswatch/form-driver";
 import { loadConnection, pairedConnection } from "./lib/connection.js";
 import { saveToDisk, setFilesWithDebugger } from "./lib/debugger-attach.js";
-import { draftFields, markSubmitted, matchTab } from "./lib/engine.js";
+import {
+  draftFields,
+  getFieldChat,
+  markSubmitted,
+  matchTab,
+  resolveProfileFields,
+  reviseField,
+} from "./lib/engine.js";
 import { launcherJob } from "./lib/launcher.js";
 import {
   ATTACH_MARKER,
-  type AttachResult,
-  type DraftedAnswer,
+  type FillReply,
   type FrameEvent,
+  type FrameEventResponses,
   type FrameJob,
   type FrameReply,
   type FrameRequest,
@@ -20,21 +27,29 @@ import {
   type PanelResponses,
   type Reply,
   type TabForms,
-  type WireFile,
   type WireFiles,
   type WorkerEvent,
   respond,
   unwrap,
 } from "./lib/messages.js";
-import { recordReports } from "./lib/report-store.js";
+import { recordReports, storedReports } from "./lib/report-store.js";
 import { confirmationState } from "./lib/submission.js";
 import { type TabQueue, createTabQueue } from "./lib/tab-queue.js";
+import {
+  INTENT_MS,
+  type TabState,
+  applicationHint,
+  rememberSubmission,
+  saveTab,
+  tabState,
+} from "./lib/tab-state.js";
 
 /** A form announces changes in bursts while a step renders; tell the panel once it settles. */
 const CHANGE_SETTLE_MS = 300;
+const MAX_DRAFT_ROUNDS = 5;
 
 type SubmitIntent = Extract<FrameEvent, { kind: "frame.submitting" }>;
-const pending = new Map<number, SubmitIntent>();
+
 const queues = new Map<number, TabQueue>();
 const changeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -48,7 +63,10 @@ function queueFor(tabId: number): TabQueue {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  pending.delete(tabId);
+  void chrome.storage.session.remove(`tab:${tabId}`);
+  void chrome.alarms.clear(`submit:${tabId}`);
+  clearTimeout(changeTimers.get(tabId));
+  changeTimers.delete(tabId);
   queues.delete(tabId);
 });
 
@@ -140,75 +158,63 @@ async function readTab(tabId: number, job: FrameJob): Promise<TabForms> {
   return record(job, tabForms(replies));
 }
 
-/** Fills frame by frame, so the walk the person watches moves through one form at a time. */
-async function fillTab(
-  tabId: number,
-  job: FrameJob,
-  files: WireFiles,
-  draft: boolean,
-): Promise<TabForms> {
-  const replies: { frameId: number; reply: FrameReply | null }[] = [];
-  for (const frame of await jobFramesOf(tabId, job)) {
-    replies.push({
-      frameId: frame.frameId,
-      reply: await askFrame(tabId, frame.frameId, { kind: "frame.fill", job, files, draft }),
-    });
+/** Finish profile and upload work in every frame before any frame waits on a model. */
+async function fillTab(tabId: number, job: FrameJob, files: WireFiles) {
+  const replies: { frameId: number; reply: FillReply | null }[] = [];
+  let uploadFailed = false;
+  for (const { frameId } of await jobFramesOf(tabId, job)) {
+    const reply = await askFrame(tabId, frameId, { kind: "frame.fill", job, files });
+    replies.push({ frameId, reply });
+    if (reply?.uploadFailed) uploadFailed = true;
   }
-  return record(job, tabForms(replies));
-}
-
-/**
- * The resume through the DOM first, then through the debugger when the page ignores that, and
- * otherwise handed to the person to attach.
- */
-async function attachTab(tabId: number, job: FrameJob, file: WireFile): Promise<AttachResult> {
-  for (const frame of await jobFramesOf(tabId, job)) {
-    const attempt = await askFrame(tabId, frame.frameId, { kind: "frame.attach", job, file });
-    if (!attempt || attempt.kind === "absent") {
-      continue;
-    }
-    if (attempt.kind === "verified") {
-      return { kind: "verified", via: "data_transfer" };
-    }
-    if (attempt.marker === null) {
-      return { kind: "download", reason: attempt.reason };
-    }
-    try {
-      const path = await saveToDisk(file, job.applicationId);
-      await setFilesWithDebugger(tabId, { attribute: ATTACH_MARKER, value: attempt.marker }, path);
-    } catch (error) {
-      return { kind: "download", reason: error instanceof Error ? error.message : String(error) };
-    }
-    const landed = await askFrame(tabId, frame.frameId, { kind: "frame.await_upload", job });
-    return landed
-      ? { kind: "verified", via: "debugger" }
-      : { kind: "download", reason: "The page didn't take the file from the debugger either" };
+  const { applicationId } = job;
+  // A drafted choice can reveal another conditional question.
+  for (let round = 0; round < MAX_DRAFT_ROUNDS; round += 1) {
+    const count = replies.reduce((total, { reply }) => total + (reply?.pending ?? 0), 0);
+    if (!count) break;
+    const tab = await record(job, tabForms(replies));
+    const event: WorkerEvent = { kind: "tab.drafting", tabId, applicationId, count, tab };
+    chrome.runtime.sendMessage(event).catch(() => {});
+    await Promise.all(
+      replies.map(async (entry) => {
+        if (!entry.reply?.pending) return;
+        entry.reply = await askFrame(tabId, entry.frameId, {
+          kind: "frame.fill_drafts",
+          applicationId,
+          files,
+        });
+        if (entry.reply?.uploadFailed) uploadFailed = true;
+      }),
+    );
   }
-  return { kind: "absent" };
+  const draftError = replies.find(({ reply }) => reply?.draftError)?.reply?.draftError;
+  return { ...(await record(job, tabForms(replies))), uploadFailed, draftError };
 }
 
 async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelRequest["kind"]]> {
-  const intent = pending.get(request.tabId);
-  if (intent && "job" in request && intent.applicationId !== request.job.applicationId) {
-    pending.delete(request.tabId);
-  }
   switch (request.kind) {
+    case "tab.bind":
+      return queueFor(request.tabId).run(() => bindTab(request));
+    case "tab.submit":
+      return queueFor(request.tabId).run(async () => {
+        const state = await tabState(request.tabId);
+        if (!state || state.applicationId !== request.applicationId)
+          throw new Error("The application changed");
+        return finishSubmission(request.tabId, state, request.confirmationUrl);
+      });
     case "tab.urls": {
       const tab = await chrome.tabs.get(request.tabId);
       const frames = await framesOf(request.tabId);
       return {
         tabUrl: tab.url ?? "",
+        applicationId: await applicationHint(request.tabId, tab.url ?? ""),
         frameUrls: frames.filter((frame) => frame.frameId !== 0).map((frame) => frame.url),
       };
     }
     case "tab.read":
       return queueFor(request.tabId).read(() => readTab(request.tabId, request.job));
     case "tab.fill":
-      return queueFor(request.tabId).run(() =>
-        fillTab(request.tabId, request.job, request.files, request.draft),
-      );
-    case "tab.attach":
-      return queueFor(request.tabId).run(() => attachTab(request.tabId, request.job, request.file));
+      return queueFor(request.tabId).run(() => fillTab(request.tabId, request.job, request.files));
     default: {
       const _exhaustive: never = request;
       return _exhaustive;
@@ -229,70 +235,230 @@ function announceChange(tabId: number): void {
   );
 }
 
-async function draftForFrame(
-  applicationId: string,
-  fields: Extract<FrameEvent, { kind: "frame.draft" }>["fields"],
-): Promise<DraftedAnswer[]> {
-  const connection = pairedConnection(await loadConnection());
-  if (!connection) {
-    throw new Error("Pair the extension first");
+type FieldRequest = Extract<
+  FrameEvent,
+  {
+    kind:
+      | "frame.resolve_profile"
+      | "frame.draft"
+      | "frame.field_chat"
+      | "frame.revise_field"
+      | "frame.debugger_attach";
   }
-  const drafted = await draftFields(connection, applicationId, fields);
-  return drafted.map((entry) => ({ key: entry.field.key, answer: entry.answer }));
+>;
+
+async function handleField(
+  tabId: number,
+  event: FieldRequest,
+): Promise<FrameEventResponses[FieldRequest["kind"]]> {
+  const { applicationId } = event;
+  if ((await tabState(tabId))?.applicationId !== applicationId)
+    throw new Error("The application changed");
+  if (event.kind === "frame.debugger_attach") {
+    const path = await saveToDisk(event.file, applicationId);
+    await setFilesWithDebugger(tabId, { attribute: ATTACH_MARKER, value: event.marker }, path);
+    return null;
+  }
+  const connection = pairedConnection(await loadConnection());
+  if (!connection) throw new Error("Pair the extension first");
+  switch (event.kind) {
+    case "frame.resolve_profile":
+      return resolveProfileFields(connection, applicationId, event.fields);
+    case "frame.draft": {
+      const drafted = await draftFields(connection, applicationId, event.fields);
+      return drafted.map(({ field, answer }) => ({ key: field.key, answer }));
+    }
+    case "frame.revise_field":
+      return reviseField(connection, applicationId, event.fieldKey, event.edit);
+    case "frame.field_chat":
+      return getFieldChat(connection, applicationId, event.fieldKey);
+  }
 }
 
-/** Follow only the submitting frame across document changes, even with the panel closed. */
-async function trackSubmission(
+type Bind = Extract<PanelRequest, { kind: "tab.bind" }>;
+
+async function bindTab(request: Bind): Promise<null> {
+  const { tabId, applicationId, source, tabUrl, submitted } = request;
+  const previous = await tabState(tabId);
+  const same = previous?.applicationId === applicationId ? previous : undefined;
+  if (
+    !submitted &&
+    same &&
+    (same.phase === "submitted" ||
+      (same.phase === "submitting" && Date.now() - same.updatedAt <= INTENT_MS))
+  )
+    return null;
+  if (previous?.phase === "submitting") await chrome.alarms.clear(`submit:${tabId}`);
+  const postingUrl = same?.postingUrl ?? tabUrl;
+  const binding = {
+    applicationId,
+    source,
+    postingUrl,
+    origin: new URL(postingUrl).origin,
+    updatedAt: Date.now(),
+  };
+  if (submitted) {
+    const state = {
+      ...binding,
+      phase: "submitted" as const,
+      confirmationUrl: same?.phase === "submitted" ? same.confirmationUrl : tabUrl,
+    };
+    await saveTab(tabId, state);
+    await rememberSubmission(state);
+  } else {
+    await saveTab(tabId, { ...binding, phase: "matched" });
+  }
+  return null;
+}
+
+async function finishSubmission(
+  tabId: number,
+  state: TabState,
+  confirmationUrl: string,
+): Promise<null> {
+  const connection = pairedConnection(await loadConnection());
+  if (!connection) throw new Error("Pair the extension first");
+  const reports = await storedReports(state.applicationId);
+  await markSubmitted(connection, state.applicationId, reports, confirmationUrl);
+  const { applicationId, source, postingUrl, origin } = state;
+  const submitted = {
+    applicationId,
+    source,
+    postingUrl,
+    origin,
+    phase: "submitted" as const,
+    confirmationUrl,
+    updatedAt: Date.now(),
+  };
+  await rememberSubmission(submitted);
+  await saveTab(tabId, submitted);
+  await chrome.alarms.clear(`submit:${tabId}`);
+  const event: WorkerEvent = { kind: "tab.submitted", tabId };
+  chrome.runtime.sendMessage(event).catch(() => {});
+  chrome.tabs.sendMessage(tabId, { kind: "panel.show" }, { frameId: 0 }).catch(() => {});
+  return null;
+}
+
+async function startSubmission(
   tabId: number,
   frameId: number,
+  formUrl: string,
   intent: SubmitIntent,
 ): Promise<null> {
-  const { applicationId, source, report } = intent;
-  const deadline = Date.now() + 120_000;
-  pending.set(tabId, intent);
-  try {
-    const reports = await recordReports(applicationId, [report]);
-    if (source === "workday") {
-      return null;
-    }
+  const state = await tabState(tabId);
+  if (
+    !state ||
+    state.phase === "submitted" ||
+    !formUrl ||
+    (intent.applicationId && state.applicationId !== intent.applicationId)
+  )
+    return null;
+  const form = new URL(formUrl);
+  // Never accept a submit from an unrelated widget or a different posting in a reused tab.
+  if (
+    form.origin !== state.origin ||
+    launcherJob(form) !== launcherJob(new URL(state.postingUrl))
+  ) {
+    if (!launcherJob(form)) return null;
     const connection = pairedConnection(await loadConnection());
-    if (!connection) {
-      return null;
-    }
-    // Every frame received the job. Verify the submitting frame independently of its siblings.
-    const match = await matchTab(connection, { tabUrl: report.frameUrl, frameUrls: [] });
+    if (!connection) return null;
+    const match = await matchTab(connection, { tabUrl: formUrl, frameUrls: [] });
     if (
       match.match !== "prepared" ||
-      match.application.id !== applicationId ||
-      match.posting.source !== source ||
+      match.application.id !== state.applicationId ||
       match.application.status !== "needs_input"
-    ) {
+    )
       return null;
-    }
-    const form = new URL(report.frameUrl);
-    while (pending.get(tabId) === intent && Date.now() < deadline) {
-      const page = await askFrame(tabId, frameId, { kind: "frame.confirmation", source });
-      if (page) {
-        const state = confirmationState(source, form, new URL(page.url), page.marker);
-        if (state === "unrelated") {
-          break;
-        }
-        if (state === "confirmed" && pending.get(tabId) === intent && Date.now() < deadline) {
-          await markSubmitted(connection, applicationId, reports);
-          const event: WorkerEvent = { kind: "tab.submitted", tabId };
-          chrome.runtime.sendMessage(event).catch(() => {});
-          break;
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    return null;
-  } finally {
-    if (pending.get(tabId) === intent) {
-      pending.delete(tabId);
-    }
   }
+  if (state.phase === "submitting" && state.confirmationUrl) return null;
+  if (intent.report) await recordReports(state.applicationId, [intent.report]);
+  const pending = {
+    ...state,
+    phase: "submitting" as const,
+    frameId,
+    formUrl,
+    updatedAt: Date.now(),
+  };
+  await saveTab(tabId, pending);
+  await chrome.alarms.create(`submit:${tabId}`, { periodInMinutes: 0.5 });
+  // The navigation can commit before this message finishes. Probe the current document too.
+  return checkSubmission(tabId);
 }
+
+async function checkSubmission(
+  tabId: number,
+  frameId?: number,
+  navigationUrl?: string,
+  leftTab = false,
+): Promise<null> {
+  const state = await tabState(tabId);
+  if (state?.phase !== "submitting") {
+    if (frameId === undefined) await chrome.alarms.clear(`submit:${tabId}`);
+    return null;
+  }
+  if (state.confirmationUrl) return finishSubmission(tabId, state, state.confirmationUrl);
+  if (frameId !== undefined && frameId !== state.frameId && frameId !== 0) return null;
+  let url = navigationUrl;
+  const form = new URL(state.formUrl);
+  let result =
+    leftTab || Date.now() - state.updatedAt > INTENT_MS
+      ? "unrelated"
+      : url
+        ? confirmationState(state.source, form, new URL(url), false)
+        : "waiting";
+  if (result === "waiting") {
+    const page = await askFrame(tabId, frameId ?? state.frameId, {
+      kind: "frame.confirmation",
+      source: state.source,
+    });
+    if (!page) return null;
+    url = page.url;
+    result = confirmationState(state.source, form, new URL(url), page.marker);
+  }
+  if (result === "unrelated") {
+    await chrome.alarms.clear(`submit:${tabId}`);
+    const { applicationId, source, postingUrl, origin } = state;
+    await saveTab(tabId, {
+      applicationId,
+      source,
+      postingUrl,
+      origin,
+      phase: "matched",
+      updatedAt: Date.now(),
+    });
+  } else if (result === "confirmed" && url) {
+    // Keep evidence across worker suspension and transient failures of the idempotent POST.
+    await saveTab(tabId, { ...state, confirmationUrl: url });
+    await finishSubmission(tabId, state, url);
+  }
+  return null;
+}
+
+function navigation({
+  tabId,
+  frameId,
+  url,
+  transitionType,
+}: { tabId: number; frameId: number; url: string; transitionType?: string }) {
+  const leftTab =
+    frameId === 0 &&
+    ["typed", "auto_bookmark", "generated", "keyword", "keyword_generated"].includes(
+      transitionType ?? "",
+    );
+  void queueFor(tabId)
+    .run(() => checkSubmission(tabId, frameId, url, leftTab))
+    .catch(() => {});
+}
+chrome.webNavigation.onCommitted.addListener(navigation);
+chrome.webNavigation.onHistoryStateUpdated.addListener(navigation);
+chrome.webNavigation.onCompleted.addListener(navigation);
+chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (!name.startsWith("submit:")) return;
+  const tabId = Number(name.slice(7));
+  void queueFor(tabId)
+    .run(() => checkSubmission(tabId))
+    .catch(() => {});
+});
 
 chrome.runtime.onMessage.addListener(
   (message: PanelRequest | FrameEvent, sender, sendResponse: (reply: Reply<unknown>) => void) => {
@@ -313,13 +479,30 @@ chrome.runtime.onMessage.addListener(
       case "frame.controls_changed":
         announceChange(tabId);
         return respond(Promise.resolve(null), sendResponse);
-      case "frame.submitting":
-        return (
-          sender.frameId !== undefined &&
-          respond(trackSubmission(tabId, sender.frameId, event), sendResponse)
+      case "frame.lookup":
+        return respond(
+          applicationHint(tabId, event.url).then((id) => id ?? null),
+          sendResponse,
         );
+      case "frame.confirmed":
+        return respond(
+          queueFor(tabId).run(() => checkSubmission(tabId, sender.frameId)),
+          sendResponse,
+        );
+      case "frame.submitting":
+        return respond(
+          queueFor(tabId).run(() =>
+            startSubmission(tabId, sender.frameId ?? 0, sender.url ?? "", event),
+          ),
+          sendResponse,
+        );
+      case "frame.debugger_attach":
+      case "frame.resolve_profile":
+      case "frame.revise_field":
+      case "frame.field_chat":
       case "frame.draft":
-        return respond(draftForFrame(event.applicationId, event.fields), sendResponse);
+        return respond(handleField(tabId, event), sendResponse);
+      case "frame.revised":
       case "frame.step":
         // For the panel, which shows the walk's progress.
         return false;

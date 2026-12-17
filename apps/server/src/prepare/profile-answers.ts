@@ -1,6 +1,8 @@
 import {
   type AnswerValue,
+  COUNTRIES,
   type CandidateProfile,
+  type Country,
   type EeoEthnicity,
   type EeoGender,
   type FieldAnswer,
@@ -8,8 +10,12 @@ import {
   type FormField,
   UNRESOLVED_ANSWER,
   type YesNoUnknown,
+  bestMatchingOption,
+  locationQueries,
   normalizeLabel,
   parsePhoneForRegion,
+  profileLinks,
+  subdivisionNamed,
 } from "@nightswatch/shared";
 
 /**
@@ -78,10 +84,15 @@ function locationAnswer(field: FormField, location: string): ProfilePlan {
   const searches =
     (field.kind === "single_choice" || field.kind === "multi_choice") &&
     field.options.mode === "search";
+  const options = staticOptions(field);
+  if (trimmed && options) {
+    const match = bestMatchingOption(options, (option) => option.label, trimmed);
+    return match ? fromProfile({ kind: "choice", optionIds: [match.id] }) : UNRESOLVED;
+  }
   if (!searches || trimmed.length === 0) {
     return textAnswer(field, location);
   }
-  const place = geocoderPlace(trimmed) ?? trimmed;
+  const [place = trimmed] = locationQueries(trimmed);
   return fromProfile({
     kind: "search_choice",
     query: place,
@@ -102,124 +113,6 @@ function yesNoAnswer(field: FormField, yes: boolean): ProfilePlan | null {
 function yesNoKnown(value: YesNoUnknown): boolean | null {
   return value === "unknown" ? null : value === "yes";
 }
-
-/** A US state or Canadian province, as a place's second part may write it. */
-interface Subdivision {
-  code: string;
-  name: string;
-  country: "US" | "CA";
-}
-
-const SUBDIVISIONS: readonly Subdivision[] = [
-  { code: "AL", name: "Alabama", country: "US" },
-  { code: "AK", name: "Alaska", country: "US" },
-  { code: "AZ", name: "Arizona", country: "US" },
-  { code: "AR", name: "Arkansas", country: "US" },
-  { code: "CA", name: "California", country: "US" },
-  { code: "CO", name: "Colorado", country: "US" },
-  { code: "CT", name: "Connecticut", country: "US" },
-  { code: "DE", name: "Delaware", country: "US" },
-  { code: "DC", name: "District of Columbia", country: "US" },
-  { code: "FL", name: "Florida", country: "US" },
-  { code: "GA", name: "Georgia", country: "US" },
-  { code: "HI", name: "Hawaii", country: "US" },
-  { code: "ID", name: "Idaho", country: "US" },
-  { code: "IL", name: "Illinois", country: "US" },
-  { code: "IN", name: "Indiana", country: "US" },
-  { code: "IA", name: "Iowa", country: "US" },
-  { code: "KS", name: "Kansas", country: "US" },
-  { code: "KY", name: "Kentucky", country: "US" },
-  { code: "LA", name: "Louisiana", country: "US" },
-  { code: "ME", name: "Maine", country: "US" },
-  { code: "MD", name: "Maryland", country: "US" },
-  { code: "MA", name: "Massachusetts", country: "US" },
-  { code: "MI", name: "Michigan", country: "US" },
-  { code: "MN", name: "Minnesota", country: "US" },
-  { code: "MS", name: "Mississippi", country: "US" },
-  { code: "MO", name: "Missouri", country: "US" },
-  { code: "MT", name: "Montana", country: "US" },
-  { code: "NE", name: "Nebraska", country: "US" },
-  { code: "NV", name: "Nevada", country: "US" },
-  { code: "NH", name: "New Hampshire", country: "US" },
-  { code: "NJ", name: "New Jersey", country: "US" },
-  { code: "NM", name: "New Mexico", country: "US" },
-  { code: "NY", name: "New York", country: "US" },
-  { code: "NC", name: "North Carolina", country: "US" },
-  { code: "ND", name: "North Dakota", country: "US" },
-  { code: "OH", name: "Ohio", country: "US" },
-  { code: "OK", name: "Oklahoma", country: "US" },
-  { code: "OR", name: "Oregon", country: "US" },
-  { code: "PA", name: "Pennsylvania", country: "US" },
-  { code: "RI", name: "Rhode Island", country: "US" },
-  { code: "SC", name: "South Carolina", country: "US" },
-  { code: "SD", name: "South Dakota", country: "US" },
-  { code: "TN", name: "Tennessee", country: "US" },
-  { code: "TX", name: "Texas", country: "US" },
-  { code: "UT", name: "Utah", country: "US" },
-  { code: "VT", name: "Vermont", country: "US" },
-  { code: "VA", name: "Virginia", country: "US" },
-  { code: "WA", name: "Washington", country: "US" },
-  { code: "WV", name: "West Virginia", country: "US" },
-  { code: "WI", name: "Wisconsin", country: "US" },
-  { code: "WY", name: "Wyoming", country: "US" },
-  { code: "ON", name: "Ontario", country: "CA" },
-  { code: "QC", name: "Quebec", country: "CA" },
-  { code: "BC", name: "British Columbia", country: "CA" },
-  { code: "AB", name: "Alberta", country: "CA" },
-  { code: "MB", name: "Manitoba", country: "CA" },
-  { code: "SK", name: "Saskatchewan", country: "CA" },
-  { code: "NS", name: "Nova Scotia", country: "CA" },
-  { code: "NB", name: "New Brunswick", country: "CA" },
-  { code: "NL", name: "Newfoundland and Labrador", country: "CA" },
-  { code: "PE", name: "Prince Edward Island", country: "CA" },
-  { code: "YT", name: "Yukon", country: "CA" },
-  { code: "NT", name: "Northwest Territories", country: "CA" },
-  { code: "NU", name: "Nunavut", country: "CA" },
-];
-
-const COUNTRY_NAMES = { US: "United States", CA: "Canada" } as const;
-
-/** The state or province one part of a place names, by code ("ON") or name ("Ontario"). */
-function subdivisionNamed(part: string): Subdivision | null {
-  const wanted = normalizeLabel(part);
-  return (
-    SUBDIVISIONS.find(
-      (entry) => normalizeLabel(entry.code) === wanted || normalizeLabel(entry.name) === wanted,
-    ) ?? null
-  );
-}
-
-interface Country {
-  region: string;
-  displayName: string;
-  /** Normalized names a question or option may use for the country. */
-  names: readonly string[];
-  /** Normalized demonyms used in citizenship questions (e.g. "Canadian citizen"). */
-  demonyms: readonly string[];
-}
-
-const COUNTRIES: readonly Country[] = [
-  {
-    region: "US",
-    displayName: "United States",
-    names: ["us", "u s", "usa", "u s a", "united states", "united states of america", "america"],
-    demonyms: ["american"],
-  },
-  { region: "CA", displayName: "Canada", names: ["canada", "ca"], demonyms: ["canadian"] },
-  {
-    region: "GB",
-    displayName: "United Kingdom",
-    names: ["uk", "u k", "united kingdom", "great britain", "britain", "england"],
-    demonyms: ["british"],
-  },
-  { region: "IE", displayName: "Ireland", names: ["ireland"], demonyms: ["irish"] },
-  { region: "AU", displayName: "Australia", names: ["australia"], demonyms: ["australian"] },
-  { region: "DE", displayName: "Germany", names: ["germany"], demonyms: ["german"] },
-  { region: "FR", displayName: "France", names: ["france"], demonyms: ["french"] },
-  { region: "NL", displayName: "Netherlands", names: ["netherlands"], demonyms: ["dutch"] },
-  { region: "IN", displayName: "India", names: ["india"], demonyms: ["indian"] },
-  { region: "SG", displayName: "Singapore", names: ["singapore"], demonyms: ["singaporean"] },
-];
 
 function containsWord(haystack: string, word: string): boolean {
   return ` ${haystack} `.includes(` ${word} `);
@@ -243,24 +136,6 @@ export function regionForLocation(location: string): string | null {
     return null;
   }
   return subdivision?.country ?? null;
-}
-
-/**
- * A US or Canadian place spelled the way location typeaheads list it, "Toronto, Ontario, Canada"
- * for "Toronto, ON". Greenhouse's geocoder finds nothing for "New York, NY". Null for any other
- * place.
- */
-function geocoderPlace(location: string): string | null {
-  const [city, region, country, ...rest] = location.split(",").map((part) => part.trim());
-  const subdivision = region ? subdivisionNamed(region) : null;
-  if (!city || !subdivision || rest.length > 0) {
-    return null;
-  }
-  const countryName = COUNTRY_NAMES[subdivision.country];
-  if (country && regionForLocation(country) !== subdivision.country) {
-    return null;
-  }
-  return `${city}, ${subdivision.name}, ${countryName}`;
 }
 
 /** The single country a question asks about, or null when it names none or several. */
@@ -312,11 +187,77 @@ const DECLINE_PATTERN =
 const EEO_PATTERN =
   /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latinx|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
 
+const RACE_OPTION =
+  /^(?:(?:south |east |south east |southeast )?asian|white|caucasian|black(?: or african american)?|african american|american indian or alaska native|native hawaiian or (?:other )?pacific islander|two or more races|middle eastern or north african)$/;
+
+const CONFLICT_PATTERN = /\bconflicts? of interests?\b/;
+
+const ADDRESS_PARTS: readonly [RegExp, keyof NonNullable<CandidateProfile["address"]>][] = [
+  [/^(?:(?:street |home |mailing |current |residential )?address(?: line)? ?1?|street)$/, "line1"],
+  [/^(?:(?:street )?address(?: line)? ?2|apt|apartment|suite|unit)(?: number)?$/, "line2"],
+  [
+    /^(?:zip(?: code)?|postal code|post ?code|zip postal code|postal code zip code|zip code postal code)$/,
+    "postalCode",
+  ],
+  [
+    /^(?:state|province|region|state province|province state|state province region|province territory)$/,
+    "region",
+  ],
+  [/^county$/, "county"],
+  [/^(?:current |home )?city(?: of residence)?$/, "city"],
+  [/^(?:current )?country(?: region| of residence)?$/, "country"],
+];
+
+function addressPart(label: string) {
+  return ADDRESS_PARTS.find(([pattern]) => pattern.test(label))?.[1];
+}
+
+function addressAnswer(
+  field: FormField,
+  label: string,
+  profile: CandidateProfile,
+): ProfilePlan | null {
+  const part = addressPart(label);
+  if (!part) return null;
+  const value = profile.address?.[part]?.trim();
+  if (!value) {
+    if (part === "city" || part === "country") return null;
+    return blankOrUnresolved(field);
+  }
+  if (part === "postalCode") {
+    const country = countryForValue(profile.address?.country ?? "")?.region;
+    if (
+      (country === "CA" && !/^[a-z]\d[a-z] ?\d[a-z]\d$/i.test(value)) ||
+      (country === "US" && !/^\d{5}(?:-?\d{4})?$/.test(value))
+    )
+      return blankOrUnresolved(field);
+  }
+  if (part === "country") return countryAnswer(field, value);
+  if (part === "region" && staticOptions(field)) return locationAnswer(field, value);
+  return textAnswer(field, value);
+}
+
+function conflictAnswer(field: FormField, label: string, profile: CandidateProfile): ProfilePlan {
+  const preference = profile.conflictOfInterest;
+  if (
+    !preference ||
+    preference === "unknown" ||
+    /\b(no (?:potential )?conflicts?|not|free of|without|certify|acknowledge|agree|confirm|comply)\b/.test(
+      label,
+    )
+  )
+    return UNRESOLVED;
+  if (field.kind === "text" || field.kind === "textarea") {
+    return preference === "no" ? textAnswer(field, "No") : UNRESOLVED;
+  }
+  return yesNoAnswer(field, preference === "yes") ?? UNRESOLVED;
+}
+
 const SALARY_PATTERN =
   /\b(salary|compensation|pay expectations?|expected pay|desired pay|pay range|rate expectations?|hourly rate)\b/;
 
 const GOVERNMENT_ID_PATTERN =
-  /\b(social security|ssn|social insurance|national insurance|(?<!country of )passport(?! (issuing )?(country|nationality))|driver s licen[cs]e|government (issued )?id|tax (id|number)|date of birth|birth ?date|dob)\b/;
+  /\b(social security|ssn|social insurance|sin|national insurance|(?<!country of )passport(?! (issuing )?(country|nationality))|driver(?: s|s)? licen[cs]e|government (issued )?id|tax (identification|id|number)|tin|date of birth|birth ?date|dob)\b/;
 
 const WORK_AUTHORIZATION_PATTERN =
   /\b(authori[sz]ed to work|work authori[sz]ation|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|permitted to work|work permit|citizen|citizenship)\b/;
@@ -334,7 +275,7 @@ const RESIDENCE_PATTERN =
 
 const SENSITIVE_PATTERNS = [
   EEO_PATTERN,
-  SALARY_PATTERN,
+  CONFLICT_PATTERN,
   GOVERNMENT_ID_PATTERN,
   WORK_AUTHORIZATION_PATTERN,
   SPONSORSHIP_PATTERN,
@@ -346,9 +287,11 @@ const SENSITIVE_PATTERNS = [
  * labels a compliance question "VeteranStatus"), and the field key (`veteran_status`).
  */
 function sensitivityTexts(field: FormField): string[] {
-  return [field.label, field.label.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"), field.key].map(
-    normalizeLabel,
-  );
+  return [
+    field.label,
+    field.label.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"),
+    field.key.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"),
+  ].map(normalizeLabel);
 }
 
 function mentions(field: FormField, pattern: RegExp): boolean {
@@ -357,7 +300,12 @@ function mentions(field: FormField, pattern: RegExp): boolean {
 
 /** A sensitive field is never drafted: the profile answers it or it stays unresolved. */
 export function isSensitiveField(field: FormField): boolean {
-  return SENSITIVE_PATTERNS.some((pattern) => mentions(field, pattern));
+  const label = normalizeLabel(field.label);
+  return (
+    !!addressPart(label) ||
+    (field.kind === "boolean" && RACE_OPTION.test(label)) ||
+    SENSITIVE_PATTERNS.some((pattern) => mentions(field, pattern))
+  );
 }
 
 /** Whether the candidate needs sponsorship at the time a question asks about, or null. */
@@ -671,6 +619,15 @@ function residenceAnswer(field: FormField, label: string, profile: CandidateProf
     // "Do you currently reside in the US?"
     return yesNoAnswer(field, region === country.region) ?? UNRESOLVED;
   }
+  if (
+    field.kind === "single_choice" &&
+    field.options.mode === "search" &&
+    /\bcountry\b/.test(label) &&
+    !/\b(city|state|province)\b/.test(label)
+  ) {
+    const name = COUNTRIES.find((entry) => entry.region === region)?.displayName;
+    return name ? textAnswer(field, name) : UNRESOLVED;
+  }
   if (field.kind === "text" && !/\baddress\b/.test(label)) {
     if (/\bcountry\b/.test(label) && !/\b(city|state|province)\b/.test(label)) {
       const displayName =
@@ -752,6 +709,99 @@ function schoolAnswer(field: FormField, profile: CandidateProfile): ProfilePlan 
   return textAnswer(field, school);
 }
 
+export function isGovernmentIdField(field: FormField): boolean {
+  return mentions(field, GOVERNMENT_ID_PATTERN);
+}
+
+const EXCLUDED_CONSENT =
+  /\b(marketing|promo(?:s|tional|tions)?|newsletters?|talent (community|network|pool)|(?:future|other) (?:job |career |employment )?(?:opportunities|openings|roles|positions|alerts)|(?:job|career) alerts?|third part(?:y|ies))\b/;
+const CONSENT_TOPICS = [
+  /\b(privacy (policy|notice|statement|agreement|consent)|gdpr|data processing)\b/,
+  /\bprocess(ing)? (of )?((my|your|personal|candidate) )+(data|information)\b/,
+  /\bterms (of (service|use)|(and )?conditions)\b/,
+  /\b(ai|artificial intelligence|automated) (processing|screening|decision making|notice|tools?|assessment|consent)\b/,
+  /\b(use of|using|use)\b.*\b(ai|artificial intelligence)\b/,
+  /\b(sms|text messages?|recruit(er|ing|ment) (contact|updates?|communications?))\b/,
+  /\bcontact(ed)? (me )?(about|regarding) (my|this|your) application\b/,
+  /\bbackground (check|screening)s?\b/,
+];
+const ACKNOWLEDGEMENT =
+  /\b(consent|agree(?:ment)?|accept|acknowledg\w*|certif(?:y|ication)|confirm|understand|authorize|read|permission|opt in|receive)\b/;
+
+function consentAnswer(field: FormField, label: string): ProfilePlan | null {
+  if (field.kind !== "boolean" && !(field.kind === "single_choice" && isYesNoChoice(field)))
+    return null;
+  if (mentions(field, EXCLUDED_CONSENT)) {
+    if (
+      /\b(experience (in|with)|worked (in|with)|years of)\b/.test(label) &&
+      !ACKNOWLEDGEMENT.test(label)
+    )
+      return null;
+    return yesNoAnswer(field, false) ?? UNRESOLVED;
+  }
+  const accuracy =
+    /\b(information|answers|statements|application|details)\b/.test(label) &&
+    /\b(accurate|accuracy|correct|true|truthful|complete)\b/.test(label);
+  const topic = accuracy || CONSENT_TOPICS.some((pattern) => pattern.test(label));
+  if (!topic || /\b(opt out|do not|don t|decline|disagree)\b/.test(label)) return null;
+  if (
+    ACKNOWLEDGEMENT.test(label) ||
+    /^(?:candidate )?(?:privacy (?:policy|notice)|gdpr|terms of service|terms and conditions)$/.test(
+      label,
+    )
+  ) {
+    return yesNoAnswer(field, true);
+  }
+  return null;
+}
+
+interface SalaryContext {
+  salaryRange?: string | null;
+  description?: string;
+}
+
+function salaryMidpoint(input: string | null | undefined): number | null {
+  if (!input) return null;
+  const ranges =
+    /(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:USD|CAD)?\s*(?:[-–—]|to)\s*(?:(?:US|CA)?\$|USD|CAD)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k)?\b/gi;
+  for (const match of input.matchAll(ranges)) {
+    // A description can contain other large ranges before the compensation section.
+    const after = input.slice(match.index + match[0].length);
+    if (
+      /^\s*(?:users|customers|employees|requests|transactions|people|units|visitors)\b/i.test(after)
+    )
+      continue;
+    const lower = Number(match[1]?.replaceAll(",", ""));
+    const upper = Number(match[3]?.replaceAll(",", ""));
+    const low = lower * (match[2] || (match[4] && lower < 1000) ? 1000 : 1);
+    const high = upper * (match[4] ? 1000 : 1);
+    if (low >= 10_000 && high >= low && high <= 10_000_000) return Math.round((low + high) / 2);
+  }
+  return null;
+}
+
+function salaryAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: SalaryContext,
+): ProfilePlan {
+  const amount =
+    salaryMidpoint(posting?.salaryRange) ??
+    salaryMidpoint(posting?.description) ??
+    profile.discoveryRules?.minSalaryUsd;
+  if (amount != null) return textAnswer(field, String(amount));
+  if (
+    (field.kind === "text" || field.kind === "textarea") &&
+    !mentions(
+      field,
+      /\b(numeric|numbers? only|digits? only|whole number|integer|amount only|enter a number|in numbers)\b/,
+    )
+  ) {
+    return textAnswer(field, "Negotiable");
+  }
+  return DRAFT;
+}
+
 type Rule = (field: FormField, label: string, profile: CandidateProfile) => ProfilePlan | null;
 
 /** Profile rules in order. The first that recognizes a field decides it. */
@@ -798,8 +848,15 @@ const RULES: readonly Rule[] = [
     )
       ? textAnswer(field, profile.website)
       : null,
+  (field, label, profile) => {
+    const slot = /^(?:link|url|website) ?(\d+)$/.exec(label);
+    return slot ? textAnswer(field, profileLinks(profile)[Number(slot[1]) - 1] ?? "") : null;
+  },
+  addressAnswer,
   (field, label, profile) =>
-    /^(current )?(location|city)( city)?$|^location city$/.test(label) && field.kind !== "boolean"
+    /^(current |home )?(location|city)( city| state| province| country| of residence)?$/.test(
+      label,
+    ) && field.kind !== "boolean"
       ? locationAnswer(field, profile.location)
       : null,
   (field, label, profile) =>
@@ -826,9 +883,9 @@ const RULES: readonly Rule[] = [
       ? authorizationAnswer(field, label, profile)
       : null,
   (field, label, profile) =>
-    RESIDENCE_PATTERN.test(label) ? residenceAnswer(field, label, profile) : null,
-  (field, label) =>
-    SALARY_PATTERN.test(label) || GOVERNMENT_ID_PATTERN.test(label) ? UNRESOLVED : null,
+    /^(current )?country( region)?$/.test(label) || RESIDENCE_PATTERN.test(label)
+      ? residenceAnswer(field, label, profile)
+      : null,
   (field, label, profile) => {
     if (!/\b(relocat\w*)\b/.test(label)) return null;
     const willing = yesNoKnown(profile.willingToRelocate);
@@ -844,8 +901,18 @@ const RULES: readonly Rule[] = [
  * Decides a field from the profile alone, with no AI. Sensitive fields the profile can't
  * answer come back unresolved; every other unrecognized field is handed to the AI draft.
  */
-export function planProfileAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
+export function planProfileAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: SalaryContext,
+): ProfilePlan {
+  if (isGovernmentIdField(field)) return UNRESOLVED;
   const label = normalizeLabel(field.label);
+  if (CONFLICT_PATTERN.test(label)) return conflictAnswer(field, label, profile);
+  if (field.kind === "boolean" && RACE_OPTION.test(label)) return blankOrUnresolved(field);
+  const consent = consentAnswer(field, label);
+  if (consent) return consent;
+  if (mentions(field, SALARY_PATTERN)) return salaryAnswer(field, profile, posting);
   for (const rule of RULES) {
     const plan = rule(field, label, profile);
     if (plan) {

@@ -10,6 +10,7 @@ import {
 } from "@nightswatch/shared";
 import type { Actuator, FileRef } from "./actuator.js";
 import type { BoardLayout } from "./boards.js";
+import { sleep, waitUntil } from "./dom.js";
 import { type PageField, type PageForm, extract, widgetAnchor } from "./extract.js";
 import { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";
 import { answersMatch } from "./values.js";
@@ -44,8 +45,11 @@ export interface FillPlan {
   fields: readonly PlannedField[];
   actuator: Actuator;
   files?: Partial<Record<AnswerAsset, FileRef>>;
-  /** The draft endpoint (extension) or the server drafter (Submit Runner). */
+  /** Resolve new fields and, when requested, retry previously unresolved answers. */
   draft?: DraftGaps;
+  draftUnresolved?: boolean;
+  /** A second pass can leave earlier writes and manual edits alone, still reporting every field. */
+  shouldFill?: (entry: ReconciledField) => boolean;
   /** The most fill rounds to run while new fields keep appearing. Defaults to 5. */
   maxPasses?: number;
   timing?: Partial<Timing>;
@@ -59,7 +63,7 @@ const DEFAULT_MAX_PASSES = 5;
 type WriteOutcome =
   | { kind: "skipped" }
   | { kind: "written" }
-  | { kind: "refused"; reason: string }
+  | { kind: "refused"; reason: string; offered?: FieldOption[] }
   | { kind: "failed"; reason: string };
 
 function message(error: unknown): string {
@@ -84,7 +88,9 @@ async function write(
       answer.value,
       actuator,
     );
-    return result.ok ? { kind: "written" } : { kind: "refused", reason: result.reason };
+    return result.ok
+      ? { kind: "written" }
+      : { kind: "refused", reason: result.reason, offered: result.offered };
   } catch (error) {
     return { kind: "failed", reason: message(error) };
   }
@@ -128,7 +134,7 @@ function report(
       ? { ...base, status: "verified", detail: null }
       : { ...base, status: "mismatch", detail: "The page holds a value nobody chose" };
   }
-  if (answersMatch(expected, observed)) {
+  if (answersMatch(expected, observed, entry.field)) {
     return { ...base, status: "verified", detail: null };
   }
   const detail =
@@ -164,16 +170,25 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
    * field can't take, such as a phone answer for the plain text box Ashby renders.
    */
   const needsDraft = (entry: ReconciledField) => {
-    if (!entry.gap || drafted.has(entry.field.key)) {
+    if (drafted.has(entry.field.key)) {
       return false;
     }
-    const value = answers.get(entry.field.key)?.value;
+    const answer = answers.get(entry.field.key);
+    if (
+      plan.layout.generic &&
+      plan.draftUnresolved &&
+      answer?.origin !== "user" &&
+      entry.field.kind !== "file"
+    )
+      return true;
+    if (plan.draftUnresolved && answer?.status === "unresolved") return true;
+    if (!entry.gap) return false;
+    const value = answer?.value;
     return (
       value === undefined || (value !== null && describeAnswerMismatch(entry.field, value) !== null)
     );
   };
-  const draftGaps = async (pending: readonly ReconciledField[]) => {
-    const gaps = pending.filter(needsDraft).map((entry) => entry.field);
+  const draftFields = async (gaps: FormField[]) => {
     if (!plan.draft || gaps.length === 0) {
       return;
     }
@@ -194,6 +209,26 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
+  const draftGaps = async (pending: readonly ReconciledField[]) => {
+    const gaps = pending.filter(needsDraft);
+    for (const entry of gaps) {
+      const live = entry.page.field;
+      if (live.helpText) entry.field = { ...entry.field, helpText: live.helpText };
+      if (
+        plan.layout.generic &&
+        plan.draft &&
+        live.key === entry.field.key &&
+        entry.field.options?.mode === "search" &&
+        live.options?.mode === "static"
+      ) {
+        entry.field = { ...live, required: entry.field.required };
+        const index = schema.findIndex((field) => field.key === live.key);
+        if (index >= 0) schema[index] = entry.field;
+      }
+    }
+    await draftFields(gaps.map((entry) => entry.field));
+  };
+
   const step = async (event: FillStep) => {
     try {
       await plan.onStep?.(event);
@@ -202,15 +237,32 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
-  /** What each list button offered once opened, by key: its listbox renders only while open. */
+  /** Preserve popup options across the confirming read, after the menu closes. */
   const listed = new Map<string, FieldOption[]>();
   const withOptions = async (entry: PageField): Promise<PageField> => {
     const { field, widget } = entry;
-    if (widget.kind !== "list_button" || field.kind !== "single_choice") {
+    if (
+      field.kind !== "single_choice" ||
+      (widget.kind !== "list_button" && widget.kind !== "combobox")
+    ) {
       return entry;
     }
     let options = listed.get(field.key);
     if (!options) {
+      if (widget.kind === "combobox") {
+        if (
+          widget.input.matches(
+            'input:is([aria-autocomplete="list"], [aria-autocomplete="both"]):not([readonly])',
+          )
+        )
+          return entry;
+        const answer = answers.get(field.key);
+        const refresh =
+          plan.draftUnresolved &&
+          answer?.origin !== "user" &&
+          answer?.value?.kind === "search_choice";
+        if (!plan.layout.generic || !plan.draft || (answer?.value && !refresh)) return entry;
+      }
       try {
         options = await listOptions(widget, plan.actuator, env.timing);
       } catch {
@@ -235,6 +287,43 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     return { ...page, fields };
   };
 
+  const fillEntry = async (entry: ReconciledField) => {
+    const key = entry.field.key;
+    if (plan.shouldFill && !plan.shouldFill(entry)) {
+      outcomes.set(key, { kind: "skipped" });
+      return;
+    }
+    const anchor = widgetAnchor(entry.page.widget);
+    await step({ phase: "start", field: entry.field, anchor });
+    let outcome = await write(entry, answers.get(key), env, plan.actuator);
+    if (
+      outcome.kind === "refused" &&
+      outcome.offered?.length &&
+      plan.layout.generic &&
+      plan.draft &&
+      entry.field.kind === "single_choice" &&
+      entry.field.options.mode === "search" &&
+      answers.get(key)?.origin !== "user"
+    ) {
+      listed.set(key, outcome.offered);
+      entry.field = { ...entry.field, options: { mode: "static", options: outcome.offered } };
+      const index = schema.findIndex((field) => field.key === key);
+      if (index >= 0) schema[index] = entry.field;
+      else schema.push(entry.field);
+      answers.delete(key);
+      await draftFields([entry.field]);
+      if (!plan.shouldFill || plan.shouldFill(entry))
+        outcome = await write(entry, answers.get(key), env, plan.actuator);
+    }
+    outcomes.set(key, outcome);
+    await step({
+      phase: "done",
+      field: entry.field,
+      anchor,
+      report: report(entry, answers.get(key), outcome, env, notes.get(key) ?? null),
+    });
+  };
+
   let form: PageForm | null = await read();
   if (!form) {
     return null;
@@ -251,19 +340,26 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
     passes += 1;
     await draftGaps(pending);
-    for (const entry of pending) {
-      const key = entry.field.key;
-      const anchor = widgetAnchor(entry.page.widget);
-      await step({ phase: "start", field: entry.field, anchor });
-      const outcome = await write(entry, answers.get(key), env, plan.actuator);
-      outcomes.set(key, outcome);
-      await step({
-        phase: "done",
-        field: entry.field,
-        anchor,
-        report: report(entry, answers.get(key), outcome, env, notes.get(key) ?? null),
-      });
+    const files = pending.filter((entry) => entry.page.widget.kind === "file");
+    for (const entry of files) await fillEntry(entry);
+    let others = pending.filter((entry) => entry.page.widget.kind !== "file");
+    if (others.length && files.some((entry) => outcomes.get(entry.field.key)?.kind === "written")) {
+      // Resume parsers can disable, clear or replace the controls we just enumerated.
+      await sleep(env.timing.quietMs);
+      await waitUntil(
+        () =>
+          others.every(
+            ({ page }) => !widgetAnchor(page.widget).matches(':disabled,[aria-disabled="true"]'),
+          ),
+        env.timing,
+      );
+      const refreshed = await read();
+      others = reconcile(schema, refreshed?.fields ?? [], reconcileOptions).fields.filter(
+        (entry) => entry.page.widget.kind !== "file" && !outcomes.has(entry.field.key),
+      );
+      await draftGaps(others);
     }
+    for (const entry of others) await fillEntry(entry);
     form = (await read()) ?? { frameUrl, fields: [] };
   }
 

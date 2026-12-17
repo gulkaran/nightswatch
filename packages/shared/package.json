@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./submission-url": {
+      "types": "./dist/submission-url.d.ts",
+      "default": "./dist/submission-url.js"
     }
   },
   "scripts": {

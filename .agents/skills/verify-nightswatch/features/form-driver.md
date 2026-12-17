@@ -5,12 +5,13 @@ The Form Driver (`packages/form-driver`) fills an application form in a real pag
 ## Sub-features
 
 - `fd-extract`: `extract(doc, layout)` reads only the board's form root.
-  - Each control is keyed by the attribute that `BOARD_LAYOUTS` records for the board.
+  - `layoutForSource(source)` selects a recorded layout or `GENERIC_BOARD_LAYOUT`. Generic forms can derive keys from labels found beside ancestor wrappers and group nameless radios by question.
   - A job-alert form, or a control owned by one through `form=`, is never read.
   - A frame without the form returns `null`.
   - A lone text-like control is named by its own label before any group around it. Radios and checkboxes take their group's label.
   - Workday's form root is the step on screen (`applyFlow*Page` other than `applyFlowPage`). Its sign-in step is not one, so its email and password are never read.
 - `fd-reconcile`: `reconcile(schema, pageFields)` pairs fields by key, then by a label that is unique on both sides.
+  - Generic layouts also match unique, compatible aliases for stored `source: "profile"` fields, including resume uploads.
   - A pair only forms when the page's widget can hold the stored kind.
   - A paired field is required when either side requires it.
   - A page-only field is a gap. A stored field the page doesn't render is absent.
@@ -36,7 +37,7 @@ The Form Driver (`packages/form-driver`) fills an application form in a real pag
 
 ## How to get to it (user POV)
 
-- The extension's **Autofill**, **Draft missing answers**, and **Attach resume** run it. See `./extension.md`. The Submit Runner calls it on automatic boards. See `./submit-runner.md`.
+- The extension's **Autofill** runs it, drafts gaps and attaches the resume in one click. See `./extension.md`. The Submit Runner calls it on automatic boards. See `./submit-runner.md`.
 - Developers drive it with `scripts/form-driver-live.mjs` against a real posting. The script reads its plan from a launched instance's `GET /api/applications/<id>` or from a plan file.
 
 ## Driving it with control-nightswatch
@@ -82,12 +83,27 @@ node "$S/form-driver-live.mjs" --board greenhouse --url "$F/__fixture/page/green
 
   Expect two stable passes in `school/summary.json`. In `school/fill-report.json`, the school reads back `Other` and the newly revealed `question_70000001` reads back `Wilfrid Polytechnic`, both `verified`.
 
+### Generic board checklist
+
+- **Use the extension path.** `form-driver-live.mjs` looks up `BOARD_LAYOUTS` directly. For Gem, follow [the tenant match and Autofill recipe](./extension.md#gem-and-other-generic-boards) with a provider available. Verify `POST /api/extension/match` resolves the lowercased tenant prefix plus the original job ID and rejects a different tenant. Use a profile with a known first name and explicit work authorization.
+- **Build the fixture.** Copy the Gem-style markup from the extraction regression test into the evidence directory.
+
+```bash
+sed -n '/it("reads Gem-style sibling span labels/,/const form = extract/p' packages/form-driver/test/extract.test.ts |
+  sed -n '/<main>/,/<\/main>/p' > "$EVIDENCE_DIR/gem.html"
+test -s "$EVIDENCE_DIR/gem.html"
+```
+
+- **Inspect extraction.** Require First name, Resume and Why this role? from sibling spans outside the input wrappers without `label[for]`. The required authorization question must be one `single_choice` with Yes and No, even though neither radio has a name. Reject `generic:field_N` labels, two separate radio fields or an option used as the question.
+- **Check aliases.** On a second run change First name to Given name and Resume to Upload Resume (PDF, DOCX). Verify they still pair to the stored profile keys. A cover letter, duplicate candidate labels or a custom question must never receive the resume or profile answer through alias matching.
+- **Check the DOM.** One **Autofill** click must show the busy spinner, draft the new question and return to idle. Compare the page screenshot and the report's typed read-back against the known name, drafted textarea text and exactly one checked radio matching the profile. Require `verified` with non-null `observed` for each expected fill. If the screenshot is unclear, inspect `input.value`, `textarea.value`, radio `.checked` and `input.files` in the guarded browser before teardown. A persisted answer alone cannot prove a DOM write. Leave unknown facts unresolved.
+
 ## Gotchas
 
 - Never let the page submit. The script aborts every request other than GET, HEAD, and OPTIONS, and it cancels any `submit` event. Keep both guards when you extend it.
 - The script blocks Greenhouse's S3 upload, so the resume reports `mismatch` with `The upload didn't finish within 6000 ms`. This is expected. The jsdom suite covers the landed upload with markup taken from Greenhouse's client bundle.
 - Greenhouse hides intl-tel-input's own country button. The driver picks the country in the board's `#country` picker by the option's flag, not by its `Canada +1` text.
-- The fixtures in `packages/form-driver/test/fixtures/` are real saved pages with their scripts removed. Their widget behavior is emulated in `test/widgets.ts`. The emulators for react-select, intl-tel-input, the Greenhouse uploader, and the Ashby buttons are synthetic, and so is the "Other" follow-up question.
+- The fixtures in `packages/form-driver/test/fixtures/` are real saved pages with their scripts removed. `test/widgets.ts` emulates react-select, intl-tel-input, the Greenhouse uploader and the Ashby buttons. The fixture server displays filenames on Ashby, Lever and Workable after a change event delivers a nonempty file. It also adds the opt-in "Other" follow-up question.
 - Ashby and Workable confirmation markers come from their client bundles, not from real submissions.
 - The Workday layout comes from notes taken signed in on nvidia.wd5.myworkdayjobs.com (github.com/ShahaanK/workday-autopilot, `docs/WORKDAY_DOM.md`). `test/fixtures/workday-constructed-apply.html` is constructed from those notes with an inline script that plays Workday's part. It is not a saved page. `test/workday.test.ts` loads it with `runScripts: "dangerously"`.
 - `pnpm --filter @nightswatch/form-driver run test` takes about 20 seconds, because jsdom resolves styles slowly on Lever's 3,301-option select.

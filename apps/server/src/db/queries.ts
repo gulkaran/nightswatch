@@ -753,7 +753,7 @@ export function getApplicationDetail(
   const chatRows = db
     .select({ section: chatMessages.section })
     .from(chatMessages)
-    .where(eq(chatMessages.applicationId, applicationId))
+    .where(and(eq(chatMessages.applicationId, applicationId), isNull(chatMessages.fieldKey)))
     .all();
 
   const chatCounts: ChatCounts = {
@@ -1040,6 +1040,8 @@ export function completeOnboarding(
     sponsorshipLater: input.profile.sponsorshipLater,
     willingToRelocate: input.profile.willingToRelocate,
     noticePeriod: input.profile.noticePeriod,
+    address: input.profile.address,
+    conflictOfInterest: input.profile.conflictOfInterest,
     demographics: input.profile.demographics,
     education: extractedEducation,
     skills: extractedSkills,

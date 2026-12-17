@@ -114,3 +114,43 @@ describe("engine calls", () => {
     });
   });
 });
+
+describe("direct engine discovery", () => {
+  const proxy = {
+    engineUrl: "http://localhost:5173",
+    pairing: { token: "nwx_secret", deviceName: "test" },
+  };
+  const extension = {
+    id: "browser",
+    deviceName: "test",
+    pairedAt: "2026-01-01T00:00:00Z",
+    lastUsedAt: null,
+  };
+  it("moves an existing pairing only after authenticated status succeeds directly", async () => {
+    const { probeConnection } = await import("../src/lib/connection.js");
+    const set = vi.fn();
+    vi.stubGlobal("chrome", {
+      storage: { local: { get: async () => ({ connection: proxy }), set } },
+    });
+    const calls = engineAnswers(() =>
+      Response.json({ extension, engineUrl: CONNECTION.engineUrl }),
+    );
+    expect(await probeConnection(proxy)).toMatchObject({
+      kind: "connected",
+      engineUrl: CONNECTION.engineUrl,
+    });
+    expect(calls.map((call) => call.url)).toEqual(
+      [proxy.engineUrl, CONNECTION.engineUrl].map((url) => `${url}/api/extension/status`),
+    );
+    expect(set).toHaveBeenCalledWith({ connection: { ...proxy, engineUrl: CONNECTION.engineUrl } });
+  });
+  it("keeps a working proxy if the hint fails or either endpoint is remote", async () => {
+    const { directConnection } = await import("../src/lib/connection.js");
+    const sent = engineAnswers(() => new Response(null, { status: 401 }));
+    expect(await directConnection(proxy, CONNECTION.engineUrl)).toEqual(proxy);
+    expect(await directConnection(proxy, "https://remote.example")).toEqual(proxy);
+    const remote = { ...proxy, engineUrl: "https://machine.ts.net" };
+    expect(await directConnection(remote, CONNECTION.engineUrl)).toEqual(remote);
+    expect(sent).toHaveLength(1);
+  });
+});

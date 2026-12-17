@@ -6,22 +6,32 @@ import {
   type FormField,
   PHONE_CALLING_CODES,
   answerKindForField,
+  bestMatchingOption,
+  locationQueries,
   normalizeLabel,
   parsePhoneForRegion,
+  placeScore,
 } from "@nightswatch/shared";
 import type { Actuator, FileRef } from "./actuator.js";
 import {
   collapse,
+  getElementByIdDeep,
   isInput,
   isRendered,
-  labelText,
+  isSelect,
   nonPlaceholderOptionElements,
   optionLabelText,
+  placeholderOption,
+  queryAllDeep,
+  queryDeep,
+  referenced,
   sleep,
   waitUntil,
 } from "./dom.js";
-import type { Widget, WidgetKind } from "./extract.js";
-import { answersMatch, labelsFor, searchLabels, valueFromLabels } from "./values.js";
+import { type Widget, type WidgetKind, buttonLabel } from "./extract.js";
+import { isOpen, listboxOf, optionText, optionsOf, shownLabels, watchPopup } from "./popup.js";
+import { fileAdapter } from "./uploads.js";
+import { answersMatch, labelsFor, nationalPhoneDigits, valueFromLabels } from "./values.js";
 
 export interface Timing {
   /** How often a widget is re-read while waiting on it. */
@@ -40,7 +50,7 @@ export interface AdapterEnv {
 }
 
 /** `ok: false` means the page offers nothing that answers the value, so nothing was chosen. */
-export type WriteResult = { ok: true } | { ok: false; reason: string };
+export type WriteResult = { ok: true } | { ok: false; reason: string; offered?: FieldOption[] };
 
 /** Drives one field's widget: writes a typed value and reads back the typed value it holds. */
 export interface Adapter {
@@ -56,17 +66,18 @@ function cannot(reason: string): WriteResult {
 
 /** The answer kinds each widget can hold. */
 const HOLDS: Readonly<Record<WidgetKind, readonly AnswerKind[]>> = {
-  text: ["text"],
+  text: ["text", "search_choice"],
   textarea: ["text"],
   select: ["choice", "search_choice", "boolean"],
   radio_group: ["choice", "search_choice", "boolean"],
   checkbox_group: ["choice", "boolean"],
-  combobox: ["choice", "search_choice", "boolean"],
+  combobox: ["choice", "search_choice", "boolean", "text"],
   intl_phone: ["phone"],
   date: ["date"],
   file: ["file"],
-  yes_no_buttons: ["boolean"],
-  list_button: ["choice", "search_choice", "boolean"],
+  yes_no_buttons: ["boolean", "choice", "search_choice"],
+  button_group: ["choice", "search_choice", "boolean"],
+  list_button: ["choice", "search_choice", "boolean", "text"],
   prompt: ["choice", "search_choice"],
 };
 
@@ -75,6 +86,11 @@ export function accepts(widget: Widget, field: FormField): boolean {
   if (!HOLDS[widget.kind].includes(answerKindForField(field))) {
     return false;
   }
+  if (
+    (field.kind === "text" && (widget.kind === "combobox" || widget.kind === "list_button")) ||
+    (widget.kind === "text" && field.kind === "single_choice")
+  )
+    return /\b(city|location|country|school|university)\b/i.test(field.label);
   if (field.kind === "multi_choice") {
     return widget.kind === "checkbox_group" || widget.kind === "combobox";
   }
@@ -102,10 +118,14 @@ function chooseOptions<T>(
   options: readonly T[],
   labelOf: (option: T) => string,
 ): T[] | string {
+  if (value.kind === "text") {
+    const option = bestMatchingOption(options, labelOf, value.text);
+    return option ? [option] : "The list has no matching option";
+  }
   if (value.kind === "search_choice") {
-    const { accept, fallback } = searchLabels(value);
+    const { accept, fallbackOptionLabel: fallback } = value;
     for (const wanted of fallback ? [...accept, fallback] : accept) {
-      const option = pickByLabel(options, labelOf, wanted);
+      const option = bestMatchingOption(options, labelOf, wanted);
       if (option) {
         return [option];
       }
@@ -127,18 +147,83 @@ function chooseOptions<T>(
   return chosen;
 }
 
-function textAdapter(input: HTMLInputElement | HTMLTextAreaElement): Adapter {
+function adjacentPlusOne(input: HTMLInputElement): boolean {
+  // The picker and number can each have their own wrapper.
+  for (const node of [input, input.parentElement]) {
+    if (!node || node.matches("form")) break;
+    for (const sibling of [node.previousElementSibling, node.nextElementSibling]) {
+      if (!sibling || !isRendered(sibling)) continue;
+      const selector = 'select, [role="combobox"]';
+      const picker = sibling.matches(selector) ? sibling : sibling.querySelector(selector);
+      const text =
+        picker && isSelect(picker)
+          ? picker.selectedOptions[0]?.label
+          : picker && isInput(picker)
+            ? shownLabels(picker).join(" ")
+            : sibling.textContent;
+      if (text && /\+1\b/.test(text)) return true;
+    }
+  }
+  return false;
+}
+
+function textAdapter(
+  widget: Extract<Widget, { kind: "text" | "textarea" }>,
+  field: FormField,
+  timing: Timing,
+): Adapter {
+  const { input } = widget;
   return {
     async write(value, actuator) {
-      if (value.kind !== "text") {
+      if (value.kind !== "text" && value.kind !== "search_choice") {
         return cannot(`A text box can't hold a ${value.kind} answer`);
       }
-      if (input.value !== value.text) {
-        await actuator.setValue(input, value.text);
+      const text = value.kind === "text" ? value.text : value.query;
+      if (value.kind === "text" && widget.kind === "text") {
+        const digits = nationalPhoneDigits(field, text);
+        if (digits && (widget.showsPlusOne || adjacentPlusOne(widget.input))) {
+          if (input.value !== digits) await actuator.setValue(input, digits);
+          return OK;
+        }
       }
+      const wanted = value.kind === "text" ? [text] : value.accept;
+      if (input.value === text) return OK;
+      if (
+        isInput(input) &&
+        ["text", "search"].includes(input.type) &&
+        (value.kind === "search_choice" ||
+          /\b(city|location|country|school|university|college|search|address-level[12]|organization|pac-target-input)\b/i.test(
+            [field.label, input.placeholder, input.autocomplete, input.className, input.type].join(
+              " ",
+            ),
+          ))
+      ) {
+        watchPopup(input);
+        const queries = locationQueries(text);
+        for (const query of queries) {
+          if (input.value) await actuator.setValue(input, "");
+          await actuator.type(input, query, Math.min(12, timing.pollMs));
+          const options = await settle(input, "", wanted, timing);
+          const option = firstWanted(options, wanted);
+          if (option) {
+            await actuator.click(option);
+            await waitUntil(() => !isOpen(input), { ...timing, timeoutMs: timing.quietMs });
+            return OK;
+          }
+          if (options.length) {
+            await actuator.press(input, "Escape");
+            await actuator.setValue(input, "");
+            return cannot("The suggestions did not match the answer");
+          }
+        }
+        await actuator.press(input, "Escape");
+      }
+      if (input.value !== text) await actuator.setValue(input, text);
       return OK;
     },
     read() {
+      if (field.kind === "single_choice")
+        return input.value ? valueFromLabels(field, [input.value]) : null;
       return input.value ? { kind: "text", text: input.value } : null;
     },
   };
@@ -162,7 +247,7 @@ function dateAdapter(input: HTMLInputElement): Adapter {
 }
 
 function selectAdapter(select: HTMLSelectElement, field: FormField): Adapter {
-  const labelOf = (option: HTMLOptionElement) => collapse(option.text);
+  const labelOf = (option: HTMLOptionElement) => collapse(option.label);
   return {
     async write(value, actuator) {
       const options = nonPlaceholderOptionElements(select);
@@ -178,7 +263,9 @@ function selectAdapter(select: HTMLSelectElement, field: FormField): Adapter {
     },
     read() {
       const option = select.selectedOptions[0];
-      return option && option.value !== "" ? valueFromLabels(field, [labelOf(option)]) : null;
+      return option && !placeholderOption(option)
+        ? valueFromLabels(field, [labelOf(option)])
+        : null;
     },
   };
 }
@@ -234,48 +321,6 @@ function checkboxAdapter(boxes: HTMLInputElement[], field: FormField): Adapter {
   };
 }
 
-const COMBOBOX = '[role="combobox"]';
-const SINGLE_VALUE = '[class*="single-value"], [class*="singleValue"]';
-const MULTI_VALUE = '[class*="multi-value__label"], [class*="MultiValueLabel"]';
-
-/** The listbox a combobox names as its own through `aria-controls` or `aria-owns`. */
-function listboxOf(input: Element): Element | null {
-  const ids =
-    `${input.getAttribute("aria-controls") ?? ""} ${input.getAttribute("aria-owns") ?? ""}`
-      .split(/\s+/)
-      .filter(Boolean);
-  for (const id of ids) {
-    const el = input.ownerDocument.getElementById(id);
-    if (el && (el.getAttribute("role") === "listbox" || el.querySelector('[role="option"]'))) {
-      return el;
-    }
-  }
-  return null;
-}
-
-function isOpen(input: Element): boolean {
-  const expanded = input.getAttribute("aria-expanded");
-  if (expanded !== null) {
-    return expanded === "true";
-  }
-  const listbox = listboxOf(input);
-  return listbox !== null && isRendered(listbox);
-}
-
-function optionsOf(input: Element): HTMLElement[] {
-  const listbox = listboxOf(input);
-  if (!listbox || !isRendered(listbox)) {
-    return [];
-  }
-  return Array.from(listbox.querySelectorAll<HTMLElement>('[role="option"]')).filter(
-    (option) => isRendered(option) && option.getAttribute("aria-disabled") !== "true",
-  );
-}
-
-function optionText(option: Element): string {
-  return collapse(option.textContent);
-}
-
 /** What the listbox shows right now: its options, a "Loading..." or a "No options" notice. */
 function listboxSignature(input: Element): string {
   const listbox = listboxOf(input);
@@ -292,32 +337,6 @@ function isLoading(input: Element): boolean {
 }
 
 /**
- * The labels a combobox displays as chosen. A react-select keeps its value in its own markup, so
- * this walks up from the input to the value node, stopping before an ancestor that holds a second
- * combobox so a neighbour's value is never read as this one's.
- */
-function shownLabels(input: HTMLElement): string[] {
-  for (let el = input.parentElement; el; el = el.parentElement) {
-    if (el.querySelectorAll(COMBOBOX).length > 1) {
-      break;
-    }
-    const multi = Array.from(el.querySelectorAll(MULTI_VALUE))
-      .map((node) => collapse(node.textContent))
-      .filter(Boolean);
-    if (multi.length > 0) {
-      return multi;
-    }
-    const single = el.querySelector(SINGLE_VALUE);
-    if (single) {
-      const text = collapse(single.textContent);
-      return text ? [text] : [];
-    }
-  }
-  // A select-only combobox shows its choice in its own read-only input.
-  return isInput(input) && input.readOnly && input.value ? [collapse(input.value)] : [];
-}
-
-/**
  * The typeahead's first suggestion for the most wanted label. Unlike a full list, a search may
  * suggest one label twice, such as Greenhouse's geocoder listing "Seattle, Washington, United
  * States" for two records, and a person would take the first.
@@ -327,7 +346,7 @@ function firstWanted(
   wanted: readonly string[],
 ): HTMLElement | null {
   for (const label of wanted) {
-    const option = options.find((candidate) => normalizeLabel(optionText(candidate)) === label);
+    const option = bestMatchingOption(options, optionText, label, true);
     if (option) {
       return option;
     }
@@ -346,7 +365,8 @@ async function settle(
   wanted: readonly string[],
   timing: Timing,
 ): Promise<HTMLElement[]> {
-  const deadline = Date.now() + timing.timeoutMs;
+  const start = Date.now();
+  const deadline = start + timing.timeoutMs;
   let last = listboxSignature(input);
   let quietSince = Date.now();
   while (Date.now() < deadline) {
@@ -357,7 +377,16 @@ async function settle(
       quietSince = Date.now();
       continue;
     }
-    const ready = signature !== before || firstWanted(optionsOf(input), wanted) !== null;
+    if (
+      !signature &&
+      !isLoading(input) &&
+      Date.now() - start >= Math.max(timing.quietMs * 2, timing.pollMs * 3)
+    )
+      break;
+    const ready =
+      signature !== before ||
+      !optionsOf(input).length ||
+      firstWanted(optionsOf(input), wanted) !== null;
     if (
       signature !== "" &&
       ready &&
@@ -372,54 +401,84 @@ async function settle(
 
 function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): Adapter {
   const read = () => valueFromLabels(field, shownLabels(input));
-  const shows = (label: string) => shownLabels(input).map(normalizeLabel).includes(label);
+  const shows = (label: string) => shownLabels(input).some((shown) => placeScore(label, shown) > 0);
 
+  const editor = () => {
+    if (isInput(input) && !input.readOnly) return input;
+    for (const popup of referenced(input, "aria-controls")) {
+      const search = queryDeep<HTMLInputElement>(
+        popup,
+        'input[aria-autocomplete="list"]:not([readonly],:disabled)',
+      );
+      if (search && isRendered(search)) return search;
+    }
+    return null;
+  };
   const open = async (actuator: Actuator) => {
     if (!isOpen(input)) {
+      watchPopup(input);
       await actuator.click(input);
-      await waitUntil(() => isOpen(input) && listboxOf(input) !== null, timing);
+      if (!isInput(input) || input.readOnly)
+        await waitUntil(() => !!editor() || optionsOf(input).length > 0, timing);
     }
   };
   const clearQuery = async (actuator: Actuator) => {
-    if (isInput(input) && !input.readOnly && input.value) {
-      await actuator.setValue(input, "");
-    }
+    const search = editor();
+    if (search?.value) await actuator.setValue(search, "");
   };
   const dismiss = async (actuator: Actuator) => {
     await clearQuery(actuator);
     await actuator.press(input, "Escape");
   };
   const commit = async (option: HTMLElement, actuator: Actuator) => {
-    const label = normalizeLabel(optionText(option));
+    const label = optionText(option);
     await actuator.click(option);
     await waitUntil(() => shows(label), timing);
   };
   /** Types a query, waits for the list to settle, and finds the first wanted option in it. */
   const query = async (text: string, wanted: string[], actuator: Actuator) => {
     await open(actuator);
+    const search = editor();
+    if (!search) return firstWanted(optionsOf(input), wanted);
     await clearQuery(actuator);
-    const before = listboxSignature(input);
-    await actuator.type(input, text);
-    return firstWanted(await settle(input, before, wanted, timing), wanted);
+    const before = listboxSignature(search);
+    await actuator.type(search, text);
+    return firstWanted(await settle(search, before, wanted, timing), wanted);
   };
 
   return {
     read,
     async write(value, actuator) {
-      if (answersMatch(value, read())) {
+      if (answersMatch(value, read(), field)) {
         return OK;
       }
-      if (value.kind === "search_choice") {
-        const { accept, fallback } = searchLabels(value);
-        let option = await query(value.query, accept, actuator);
-        if (!option && fallback && value.fallbackOptionLabel) {
-          option = await query(value.fallbackOptionLabel, [fallback], actuator);
+      if (value.kind === "search_choice" || value.kind === "text") {
+        const search =
+          value.kind === "text"
+            ? {
+                kind: "search_choice" as const,
+                query: value.text,
+                accept: [value.text],
+                fallbackOptionLabel: undefined,
+              }
+            : value;
+        const { accept, fallbackOptionLabel: fallback } = search;
+        let option: HTMLElement | null = null;
+        for (const term of locationQueries(search.query)) {
+          option = await query(term, accept, actuator);
+          if (option || optionsOf(input).length || !editor()) break;
+        }
+        if (!option && fallback) {
+          option = await query(fallback, [fallback], actuator);
         }
         if (!option) {
+          const offered = offeredOptions(input);
           await dismiss(actuator);
-          return cannot(
-            `Searching "${value.query}" offered none of ${JSON.stringify(value.accept)}${value.fallbackOptionLabel ? ` and no "${value.fallbackOptionLabel}"` : ""}`,
-          );
+          return {
+            ok: false,
+            offered,
+            reason: `Searching "${search.query}" offered none of ${JSON.stringify(search.accept)}${search.fallbackOptionLabel ? ` and no "${search.fallbackOptionLabel}"` : ""}`,
+          };
         }
         await commit(option, actuator);
         return OK;
@@ -452,9 +511,7 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
 
 /** The region of the country intl-tel-input shows selected, from its flag's `iti__<region>` class. */
 function selectedRegion(iti: Element): string | null {
-  const flag = iti.querySelector(
-    ".iti__selected-country .iti__flag, .iti__selected-flag .iti__flag",
-  );
+  const flag = queryDeep(iti, ".iti__selected-country .iti__flag, .iti__selected-flag .iti__flag");
   for (const name of Array.from(flag?.classList ?? [])) {
     const region = /^iti__([a-z]{2})$/.exec(name)?.[1];
     if (region) {
@@ -470,7 +527,7 @@ function phoneAdapter(widget: Extract<Widget, { kind: "intl_phone" }>, timing: T
 
   /** Picks the country in intl-tel-input's own dropdown, by the option's region code. */
   const chooseInWidget = async (region: string, actuator: Actuator): Promise<WriteResult> => {
-    const button = iti.querySelector<HTMLElement>(".iti__selected-country, .iti__selected-flag");
+    const button = queryDeep<HTMLElement>(iti, ".iti__selected-country, .iti__selected-flag");
     if (!button) {
       return cannot("The phone widget has no country button");
     }
@@ -478,14 +535,14 @@ function phoneAdapter(widget: Extract<Widget, { kind: "intl_phone" }>, timing: T
     const selector = `.iti__country[data-country-code="${lower}"], .iti__country[data-iso2="${lower}"]`;
     const listScope = () => {
       const controlled = button.getAttribute("aria-controls");
-      return (controlled && iti.ownerDocument.getElementById(controlled)) || iti;
+      return (controlled && getElementByIdDeep(button, controlled)) || iti;
     };
     await actuator.click(button);
     await waitUntil(() => {
-      const option = listScope().querySelector(selector);
+      const option = queryDeep(listScope(), selector);
       return option !== null && isRendered(option);
     }, timing);
-    const option = listScope().querySelector(selector);
+    const option = queryDeep(listScope(), selector);
     if (!option || !isRendered(option)) {
       return cannot(`The phone widget's country list didn't offer ${region}`);
     }
@@ -501,10 +558,11 @@ function phoneAdapter(widget: Extract<Widget, { kind: "intl_phone" }>, timing: T
     actuator: Actuator,
   ): Promise<WriteResult> => {
     if (!isOpen(picker)) {
+      watchPopup(picker);
       await actuator.click(picker);
       await waitUntil(() => optionsOf(picker).length > 0, timing);
     }
-    const option = optionsOf(picker).find((candidate) => candidate.querySelector(flagFor(region)));
+    const option = optionsOf(picker).find((candidate) => queryDeep(candidate, flagFor(region)));
     if (!option) {
       await actuator.press(picker, "Escape");
       return cannot(`The country picker offers no ${region}`);
@@ -546,75 +604,21 @@ function phoneAdapter(widget: Extract<Widget, { kind: "intl_phone" }>, timing: T
   };
 }
 
-function fileAdapter(widget: Extract<Widget, { kind: "file" }>, env: AdapterEnv): Adapter {
-  const { uploader } = widget;
-  /** The file input now: an uploader renders a new one each time it shows its buttons again. */
-  const input = () =>
-    uploader
-      ? uploader.container.querySelector<HTMLInputElement>('input[type="file"]')
-      : widget.input;
-  const busy = () => uploader?.container.querySelector(uploader.layout.busy) != null;
-  /**
-   * The name of the file the field holds. An uploader's input can hold a file the page never
-   * took, so there only the name the uploader shows counts.
-   */
-  const heldName = (): string | null => {
-    if (uploader) {
-      const shown = uploader.container.querySelector(uploader.layout.filename);
-      return shown ? labelText(shown) || null : null;
-    }
-    return widget.input?.files?.[0]?.name ?? null;
-  };
-  const read = (): AnswerValue | null => {
-    const name = heldName();
-    const asset = (Object.keys(env.files) as AnswerAsset[]).find(
-      (key) => env.files[key]?.name === name,
-    );
-    return name && asset ? { kind: "file", asset } : null;
-  };
-
-  return {
-    read,
-    async write(value, actuator) {
-      if (value.kind !== "file") {
-        return cannot(`A file input can't hold a ${value.kind} answer`);
-      }
-      const file = env.files[value.asset];
-      if (!file) {
-        return cannot(`No ${value.asset} file was supplied`);
-      }
-      if (answersMatch(value, read())) {
-        return OK;
-      }
-      if (busy()) {
-        return cannot("The field is still uploading another file");
-      }
-      const held = heldName();
-      if (held !== null) {
-        // Never replace a file someone else attached.
-        return cannot(`The field already holds "${held}"`);
-      }
-      const target = input();
-      if (!target) {
-        return cannot("The uploader shows no file input");
-      }
-      await actuator.setFiles(target, file);
-      if (uploader) {
-        const landed = await waitUntil(() => !busy() && heldName() !== null, env.timing);
-        if (!landed) {
-          throw new Error(`The upload didn't finish within ${env.timing.timeoutMs} ms`);
-        }
-      }
-      return OK;
-    },
-  };
-}
-
 async function openList(button: HTMLElement, actuator: Actuator, timing: Timing): Promise<void> {
   if (optionsOf(button).length === 0) {
+    watchPopup(button);
     await actuator.click(button);
     await waitUntil(() => optionsOf(button).length > 0, timing);
   }
+}
+
+function offeredOptions(input: HTMLElement): FieldOption[] {
+  const rows = optionsOf(input);
+  if (rows.some((row) => Number(row.getAttribute("aria-setsize")) > rows.length)) return [];
+  const labels = rows.map(optionText).filter(Boolean);
+  return new Set(labels).size === labels.length
+    ? labels.map((label) => ({ id: label, label }))
+    : [];
 }
 
 /**
@@ -622,24 +626,22 @@ async function openList(button: HTMLElement, actuator: Actuator, timing: Timing)
  * reads each option's label as its id, and closes it again.
  */
 export async function listOptions(
-  widget: Extract<Widget, { kind: "list_button" }>,
+  widget: Extract<Widget, { kind: "list_button" | "combobox" }>,
   actuator: Actuator,
   timing: Timing,
 ): Promise<FieldOption[]> {
-  const { button } = widget;
-  await openList(button, actuator, timing);
-  const labels = optionsOf(button)
-    .map(optionText)
-    .filter((label) => label.length > 0);
-  await actuator.press(button, "Escape");
-  await waitUntil(() => optionsOf(button).length === 0, timing);
-  return labels.map((label) => ({ id: label, label }));
+  const button = widget.kind === "combobox" ? widget.input : widget.button;
+  const probe = widget.kind === "combobox" ? { ...timing, timeoutMs: timing.quietMs } : timing;
+  if (isOpen(button)) return offeredOptions(button);
+  try {
+    await openList(button, actuator, probe);
+    return offeredOptions(button);
+  } finally {
+    await actuator.press(button, "Escape");
+    await waitUntil(() => optionsOf(button).length === 0, probe);
+  }
 }
 
-const GENERIC_LIST_PLACEHOLDER = /^(?:please\s+)?(?:select|choose)(?:\s+(?:one|an?(?:\s+\w+)?))?$/;
-const DASH_ONLY = /^[-–—]+$/;
-
-/** A button that opens a listbox: it shows the chosen option's label, or a placeholder. */
 function listButtonAdapter(
   widget: Extract<Widget, { kind: "list_button" }>,
   field: FormField,
@@ -647,24 +649,17 @@ function listButtonAdapter(
 ): Adapter {
   const { button, layout } = widget;
   const shown = (): string[] => {
-    const text = collapse(button.textContent);
-    if (!text) {
-      return [];
-    }
-    const normalized = normalizeLabel(text);
-    if (layout.placeholder) {
-      return normalized !== normalizeLabel(layout.placeholder) ? [text] : [];
-    }
-    if (DASH_ONLY.test(text) || !normalized || GENERIC_LIST_PLACEHOLDER.test(normalized)) {
-      return [];
-    }
-    return [text];
+    const labels = shownLabels(button);
+    return labels.filter(
+      (label) =>
+        !layout.placeholder || normalizeLabel(label) !== normalizeLabel(layout.placeholder),
+    );
   };
   const read = () => valueFromLabels(field, shown());
   return {
     read,
     async write(value, actuator) {
-      if (answersMatch(value, read())) {
+      if (answersMatch(value, read(), field)) {
         return OK;
       }
       await openList(button, actuator, timing);
@@ -674,7 +669,7 @@ function listButtonAdapter(
         return cannot(chosen);
       }
       await actuator.click(chosen[0] as HTMLElement);
-      await waitUntil(() => answersMatch(value, read()), timing);
+      await waitUntil(() => answersMatch(value, read(), field), timing);
       return OK;
     },
   };
@@ -691,14 +686,14 @@ function promptAdapter(
 ): Adapter {
   const { input, layout } = widget;
   const chips = () =>
-    Array.from(widget.field.querySelectorAll(layout.chip))
+    Array.from(queryAllDeep(widget.field, layout.chip))
       .map((chip) => collapse(chip.textContent))
       .filter(Boolean);
   const read = () => valueFromLabels(field, chips());
   /** The listed matches, less the ones already picked: a chip's label stays in the list too. */
   const matches = () => {
     const picked = new Set(chips().map(normalizeLabel));
-    return Array.from(input.ownerDocument.querySelectorAll<HTMLElement>(layout.option)).filter(
+    return Array.from(queryAllDeep<HTMLElement>(input.ownerDocument, layout.option)).filter(
       (option) => isRendered(option) && !picked.has(normalizeLabel(optionText(option))),
     );
   };
@@ -707,7 +702,7 @@ function promptAdapter(
   return {
     read,
     async write(value, actuator) {
-      if (answersMatch(value, read())) {
+      if (answersMatch(value, read(), field)) {
         return OK;
       }
       const held = chips();
@@ -739,30 +734,33 @@ function promptAdapter(
         return cannot(chosen);
       }
       await actuator.click(chosen[0] as HTMLElement);
-      await waitUntil(() => answersMatch(value, read()), timing);
+      await waitUntil(() => answersMatch(value, read(), field), timing);
       return OK;
     },
   };
 }
 
-function yesNoAdapter(yes: HTMLElement, no: HTMLElement): Adapter {
-  const pressed = (button: HTMLElement) => button.getAttribute("aria-pressed") === "true";
+function buttonAdapter(buttons: HTMLElement[], field: FormField, timing: Timing): Adapter {
+  const active = (button: HTMLElement) =>
+    button.matches(
+      '[aria-pressed="true"],[aria-checked="true"],[aria-selected="true"],[data-selected="true"],[data-selected=""],[data-state="checked"],[data-state="on"]',
+    ) || /(?:^|[\s_-])(?:selected|active|checked)(?:$|[\s_-])/i.test(button.className);
+  const read = () => {
+    const selected = buttons.filter(active);
+    return selected.length === 1 ? valueFromLabels(field, selected.map(buttonLabel)) : null;
+  };
   return {
+    read,
     async write(value, actuator) {
-      if (value.kind !== "boolean") {
-        return cannot(`Yes and No buttons can't hold a ${value.kind} answer`);
-      }
-      const button = value.value ? yes : no;
-      if (!pressed(button)) {
+      const chosen = chooseOptions(field, value, buttons, buttonLabel);
+      if (typeof chosen === "string") return cannot(chosen);
+      const button = chosen[0];
+      if (!button) return cannot("No matching choice");
+      if (!active(button)) {
         await actuator.click(button);
+        await waitUntil(() => active(button), timing);
       }
       return OK;
-    },
-    read() {
-      if (pressed(yes) === pressed(no)) {
-        return null;
-      }
-      return { kind: "boolean", value: pressed(yes) };
     },
   };
 }
@@ -772,7 +770,7 @@ export function adapterFor(widget: Widget, field: FormField, env: AdapterEnv): A
   switch (widget.kind) {
     case "text":
     case "textarea":
-      return textAdapter(widget.input);
+      return textAdapter(widget, field, env.timing);
     case "date":
       return dateAdapter(widget.input);
     case "select":
@@ -788,7 +786,9 @@ export function adapterFor(widget: Widget, field: FormField, env: AdapterEnv): A
     case "file":
       return fileAdapter(widget, env);
     case "yes_no_buttons":
-      return yesNoAdapter(widget.yes, widget.no);
+      return buttonAdapter([widget.yes, widget.no], field, env.timing);
+    case "button_group":
+      return buttonAdapter(widget.buttons, field, env.timing);
     case "list_button":
       return listButtonAdapter(widget, field, env.timing);
     case "prompt":

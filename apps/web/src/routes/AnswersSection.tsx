@@ -485,11 +485,6 @@ function AnswerFieldItem({
               Required
             </Badge>
           ) : null}
-          {!readOnly && answer.status === "needs_review" ? (
-            <Badge variant="stretch" className="text-3xs">
-              Needs review
-            </Badge>
-          ) : null}
         </div>
       </div>
 
@@ -540,13 +535,6 @@ function AnswerFieldItem({
           </Button>
         </div>
       ) : null}
-      {!readOnly && !failed && !dirty && !mutation.isPending && answer.status === "needs_review" ? (
-        <div className="mt-2 flex justify-end">
-          <Button variant="secondary" size="sm" onClick={() => mutate(answer.value)}>
-            Mark reviewed
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -556,7 +544,6 @@ export function AnswersSection() {
   const unresolvedRequired = fields.filter(
     (row) => row.field.required && row.answer.status === "unresolved",
   ).length;
-  const needsReview = fields.filter((row) => row.answer.status === "needs_review").length;
 
   return (
     <div className="space-y-6 py-2">
@@ -581,11 +568,6 @@ export function AnswersSection() {
             <Badge variant="secondary">
               <span className="tabular-nums">{fields.length}</span> fields
             </Badge>
-            {needsReview > 0 ? (
-              <Badge variant="stretch">
-                <span className="tabular-nums">{needsReview}</span> to review
-              </Badge>
-            ) : null}
             {unresolvedRequired > 0 ? (
               <Badge variant="missing">
                 <span className="tabular-nums">{unresolvedRequired}</span> required unresolved
@@ -597,7 +579,8 @@ export function AnswersSection() {
 
       {fields.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
-          No form captured yet. Prepare reads the application form and drafts its answers.
+          No questions captured yet. Open the application with the browser extension to load the
+          form.
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2">

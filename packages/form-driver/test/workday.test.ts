@@ -66,7 +66,7 @@ const DRAFTS: Record<string, AnswerValue> = {
 const draft: DraftGaps = async (gaps) =>
   gaps.flatMap((gap) => {
     const value = DRAFTS[gap.key];
-    return value ? [{ key: gap.key, answer: { status: "needs_review", value, origin: "ai" } }] : [];
+    return value ? [{ key: gap.key, answer: { status: "ready", value, origin: "ai" } }] : [];
   });
 
 function fileActuator(dom: JSDOM): Actuator {

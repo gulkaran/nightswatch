@@ -9,12 +9,13 @@ import {
   listApplicationFields,
   updateFieldAnswerByUser,
   upsertFormFields,
+  writeFieldAnswers,
 } from "../db/fields-repo.js";
 import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
-import { draftAnswers } from "./draft-answers.js";
+import { draftAnswers, resolveProfileAnswers, reviseAnswerText } from "./draft-answers.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 const APP_ID = "app-linear-senior-pe";
@@ -149,6 +150,40 @@ function draftedKeys(prompt: string): string[] {
   );
 }
 
+describe("reviseAnswerText", () => {
+  it.each(["missing", "expired", "fresh"])(
+    "makes one revision call when the brief is %s",
+    async (state) => {
+      const { db } = await setup();
+      const brief = "- Linear builds issue tracking tools.";
+      if (state !== "missing") {
+        db.insert(companyBriefs)
+          .values({
+            companyKey: "linear",
+            company: "Linear",
+            brief,
+            fetchedAt: (state === "fresh" ? new Date() : new Date(0)).toISOString(),
+          })
+          .run();
+      }
+      const runner = stubRunner(() => ({ text: "I build developer tools." }));
+      await reviseAnswerText(
+        { db, applicationId: APP_ID, runner, target: { provider: "codex" } },
+        {
+          fieldKey: "why",
+          fieldLabel: "Why Linear?",
+          currentText: "I enjoy building tools.",
+          instruction: "Shorten",
+          messages: [],
+        },
+      );
+      expect(runner.researchPrompts).toEqual([]);
+      expect(runner.webSearches).toEqual([undefined]);
+      expect(runner.prompts[0]?.includes(brief)).toBe(state === "fresh");
+    },
+  );
+});
+
 describe("draftAnswers", () => {
   it("answers profile fields without AI and never drafts sensitive ones", async () => {
     const handle = await setup();
@@ -262,7 +297,12 @@ describe("draftAnswers", () => {
       target: { provider: "codex" },
     });
 
-    for (const key of ["q_salary", "q_uk", "q_ssn"]) {
+    expect(answerOf(fields, "q_salary")).toMatchObject({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "text", text: "232500" },
+    });
+    for (const key of ["q_uk", "q_ssn"]) {
       expect(answerOf(fields, key)).toEqual({ status: "unresolved", value: null, origin: null });
       expect(draftedKeys(runner.prompts[0] ?? "")).not.toContain(key);
     }
@@ -305,7 +345,7 @@ describe("draftAnswers", () => {
     expect(asked).toEqual(expect.arrayContaining(["question_68699587", "question_68699588"]));
   });
 
-  it("keeps only model answers that fit the field, and flags essays and doubts for review", async () => {
+  it("keeps only model answers that fit the field, including ready essays and choices", async () => {
     const handle = await setup();
     upsertFormFields(
       handle.db,
@@ -328,13 +368,11 @@ describe("draftAnswers", () => {
         { key: "question_65173353", answer: "value", kind: "choice", optionIds: ["672526805"] },
         // An id the field doesn't offer is dropped, leaving the field unresolved.
         { key: "question_65173357", answer: "value", kind: "choice", optionIds: ["999"] },
-        // An attestation the model wants a human to read.
         {
           key: "question_65173359",
           answer: "value",
           kind: "choice",
           optionIds: ["672526811"],
-          needsReview: true,
         },
         { key: "question_65173360", answer: "blank" },
         {
@@ -361,7 +399,7 @@ describe("draftAnswers", () => {
     });
     expect(answerOf(fields, "question_65173357").status).toBe("unresolved");
     expect(answerOf(fields, "question_65173359")).toMatchObject({
-      status: "needs_review",
+      status: "ready",
       origin: "ai",
     });
     expect(answerOf(fields, "question_65173360")).toEqual({
@@ -369,7 +407,7 @@ describe("draftAnswers", () => {
       value: null,
       origin: "ai",
     });
-    expect(answerOf(fields, "q_why")).toMatchObject({ status: "needs_review", origin: "ai" });
+    expect(answerOf(fields, "q_why")).toMatchObject({ status: "ready", origin: "ai" });
     expect(answerOf(fields, "question_65173358").status).toBe("unresolved");
     // A field the model skipped is unresolved, never guessed.
     expect(answerOf(fields, "question_65173351").status).toBe("unresolved");
@@ -385,6 +423,7 @@ describe("draftAnswers", () => {
         {
           key: "worked_here",
           label: "Have you previously worked at Linear?",
+          helpText: "Include temporary and contingent roles.",
           required: true,
           source: "api",
           kind: "single_choice",
@@ -410,13 +449,86 @@ describe("draftAnswers", () => {
 
     const [prompt = "", system = ""] = [runner.prompts[0], runner.systemPrompts[0]];
     expect(draftedKeys(prompt)).toEqual(["worked_here"]);
+    expect(prompt).toContain("Include temporary and contingent roles.");
     expect(prompt).toContain("## Resume\nAlex Rivera");
     expect(prompt).toContain("Led frontend architecture for a multi-tenant developer console");
     // Absence from the resume answers the question; it isn't a missing fact.
     expect(system).toContain("The resume's experience is the candidate's employment history.");
-    expect(system).toContain(
-      'answer "No" for a company it doesn\'t list, with "needsReview": true',
+    expect(system).toContain('answer "No" for a company it doesn\'t list');
+  });
+
+  it("refreshes profile facts without redrafting cached text or overwriting manual edits", async () => {
+    const { db } = await setup();
+    const fields = ["ZIP Code", "Address Line 1", "Why this role?", "County"].map(
+      (label): FormField => ({
+        key: label,
+        label,
+        source: "page",
+        kind: "text",
+        required: true,
+        options: null,
+      }),
     );
+    upsertFormFields(db, APP_ID, fields, { replace: false, now: new Date().toISOString() });
+    writeFieldAnswers(
+      db,
+      APP_ID,
+      new Map<string, FieldAnswer>([
+        ["ZIP Code", { status: "ready", origin: "ai", value: { kind: "text", text: "M" } }],
+        [
+          "Address Line 1",
+          { status: "ready", origin: "profile", value: { kind: "text", text: "Old address" } },
+        ],
+        [
+          "Why this role?",
+          { status: "ready", origin: "ai", value: { kind: "text", text: "Already drafted" } },
+        ],
+        [
+          "County",
+          { status: "ready", origin: "user", value: { kind: "text", text: "Manual county" } },
+        ],
+      ]),
+      new Date().toISOString(),
+    );
+    db.update(candidateProfiles)
+      .set({
+        detailsJson: JSON.stringify({
+          address: {
+            line1: "12 Oak St",
+            line2: "",
+            city: "Ottawa",
+            region: "Ontario",
+            postalCode: "K1A 0B1",
+            country: "Canada",
+            county: "",
+          },
+        }),
+      })
+      .run();
+    const refreshed = resolveProfileAnswers({
+      db,
+      applicationId: APP_ID,
+      fieldKeys: fields.map((field) => field.key),
+      refreshProfile: true,
+    });
+    expect(refreshed.toDraft).toEqual([]);
+    const saved = listApplicationFields(db, APP_ID);
+    expect(answerOf(saved, "ZIP Code")).toMatchObject({
+      origin: "profile",
+      value: { text: "K1A 0B1" },
+    });
+    expect(answerOf(saved, "Address Line 1")).toMatchObject({
+      origin: "profile",
+      value: { text: "12 Oak St" },
+    });
+    expect(answerOf(saved, "Why this role?")).toMatchObject({
+      origin: "ai",
+      value: { text: "Already drafted" },
+    });
+    expect(answerOf(saved, "County")).toMatchObject({
+      origin: "user",
+      value: { text: "Manual county" },
+    });
   });
 
   it("never overwrites a user's answer and drafts only the requested fields", async () => {
@@ -681,7 +793,7 @@ describe("draftAnswers", () => {
     expect(failingBriefRunner.researchPrompts).toHaveLength(1);
     expect(failingBriefRunner.prompts[0]).not.toContain("## Company brief");
     expect(answerOf(degraded.fields, "q_why_company")).toMatchObject({
-      status: "needs_review",
+      status: "ready",
       value: { kind: "text", text: "Draft still succeeds without brief." },
       origin: "ai",
     });
@@ -745,7 +857,6 @@ describe("draftAnswers", () => {
           answer: "value",
           kind: "text",
           text: "Canada",
-          needsReview: true,
         },
       ],
     }));
@@ -758,7 +869,7 @@ describe("draftAnswers", () => {
 
     expect(draftedKeys(runner.prompts[0] ?? "")).toEqual(["passport_country"]);
     expect(answerOf(fields, "passport_country")).toEqual({
-      status: "needs_review",
+      status: "ready",
       value: { kind: "text", text: "Canada" },
       origin: "ai",
     });

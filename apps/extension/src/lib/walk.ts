@@ -1,4 +1,4 @@
-import type { FillStep } from "@nightswatch/form-driver";
+import { type FillStep, closestDeep, parentDeep, queryAllDeep } from "@nightswatch/form-driver";
 import type { FillStatus } from "@nightswatch/shared";
 
 /** How a field is outlined: filling now, filled and read back, or left for the person. */
@@ -45,7 +45,7 @@ function fieldSized(el: HTMLElement): boolean {
  */
 export function visibleTarget(anchor: HTMLElement): HTMLElement {
   const group = anchor.matches('input[type="radio"], input[type="checkbox"]')
-    ? anchor.closest<HTMLElement>('fieldset, [role="radiogroup"], [role="group"]')
+    ? closestDeep<HTMLElement>(anchor, 'fieldset, [role="radiogroup"], [role="group"]')
     : null;
   const start = group ?? anchor;
   let candidate: HTMLElement | null = start;
@@ -53,7 +53,7 @@ export function visibleTarget(anchor: HTMLElement): HTMLElement {
     if (fieldSized(candidate)) {
       return candidate;
     }
-    candidate = candidate.parentElement;
+    candidate = parentDeep(candidate);
   }
   // Nothing near is the size of a field: outline the control itself, never a whole section.
   return start;
@@ -101,9 +101,14 @@ function restoreLater(el: HTMLElement): void {
   }
 }
 
+export function flashVerified(el: HTMLElement) {
+  outline(el, "verified");
+  restoreLater(el);
+}
+
 /** Gives every field the last walk left outlined its own style back. */
 export function clearFlags(doc: Document): void {
-  for (const el of doc.querySelectorAll<HTMLElement>(`[${FLAG_ATTRIBUTE}]`)) {
+  for (const el of queryAllDeep<HTMLElement>(doc, `[${FLAG_ATTRIBUTE}]`)) {
     restore(el);
   }
 }
@@ -114,8 +119,6 @@ export function needsAttention(status: FillStatus): boolean {
 }
 
 export interface WalkOptions {
-  /** How long each field stays in view before the next one fills. */
-  paceMs: number;
   onProgress: (progress: { key: string; label: string; status: FillStatus | null }) => void;
 }
 
@@ -123,22 +126,20 @@ export interface WalkOptions {
  * The fill as a person watches it: each field scrolls into view and is outlined while it fills,
  * then turns green once it reads back, or amber when it needs the person. The walk is the review.
  */
-export function visibleWalk(options: WalkOptions): (step: FillStep) => Promise<void> {
-  return async (step) => {
+export function visibleWalk(options: WalkOptions): (step: FillStep) => void {
+  return (step) => {
     const target = visibleTarget(step.anchor);
     if (step.phase === "start") {
       target.scrollIntoView({ block: "center", inline: "nearest" });
       outline(target, "active");
       options.onProgress({ key: step.field.key, label: step.field.label, status: null });
-      await new Promise((resolve) => setTimeout(resolve, options.paceMs));
       return;
     }
     const { status } = step.report;
     if (needsAttention(status)) {
       outline(target, "flagged");
     } else {
-      outline(target, "verified");
-      restoreLater(target);
+      flashVerified(target);
     }
     options.onProgress({ key: step.field.key, label: step.field.label, status });
   };

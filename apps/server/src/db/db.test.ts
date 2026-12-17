@@ -104,6 +104,46 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
     }
   });
 
+  it("upgrades existing review answers and enforces the two remaining statuses", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.pragma("foreign_keys = ON");
+      registerDatabaseFunctions(sqlite);
+      const dir = resolveMigrationsFolder();
+      for (const file of fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".sql") && name < "0027")
+        .sort()) {
+        sqlite.exec(fs.readFileSync(path.join(dir, file), "utf8"));
+      }
+      sqlite.exec(`
+        INSERT INTO job_postings (id,source,external_id,company,title,location,remote_policy,url,filter_verdict,keyword_spans_json,discovered_at)
+        VALUES ('j','ashby','123','Acme','Engineer','Remote','Remote','https://example.com','passed','[]','2026-12-01');
+        INSERT INTO applications (id,job_posting_id,status,created_at,updated_at)
+        VALUES ('a','j','needs_input','2026-12-01','2026-12-01');
+        INSERT INTO application_fields (application_id,field_key,position,label,kind,required,schema_source,value_json,origin,status,updated_at)
+        VALUES ('a','why',0,'Why?','textarea',1,'page','{"kind":"text","text":"Robotics"}','ai','needs_review','2026-12-01');
+      `);
+      sqlite.exec(fs.readFileSync(path.join(dir, "0027_field_answers_and_chat.sql"), "utf8"));
+      expect(
+        sqlite
+          .prepare("SELECT field_key, status, origin, value_json FROM application_fields")
+          .get(),
+      ).toEqual({
+        field_key: "why",
+        status: "ready",
+        origin: "ai",
+        value_json: '{"kind":"text","text":"Robotics"}',
+      });
+      expect(() => sqlite.exec("UPDATE application_fields SET status='needs_review'")).toThrow(
+        /CHECK/,
+      );
+      expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("synchronizes FTS5 search across insert, update, and delete", () => {
     const handle = openTestDatabase();
     try {
@@ -408,7 +448,7 @@ describe("SQLite checkpoints", () => {
       expect(getAppSettings(restoredHandle.db).autoPrepare).toBe(true);
       const stripe = getApplicationDetail(restoredHandle.db, "app-stripe-staff-fe");
       const why = stripe?.fields.find((row) => row.field.key === "question_31415901");
-      expect(why?.answer).toMatchObject({ status: "needs_review", origin: "ai" });
+      expect(why?.answer).toMatchObject({ status: "ready", origin: "ai" });
       expect(why?.answer.value).toMatchObject({
         text: expect.stringContaining("checkout latency"),
       });

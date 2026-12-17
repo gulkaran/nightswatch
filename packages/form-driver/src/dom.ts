@@ -11,12 +11,21 @@ export function isSelect(el: Element): el is HTMLSelectElement {
   return el.tagName === "SELECT";
 }
 
+export function placeholderOption(option: HTMLOptionElement): boolean {
+  const label = collapse(option.label).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+  return (
+    !option.value ||
+    !label ||
+    /^(?:(?:please )?(?:select|choose)(?: one| an option)?|no answer|none selected)$/i.test(label)
+  );
+}
+
 export function nonPlaceholderOptionElements(select: HTMLSelectElement): HTMLOptionElement[] {
   const options = select.options;
   const result: HTMLOptionElement[] = [];
   for (let i = 0, len = options.length; i < len; i += 1) {
     const option = options[i];
-    if (option && option.value !== "") {
+    if (option && !placeholderOption(option)) {
       result.push(option);
     }
   }
@@ -31,15 +40,75 @@ export function isCheckable(el: Element): el is HTMLInputElement {
   return isInput(el) && (el.type === "checkbox" || el.type === "radio");
 }
 
-/** True unless the element or an ancestor is `hidden`, `display: none`, or `visibility: hidden`. */
+export function parentDeep(el: Element): HTMLElement | null {
+  return (
+    el.parentElement ?? ((el.getRootNode() as ShadowRoot).host as HTMLElement | undefined) ?? null
+  );
+}
+
+export function closestDeep<T extends Element = Element>(el: Element, selector: string): T | null {
+  for (let node: Element | null = el; node; node = parentDeep(node)) {
+    if (node.matches(selector)) return node as T;
+  }
+  return null;
+}
+
+export function containsDeep(root: Element, el: Element): boolean {
+  for (let node: Element | null = el; node; node = parentDeep(node)) {
+    if (node === root) return true;
+  }
+  return false;
+}
+
+/** Query each open tree, including the root's own shadow tree. Never cross a frame. */
+export function queryAllDeep<T extends Element = Element>(
+  root: Document | ShadowRoot | Element,
+  selector: string,
+): T[] {
+  const result = Array.from(root.querySelectorAll<T>(selector));
+  const hosts = selector === "*" ? [...result] : root.querySelectorAll("*");
+  if ("shadowRoot" in root && root.shadowRoot)
+    result.push(...queryAllDeep<T>(root.shadowRoot, selector));
+  for (const host of hosts) {
+    if (host.shadowRoot) result.push(...queryAllDeep<T>(host.shadowRoot, selector));
+  }
+  return result;
+}
+
+export function queryDeep<T extends Element = Element>(
+  root: Document | ShadowRoot | Element,
+  selector: string,
+): T | null {
+  return root.querySelector<T>(selector) ?? queryAllDeep<T>(root, selector)[0] ?? null;
+}
+
+/** IDs are scoped to a tree. A portaled menu can live in a different tree. */
+export function getElementByIdDeep(el: Element, id: string): Element | null {
+  const tree = el.getRootNode() as Document | ShadowRoot;
+  return tree.getElementById?.(id) ?? queryDeep(el.ownerDocument, idSelector(id));
+}
+
+export function referenced(el: Element, attribute: string): Element[] {
+  return (el.getAttribute(attribute) ?? "").split(/\s+/).flatMap((id) => {
+    const target = id && getElementByIdDeep(el, id);
+    return target ? [target] : [];
+  });
+}
+
+/** A selected combobox may hide only its editor with opacity while the selected label remains visible. */
 export function isRendered(el: Element): boolean {
   const view = el.ownerDocument.defaultView;
-  for (let node: Element | null = el; node; node = node.parentElement) {
+  for (let node: Element | null = el; node; node = parentDeep(node)) {
     if (node.hasAttribute("hidden")) {
       return false;
     }
     const style = view?.getComputedStyle(node);
-    if (style?.display === "none" || (node === el && style?.visibility === "hidden")) {
+    if (
+      style?.display === "none" ||
+      (node === el && style?.visibility === "hidden") ||
+      (style?.opacity === "0" &&
+        !(node === el && isInput(el) && el.getAttribute("role") === "combobox"))
+    ) {
       return false;
     }
   }
@@ -53,13 +122,29 @@ const REQUIRED_MARK = /^[*✱\s]+|[*✱\s]+$/g;
  * left out.
  */
 export function labelText(el: Element): string {
-  const clone = el.cloneNode(true) as Element;
-  for (const extra of clone.querySelectorAll(
-    '[aria-hidden="true"], input, select, textarea, button, svg, .required',
-  )) {
-    extra.remove();
+  return textWithout(
+    el,
+    'input, select, textarea, button, [role="combobox"], [role="radio"], [role="option"], [role="menu"], [role="listbox"], [role="alert"], .required',
+  ).replace(REQUIRED_MARK, "");
+}
+
+export function textWithout(el: Element, exclude: string): string {
+  const parts: string[] = [];
+  function visit(node: Node) {
+    if (node.nodeType === 3) parts.push(node.textContent ?? "");
+    if (node.nodeType === 1) {
+      const element = node as Element;
+      if (
+        element !== el &&
+        element.matches(`[aria-hidden="true"], [hidden], svg, style, script, ${exclude}`)
+      )
+        return;
+      if (element.shadowRoot) visit(element.shadowRoot);
+    }
+    for (const child of node.childNodes) visit(child);
   }
-  return collapse(clone.textContent).replace(REQUIRED_MARK, "");
+  visit(el);
+  return collapse(parts.join(" "));
 }
 
 /** True when a label shows a required mark: Lever's ✱, or a trailing asterisk. */
@@ -71,7 +156,7 @@ export function hasRequiredMark(el: Element): boolean {
 /** The first element an `aria-labelledby`-style id list names, when it exists. */
 export function firstReferenced(el: Element, attribute: string): Element | null {
   const id = el.getAttribute(attribute)?.split(/\s+/).find(Boolean);
-  return id ? el.ownerDocument.getElementById(id) : null;
+  return id ? getElementByIdDeep(el, id) : null;
 }
 
 /** The element that names a control: its `aria-labelledby` target, else its first `<label>`. */
@@ -80,7 +165,12 @@ export function ownLabelElement(el: Element): Element | null {
   if (labelled && labelText(labelled)) {
     return labelled;
   }
-  const label = (el as HTMLInputElement).labels?.[0];
+  const label =
+    (el as HTMLInputElement).labels?.[0] ??
+    closestDeep(el, "label") ??
+    (el.id &&
+      el.getRootNode() !== el.ownerDocument &&
+      queryDeep(el.ownerDocument, `label[for="${escapeAttrValue(el.id)}"]`));
   return label && labelText(label) ? label : null;
 }
 
@@ -116,6 +206,21 @@ const DOCUMENT_POSITION_FOLLOWING = 4;
 export function byDocumentOrder(a: Element, b: Element): number {
   if (a === b) {
     return 0;
+  }
+  if (a.getRootNode() !== b.getRootNode()) {
+    const ancestors = (el: Element) => {
+      const nodes: Element[] = [];
+      for (let node: Element | null = el; node; node = parentDeep(node)) nodes.unshift(node);
+      return nodes;
+    };
+    const left = ancestors(a);
+    const right = ancestors(b);
+    const i = left.findIndex((node, index) => node !== right[index]);
+    if (i < 0) return -1;
+    if (!right[i]) return 1;
+    return (left[i] as Element).compareDocumentPosition(right[i]) & DOCUMENT_POSITION_FOLLOWING
+      ? -1
+      : 1;
   }
   return a.compareDocumentPosition(b) & DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
 }

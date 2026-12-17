@@ -37,7 +37,7 @@ The core tables cover daemon state, candidate knowledge, and every application a
 - `extension_tokens` holds one row per paired browser: the SHA-256 of its token, `device_name`, `paired_at`, and `last_used_at`. Revoking deletes the row.
 - `ai_usage` records one row per completed CLI attempt, including failed attempts. It stores the time, stage, provider, model, token counts and USD cost. The runners exclude prompts and responses from this table. Missing measurements stay null. The server estimates unreported costs using a snapshot of [LiteLLM rates](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) for known models.
 - `trace_steps` records per-stage execution history (`stage`, `status`, `provider`, `model`, `duration_ms`, `retries`, `error`, and timestamps).
-- `chat_messages` stores messages scoped by `(application_id, section)` across the three section threads (`job_posting`, `resume`, `answers`).
+- `chat_messages` stores messages scoped by `(application_id, section)` across the three section threads (`job_posting`, `resume`, `answers`). A non-null `field_key` scopes a separate extension conversation to one question.
 - `connection_secrets` stores write-only credentials keyed by `ConnectionSecretIdSchema`, including `logo_dev`, `gmail_app_password`, and `linq_api_key`. Values are plaintext, because an encryption key would sit in the same data directory. No response returns a value.
 - `notifications` queues one alert per Gmail message or application transition. Gmail ingest and the application status trigger queue alerts in the same transaction as the update. After commit, a worker checks the current preferences and pairing before sending each alert. It uses the row ID as the Linq idempotency key.
 - `linq_pairing_codes` holds the SHA-256 hash and expiry of one code. `assistant_messages` keeps turns, ordered search results and sent alerts by channel and chat.
@@ -128,10 +128,10 @@ Retiring a board with `PATCH /api/boards/<id>` closes its open postings with `cl
 
 1. `discover` polls the due boards in the SQLite `boards` catalog or ingests a single pasted board URL. The first sync indexes postings without queueing them. Only new postings run through the later stages, so a re-poll of an unchanged board runs no filter.
 2. `filter` evaluates deterministic rules against the candidate profile and discovery settings, assigning a `passed` or `skipped` verdict with an exact reason and no LLM call.
-3. `capture_form` reads the application form into `application_fields` in `apps/server/src/prepare/capture-form.ts`. Greenhouse (`?questions=true` plus the shared education lists), Ashby (public GraphQL), and Workable (form API) come from their public APIs with platform option ids. Lever publishes no questions, and assisted boards are reachable only in the browser. Both start from the standard profile fields. The Submit Runner replaces those fields with the ones `extract()` reads from Lever's live page, and the extension adds the page fields it asks Nightswatch to draft.
+3. `capture_form` reads the application form into `application_fields` in `apps/server/src/prepare/capture-form.ts`. Greenhouse (`?questions=true` plus the shared education lists), Ashby (public GraphQL), and Workable (form API) come from their public APIs with platform option ids. Lever publishes no questions, and assisted boards are reachable only in the browser. Prepare skips capture and drafting on these boards. The extension and Lever’s Submit Runner capture the actual fields on the page.
 4. `extract_keywords` runs a configured fast AI model to produce exact character-offset `KeywordSpan` entries on the posting description and caches them in `keyword_spans_json`. Ingest never runs it. Prepare skips it when the posting already has spans.
 5. `tailor_resume` runs an agentic tool-calling loop over candidate knowledge docs and `template.tex`. It compiles the tailored LaTeX into a PDF with Tectonic (XeTeX) and saves structured `ResumeDiffHunk` records. Prepare skips it when a tailored PDF exists.
-6. `draft_answers` answers every field in `apps/server/src/prepare/draft-answers.ts`. Profile rules go first. A sensitive gate keeps EEO, salary, government ID, work authorization, sponsorship, and residence questions away from the model, so the profile answers them or they stay `unresolved`. One structured call to the configured model drafts the rest, limited to each choice field's option ids, and may answer `unresolved`. Essays and flagged answers become `needs_review`. `draftAnswers` takes optional `fieldKeys` to draft only the named fields.
+6. `draft_answers` runs profile rules before drafting the remaining questions with one structured model call. The rules handle consent, decline marketing and third-party sharing, and prefer a posted salary midpoint over the profile minimum. Government identifiers stay unresolved. Model choices must use the field's option ids. Prepare skips company research. Extension drafting can fetch and cache a brief for questions that need it.
 7. `fill` is the Submit Runner's fill of the live form. It fails unless every field the page renders reads back `verified`.
 8. `submit` is the Submit Runner's submit click and its wait for the board's confirmation. A submit gate that holds the run back records it as `skipped` with the reason.
 
@@ -142,14 +142,14 @@ Stages 3 to 6 make up Prepare. `runPrepare` in `apps/server/src/prepare/run.ts` 
 - `POST /api/postings/<id>/prepare` queues a job. With **Auto Prepare** on, each poll after the first sync also queues one for every new passing posting.
 - `enqueuePrepare` in `apps/server/src/prepare/jobs.ts` is idempotent. It queues a job only when there is none or the last one failed, and it moves the application to `working`.
 - `createJobQueue` in `apps/server/src/jobs/queue.ts` runs at most two Prepare jobs at once. `claimNextPrepareJob` skips a job whose posting is dismissed until the posting is restored. `requeueInterruptedPrepareJobs` requeues `running` jobs on startup.
-- A finished job leaves the application in `needs_input`. `preparedNeedsInputReason` picks `unresolved_fields` when a required field has no answer, otherwise `review_before_submit` on an automatic board or `extension_required` on an assisted one. An answer edit moves the application between these three reasons.
-- With **Auto Submit** on, a job that would end at `review_before_submit` with no `needs_review` answer queues a Submit Runner run with trigger `auto` instead. The application stays in `working`.
+- A finished job leaves the application in `needs_input`. Without a form API the initial reason is `extension_required`, unless Auto Submit takes over on Lever. `preparedNeedsInputReason` picks `unresolved_fields` when a required field has no answer, otherwise `review_before_submit` on an automatic board or `extension_required` on an assisted one. An answer edit moves the application between these three reasons.
+- With **Auto Submit** on, a job that would end at `review_before_submit` queues a Submit Runner run with trigger `auto` instead. The application stays in `working`.
 
 ### Typed answers
 
 `packages/shared/src/form.ts` defines the form and answer types. A `FormField` has a `key`, `label`, `kind`, `required`, and `source` (`api`, `page`, or `profile`). Its kind is `text`, `textarea`, `phone`, `date`, `boolean`, `file`, `single_choice`, or `multi_choice`, and only choice kinds carry options. A field with no platform id is keyed by a hash of its normalized label, kind, and options.
 
-A `FieldAnswer` has a `status` (`ready`, `needs_review`, or `unresolved`), an `origin` (`profile`, `ai`, or `user`), and an `AnswerValue` stored by meaning. A choice stores option ids, and a search choice stores its typeahead query with the labels it accepts. A phone stores an E.164 number with its region, and a file names an asset (`tailored_resume` or `cover_letter`). Display text is derived from the value and the field's options, never stored. `PATCH /api/applications/<id>/fields/<fieldKey>` sets or clears one answer (`UpdateFieldAnswerRequestSchema`) and returns HTTP `400` for a value the field cannot hold.
+A `FieldAnswer` has a `status` (`ready` or `unresolved`), an `origin` (`profile`, `ai`, or `user`), and an `AnswerValue` stored by meaning. A choice stores option ids, and a search choice stores its typeahead query with the labels it accepts. A phone stores an E.164 number with its region, and a file names an asset (`tailored_resume` or `cover_letter`). Display text is derived from the value and the field's options, never stored. `PATCH /api/applications/<id>/fields/<fieldKey>` sets or clears one answer (`UpdateFieldAnswerRequestSchema`) and returns HTTP `400` for a value the field cannot hold.
 
 ## Submit Runner
 
@@ -179,7 +179,7 @@ Each finished run has one `SubmitOutcome`. The outcome sets where the applicatio
 | `gate_failed` | A gate held the run back before the click. | `needs_input`, with the gate's reason |
 | `error` | The run broke before it reached any other outcome. | `needs_input`, `blocker_submission_error` |
 
-A failed gate leaves `review_before_submit` (Auto Submit off, or an answer to review), `unresolved_fields`, `blocker_submission_error` (a field that did not read back), or `extension_required` (an assisted board).
+A failed gate leaves `review_before_submit` (Auto Submit off), `unresolved_fields`, `blocker_submission_error` (a field that did not read back), or `extension_required` (an assisted board).
 
 On startup, `recoverInterruptedSubmitRuns` requeues a `running` run. A `submitting` run may have reached the employer, so it finishes `unconfirmed` and is never run again. A run whose posting is dismissed waits in the queue until the posting is restored.
 
@@ -201,17 +201,21 @@ Pairing trades a one-time code for a long-lived token.
 3. Every other extension route needs `Authorization: Bearer <token>`, whatever `NIGHTSWATCH_AUTH_MODE` is. A revoked or unknown token gets HTTP `401`. Each use stamps `last_used_at`.
 4. `GET /api/connections/extensions` lists paired browsers, and `DELETE /api/connections/extensions/:id` revokes one at once.
 
+When the web app proxies requests from another loopback port, the pairing code, pair and status responses include the direct `engineUrl`. The extension checks its token there before saving the new address. Remote origins keep the address entered by the user.
+
 A request that carries an `Origin` header must come from a `chrome-extension://` origin, or HTTP `403` refuses it before any handler runs. With `NIGHTSWATCH_EXTENSION_ID` set to a 32-letter Chrome extension id, only that extension's origin passes. The guard answers CORS preflight for the extension origin.
 
 The engine API has these routes.
 
 - `GET /api/extension/status` returns the paired browser for the token (`ExtensionStatusResponseSchema`).
-- `POST /api/extension/match` takes the tab URL and every frame URL (`MatchTabRequestSchema`) and parses each with its board's URL parser. It answers `prepared` with the application, its fields, the resume path, and the contact profile, `not_prepared` with the Prepare job status, or `unknown`. `prepared` covers an application in `needs_input` and one already submitted.
+- `POST /api/extension/match` takes the tab URL and every frame URL (`MatchTabRequestSchema`) and parses each with its board's URL parser after trimming application and confirmation suffixes. If no posting matches, it checks the indexed `applications.confirmation_url`, then an optional `applicationId` for a prepared or submitted posting on the same origin. It answers `prepared` with the application, its fields, the resume path, and the contact profile, `not_prepared` with the Prepare job status, or `unknown`. `prepared` covers an application in `needs_input` and one already submitted.
+- `POST /api/extension/applications/:id/resolve-profile` stores page fields, resolves unanswered questions without model calls, and returns the requested fields plus `pendingAiKeys`.
+- `POST /api/extension/applications/:id/fields/:fieldKey/revise` revises the live `currentText` per the user's `instruction`. It saves both turns with the ready text answer and returns `{text, answer, messages}`. `GET /api/extension/applications/:id/fields/:fieldKey/chat` returns that question's messages.
 - `POST /api/extension/applications/:id/draft` stores the page fields it is sent and drafts the ones nobody has answered (`DraftPageFieldsRequestSchema`). It returns HTTP `409` for a read-only application.
 - `GET /api/extension/applications/:id/resume.pdf` serves the tailored resume PDF.
-- `POST /api/extension/applications/:id/submitted` records the submission from the fill report of every frame and form step (`MarkSubmittedRequestSchema`). It accepts only an application in `needs_input`, and recording it again changes nothing.
+- `POST /api/extension/applications/:id/submitted` records the submission from the fill report of every frame and form step (`MarkSubmittedRequestSchema`). It accepts an empty report list for manual confirmation after a reload. The first call moves a `needs_input` application to `submitted`. A retry can supply a missing `confirmationUrl` without changing the original timestamp or field values.
 
-In the extension, the service worker owns each tab's frames and runs one task per tab at a time, so a read never races a fill. The content script in each frame runs the Form Driver with a DOM `Actuator` and announces when a frame's number of form controls changes. The service worker keeps each form step's fill report in `chrome.storage.session`. The side panel binds to one tab and sends that tab's reports with **Mark as Submitted**. When a page ignores a resume set through a `DataTransfer`, the service worker sets the file through `chrome.debugger` with `DOM.setFileInputFiles`.
+In the extension, the service worker owns each tab's frames and runs one task per tab at a time, so a read never races a fill. The content script in each frame runs the Form Driver with a DOM `Actuator` and announces when a frame's number of form controls changes. The service worker keeps each step’s reports and the tab’s application binding in `chrome.storage.session`. A submit intent starts a 60-second window for navigation events, DOM changes and alarm checks to detect a confirmation. Both automatic and manual submission send the reports and confirmation URL to the engine. The launcher checks up to 200 recent posting and receipt URLs in `chrome.storage.local` so it can reopen the panel after a restart. When a page ignores a resume set through a `DataTransfer`, the service worker sets the file through `chrome.debugger` with `DOM.setFileInputFiles`.
 
 ## Findings and match scores
 

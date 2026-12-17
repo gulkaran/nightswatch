@@ -1,4 +1,5 @@
-import { isRendered } from "./dom.js";
+import { closestDeep, isRendered, queryAllDeep } from "./dom.js";
+import { isLoginForm } from "./extract.js";
 
 /** Something on the page that only a person may get past. Nightswatch never tries to. */
 export interface PageBlocker {
@@ -43,8 +44,8 @@ export function detectBlocker(doc: Document): PageBlocker | null {
   if (doc.querySelector(INTERSTITIAL) || doc.title.trim() === "Just a moment...") {
     return { kind: "captcha", detail: "The page shows Cloudflare's browser check" };
   }
-  const password = Array.from(doc.querySelectorAll('input[type="password"]')).find(isRendered);
-  if (password) {
+  const password = queryAllDeep(doc, 'input[type="password"]').find(isRendered);
+  if (password && isLoginForm(closestDeep(password, "form") ?? doc.body)) {
     return { kind: "login_wall", detail: "The page asks to sign in or create an account" };
   }
   return null;

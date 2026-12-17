@@ -24,8 +24,8 @@ import type {
   UpdateProfileSettingsInput,
   YesNoUnknown,
 } from "@nightswatch/shared";
-import { FileText, Plus, Save, Trash2, Upload } from "lucide-react";
-import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { FileText, Plus, Trash2, Upload } from "lucide-react";
+import { type ChangeEvent, useRef, useState } from "react";
 import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
 
 const YES_NO_OPTIONS: readonly { value: YesNoUnknown; label: string }[] = [
@@ -47,10 +47,12 @@ const REMOTE_OPTIONS: readonly { value: RemotePolicyKind; label: string }[] = [
   { value: "onsite", label: "On-site" },
 ];
 
-function createProfileDraft(profile: CandidateProfile | null): UpdateProfileSettingsInput {
+export function createProfileDraft(profile: CandidateProfile | null): UpdateProfileSettingsInput {
   return {
     fullName: profile?.fullName ?? "",
     email: profile?.email ?? "",
+    address: profile?.address,
+    conflictOfInterest: profile?.conflictOfInterest ?? "unknown",
     phone: profile?.phone ?? "",
     location: profile?.location ?? "",
     linkedin: profile?.linkedin ?? "",
@@ -85,56 +87,52 @@ function createProfileDraft(profile: CandidateProfile | null): UpdateProfileSett
 }
 
 export function ProfileSettingsPage({
-  profile,
+  draft,
   baseResume,
   supportingDocs,
   stories,
-  isSaving,
   onSaveProfile,
   onUploadSupportingDoc,
   onDeleteSupportingDoc,
   onCreateStory,
   onDeleteStory,
 }: {
-  profile: CandidateProfile | null;
+  draft: UpdateProfileSettingsInput;
   baseResume: KnowledgeDoc | null;
   supportingDocs: readonly KnowledgeDoc[];
   stories: readonly KnowledgeDoc[];
-  isSaving: boolean;
   onSaveProfile: (input: UpdateProfileSettingsInput) => void;
   onUploadSupportingDoc: (file: File) => void;
   onDeleteSupportingDoc: (id: string) => void;
   onCreateStory: (input: { title: string; content: string }) => void;
   onDeleteStory: (id: string) => void;
 }) {
-  const [draft, setDraft] = useState<UpdateProfileSettingsInput>(() => createProfileDraft(profile));
   const [storyTitle, setStoryTitle] = useState("");
   const [storyContent, setStoryContent] = useState("");
   const [showStoryForm, setShowStoryForm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setDraft(createProfileDraft(profile));
-  }, [profile]);
-
   const updateField = <K extends keyof UpdateProfileSettingsInput>(
     key: K,
     value: UpdateProfileSettingsInput[K],
   ) => {
-    setDraft((prev) => ({ ...prev, [key]: value }));
+    onSaveProfile({ ...draft, [key]: value });
   };
 
   const updateDemographics = (patch: Partial<CandidateDemographics>) => {
-    setDraft((prev) => ({
-      ...prev,
+    onSaveProfile({
+      ...draft,
       demographics: {
         ...DEFAULT_DEMOGRAPHICS,
-        ...prev.demographics,
+        ...draft.demographics,
         ...patch,
       },
-    }));
+    });
   };
 
+  const [newEducation, setNewEducation] = useState<EducationEntry>();
+  const savedEducation = draft.education ?? [];
+  const education = newEducation ? [...savedEducation, newEducation] : savedEducation;
   const addEducation = () => {
     const next: EducationEntry = {
       id: `edu-${Date.now()}`,
@@ -145,21 +143,27 @@ export function ProfileSettingsPage({
       endDate: "",
       gpa: "",
     };
-    updateField("education", [...(draft.education ?? []), next]);
+    setNewEducation(next);
   };
 
   const updateEducation = (index: number, patch: Partial<EducationEntry>) => {
-    const list = [...(draft.education ?? [])];
-    const current = list[index];
+    const list = [...savedEducation];
+    const current = education[index];
     if (!current) {
       return;
     }
-    list[index] = { ...current, ...patch };
+    const updated = { ...current, ...patch };
+    if (newEducation && current === newEducation) {
+      if (!updated.school.trim()) return setNewEducation({ ...newEducation, ...patch });
+      setNewEducation(undefined);
+    }
+    list[index] = updated;
     updateField("education", list);
   };
 
   const removeEducation = (index: number) => {
-    const list = [...(draft.education ?? [])];
+    if (education[index] === newEducation) return setNewEducation(undefined);
+    const list = [...savedEducation];
     list.splice(index, 1);
     updateField("education", list);
   };
@@ -172,32 +176,12 @@ export function ProfileSettingsPage({
     event.target.value = "";
   };
 
-  const handleSave = () => {
-    const cleanedEducation = (draft.education ?? []).filter(
-      (entry) => entry.school.trim().length > 0,
-    );
-    onSaveProfile({
-      ...draft,
-      education: cleanedEducation,
-    });
-  };
-
-  const canSave =
-    draft.fullName.trim().length > 0 &&
-    draft.email.trim().length > 0 &&
-    draft.location.trim().length > 0 &&
-    draft.workAuthorization.trim().length > 0;
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
           Single candidate profile used for deterministic filtering, resume tailoring, and autofill.
         </p>
-        <Button size="sm" disabled={isSaving || !canSave} onClick={handleSave}>
-          <Save className="h-3.5 w-3.5" aria-hidden="true" />
-          {isSaving ? "Saving..." : "Save profile"}
-        </Button>
       </div>
 
       <SettingsSection title="Contact & links">
@@ -291,9 +275,55 @@ export function ProfileSettingsPage({
       </SettingsSection>
 
       <SettingsSection
+        title="Mailing address"
+        description="Used for address fields on applications."
+      >
+        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+          {(
+            [
+              ["line1", "Street address"],
+              ["line2", "Apartment, suite or unit"],
+              ["city", "City"],
+              ["region", "State or province"],
+              ["postalCode", "ZIP or postal code"],
+              ["country", "Country"],
+              ["county", "County"],
+            ] as const
+          ).map(([key, label]) => (
+            <div key={key} className="space-y-1">
+              <label
+                htmlFor={`settings-address-${key}`}
+                className="text-xs font-medium text-foreground"
+              >
+                {label}
+              </label>
+              <Input
+                id={`settings-address-${key}`}
+                size="sm"
+                value={draft.address?.[key] ?? ""}
+                onChange={(event) =>
+                  updateField("address", {
+                    line1: "",
+                    line2: "",
+                    city: "",
+                    region: "",
+                    postalCode: "",
+                    country: "",
+                    county: "",
+                    ...draft.address,
+                    [key]: event.target.value,
+                  })
+                }
+              />
+            </div>
+          ))}
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
         title="Experience, education & skills"
         action={
-          <Button variant="ghost" size="sm" onClick={addEducation}>
+          <Button variant="ghost" size="sm" disabled={!!newEducation} onClick={addEducation}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add education
           </Button>
@@ -329,13 +359,14 @@ export function ProfileSettingsPage({
           />
         </div>
 
-        {(draft.education ?? []).length > 0 ? (
+        {education.length > 0 ? (
           <div className="divide-y divide-border">
-            {(draft.education ?? []).map((edu, index) => (
+            {education.map((edu, index) => (
               <div key={edu.id} className="space-y-2.5 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-muted-foreground">
                     Education #{index + 1}
+                    {edu === newEducation ? " · Enter a school to save" : ""}
                   </span>
                   <Button
                     variant="ghost"
@@ -396,6 +427,17 @@ export function ProfileSettingsPage({
       </SettingsSection>
 
       <SettingsSection title="Work authorization & logistics">
+        <SettingsRow
+          label="Conflict of interest"
+          description="Do you have a potential conflict to disclose?"
+        >
+          <SettingsSelect
+            ariaLabel="Conflict of interest"
+            options={YES_NO_OPTIONS}
+            value={draft.conflictOfInterest ?? "unknown"}
+            onChange={(value) => updateField("conflictOfInterest", value as YesNoUnknown)}
+          />
+        </SettingsRow>
         <SettingsRow label="Citizenship / Passport country">
           <Input
             size="sm"
@@ -581,7 +623,7 @@ export function ProfileSettingsPage({
                   setShowStoryForm(false);
                 }}
               >
-                Save story
+                Add story
               </Button>
             </div>
           </div>
@@ -621,42 +663,22 @@ export function ProfileSettingsPage({
 }
 
 export function JobDiscoverySettingsPage({
-  profile,
+  draft,
   settings,
-  isSaving,
   onSaveProfile,
   onUpdateSettings,
 }: {
-  profile: CandidateProfile | null;
+  draft: UpdateProfileSettingsInput;
   settings: AppSettings;
-  isSaving: boolean;
   onSaveProfile: (input: UpdateProfileSettingsInput) => void;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
-  const [draft, setDraft] = useState<UpdateProfileSettingsInput>(() => createProfileDraft(profile));
-  const [pollInterval, setPollInterval] = useState(String(settings.pollingIntervalMinutes));
-  const [capEnabled, setCapEnabled] = useState(settings.dailySubmissionCap !== null);
+  const capEnabled = settings.dailySubmissionCap !== null;
   const [dailyCap, setDailyCap] = useState(String(settings.dailySubmissionCap ?? 15));
+  const [pollInterval, setPollInterval] = useState(String(settings.pollingIntervalMinutes));
   const [retentionDays, setRetentionDays] = useState(
     String(settings.deleteClosedPostingsAfterDays),
   );
-
-  useEffect(() => {
-    setDraft(createProfileDraft(profile));
-  }, [profile]);
-
-  useEffect(() => {
-    setPollInterval(String(settings.pollingIntervalMinutes));
-    setCapEnabled(settings.dailySubmissionCap !== null);
-    if (settings.dailySubmissionCap !== null) {
-      setDailyCap(String(settings.dailySubmissionCap));
-    }
-    setRetentionDays(String(settings.deleteClosedPostingsAfterDays));
-  }, [
-    settings.pollingIntervalMinutes,
-    settings.dailySubmissionCap,
-    settings.deleteClosedPostingsAfterDays,
-  ]);
 
   const rules = draft.discoveryRules ?? {
     targetRoles: [],
@@ -668,14 +690,14 @@ export function JobDiscoverySettingsPage({
   };
 
   const updateRules = (patch: Partial<typeof rules>) => {
-    setDraft((prev) => ({
-      ...prev,
-      targetRoles: patch.targetRoles ?? prev.targetRoles,
+    onSaveProfile({
+      ...draft,
+      targetRoles: patch.targetRoles ?? draft.targetRoles,
       discoveryRules: {
         ...rules,
         ...patch,
       },
-    }));
+    });
   };
 
   const toggleRemotePolicy = (policy: RemotePolicyKind) => {
@@ -686,34 +708,12 @@ export function JobDiscoverySettingsPage({
     updateRules({ allowedRemotePolicies: next });
   };
 
-  const handleSaveAll = () => {
-    const parsedPoll = Math.min(1440, Math.max(1, Math.round(Number(pollInterval) || 15)));
-    const parsedCap = capEnabled
-      ? Math.min(500, Math.max(1, Math.round(Number(dailyCap) || 15)))
-      : null;
-    const parsedRetention = Math.min(365, Math.max(1, Math.round(Number(retentionDays) || 7)));
-
-    onUpdateSettings({
-      pollingIntervalMinutes: parsedPoll,
-      dailySubmissionCap: parsedCap,
-      deleteClosedPostingsAfterDays: parsedRetention,
-    });
-
-    if (profile) {
-      onSaveProfile(draft);
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
           Deterministic pass/skip filters evaluated before keyword extraction or resume tailoring.
         </p>
-        <Button size="sm" disabled={isSaving} onClick={handleSaveAll}>
-          <Save className="h-3.5 w-3.5" aria-hidden="true" />
-          {isSaving ? "Saving..." : "Save rules"}
-        </Button>
       </div>
 
       <SettingsSection title="Role & title filters">
@@ -796,7 +796,7 @@ export function JobDiscoverySettingsPage({
               value={draft.salaryCurrency ?? "USD"}
               options={CURRENCY_OPTIONS}
               onChange={(value) =>
-                setDraft((prev) => ({ ...prev, salaryCurrency: value as SalaryCurrency }))
+                onSaveProfile({ ...draft, salaryCurrency: value as SalaryCurrency })
               }
             />
             <Input
@@ -834,7 +834,10 @@ export function JobDiscoverySettingsPage({
             size="sm"
             aria-label="Polling interval in minutes"
             value={pollInterval}
-            onChange={(event) => setPollInterval(event.target.value)}
+            onChange={(event) => {
+              setPollInterval(event.target.value);
+              onUpdateSettings({ pollingIntervalMinutes: Number(event.target.value) });
+            }}
             className="w-24"
           />
         </SettingsRow>
@@ -850,7 +853,10 @@ export function JobDiscoverySettingsPage({
             size="sm"
             aria-label="Remove closed postings after N days"
             value={retentionDays}
-            onChange={(event) => setRetentionDays(event.target.value)}
+            onChange={(event) => {
+              setRetentionDays(event.target.value);
+              onUpdateSettings({ deleteClosedPostingsAfterDays: Number(event.target.value) });
+            }}
             className="w-24"
           />
         </SettingsRow>
@@ -868,14 +874,19 @@ export function JobDiscoverySettingsPage({
                 size="sm"
                 aria-label="Daily submission cap"
                 value={dailyCap}
-                onChange={(event) => setDailyCap(event.target.value)}
+                onChange={(event) => {
+                  setDailyCap(event.target.value);
+                  onUpdateSettings({ dailySubmissionCap: Number(event.target.value) });
+                }}
                 className="w-20"
               />
             ) : null}
             <SettingsToggle
               checked={capEnabled}
               ariaLabel="Enable daily submission cap"
-              onChange={(enabled) => setCapEnabled(enabled)}
+              onChange={(enabled) =>
+                onUpdateSettings({ dailySubmissionCap: enabled ? Number(dailyCap) : null })
+              }
             />
           </div>
         </SettingsRow>

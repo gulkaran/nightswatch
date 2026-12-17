@@ -2,6 +2,7 @@ import {
   type ExtensionApplication,
   type ExtensionProfile,
   type SourceId,
+  profileLinks,
   resumeFileName,
 } from "@nightswatch/shared";
 import type { FrameJob } from "./messages.js";
@@ -15,6 +16,7 @@ export function frameJob(
   return {
     applicationId: application.id,
     source,
+    linkCount: profile ? profileLinks(profile).length : 0,
     fields: application.fields.map(({ field, answer }) => ({ field, answer })),
     fileNames: application.resumePath ? { tailored_resume: resumeFileName(profile?.fullName) } : {},
   };

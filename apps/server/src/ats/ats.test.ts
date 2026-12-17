@@ -274,6 +274,33 @@ describe("parseJobUrl", () => {
 });
 
 describe("parsePostingRef", () => {
+  it.each([
+    ["greenhouse", "boards.greenhouse.io/acme/jobs/101"],
+    ["lever", "jobs.lever.co/acme/12345678-1234-1234-1234-1234567890ab"],
+    ["ashby", "jobs.ashbyhq.com/acme/104"],
+    ["workable", "apply.workable.com/acme/j/ABC"],
+    ["rippling", "ats.rippling.com/acme/jobs/ABC"],
+    ["gem", "jobs.gem.com/acme/ABC"],
+    ["smartrecruiters", "jobs.smartrecruiters.com/Acme/744000166240314-engineer"],
+    ["workday", "acme.wd5.myworkdayjobs.com/en-US/Careers/job/Seattle/Engineer_JR123"],
+    ["oracle", "acme.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/300"],
+    ["icims", "careers-acme.icims.com/jobs/123/engineer/job"],
+    ["jobvite", "jobs.jobvite.com/acme/job/ABC"],
+    ["jazzhr", "acme.applytojob.com/apply/ABC/Developer"],
+    ["amazon", "www.amazon.jobs/en/jobs/117/engineer"],
+    ["google", "www.google.com/about/careers/applications/jobs/results/118-engineer"],
+    ["apple", "jobs.apple.com/en-us/details/200699209/engineer"],
+    ["ibm", "careers.ibm.com/en_US/careers/JobDetail?jobId=139813"],
+    ["uber", "jobs.uber.com/en/jobs/301984"],
+    ["meta", "www.metacareers.com/profile/job_details/1831885231359058"],
+  ])("keeps the %s posting identity through a confirmation redirect", (source, path) => {
+    const url = new URL(`https://${path}`);
+    const posting = parsePostingRef(url.href);
+    expect(posting?.source).toBe(source);
+    url.pathname += "/application/confirmation/";
+    expect(parsePostingRef(url.href)).toEqual(posting);
+  });
+
   it("names a Greenhouse job from a careers page that carries only gh_jid", () => {
     expect(parsePostingRef("https://careers.example.com/open-roles?gh_jid=7954688")).toEqual({
       source: "greenhouse",

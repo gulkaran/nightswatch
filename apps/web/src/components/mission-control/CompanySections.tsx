@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   EMPTY_FINDINGS_FILTER,
-  type FindingsFilterState,
   extractFilterFacets,
   filterFindings,
   hasAnyActiveFilter,
@@ -27,6 +26,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronRight, Search, Send, X } from "lucide-react";
 import { useId, useMemo, useState } from "react";
+import { useFindingsFilter } from "./FindingsFilterContext";
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
   working: "Working",
@@ -299,7 +299,7 @@ export function RecentFindingsSection({
   openingPostingId: string | null;
   onDismiss: (finding: Finding) => void;
 }) {
-  const [filter, setFilter] = useState<FindingsFilterState>(EMPTY_FINDINGS_FILTER);
+  const [filter, setFilter] = useFindingsFilter();
 
   const facets = useMemo(() => extractFilterFacets(findings), [findings]);
   const filteredFindings = useMemo(() => filterFindings(findings, filter), [findings, filter]);

@@ -2,7 +2,6 @@ import {
   type FieldOption,
   type FormField,
   type FormFieldKind,
-  SOURCE_REGISTRY,
   type SchemaSource,
   type SourceId,
   fieldKeyForShape,
@@ -76,40 +75,6 @@ function choiceOrText(input: {
 
 function hashedField(shape: Omit<FormField, "key">): FormField {
   return { ...shape, key: fieldKeyForShape(shape) } as FormField;
-}
-
-/**
- * The standard fields every application asks, for boards whose form the server can't read.
- * The extension, or the Form Driver's page capture, adds the rest from the live page.
- */
-export function standardProfileFields(): FormField[] {
-  const text = (label: string, required: boolean) =>
-    hashedField({ label, kind: "text", required, source: "profile", options: null });
-  return [
-    text("First name", true),
-    text("Last name", true),
-    text("Email", true),
-    hashedField({
-      label: "Phone",
-      kind: "phone",
-      required: false,
-      source: "profile",
-      options: null,
-    }),
-    text("Location", false),
-    text("LinkedIn profile", false),
-    text("GitHub", false),
-    text("Website", false),
-    // Greenhouse, Lever, and Workday's resume section all say "Resume/CV", so the Form Driver
-    // pairs this field with the page's by label.
-    hashedField({
-      label: "Resume/CV",
-      kind: "file",
-      required: true,
-      source: "profile",
-      options: null,
-    }),
-  ];
 }
 
 const GreenhouseFieldSchema = z.object({
@@ -597,21 +562,16 @@ const API_CAPTURES: Partial<Record<SourceId, ApiCapture>> = {
   workable: captureWorkableForm,
 };
 
-/**
- * Builds a posting's form schema. Automatic boards with a form API get every question the API
- * lists, conditional ones included. Every other board starts from the standard profile fields.
- */
+export function hasFormApi(source: SourceId): boolean {
+  return API_CAPTURES[source] !== undefined;
+}
+
 export async function captureFormSchema(
   posting: CapturablePosting,
   options: AtsFetchOptions = {},
 ): Promise<CapturedForm> {
-  const capture =
-    SOURCE_REGISTRY[posting.source].submitMode === "automatic"
-      ? API_CAPTURES[posting.source]
-      : undefined;
-  if (!capture) {
-    return { source: "profile", fields: standardProfileFields() };
-  }
+  const capture = API_CAPTURES[posting.source];
+  if (!capture) throw new Error(`No form API for ${posting.source}`);
   const fields = await capture(posting, options);
   // A platform may repeat a field id across sections; the first one wins.
   const seen = new Set<string>();

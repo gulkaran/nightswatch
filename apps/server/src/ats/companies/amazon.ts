@@ -232,10 +232,11 @@ export const amazonAdapter: SourceAdapter = {
 };
 
 export const amazonJobUrl: CompanyJobUrl = {
-  hosts: new Set(["www.amazon.jobs", "amazon.jobs", "account.amazon.jobs"]),
+  hosts: new Set(["www.amazon.jobs", "amazon.jobs", "account.amazon.jobs", "atoz.amazon"]),
   /**
    * `/en/jobs/<id>/<slug>`, `/jobs/<id>`, other locales such as `/en-gb/`, and the apply
    * page `account.amazon.jobs/jobs/<id>/apply` or `/en-US/applicant/jobs/<id>/apply`.
    */
-  externalIdFromUrl: (url) => url.pathname.match(/(?:^|\/)jobs\/(\d+)(?:\/|$)/)?.[1] ?? null,
+  externalIdFromUrl: (url) =>
+    url.pathname.match(/(?:^|\/)jobs\/(?:job\/)?(\d+)(?:\/|$)/)?.[1] ?? null,
 };

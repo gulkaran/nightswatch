@@ -72,7 +72,7 @@ describe("reading a Workday step after drafting it", () => {
           gaps.flatMap((gap) => {
             const value = DRAFTS[gap.key];
             return value
-              ? [{ key: gap.key, answer: { status: "needs_review", value, origin: "ai" } }]
+              ? [{ key: gap.key, answer: { status: "ready", value, origin: "ai" } }]
               : [];
           }),
       },

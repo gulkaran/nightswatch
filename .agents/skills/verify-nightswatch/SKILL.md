@@ -17,7 +17,7 @@ Build the workspace before starting a verification instance when source files ch
 pnpm run build
 ```
 
-Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, `active-autopilot`, or `ready-to-submit` to match the scenario you need:
+Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, `active-autopilot`, `ready-to-submit`, or `generic-apply` to match the scenario you need:
 
 ```bash
 RUN_DIR="/tmp/nightswatch-verify-$(date +%s)"
@@ -123,20 +123,39 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - The **Settings** button in the sidebar dock opens Settings. **Connections** holds the **Job boards** section with searchbox `Search boards`, field `Add a board`, button `Harvest boards`, and row buttons named `<Action> <Company>`.
 - **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
-- **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
+- **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Nightswatch address` with button `Copy Nightswatch address`, output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
 - **Connections > Linq (iMessage)** offers **Already have an account** and **New to Linq**. **Notifications** holds six switches and recent alerts. **Model Routing** and **Prompts** both include **Raven Assistant**. See [Linq, Raven and notifications](features/linq.md).
 - **Gmail** opens `/gmail`. Use **Connect Gmail** or **Sync now**, **Needs review**, **Review** and **Edit**. Submitted applications have a **Linked emails** link. See [Gmail](features/gmail.md).
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
-- `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`. Use `Mark reviewed` to accept an unchanged draft.
+- `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`.
 
 ### Browser extension
 
 `pnpm run build` writes the unpacked extension to `apps/extension/dist`. Drive it with `scripts/extension-live.mjs` (see `./features/extension.md`):
 
 - The options page (`chrome-extension://<id>/options.html`) has fields `Nightswatch address`, `Pairing code`, and `This browser's name`, buttons `Pair` and `Forget this pairing`, and status `#connection-status`.
-- The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify missing fields, the PDF preview, and **Mark as Submitted**.
+- The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify **Autofilling…** with its inline spinner, automatic drafting, DOM values, missing fields, the PDF preview, and **Mark as Submitted**.
+
+For a [live board sweep](features/extension.md#live-board-sweep), build once, then run one worker per posting with a distinct output directory. The worker manages launch, doctor, pairing, Autofill and teardown. It uses a synthetic onboarded profile and local provider doubles. Set `CHROMIUM` if Chrome for Testing is outside the Playwright cache.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/verify-board.mjs \
+  --source "$SOURCE" --url "$POSTING_URL" --out-dir "$EVIDENCE_DIR"
+```
+
+Run `node --test .agents/skills/verify-nightswatch/scripts/board-guard.test.mjs` after changing request handling. Read `scorecard.json`, `page.png` and `audit.json`. Check local upload receipts and compare final answers with the page. Stop at authentication or CAPTCHA. Never relax the write guard to get past a blocked call.
+
+For [generic applications](features/extension.md#generic-application-fixture), use a fresh `generic-apply` instance per mode. Run `node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EVIDENCE_DIR" "$CHROMIUM" change` and repeat with `keep`, `drop`, `debugger` and `reject`. Each uses the unpacked extension and a local shadow DOM fixture.
+
+For [progressive Autofill and inline chat](features/extension.md#progressive-autofill-and-inline-chat), set up the Atlas probe before launching a fresh `generic-apply` server, then run `node .agents/skills/verify-nightswatch/scripts/extension-inline.mjs "$RUN_DIR" "$CHROMIUM" change`. Repeat on a fresh instance with `debugger`.
+
+For [proxy pairing, reconnects and receipt reloads](features/extension.md#connection-and-confirmation-fixtures), use a fresh isolated `manual-review` seed. Set `CHROMIUM` to the Chrome for Testing executable. This driver only submits local fixtures.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR" "$EVIDENCE_DIR/receipts" "$CHROMIUM"
+```
 
 ### HTTP API and SSE stream
 
@@ -163,7 +182,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `PATCH $BASE_URL/api/settings` updates app settings, including `deleteClosedPostingsAfterDays` (1 to 365) and the `autoPrepare` and `autoSubmit` booleans.
 - `PUT $BASE_URL/api/connections/secrets/logo_dev` saves or clears (`{"value":null}`) the logo.dev key, empties the logo cache, and returns only `connectionSecrets` booleans. `GET $BASE_URL/api/settings` reports the same booleans.
 - `POST $BASE_URL/api/connections/extensions/pairing-code` issues a 10-minute one-time pairing code (HTTP `201`). `GET $BASE_URL/api/connections/extensions` lists paired browsers without their tokens, and `DELETE $BASE_URL/api/connections/extensions/<id>` revokes one.
-- `/api/extension/*` is the browser extension's engine API: `pair`, `status`, `match`, `applications/<id>/draft`, `applications/<id>/resume.pdf`, and `applications/<id>/submitted`. Every route but `pair` needs `Authorization: Bearer <extension token>` in every auth mode. Any `Origin` other than `chrome-extension://<id>` gets HTTP `403`. See `./features/extension-api.md`.
+- `/api/extension/*` is the browser extension's engine API: `pair`, `status`, `match`, `applications/<id>/resolve-profile`, `applications/<id>/draft`, `applications/<id>/fields/<fieldKey>/revise` and `.../chat`, `applications/<id>/resume.pdf`, and `applications/<id>/submitted`. Every route but `pair` needs `Authorization: Bearer <extension token>` in every auth mode. Any `Origin` other than `chrome-extension://<id>` gets HTTP `403`. See `./features/extension-api.md`.
 - `GET $BASE_URL/api/logos/<domain>` serves a company logo from logo.dev, Hunter, or the site favicon, returns HTTP `404` when none has one, and HTTP `400` for an unsafe domain.
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single posting URL from any source in `SOURCE_REGISTRY`, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
@@ -201,16 +220,16 @@ After `stop` exits `0`, confirm that `<run-dir>` no longer exists and that your 
 
 All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs` (Node 24 ESM, zero external dependencies):
 
-- `launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
+- `launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit|generic-apply> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
 - `doctor --run-dir <dir>` checks PID liveness, `/api/health`, `/` HTML root mount, and `/api/events` initial `connected` frame.
 - `sse-probe --run-dir <dir> [--timeout-ms 4000] [--trigger-cmd "<cmd>"] [--max-events <n>]` subscribes to `/api/events`, runs `--trigger-cmd` after `connected` arrives (with `NIGHTSWATCH_BASE_URL` and `NIGHTSWATCH_RUN_DIR` exported), and prints all captured SSE frames as JSON.
 - `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.
 
 `.agents/skills/verify-nightswatch/scripts/extension-live.mjs` loads the unpacked `apps/extension/dist` into Chromium with a fresh profile, pairs it through **Settings** and the options page, opens the posting, and presses the side panel's buttons in order. It never submits. It aborts every request except GET, HEAD, and OPTIONS, reroutes Greenhouse's S3 resume upload to a loopback HTTPS sink, and cancels any `submit` event.
 
-- `--run-dir <dir> --url <page> --evidence-dir <dir> [--steps autofill,draft,next,submit] [--click <name>,...] [--upload sink|block] [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>] [--playwright <dir>] [--executable <chromium>] [--headed]` writes numbered panel and page screenshots with ARIA snapshots, `fill-reports-after-<step>.json`, `summary.json` (timings, sink receipts, blocked requests, cancelled submits), and for `submit` the sent reports, the SSE frame, and the re-read application. `next` presses `Save and Continue` and runs only with `--fixture`. Branded Chrome 137 and later ignore `--load-extension`, so pass Playwright's cached Chromium as `--executable`. See `./features/extension.md`.
+- `--run-dir <dir> --url <page> --evidence-dir <dir> [--steps autofill,next,submit] [--click <name>,...] [--upload sink|block] [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>] [--playwright <dir>] [--executable <chromium>] [--headed]` writes numbered panel and page screenshots with ARIA snapshots, `fill-reports-after-<step>.json`, `summary.json` (timings, sink receipts, blocked requests, cancelled submits), and for `submit` the sent reports, the SSE frame, and the re-read application. `next` presses `Save and Continue` and runs only with `--fixture`. Branded Chrome 137 and later ignore `--load-extension`, so pass Playwright's cached Chromium as `--executable`. See `./features/extension.md`.
 
-`.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
+`.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It indexes recorded layouts directly. For Gem and other generic layouts use [the extension checklist](features/extension.md#gem-and-other-generic-boards). It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
 
 - `--url <page> --board <greenhouse|lever|ashby|workable> (--plan <plan.json> | --run-dir <dir> --application <id>) --evidence-dir <dir> [--answers <answers.json>] [--resume <file.pdf>] [--playwright <dir>] [--channel <chrome|chromium>]` injects `packages/form-driver/dist/form-driver.iife.js` and runs `extract` and `fill`. It writes `fill-report.json`, `extracted.json`, `plan.json`, `summary.json` (pass count, status counts, blocked requests, cancelled submits), and a full-page `fill.png`. Playwright comes from `--playwright` or `NIGHTSWATCH_PLAYWRIGHT`, because the `playwright` package is not a workspace dependency (the server depends only on `playwright-core`).
 

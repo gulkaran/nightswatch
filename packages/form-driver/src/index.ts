@@ -19,6 +19,7 @@ export {
   detectVerificationCode,
   isConfirmed,
   layoutForSource,
+  submissionConfirmed,
 } from "./boards.js";
 export {
   type PageField,
@@ -63,3 +64,5 @@ export {
   probeConfirmation,
   probeForm,
 } from "./remote.js";
+export { heldFile, fileInput } from "./uploads.js";
+export { queryAllDeep, closestDeep, parentDeep } from "./dom.js";

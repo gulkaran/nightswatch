@@ -42,6 +42,7 @@ export function ExtensionPairingSection() {
   });
   const extensions = extensionsQuery.data?.extensions ?? [];
 
+  const engineUrl = shown?.engineUrl ?? window.location.origin;
   const codeMutation = useMutation({
     mutationFn: () => createExtensionPairingCode(),
     onSuccess: (code) =>
@@ -75,6 +76,24 @@ export function ExtensionPairingSection() {
       title="Browser extension"
       description="Pair the Nightswatch Chrome extension to fill applications in your own browser. Each browser gets its own token, which you can revoke here."
     >
+      {shown && (
+        <SettingsRow
+          label="Nightswatch address"
+          description="Use this engine URL in the extension."
+        >
+          <output aria-label="Nightswatch address" className="break-all font-mono text-xs">
+            {engineUrl}
+          </output>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Copy Nightswatch address"
+            onClick={() => void navigator.clipboard?.writeText(engineUrl)}
+          >
+            <Copy aria-hidden="true" />
+          </Button>
+        </SettingsRow>
+      )}
       {shown ? (
         <SettingsRow
           label="Pairing code"

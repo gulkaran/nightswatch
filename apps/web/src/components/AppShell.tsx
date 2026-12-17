@@ -1,6 +1,7 @@
 import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { LogoVersionContext } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { FindingsFilterContext } from "@/components/mission-control/FindingsFilterContext";
 import {
   OpenSettingsContext,
   SettingsModal,
@@ -18,6 +19,7 @@ import {
   queryKeys,
   useNightswatchEvents,
 } from "@/lib/api";
+import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
@@ -100,6 +102,7 @@ function AuthenticatedShell() {
   // Keeps the SSE stream open so live events invalidate cached queries app-wide.
   useNightswatchEvents();
   const queryClient = useQueryClient();
+  const findingsFilter = useState(EMPTY_FINDINGS_FILTER);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId | null>(null);
 
   const { data: logoVersion } = useQuery({
@@ -134,7 +137,9 @@ function AuthenticatedShell() {
         <AppSidebar onOpenSettings={() => setSettingsTab("general")} />
         <main className="min-w-0 flex-1 overflow-x-hidden">
           <OpenSettingsContext.Provider value={setSettingsTab}>
-            <Outlet />
+            <FindingsFilterContext.Provider value={findingsFilter}>
+              <Outlet />
+            </FindingsFilterContext.Provider>
           </OpenSettingsContext.Provider>
         </main>
         <SettingsModal

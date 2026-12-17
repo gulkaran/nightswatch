@@ -1,6 +1,5 @@
 import {
   type AgentTailorChangeNote,
-  type AnswerValue,
   type AppSettings,
   type ApplicationField,
   ApplicationFieldSchema,
@@ -45,7 +44,6 @@ import {
 import { z } from "zod";
 import { BOARD_INSERT_BATCH_SIZE, boardIdFor } from "../../boards/repo.js";
 import { CURATED_STARTER_BOARDS, getStarterBoards } from "../../boards/starter.js";
-import { standardProfileFields } from "../../prepare/capture-form.js";
 import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
@@ -116,15 +114,6 @@ const YES_NO_OPTIONS: FieldOptions = {
     { id: "1", label: "Yes" },
     { id: "0", label: "No" },
   ],
-};
-
-/** The seeded candidate's answers to the standard profile fields, by label. */
-const SEED_PROFILE_VALUES: Readonly<Record<string, AnswerValue>> = {
-  "First name": { kind: "text", text: "Alex" },
-  "Last name": { kind: "text", text: "Rivera" },
-  Email: { kind: "text", text: "alex.rivera@example.com" },
-  Location: { kind: "text", text: "San Francisco, CA" },
-  "Resume/CV": { kind: "file", asset: "tailored_resume" },
 };
 
 /** One prepared form field. A submitted one records the answer as what the page held. */
@@ -590,7 +579,7 @@ function buildStripeBundle(): {
         options: null,
       },
       answer: {
-        status: "needs_review",
+        status: "ready",
         value: {
           kind: "text",
           text: "I have spent the last five years optimizing high-stakes checkout latency and accessible React design systems, and Stripe sets the bar for craft and developer ergonomics.",
@@ -832,7 +821,7 @@ function buildLinearBundle(): {
         options: null,
       },
       answer: {
-        status: "needs_review",
+        status: "ready",
         value: {
           kind: "text",
           text: "I admire local-first editors where keyboard navigation and optimistic state make network latency invisible.",
@@ -1456,7 +1445,7 @@ function buildManualApprovalBundle(options: {
         options: null,
       },
       answer: {
-        status: "needs_review",
+        status: "ready",
         value: {
           kind: "text",
           text: `${options.company}'s investment in ${options.matchedTerm} and ${options.stretchTerm} aligns directly with my background building fast collaborative developer software.`,
@@ -1535,6 +1524,9 @@ function buildManualApprovalBundle(options: {
       finishedAt: options.updatedAt,
     }),
   ];
+
+  if (!fields.length)
+    return { posting, application, resume, fields, steps: steps.slice(0, 1), chats: [] };
 
   const chats = [
     ChatMessageSchema.parse({
@@ -1618,8 +1610,7 @@ function buildStarterBoards(
 /**
  * Four prepared applications on saved real postings, one per automatic board, for the Submit
  * Runner against the verify harness's ATS fixture server. Greenhouse, Ashby, and Workable hold
- * a ready answer for every field; Lever holds the standard profile fields Prepare stores for a
- * form the server can't read, so the runner adopts the page's fields.
+ * a ready answer for every field. Lever starts empty so the runner adopts the page's fields.
  */
 function buildReadyToSubmitBundles() {
   const updatedAt = "2026-04-15T18:50:00.000Z";
@@ -1666,14 +1657,7 @@ function buildReadyToSubmitBundles() {
     matchedTerm: "TypeScript",
     stretchTerm: "operations for engineering leaders",
     updatedAt,
-    form: standardProfileFields().map((field) => ({
-      field,
-      answer: {
-        status: "ready",
-        value: SEED_PROFILE_VALUES[field.label] ?? null,
-        origin: "profile",
-      },
-    })),
+    form: [],
   });
   const huggingface = buildManualApprovalBundle({
     idSuffix: "huggingface-oss-mle",
@@ -1930,8 +1914,6 @@ function buildScenarioDataset(
         updatedAt: "2026-04-15T18:35:00.000Z",
         unresolvedSalary: true,
       });
-      // An assisted board: Prepare captured only the standard profile fields, and the
-      // extension finishes the form in the browser.
       const acme = buildManualApprovalBundle({
         idSuffix: "acme-senior-swe",
         company: "Acme Robotics",
@@ -1945,14 +1927,7 @@ function buildScenarioDataset(
         matchedTerm: "TypeScript",
         stretchTerm: "robot fleet",
         updatedAt: "2026-04-15T18:40:00.000Z",
-        form: standardProfileFields().map((field) => ({
-          field,
-          answer: {
-            status: "ready",
-            value: SEED_PROFILE_VALUES[field.label] ?? null,
-            origin: "profile",
-          },
-        })),
+        form: [],
       });
       const vercel = buildVercelBundle();
       // Notion findings beside its prepared application, one of them already dismissed, so
@@ -2007,6 +1982,43 @@ function buildScenarioDataset(
         fields: [...notion.fields, ...ramp.fields, ...acme.fields, ...vercel.fields],
         traceSteps: [...notion.steps, ...ramp.steps, ...acme.steps, ...vercel.steps],
         chatMessages: [...notion.chats, ...ramp.chats, ...acme.chats, ...vercel.chats],
+      };
+    }
+
+    case "generic-apply": {
+      const updatedAt = "2026-04-15T18:50:00.000Z";
+      const gem = buildManualApprovalBundle({
+        idSuffix: "atlas-platform",
+        company: "Atlas",
+        source: "gem",
+        title: "Senior Platform Engineer",
+        url: "https://jobs.gem.com/atlas/Platform01",
+        externalId: "atlas:Platform01",
+        boardId: null,
+        description: "Atlas builds TypeScript tools for distributed teams.",
+        matchedTerm: "TypeScript",
+        stretchTerm: "distributed teams",
+        updatedAt,
+        form: [],
+      });
+      return {
+        runtime: {
+          onboarded: true,
+          firstSyncCompleted: true,
+          daemonState: "paused",
+          lastVisitedAt: updatedAt,
+          updatedAt,
+        },
+        settings: { autoPrepare: false, autoSubmit: false },
+        profiles: [{ ...createBaseProfile(), location: "Toronto, ON" }],
+        knowledgeDocs: createBaseKnowledgeDocs(),
+        boards: [],
+        jobPostings: [gem.posting],
+        applications: [gem.application],
+        tailoredResumes: [gem.resume],
+        fields: gem.fields,
+        traceSteps: gem.steps,
+        chatMessages: gem.chats,
       };
     }
 
@@ -2361,6 +2373,7 @@ export function seedScenario(
           id: msg.id,
           applicationId: msg.applicationId,
           section: msg.section,
+          fieldKey: msg.fieldKey,
           role: msg.role,
           content: msg.content,
           createdAt: msg.createdAt,

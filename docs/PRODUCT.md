@@ -17,16 +17,16 @@ Nightswatch pulls only from employer ATS boards and company career pages. It doe
 
 ## Prepare, submit, and daemon control
 
-Prepare is the job that readies one application. It captures the form, extracts keywords, tailors the resume, and drafts every answer. When it finishes, the application waits in **Needs Your Input** with a reason.
+Prepare is the job that readies one application. It extracts keywords and tailors the resume. On Greenhouse, Ashby, and Workable it also captures the form and drafts answers. Other boards provide their questions on the live page. When it finishes, the application waits in **Needs Your Input** with a reason.
 
 - `review_before_submit` means an automatic application is ready for your review and **Submit**.
-- `extension_required` means an assisted application is ready to finish in your browser.
+- `extension_required` means the application is ready to finish in your browser.
 - `unresolved_fields` means a required field has no answer. Answer it in **Application Answers**, and the application moves to the board's next step.
 
 Two switches in **Settings > General** decide how much runs without you. Both start off.
 
 - **Auto Prepare** queues Prepare for each new posting that passes your filters when a poll finds it. Turning it on asks you to confirm, because each Prepare spends model usage. With it off, new postings wait in **Recent Findings** until you press **Prepare** or **Dismiss**.
-- **Auto Submit** lets the Submit Runner submit an automatic application as soon as Prepare finishes. It submits only when every answer is ready. An answer that needs review, such as an AI-drafted essay, holds the application at `review_before_submit`.
+- **Auto Submit** lets the Submit Runner submit an automatic application as soon as Prepare finishes. It submits only when every answer is ready. Lever reads its form in the Submit Runner when Auto Submit is on.
 
 The Submit Runner checks five gates before it clicks submit. The board must be automatic. You pressed **Submit**, or Auto Submit is still on. Every field on the page has a ready answer, and every field reads back as that answer. The page shows no CAPTCHA or sign-in wall. A gate that fails moves the application to **Needs Your Input** with the reason. The Submit Runner never solves a CAPTCHA or signs in, and it never runs again after a submit click it could not confirm.
 
@@ -45,16 +45,18 @@ These daemon rules also apply.
 
 The Nightswatch Chrome extension (`apps/extension`) fills prepared applications in your own browser. It holds no AI and no database. It reads and writes only through the Nightswatch server.
 
-1. In Nightswatch, open **Settings > Connections > Browser extension** and press **Pair extension**. Nightswatch shows a one-time code that expires after 10 minutes.
+1. In Nightswatch, open **Settings > Connections > Browser extension** and press **Pair extension**. Nightswatch shows the engine address and a one-time code that expires after 10 minutes.
 2. In the extension's options page, enter the Nightswatch address, the code, and a name for this browser, then press **Pair**.
-3. Open a prepared posting and click the toolbar button. A side panel opens for that tab.
+3. Open a prepared posting. The panel opens automatically on recognized job pages. Click the toolbar button to reopen it.
 
-The side panel matches the tab, and every frame in it, to a posting Nightswatch stored. For a prepared application, it lists the step's required fields and has four buttons.
+The side panel matches the tab and its frames to a stored posting. For a prepared application, it lists the step’s missing required fields.
 
-- **Autofill** fills the form with the stored answers. Each field scrolls into view and is outlined as it fills. A field with no answer is outlined in amber and never guessed.
-- **Draft missing answers** asks Nightswatch to draft the fields on the page that Prepare never saw, then fills them.
-- **Attach resume** sets the tailored resume PDF on the page's upload field.
-- **Mark as Submitted** records the application as submitted, with what each field held. Press it after you press the employer's submit button.
+- **Autofill** fills profile details and stored answers and attaches the tailored resume across frames. Nightswatch then drafts remaining questions in the background. The panel shows how many answers are in progress. A spinning ring marks each pending text question. Verified fields flash green and fields needing attention get an amber outline.
+- On generic forms, Autofill reads field instructions and available choices. Numbered links use your website, LinkedIn and GitHub in order. Set **Profile > Conflict of interest** to **No** to answer direct disclosure questions with “No”. An unspecified preference leaves the decision to you.
+- Click the crow on an AI-filled text answer to see its edit history. Type an instruction and press Enter to revise the current text, including any manual edits. Shift+Enter adds a line. **Undo** restores the previous text on the page. The engine keeps the revision and chat history.
+- **Mark as Submitted** records an application you already sent if the extension missed the employer’s confirmation. It also works after a reload when no fill reports remain.
+
+After you press Submit, the extension watches for a confirmation page or a visible receipt replacing the form. It records the submission and shows a green **Submitted** check when you reopen the posting or receipt. During a temporary connection loss, the panel keeps your current view and shows **Reconnecting to Nightswatch…** after two missed checks.
 
 The extension never presses the employer's submit button. **Settings > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
 
@@ -121,7 +123,7 @@ Each application opens in a single center canvas with three sections.
 
 - **Job Posting** displays the company logo, title, full description, AI-highlighted matched keywords, and missing and stretch skills. The header shows the location and salary range as text with icons when available.
 - **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. It becomes read-only once submitted.
-- **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready`, `needs_review`, or `unresolved`, and comes from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
+- **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready` or `unresolved`. Answers can come from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
 
 Each section has its own conversation thread in the bottom composer. **Tailored Resume** and **Application Answers** chats reuse the agentic tool-calling editing loop while the application is editable. After submission, **Tailored Resume** and **Application Answers** lock while **Job Posting** chat stays open for interview preparation.
 
@@ -129,10 +131,10 @@ The floating context card shows **Prepare** while the application has not been p
 
 ## Settings
 
-Settings exposes ten configuration areas for the daemon and candidate profile.
+Settings saves edits automatically. Connection credentials save when you leave the field or press Enter. Actions such as testing a connection, pairing a browser, and resetting a prompt still require a click.
 
 - **General** controls background work, **Auto Prepare**, **Auto Submit**, time zone, and language.
-- **Profile** stores a single candidate profile in the initial build. It holds contact information, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
+- **Profile** stores a single candidate profile in the initial build. It holds contact information, mailing address, conflict-of-interest and demographic preferences, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
 - **Job Discovery** configures target roles, seniority, locations, remote and hybrid preferences, compensation, polling interval (default 15 minutes), how many days closed postings are kept before deletion (default 7), and optional daily submission cap.
 - **Appearance** selects light, dark, or custom themes with SF Pro typography and crisp density.
 - **Notifications** sends Linq alerts when an application enters **Needs Your Input** or Gmail detects a recruiting update. Interviews, assessments, possible offers and application blockers default on. Rejections and messages needing review default off. Raven can answer follow-up questions in the paired private chat.

@@ -14,9 +14,10 @@ export interface Actuator {
   /** Sets a control's value through its native setter, then fires input and change. */
   setValue(el: Element, text: string): Promise<void>;
   click(el: Element): Promise<void>;
-  type(el: Element, text: string): Promise<void>;
+  type(el: Element, text: string, delayMs?: number): Promise<void>;
   press(el: Element, key: string): Promise<void>;
   setFiles(el: HTMLInputElement, file: FileRef): Promise<void>;
+  dropFiles?(el: HTMLElement, file: FileRef): Promise<void>;
 }
 
 type DomWindow = Window & typeof globalThis;
@@ -61,12 +62,17 @@ const KEY_CODES: Readonly<Record<string, number>> = {
 
 function key(el: Element, type: "keydown" | "keypress" | "keyup", name: string): void {
   const win = windowOf(el);
-  const event = new win.KeyboardEvent(type, { key: name, bubbles: true, cancelable: true });
-  // Workday's prompts act on Enter only when keyCode says 13, and the constructor leaves it 0.
+  // Workday reads keyCode in the page world. Properties defined on the extension's
+  // isolated wrapper aren't visible there, so initialize the native event itself.
   const code = KEY_CODES[name] ?? (name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0);
-  for (const legacy of ["keyCode", "which"]) {
-    Object.defineProperty(event, legacy, { get: () => code });
-  }
+  const event = new win.KeyboardEvent(type, {
+    key: name,
+    keyCode: code,
+    which: code,
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
   el.dispatchEvent(event);
 }
 
@@ -76,19 +82,23 @@ export function domActuator(): Actuator {
     async setValue(el, text) {
       const win = windowOf(el);
       nativeValueSetter(el)(text);
-      el.dispatchEvent(new win.Event("input", { bubbles: true }));
-      el.dispatchEvent(new win.Event("change", { bubbles: true }));
+      el.dispatchEvent(new win.Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new win.Event("change", { bubbles: true, composed: true }));
     },
 
     async click(el) {
       const win = windowOf(el);
       const pointer = (type: string) => {
         if (typeof win.PointerEvent === "function") {
-          el.dispatchEvent(new win.PointerEvent(type, { bubbles: true, cancelable: true }));
+          el.dispatchEvent(
+            new win.PointerEvent(type, { bubbles: true, composed: true, cancelable: true }),
+          );
         }
       };
       const mouse = (type: string) =>
-        el.dispatchEvent(new win.MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+        el.dispatchEvent(
+          new win.MouseEvent(type, { bubbles: true, composed: true, cancelable: true, button: 0 }),
+        );
       pointer("pointerdown");
       mouse("mousedown");
       focus(el);
@@ -97,7 +107,7 @@ export function domActuator(): Actuator {
       mouse("click");
     },
 
-    async type(el, text) {
+    async type(el, text, delayMs) {
       const win = windowOf(el);
       const setValue = nativeValueSetter(el);
       focus(el);
@@ -106,9 +116,15 @@ export function domActuator(): Actuator {
         key(el, "keypress", char);
         setValue(`${(el as HTMLInputElement).value}${char}`);
         el.dispatchEvent(
-          new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: char }),
+          new win.InputEvent("input", {
+            bubbles: true,
+            composed: true,
+            inputType: "insertText",
+            data: char,
+          }),
         );
         key(el, "keyup", char);
+        if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     },
 
@@ -117,13 +133,31 @@ export function domActuator(): Actuator {
       key(el, "keyup", name);
     },
 
+    async dropFiles(el, file) {
+      const win = windowOf(el);
+      const dataTransfer = new win.DataTransfer();
+      dataTransfer.items.add(new win.File([file.bytes], file.name, { type: file.type }));
+      for (const type of ["dragenter", "dragover", "drop"]) {
+        el.dispatchEvent(
+          new win.DragEvent(type, {
+            bubbles: true,
+            composed: true,
+            cancelable: true,
+            dataTransfer,
+          }),
+        );
+      }
+    },
+
     async setFiles(el, file) {
       const win = windowOf(el);
       const transfer = new win.DataTransfer();
       transfer.items.add(new win.File([file.bytes], file.name, { type: file.type }));
-      el.files = transfer.files;
-      el.dispatchEvent(new win.Event("input", { bubbles: true }));
-      el.dispatchEvent(new win.Event("change", { bubbles: true }));
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "files")?.set;
+      if (!setter) throw new Error("The file input has no native setter");
+      setter.call(el, transfer.files);
+      el.dispatchEvent(new win.Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new win.Event("change", { bubbles: true, composed: true }));
     },
   };
 }

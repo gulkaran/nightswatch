@@ -193,11 +193,13 @@ export const applications = sqliteTable(
     status: text("status").notNull(),
     needsInputReason: text("needs_input_reason"),
     submittedAt: text("submitted_at"),
+    confirmationUrl: text("confirmation_url"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     index("idx_applications_job_posting_id").on(table.jobPostingId),
+    index("idx_applications_confirmation_url").on(table.confirmationUrl),
     index("idx_applications_status").on(table.status),
     index("idx_applications_updated_at").on(table.updatedAt),
   ],
@@ -243,6 +245,7 @@ export const applicationFields = sqliteTable(
     kind: text("kind").notNull(),
     required: integer("required", { mode: "boolean" }).notNull(),
     optionsJson: text("options_json"),
+    helpText: text("help_text"),
     schemaSource: text("schema_source").notNull(),
     valueJson: text("value_json"),
     origin: text("origin"),
@@ -258,7 +261,7 @@ export const applicationFields = sqliteTable(
     ),
     check(
       "application_fields_answer",
-      sql`(${table.status} = 'unresolved') = (${table.origin} IS NULL) AND (${table.status} != 'unresolved' OR ${table.valueJson} IS NULL) AND (${table.status} != 'needs_review' OR ${table.valueJson} IS NOT NULL) AND (${table.status} != 'ready' OR ${table.required} = 0 OR ${table.valueJson} IS NOT NULL)`,
+      sql`(${table.status} = 'unresolved' AND ${table.origin} IS NULL AND ${table.valueJson} IS NULL) OR (${table.status} = 'ready' AND ${table.origin} IS NOT NULL AND (${table.required} = 0 OR ${table.valueJson} IS NOT NULL))`,
     ),
   ],
 );
@@ -346,12 +349,17 @@ export const chatMessages = sqliteTable(
       .notNull()
       .references(() => applications.id, { onDelete: "cascade" }),
     section: text("section").notNull(),
+    fieldKey: text("field_key"),
     role: text("role").notNull(),
     content: text("content").notNull(),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
-    index("idx_chat_messages_application_section").on(table.applicationId, table.section),
+    index("idx_chat_messages_application_section_field").on(
+      table.applicationId,
+      table.section,
+      table.fieldKey,
+    ),
   ],
 );
 

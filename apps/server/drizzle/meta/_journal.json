@@ -195,14 +195,35 @@
       "idx": 27,
       "version": "6",
       "when": 1740000027000,
-      "tag": "0027_gmail",
+      "tag": "0027_field_answers_and_chat",
       "breakpoints": true
     },
     {
       "idx": 28,
       "version": "6",
       "when": 1740000028000,
-      "tag": "0028_raven",
+      "tag": "0028_application_confirmation",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1740000029000,
+      "tag": "0029_field_help",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1740000030000,
+      "tag": "0030_gmail",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1740000031000,
+      "tag": "0031_raven",
       "breakpoints": true
     }
   ]

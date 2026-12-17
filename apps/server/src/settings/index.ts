@@ -500,6 +500,8 @@ export function updateCandidateProfileSettings(
     sponsorshipLater: input.sponsorshipLater,
     willingToRelocate: input.willingToRelocate,
     noticePeriod: input.noticePeriod,
+    address: input.address,
+    conflictOfInterest: input.conflictOfInterest,
     demographics: input.demographics,
     education: input.education,
     skills: input.skills,

@@ -1,13 +1,13 @@
-// Only recognized postings open the panel automatically.
+import { postingPath, smartRecruitersOneClick } from "@nightswatch/shared/submission-url";
 const greenhouseHost = /^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/;
 const routes: [RegExp, RegExp][] = [
-  [greenhouseHost, /^\/[^/]+\/jobs\/(\d+)(?:\/confirmation)?\/?$/],
-  [/^jobs\.ashbyhq\.com$/, /^\/[^/]+\/([\w-]+)(?:\/application)?\/?$/],
-  [/^jobs(?:\.eu)?\.lever\.co$/, /^\/[^/]+\/([\w-]+)(?:\/apply|\/thanks)?\/?$/],
-  [/^apply\.workable\.com$/, /^\/[^/]+\/j\/([\w-]+)(?:\/apply)?\/?$/],
-  [/^ats\.rippling\.com$/, /^\/[^/]+\/jobs\/([\w-]+)(?:\/apply)?\/?$/],
-  [/^jobs\.gem\.com$/, /^\/[^/]+\/([\w-]+)(?:\/apply)?\/?$/],
-  [/^(?:jobs|careers)\.smartrecruiters\.com$/, /^\/[^/]+\/(\d+)(?:-[^/]+)?(?:\/apply)?\/?$/],
+  [greenhouseHost, /^\/[^/]+\/jobs\/(\d+)\/?$/],
+  [/^jobs\.ashbyhq\.com$/, /^\/[^/]+\/([\w-]+)\/?$/],
+  [/^jobs(?:\.eu)?\.lever\.co$/, /^\/[^/]+\/([\w-]+)\/?$/],
+  [/^apply\.workable\.com$/, /^\/[^/]+\/j\/([\w-]+)\/?$/],
+  [/^ats\.rippling\.com$/, /^\/[^/]+\/jobs\/([\w-]+)\/?$/],
+  [/^jobs\.gem\.com$/, /^\/[^/]+\/([\w-]+)\/?$/],
+  [/^(?:jobs|careers)\.smartrecruiters\.com$/, /^\/[^/]+\/(\d+)(?:-[^/]+)?\/?$/],
   [
     /^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/,
     /^\/(?:[a-z]{2}-[a-z]{2}\/)?[\w-]+\/job\/(.+?)(?:\/apply(?:\/.*)?)?\/?$/i,
@@ -17,9 +17,9 @@ const routes: [RegExp, RegExp][] = [
     /^\/hcmUI\/CandidateExperience\/(?:[a-z-]+\/)?sites\/[\w-]+\/(?:requisitions\/)?job\/([\w.-]+)(?:\/|$)/i,
   ],
   [/^(?!www\.|api\.|login\.)[a-z0-9-]+\.icims\.com$/, /^\/(?:careers-home\/)?jobs\/(\d+)(?:\/|$)/],
-  [/^jobs\.jobvite\.com$/, /^\/[^/]+\/job\/([a-zA-Z0-9]+)(?:\/apply)?\/?$/],
+  [/^jobs\.jobvite\.com$/, /^\/[^/]+\/job\/([a-zA-Z0-9]+)\/?$/],
   [/^(?!www\.)[a-z0-9-]+\.applytojob\.com$/, /^\/apply\/([a-zA-Z0-9]+)(?:\/[^/]+)?\/?$/],
-  [/^(?:(?:www|account)\.)?amazon\.jobs$/, /\/jobs\/(\d+)(?:\/|$)/],
+  [/^(?:(?:(?:www|account)\.)?amazon\.jobs|atoz\.amazon)$/, /\/jobs\/(?:job\/)?(\d+)(?:\/|$)/],
   [
     /^(?:(?:www|careers)\.)?google\.com$/,
     /^(?:\/about\/careers\/applications(?:\/u\/\d+)?)?\/jobs\/results\/(\d+)(?:-[^/]*)?\/?$/,
@@ -29,11 +29,15 @@ const routes: [RegExp, RegExp][] = [
   [/^www\.uber\.com$/, /^\/[a-z-]+\/[a-z-]+\/careers\/list\/(\d+)\/?$/i],
   [
     /^(?:www\.)?(?:meta|facebook)careers\.com$/,
-    /^\/(?:profile\/job_details|jobs|v2\/jobs)\/(\d+)\/?$/,
+    /^\/(?:profile\/(?:job_details|create_application)|jobs|v2\/jobs)\/(\d+)\/?$/,
   ],
 ];
 
-export function launcherJob({ hostname, pathname, searchParams }: URL): string | null {
+export function launcherJob(url: URL): string | null {
+  const oneClick = smartRecruitersOneClick(url);
+  if (oneClick) return oneClick.externalId;
+  const { hostname, searchParams } = url;
+  const pathname = postingPath(url.pathname);
   const greenhouse =
     greenhouseHost.test(hostname) && pathname === "/embed/job_app" && searchParams.get("for")
       ? searchParams.get("token")

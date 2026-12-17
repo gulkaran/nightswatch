@@ -2,16 +2,23 @@ import { z } from "zod";
 import {
   ApplicationStatusSchema,
   CandidateProfileSchema,
+  ChatMessageSchema,
   NeedsInputReasonSchema,
   PrepareJobStatusSchema,
   SourceIdSchema,
 } from "./domain.js";
-import { ApplicationFieldSchema, FillReportSchema, FormFieldSchema } from "./form.js";
+import {
+  ApplicationFieldSchema,
+  FieldAnswerSchema,
+  FillReportSchema,
+  FormFieldSchema,
+} from "./form.js";
 
 const TimestampSchema = z.string().datetime({ offset: true });
 
 /** A one-time code the web app shows. The extension trades it for its own token. */
 export const ExtensionPairingCodeSchema = z.object({
+  engineUrl: z.string().url().optional(),
   /** Shown as `XXXX-XXXX`. Case and separators don't matter when it is typed back. */
   code: z.string().min(1),
   expiresAt: TimestampSchema,
@@ -35,6 +42,7 @@ export const PairedExtensionSchema = z.object({
 export type PairedExtension = z.infer<typeof PairedExtensionSchema>;
 
 export const PairExtensionResponseSchema = z.object({
+  engineUrl: z.string().url().optional(),
   /** Sent as `Authorization: Bearer <token>` on every other extension request. */
   token: z.string().min(1),
   extension: PairedExtensionSchema,
@@ -48,12 +56,14 @@ export type PairedExtensionsResponse = z.infer<typeof PairedExtensionsResponseSc
 
 /** The browser a token pairs, for the extension to show while its connection stays live. */
 export const ExtensionStatusResponseSchema = z.object({
+  engineUrl: z.string().url().optional(),
   extension: PairedExtensionSchema,
 });
 export type ExtensionStatusResponse = z.infer<typeof ExtensionStatusResponseSchema>;
 
 /** The browser tab to match: its top URL and the URL of every frame inside it. */
 export const MatchTabRequestSchema = z.object({
+  applicationId: z.string().min(1).optional(),
   tabUrl: z.string().max(8192),
   frameUrls: z.array(z.string().max(8192)).max(100).default([]),
 });
@@ -128,7 +138,11 @@ export const DraftPageFieldsRequestSchema = z.object({
       }),
     )
     .min(1)
-    .max(100),
+    .max(100)
+    .refine(
+      (fields) => new Set(fields.map((field) => field.key)).size === fields.length,
+      "Page field keys must be unique",
+    ),
 });
 export type DraftPageFieldsRequest = z.infer<typeof DraftPageFieldsRequestSchema>;
 
@@ -138,12 +152,39 @@ export const DraftPageFieldsResponseSchema = z.object({
 });
 export type DraftPageFieldsResponse = z.infer<typeof DraftPageFieldsResponseSchema>;
 
+export const ResolveProfileRequestSchema = DraftPageFieldsRequestSchema;
+export type ResolveProfileRequest = z.infer<typeof ResolveProfileRequestSchema>;
+
+export const ResolveProfileResponseSchema = DraftPageFieldsResponseSchema.extend({
+  pendingAiKeys: z.array(z.string().min(1)),
+});
+export type ResolveProfileResponse = z.infer<typeof ResolveProfileResponseSchema>;
+
+export const ReviseFieldRequestSchema = z.object({
+  instruction: z.string().trim().min(1),
+  currentText: z.string(),
+  fieldLabel: z.string().trim().min(1).optional(),
+});
+export type ReviseFieldRequest = z.infer<typeof ReviseFieldRequestSchema>;
+
+export const FieldChatResponseSchema = z.object({
+  messages: z.array(ChatMessageSchema),
+});
+export type FieldChatResponse = z.infer<typeof FieldChatResponseSchema>;
+
+export const ReviseFieldResponseSchema = FieldChatResponseSchema.extend({
+  text: z.string().min(1),
+  answer: FieldAnswerSchema,
+});
+export type ReviseFieldResponse = z.infer<typeof ReviseFieldResponseSchema>;
+
 /**
  * The record of what was sent: the final fill report of every frame and form step. A field in
  * more than one report takes its value from the last one that renders it.
  */
 export const MarkSubmittedRequestSchema = z.object({
-  reports: z.array(FillReportSchema).min(1).max(50),
+  reports: z.array(FillReportSchema).max(50),
+  confirmationUrl: z.string().max(8192).optional(),
 });
 export type MarkSubmittedRequest = z.infer<typeof MarkSubmittedRequestSchema>;
 

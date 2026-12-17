@@ -57,6 +57,26 @@ export interface GetOrFetchCompanyBriefInput {
   now?: Date;
 }
 
+export function getCachedCompanyBrief(
+  db: AppDatabase,
+  company: string,
+  now = new Date(),
+): string | null {
+  const cached = db
+    .select()
+    .from(companyBriefs)
+    .where(eq(companyBriefs.companyKey, normalizeCompanyKey(company)))
+    .get();
+
+  if (cached) {
+    const fetchedMs = Date.parse(cached.fetchedAt);
+    if (Number.isFinite(fetchedMs) && now.getTime() - fetchedMs < COMPANY_BRIEF_TTL_MS) {
+      return cached.brief;
+    }
+  }
+  return null;
+}
+
 /**
  * Returns a cached per-company research brief when fresh (< 30 days), otherwise fetches one
  * via web search and caches it in `company_briefs`. Degrades gracefully to null on failure.
@@ -65,23 +85,14 @@ export async function getOrFetchCompanyBrief(
   input: GetOrFetchCompanyBriefInput,
 ): Promise<string | null> {
   const company = input.company.trim();
-  const companyKey = normalizeCompanyKey(company);
-  if (companyKey.length === 0) {
+  if (company.length === 0) {
     return null;
   }
 
   const now = input.now ?? new Date();
-  const cached = input.db
-    .select()
-    .from(companyBriefs)
-    .where(eq(companyBriefs.companyKey, companyKey))
-    .get();
-
-  if (cached) {
-    const fetchedMs = Date.parse(cached.fetchedAt);
-    if (Number.isFinite(fetchedMs) && now.getTime() - fetchedMs < COMPANY_BRIEF_TTL_MS) {
-      return cached.brief;
-    }
+  const cached = getCachedCompanyBrief(input.db, company, now);
+  if (cached !== null) {
+    return cached;
   }
 
   try {
@@ -100,7 +111,7 @@ export async function getOrFetchCompanyBrief(
     input.db
       .insert(companyBriefs)
       .values({
-        companyKey,
+        companyKey: normalizeCompanyKey(company),
         company,
         brief,
         fetchedAt,

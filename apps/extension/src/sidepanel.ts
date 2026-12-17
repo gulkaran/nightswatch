@@ -22,8 +22,8 @@ import {
 import { h } from "./lib/dom.js";
 import {
   type Connection,
+  EngineError,
   companyLogo,
-  markSubmitted,
   matchTab,
   preparePosting,
   resumePdf,
@@ -41,13 +41,12 @@ import {
   errorText,
   tellExtension,
 } from "./lib/messages.js";
-import { reportsKey, storedReports } from "./lib/report-store.js";
-import { draftableGaps, missingFields, resumeAttached } from "./lib/reports.js";
+import { missingFields, resumeAttached } from "./lib/reports.js";
 
 const CONNECTION_POLL_MS = 5_000;
 const PREPARE_POLL_MS = 5_000;
 
-type Action = "autofill" | "draft" | "submit";
+type Action = "autofill" | "submit";
 
 interface Notice {
   tone: "info" | "success" | "error";
@@ -61,9 +60,8 @@ interface PreparedView {
   profile: ExtensionProfile | null;
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
-  reports: FillReport[];
   attempted: Set<string>;
-  busy: { action: Action; label: string | null; done: number } | null;
+  busy: { action: Action; label: string | null; done: number; drafting?: number } | null;
   notice: Notice | null;
   confirmingSubmit: boolean;
 }
@@ -192,20 +190,51 @@ async function filesFor(current: PreparedView, job: FrameJob): Promise<WireFiles
 // Reading the tab and the engine
 // ---------------------------------------------------------------------------------------------
 
+const reconnecting = h(
+  "p",
+  { class: "notice notice--info", role: "status", hidden: true },
+  "Reconnecting to Nightswatch…",
+);
+let failures = 0;
+let poll: ReturnType<typeof setTimeout>;
+let generation = 0;
+let matchGeneration = 0;
+let retryMatch = false;
+
 async function refreshConnection(): Promise<void> {
-  stored = await loadConnection();
-  const connectionState = await probeConnection(stored);
-  if (connectionState.kind !== "connected") {
-    setView({ kind: "connection", state: connectionState });
-    return;
+  clearTimeout(poll);
+  const current = ++generation;
+  const saved = await loadConnection();
+  const state = await probeConnection(saved);
+  if (generation !== current) return;
+  stored = { ...saved, engineUrl: state.engineUrl };
+  failures = state.kind === "unreachable" ? failures + 1 : 0;
+  reconnecting.hidden = failures < 2;
+  if (state.kind === "connected") {
+    if (
+      retryMatch ||
+      view.kind === "connection" ||
+      view.kind === "loading" ||
+      view.kind === "error"
+    ) {
+      await rematch();
+    }
+  } else if (!failures || view.kind === "loading" || view.kind === "connection") {
+    reconnecting.hidden = true;
+    matchGeneration++;
+    setView({ kind: "connection", state });
   }
-  if (view.kind === "connection" || view.kind === "loading" || view.kind === "error") {
-    await rematch();
+  if (generation === current) {
+    poll = setTimeout(
+      () => void refreshConnection(),
+      Math.min(CONNECTION_POLL_MS * 2 ** Math.max(0, failures - 1), 30_000),
+    );
   }
 }
 
 /** Matches the tab to a posting, keeping the panel's state when it is the same application. */
 async function rematch(): Promise<void> {
+  const request = ++matchGeneration;
   if (preparePoll) {
     clearTimeout(preparePoll);
     preparePoll = null;
@@ -223,17 +252,29 @@ async function rematch(): Promise<void> {
   }
   let result: Awaited<ReturnType<typeof matchTab>>;
   try {
-    const page = new URL(urls.tabUrl);
-    if (/^jobs(?:\.eu)?\.lever\.co$/.test(page.hostname)) {
-      page.pathname = page.pathname.replace(/\/thanks\/?$/, "");
-    } else if (/^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/.test(page.hostname)) {
-      page.pathname = page.pathname.replace(/\/confirmation\/?$/, "");
+    result = await matchTab(connection(), urls);
+    if (request !== matchGeneration) return;
+    retryMatch = false;
+    if (result.match === "prepared") {
+      await askWorker({
+        kind: "tab.bind",
+        tabId,
+        tabUrl: urls.tabUrl,
+        applicationId: result.application.id,
+        source: result.posting.source,
+        submitted: isApplicationReadOnly(result.application.status),
+      });
     }
-    result = await matchTab(connection(), { ...urls, tabUrl: page.href });
   } catch (error) {
+    if (request !== matchGeneration) return;
+    if ((view.kind === "prepared" || view.kind === "submitted") && error instanceof EngineError) {
+      retryMatch = true;
+      return;
+    }
     setView({ kind: "error", text: errorText(error) });
     return;
   }
+  if (request !== matchGeneration) return;
   switch (result.match) {
     case "unknown":
       setView({ kind: "unknown", tabUrl: urls.tabUrl });
@@ -261,7 +302,6 @@ async function rematch(): Promise<void> {
         profile: result.profile,
         tab: same?.tab ?? null,
         attempted: same?.attempted ?? new Set(),
-        reports: same?.reports ?? (await storedReports(result.application.id)),
         busy: same?.busy ?? null,
         notice: same?.notice ?? null,
         confirmingSubmit: false,
@@ -312,59 +352,44 @@ async function prepare(current: Extract<View, { kind: "not_prepared" }>): Promis
   }
 }
 
-async function autofill(draft: boolean): Promise<void> {
+async function autofill(): Promise<void> {
   const current = prepared();
   if (!current) {
     return;
   }
   const applicationId = current.application.id;
   patch(applicationId, {
-    busy: { action: draft ? "draft" : "autofill", label: null, done: 0 },
+    busy: { action: "autofill", label: null, done: 0 },
     notice: null,
   });
   try {
     const job = jobOf(current);
     const files = await filesFor(current, job);
-    const tab = await askWorker({ kind: "tab.fill", tabId, job, files, draft });
+    const tab = await askWorker({ kind: "tab.fill", tabId, job, files });
     const reports = tab.forms.map((form) => form.report);
     for (const report of reports) {
       for (const entry of report.fields) {
         if (entry.status !== "missing") current.attempted.add(entry.field.key);
       }
     }
-    if (
-      files.tailored_resume &&
-      !resumeAttached(reports) &&
-      reports.some((report) =>
-        report.fields.some(
-          ({ expected, status, unverifiedFile }) =>
-            expected?.kind === "file" &&
-            expected.asset === "tailored_resume" &&
-            status !== "missing" &&
-            !unverifiedFile,
-        ),
-      )
-    ) {
-      const result = await askWorker({
-        kind: "tab.attach",
-        tabId,
-        job,
-        file: files.tailored_resume,
-      });
-      patch(applicationId, {
-        busy: null,
-        notice:
-          result.kind === "download"
-            ? {
-                tone: "error",
-                text: "Open the PDF and attach it manually. The form did not accept the upload.",
-              }
-            : null,
-      });
-      await readForms();
-      return;
+    const notice: Notice | null = tab.uploadFailed
+      ? {
+          tone: "error",
+          text: "Open the PDF and attach it manually. The form did not accept the upload.",
+        }
+      : tab.draftError
+        ? { tone: "error", text: tab.draftError }
+        : null;
+    // Sync any newly drafted answers back into the panel's application state.
+    try {
+      const refreshed = await matchTab(connection(), await askWorker({ kind: "tab.urls", tabId }));
+      if (refreshed.match === "prepared" && refreshed.application.id === applicationId) {
+        patch(applicationId, { application: refreshed.application });
+      }
+    } catch {
+      // Non-fatal: the form is already filled on the page.
     }
-    patch(applicationId, { tab, busy: null });
+    patch(applicationId, { tab, busy: null, notice });
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
   }
@@ -376,28 +401,6 @@ async function autofill(draft: boolean): Promise<void> {
  */
 function onScreen(current: PreparedView): FillReport[] {
   return current.tab?.forms.map((form) => form.report) ?? [];
-}
-
-/**
- * Fills the form, drafting the questions Prepare never saw as it goes. The fill opens each
- * dropdown before drafting, so a question reaches the drafter with the options it lists.
- */
-async function draftMissing(): Promise<void> {
-  const current = prepared();
-  if (!current) {
-    return;
-  }
-  const applicationId = current.application.id;
-  await autofill(true);
-  try {
-    // The drafted answers are stored fields now.
-    const result = await matchTab(connection(), await askWorker({ kind: "tab.urls", tabId }));
-    if (result.match === "prepared" && result.application.id === applicationId) {
-      patch(applicationId, { application: result.application });
-    }
-  } catch (error) {
-    patch(applicationId, { notice: { tone: "error", text: errorText(error) } });
-  }
 }
 
 async function markAsSubmitted(): Promise<void> {
@@ -412,8 +415,8 @@ async function markAsSubmitted(): Promise<void> {
     notice: null,
   });
   try {
-    const reports = await storedReports(applicationId);
-    await markSubmitted(connection(), applicationId, reports);
+    const { tabUrl } = await askWorker({ kind: "tab.urls", tabId });
+    await askWorker({ kind: "tab.submit", tabId, applicationId, confirmationUrl: tabUrl });
     if (prepared()?.application.id === applicationId)
       setView({ kind: "submitted", posting: current.posting });
   } catch (error) {
@@ -658,10 +661,15 @@ function busyLine(current: PreparedView): HTMLElement | null {
   if (!busy) {
     return null;
   }
+  if (busy.drafting) {
+    return h(
+      "p",
+      { class: "progress", role: "status" },
+      `Drafting ${busy.drafting} AI answer${busy.drafting === 1 ? "" : "s"}…`,
+    );
+  }
   const copy: Record<Action, string> = {
     autofill: "Filling the form",
-    draft: "Drafting missing answers",
-
     submit: "Marking as submitted",
   };
   const detail = busy.label ? `: ${busy.label}` : "…";
@@ -690,9 +698,24 @@ function renderPrepared(current: PreparedView): HTMLElement {
 
   const hasForm = (current.tab?.forms.length ?? 0) > 0;
   const busy = current.busy !== null;
-  const gaps = draftableGaps(onScreen(current), application.fields);
-  const missing = missingFields(onScreen(current), current.attempted);
+  const autofilling = current.busy?.action === "autofill";
+  const missing = autofilling ? [] : missingFields(onScreen(current), current.attempted);
   const appPath = `/apps/${encodeURIComponent(application.id)}`;
+
+  const autofillButton = h(
+    "button",
+    {
+      type: "button",
+      class: "button button--primary",
+      "data-action": "autofill",
+      "aria-busy": autofilling ? "true" : undefined,
+      disabled:
+        busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
+      onclick: () => void autofill(),
+    },
+    autofilling && h("span", { class: "spinner", "aria-hidden": "true" }),
+    autofilling ? "Autofilling…" : "Autofill",
+  );
 
   const submission = current.confirmingSubmit
     ? h(
@@ -707,7 +730,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
         ),
       )
     : button("Mark as Submitted", () => patch(application.id, { confirmingSubmit: true }), {
-        disabled: busy || current.reports.length === 0,
+        disabled: busy,
         title: "Press after you submit on the employer's page",
       });
 
@@ -715,11 +738,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
     "div",
     {},
     postingHeading(current.posting),
-    button("Autofill", () => void autofill(false), {
-      primary: true,
-      disabled:
-        busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
-    }),
+    autofillButton,
     formStatus(current),
     busyLine(current),
     current.notice &&
@@ -729,24 +748,15 @@ function renderPrepared(current: PreparedView): HTMLElement {
         current.notice.text,
       ),
     renderResume(current),
-    (missing.length > 0 || gaps.length > 0) &&
+    missing.length > 0 &&
       h(
         "details",
         { class: "card", open: missing.length <= 5 },
-        h(
-          "summary",
-          {},
-          missing.length ? `Missing fields (${missing.length})` : "Optional answers",
-        ),
-        missing.length > 0 &&
-          h("ul", { class: "checklist" }, ...missing.map(({ label }) => h("li", {}, label))),
+        h("summary", {}, `Missing fields (${missing.length})`),
+        h("ul", { class: "checklist" }, ...missing.map(({ label }) => h("li", {}, label))),
         h(
           "div",
           { class: "actions" },
-          gaps.length > 0 &&
-            button(`Draft missing answers (${gaps.length})`, () => void draftMissing(), {
-              disabled: busy,
-            }),
           button("Open answers", () => openInApp(`${appPath}/answers`)),
         ),
       ),
@@ -792,7 +802,7 @@ function render(): void {
       }
     }
   })();
-  root.replaceChildren(header(), h("main", { class: "main" }, body));
+  root.replaceChildren(header(), h("main", { class: "main" }, reconnecting, body));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -815,10 +825,23 @@ async function mount() {
     if (sender.id !== chrome.runtime.id) {
       return false;
     }
-    if (message.kind === "tab.changed" && message.tabId === tabId) {
+    if (message.kind === "tab.drafting" && message.tabId === tabId) {
+      const current = prepared();
+      if (current?.busy)
+        patch(message.applicationId, {
+          tab: message.tab,
+          busy: { ...current.busy, drafting: message.count },
+        });
+    } else if (message.kind === "tab.changed" && message.tabId === tabId) {
       void readForms();
     } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
       void rematch();
+    } else if (message.kind === "frame.revised" && sender.tab?.id === tabId) {
+      const current = prepared();
+      if (current?.application.id === message.applicationId) {
+        const entry = current.application.fields.find(({ field }) => field.key === message.key);
+        if (entry) entry.answer = message.answer;
+      }
     } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
       const current = prepared();
       if (current?.busy && current.application.id === message.applicationId) {
@@ -835,16 +858,6 @@ async function mount() {
     return false;
   });
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    const current = prepared();
-    const change = current ? changes[reportsKey(current.application.id)] : undefined;
-    if (area === "session" && current && change) {
-      patch(current.application.id, {
-        reports: Array.isArray(change.newValue) ? (change.newValue as FillReport[]) : [],
-      });
-    }
-  });
-
   chrome.tabs.onUpdated.addListener((updatedTabId, change) => {
     if (updatedTabId !== tabId) {
       return;
@@ -856,8 +869,8 @@ async function mount() {
     }
   });
 
-  onConnectionChanged(() => {
-    setView({ kind: "loading" });
+  onConnectionChanged((next) => {
+    if (next.pairing?.token !== stored.pairing?.token) setView({ kind: "loading" });
     void refreshConnection();
   });
 
@@ -866,12 +879,6 @@ async function mount() {
       void readForms();
     }
   });
-
-  setInterval(() => {
-    if (document.visibilityState === "visible") {
-      void refreshConnection();
-    }
-  }, CONNECTION_POLL_MS);
 
   render();
   await refreshConnection();

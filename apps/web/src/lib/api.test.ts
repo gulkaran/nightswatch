@@ -380,6 +380,16 @@ describe("API boundary validation", () => {
 
   it("sends PATCH /api/settings/profile and parses profile and refiltered summary", async () => {
     const profileInput = {
+      address: {
+        line1: "12 Example Rd",
+        line2: "Unit 3",
+        city: "San Francisco",
+        region: "CA",
+        postalCode: "94103",
+        country: "US",
+        county: "San Francisco",
+      },
+      conflictOfInterest: "no" as const,
       fullName: "Jordan Lee",
       email: "jordan@example.com",
       location: "San Francisco, CA",
@@ -398,6 +408,8 @@ describe("API boundary validation", () => {
     const responsePayload = {
       profile: {
         id: "profile-1",
+        address: profileInput.address,
+        conflictOfInterest: profileInput.conflictOfInterest,
         fullName: "Jordan Lee",
         email: "jordan@example.com",
         phone: "",
@@ -444,6 +456,8 @@ describe("API boundary validation", () => {
     expect(requests[0]?.method).toBe("PATCH");
     expect(requests[0]?.body).toMatchObject(profileInput);
     expect(result.profile?.fullName).toBe("Jordan Lee");
+    expect(result.profile?.address?.postalCode).toBe("94103");
+    expect(result.profile?.conflictOfInterest).toBe("no");
     expect(result.refiltered).toEqual({
       evaluatedCount: 42,
       newlyPassedCount: 5,

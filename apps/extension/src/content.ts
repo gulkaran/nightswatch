@@ -1,25 +1,72 @@
-// Runs in every frame of every page. It holds no state of its own beyond the latest job the
-// service worker gave this frame, and it acts only when asked: read the form, fill it, attach the
-// resume. Once a frame has a job, it also reports when its form grows or shrinks, and records
-// the form as it stands when the person presses the employer's submit button.
-import { BOARD_LAYOUTS, detectVerificationCode, isConfirmed } from "@nightswatch/form-driver";
-import { attachInFrame, awaitUpload, fillFrame, layoutFor, readFrame } from "./lib/frame.js";
 import {
+  detectVerificationCode,
+  layoutForSource,
+  queryAllDeep,
+  submissionConfirmed,
+} from "@nightswatch/form-driver";
+import { syncOverlays } from "./lib/field-overlay.js";
+import {
+  fillFrame,
+  flagReport,
+  layoutFor,
+  readFrame,
+  reconciled,
+  retryResume,
+} from "./lib/frame.js";
+import { NUMBERED_LINK, expandLinkRows } from "./lib/link-rows.js";
+import {
+  type FillReply,
   type FrameEvent,
   type FrameJob,
   type FrameRequest,
   type FrameResponses,
   type Reply,
+  type WireFiles,
+  errorText,
   respond,
   tellExtension,
 } from "./lib/messages.js";
+import { isSubmitIntent } from "./lib/submission.js";
 import { visibleWalk } from "./lib/walk.js";
 
 const CONTROLS = 'input, select, textarea, [role="combobox"]';
-/** How long each field stays in view during Autofill, so the walk reads as a review. */
-const WALK_PACE_MS = 160;
 /** Mutations arrive in bursts while a step renders; count controls once the burst settles. */
 const RECOUNT_DELAY_MS = 250;
+
+let controls: Element[] = [];
+let confirmationObserver: MutationObserver | undefined;
+
+function watchConfirmation(source: FrameJob["source"]): boolean {
+  const layout = layoutForSource(source);
+  const confirmed = () => submissionConfirmed(document, layout, controls);
+  if (confirmed()) return true;
+  if (!confirmationObserver) {
+    let timer: number | undefined;
+    const observer = new MutationObserver(() => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (confirmed()) {
+          observer.disconnect();
+          announce({ kind: "frame.confirmed" });
+        }
+      }, RECOUNT_DELAY_MS);
+    });
+    confirmationObserver = observer;
+    observer.observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden", "style", "class", "disabled", "aria-disabled"],
+    });
+    window.setTimeout(() => {
+      observer.disconnect();
+      if (confirmationObserver === observer) confirmationObserver = undefined;
+    }, 60_000);
+  }
+  return false;
+}
 
 let currentJob: FrameJob | null = null;
 let watching = false;
@@ -30,7 +77,7 @@ function announce(event: FrameEvent): void {
 }
 
 function countControls(): number {
-  return document.querySelectorAll(CONTROLS).length;
+  return queryAllDeep(document, CONTROLS).length;
 }
 
 function watch(): void {
@@ -47,85 +94,190 @@ function watch(): void {
   );
   let count = countControls();
   let timer: number | null = null;
-  new MutationObserver(() => {
+  const observer = new MutationObserver(() => {
     if (timer !== null) {
       return;
     }
     timer = window.setTimeout(() => {
       timer = null;
+      observeTrees();
       const next = countControls();
+      updateOverlays();
       if (next !== count) {
         count = next;
         announce({ kind: "frame.controls_changed" });
       }
     }, RECOUNT_DELAY_MS);
-  }).observe(document, { childList: true, subtree: true });
+  });
+  function observeTrees() {
+    const options = { childList: true, subtree: true };
+    observer.observe(document, options);
+    for (const host of queryAllDeep(document, "*")) {
+      if (host.shadowRoot) observer.observe(host.shadowRoot, options);
+    }
+  }
+  observeTrees();
+}
 
-  // Keyboard activation and implicit submit also click the default submit button.
-  document.addEventListener(
-    "click",
-    (event) => {
-      const job = currentJob;
-      if (!event.isTrusted || !job || !(event.target instanceof Element)) {
-        return;
+// A page can submit before the panel has sent this frame its first job.
+function submitIntent(event: Event) {
+  const job = currentJob;
+  const layout = job ? layoutFor(job) : undefined;
+  if (
+    !isSubmitIntent(event, layout?.submitButton) ||
+    (layout && detectVerificationCode(document, layout))
+  )
+    return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const root =
+    target.closest("form") ??
+    (layout?.formRoot ? document.querySelector(layout.formRoot) : null) ??
+    document;
+  controls = [
+    ...queryAllDeep(root, 'input:not([type="hidden"]), textarea, select, [role="combobox"]'),
+  ];
+  if (layout && submissionConfirmed(document, layout, controls)) return;
+  confirmationObserver?.disconnect();
+  confirmationObserver = undefined;
+  announce({
+    kind: "frame.submitting",
+    applicationId: job?.applicationId,
+    report: job ? readFrame(document, job).report : null,
+  });
+}
+document.addEventListener("click", submitIntent, true);
+document.addEventListener("submit", submitIntent, true);
+
+// Remember the text as drafting starts so an answer typed while waiting wins.
+const pending = new Map<string, string | undefined>();
+
+function updateOverlays() {
+  if (!currentJob) return;
+  syncOverlays(currentJob, pending, (key, answer) => {
+    const entry = currentJob?.fields.find(({ field }) => field.key === key);
+    if (entry && answer && currentJob) {
+      entry.answer = answer;
+      announce({ kind: "frame.revised", applicationId: currentJob.applicationId, key, answer });
+    }
+    announce({ kind: "frame.controls_changed" });
+  });
+}
+
+async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Promise<FillReply> {
+  const { applicationId } = job;
+  const previous = new Map(pending);
+  if (!drafting) await expandLinkRows(document, layoutFor(job), job.linkCount ?? 0);
+  if (drafting) {
+    const fields = job.fields
+      .filter(({ field }) => previous.has(field.key))
+      .map(({ field }) => ({ ...field, source: "page" as const }));
+    const drafts = await tellExtension({ kind: "frame.draft", applicationId, fields });
+    const answers = new Map(drafts.map(({ key, answer }) => [key, answer]));
+    for (const entry of job.fields) {
+      const answer = answers.get(entry.field.key);
+      if (answer) entry.answer = answer;
+    }
+  }
+  pending.clear();
+  let wroteResume = false;
+  const filled = await fillFrame(document, job, files, {
+    draftUnresolved: !drafting,
+    pending,
+    draft: async (gaps) => {
+      const fields = gaps.map((field) => ({ ...field, source: "page" as const }));
+      const resolved = await tellExtension({
+        kind: "frame.resolve_profile",
+        applicationId,
+        fields,
+      });
+      if (resolved.pendingAiKeys.length) {
+        const keys = new Set(resolved.pendingAiKeys);
+        for (const {
+          field,
+          page: { widget },
+        } of reconciled(document, layoutFor(job), job) ?? []) {
+          if (keys.has(field.key))
+            pending.set(
+              field.key,
+              widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
+            );
+        }
+        updateOverlays();
       }
-      const layout = layoutFor(job);
-      if (
-        !layout ||
-        !event.target.closest(layout.submitButton) ||
-        detectVerificationCode(document, layout)
-      ) {
-        return;
-      }
-      const { report, confirmed } = readFrame(document, job);
-      if (report && !confirmed) {
-        announce({
-          kind: "frame.submitting",
-          applicationId: job.applicationId,
-          source: job.source,
-          report,
-        });
-      }
+      return resolved.fields.map(({ field, answer }) => ({ key: field.key, answer }));
     },
-    true,
-  );
+    shouldFill: ({ field, page, gap }) => {
+      if (pending.has(field.key)) return false;
+      if (
+        page.widget.kind === "text" &&
+        NUMBERED_LINK.test(field.label.trim()) &&
+        page.widget.input.value.trim()
+      )
+        return false;
+      if (!drafting || gap) {
+        if (field.kind === "file") wroteResume = true;
+        return true;
+      }
+      if (!previous.has(field.key)) return false;
+      const { widget } = page;
+      return (
+        (widget.kind !== "text" && widget.kind !== "textarea") ||
+        widget.input.value === previous.get(field.key)
+      );
+    },
+    onStep: visibleWalk({
+      onProgress: (progress) => announce({ kind: "frame.step", applicationId, progress }),
+    }),
+  });
+  currentJob = filled.job;
+  let { reply } = filled;
+  updateOverlays();
+  let uploadFailed = false;
+  const file = files.tailored_resume;
+  if (
+    file &&
+    wroteResume &&
+    reply.report?.fields.some(
+      ({ expected, status, unverifiedFile }) =>
+        expected?.kind === "file" &&
+        expected.asset === "tailored_resume" &&
+        status === "mismatch" &&
+        !unverifiedFile,
+    )
+  ) {
+    uploadFailed = !(await retryResume(document, currentJob, file));
+    reply = readFrame(document, currentJob);
+  }
+  return { ...reply, pending: pending.size, uploadFailed };
 }
 
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
   if (request.kind === "frame.confirmation") {
-    const layout = BOARD_LAYOUTS[request.source];
-    return { url: document.URL, marker: !!layout && isConfirmed(document, layout) };
+    return { url: document.URL, marker: watchConfirmation(request.source) };
   }
+  if (request.kind === "frame.fill_drafts") {
+    if (!currentJob || currentJob.applicationId !== request.applicationId || !pending.size)
+      throw new Error("The form changed");
+    try {
+      return await fillPass(currentJob, request.files, true);
+    } catch (error) {
+      pending.clear();
+      updateOverlays();
+      const reply = readFrame(document, currentJob);
+      if (reply.report) flagReport(document, layoutFor(currentJob), currentJob, reply.report);
+      return { ...reply, pending: 0, uploadFailed: false, draftError: errorText(error) };
+    }
+  }
+  pending.clear();
   currentJob = request.job;
   watch();
   switch (request.kind) {
     case "frame.read":
+      updateOverlays();
       return readFrame(document, request.job);
-    case "frame.fill": {
-      const { applicationId } = request.job;
-      const filled = await fillFrame(document, request.job, request.files, {
-        draft: request.draft
-          ? (fields) => tellExtension({ kind: "frame.draft", applicationId, fields })
-          : undefined,
-        onStep: visibleWalk({
-          paceMs: WALK_PACE_MS,
-          onProgress: (progress) => announce({ kind: "frame.step", applicationId, progress }),
-        }),
-      });
-      // A later read, such as the one Save and Continue records, checks the drafted answers too.
-      if (currentJob === request.job) {
-        currentJob = filled.job;
-      }
-      return filled.reply;
-    }
-    case "frame.attach":
-      return attachInFrame(document, request.job, request.file);
-    case "frame.await_upload":
-      return awaitUpload(document, request.job);
-    default: {
-      const _exhaustive: never = request;
-      return _exhaustive;
-    }
+    case "frame.fill":
+      return fillPass(request.job, request.files, false);
   }
 }
 

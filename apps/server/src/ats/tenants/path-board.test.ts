@@ -247,6 +247,19 @@ describe("SmartRecruiters", () => {
     totalFound: 101,
     content: Array.from({ length: 100 }, (_, i) => ({ ...job, id: String(i + 1) })),
   };
+  it.each(["101", "c6cb1b81-4a45-4a51-89b0-ef47adf97efa"])(
+    "parses OneClick publication %s for its company",
+    (externalId) => {
+      const path = `/oneclick-ui/company/Acme/publication/${externalId}?dcr_ci=Acme`;
+      expect(
+        smartrecruitersAdapter.parseUrl(new URL(path, "https://jobs.smartrecruiters.com")),
+      ).toEqual({ boardToken: "Acme", externalId });
+      expect(
+        smartrecruitersAdapter.parseUrl(new URL(path, "https://jobs.smartrecruiters.com.invalid")),
+      ).toBeNull();
+    },
+  );
+
   it("walks listing pages before hydrating, joining role sections and accepting job slugs", async () => {
     const postingUrl = "https://jobs.smartrecruiters.com/Acme/101-data-engineer";
     const params = { boardToken: "Acme", externalId: "101" };

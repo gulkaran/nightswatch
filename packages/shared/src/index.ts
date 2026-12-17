@@ -9,3 +9,4 @@ export * from "./submit.js";
 export * from "./posting-format.js";
 export * from "./usage.js";
 export * from "./gmail.js";
+export * from "./location.js";

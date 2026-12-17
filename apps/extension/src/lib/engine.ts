@@ -4,6 +4,7 @@ import {
   type ExtensionApplication,
   type ExtensionStatusResponse,
   ExtensionStatusResponseSchema,
+  FieldChatResponseSchema,
   type FillReport,
   type FormField,
   MarkSubmittedResponseSchema,
@@ -13,6 +14,9 @@ import {
   PairExtensionResponseSchema,
   type PreparePostingResponse,
   PreparePostingResponseSchema,
+  ResolveProfileResponseSchema,
+  type ReviseFieldRequest,
+  ReviseFieldResponseSchema,
 } from "@nightswatch/shared";
 import type { TabUrls } from "./messages.js";
 
@@ -55,7 +59,7 @@ export function normalizeEngineUrl(input: string): string | null {
 async function call(
   engineUrl: string,
   path: string,
-  init: { token?: string; body?: unknown; method?: string } = {},
+  init: { token?: string; body?: unknown; method?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.token) {
@@ -72,6 +76,7 @@ async function call(
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       credentials: "omit",
       cache: "no-store",
+      signal: init.signal,
     });
   } catch {
     throw new EngineError(null, `Can't reach Nightswatch at ${engineUrl}`);
@@ -109,7 +114,10 @@ export function pair(
 
 export function status(connection: Connection): Promise<ExtensionStatusResponse> {
   return json(
-    call(connection.engineUrl, "/api/extension/status", { token: connection.token }),
+    call(connection.engineUrl, "/api/extension/status", {
+      token: connection.token,
+      signal: AbortSignal.timeout(5000),
+    }),
     ExtensionStatusResponseSchema,
   );
 }
@@ -134,6 +142,56 @@ export function preparePosting(
   );
 }
 
+function applicationPath(applicationId: string) {
+  return `/api/extension/applications/${encodeURIComponent(applicationId)}`;
+}
+
+export function resolveProfileFields(
+  connection: Connection,
+  applicationId: string,
+  fields: FormField[],
+) {
+  return json(
+    call(connection.engineUrl, `${applicationPath(applicationId)}/resolve-profile`, {
+      token: connection.token,
+      body: { fields },
+    }),
+    ResolveProfileResponseSchema,
+  );
+}
+
+export function reviseField(
+  connection: Connection,
+  applicationId: string,
+  fieldKey: string,
+  body: ReviseFieldRequest,
+) {
+  return json(
+    call(
+      connection.engineUrl,
+      `${applicationPath(applicationId)}/fields/${encodeURIComponent(fieldKey)}/revise`,
+      {
+        token: connection.token,
+        body,
+      },
+    ),
+    ReviseFieldResponseSchema,
+  );
+}
+
+export function getFieldChat(connection: Connection, applicationId: string, fieldKey: string) {
+  return json(
+    call(
+      connection.engineUrl,
+      `${applicationPath(applicationId)}/fields/${encodeURIComponent(fieldKey)}/chat`,
+      {
+        token: connection.token,
+      },
+    ),
+    FieldChatResponseSchema,
+  );
+}
+
 /** Drafts answers for fields the page shows that Prepare never saw, and stores them. */
 export async function draftFields(
   connection: Connection,
@@ -141,14 +199,10 @@ export async function draftFields(
   fields: FormField[],
 ): Promise<ApplicationField[]> {
   const reply = await json(
-    call(
-      connection.engineUrl,
-      `/api/extension/applications/${encodeURIComponent(applicationId)}/draft`,
-      {
-        token: connection.token,
-        body: { fields },
-      },
-    ),
+    call(connection.engineUrl, `${applicationPath(applicationId)}/draft`, {
+      token: connection.token,
+      body: { fields },
+    }),
     DraftPageFieldsResponseSchema,
   );
   return reply.fields;
@@ -168,13 +222,13 @@ export async function markSubmitted(
   connection: Connection,
   applicationId: string,
   reports: FillReport[],
+  confirmationUrl: string,
 ): Promise<ExtensionApplication> {
   const reply = await json(
-    call(
-      connection.engineUrl,
-      `/api/extension/applications/${encodeURIComponent(applicationId)}/submitted`,
-      { token: connection.token, body: { reports } },
-    ),
+    call(connection.engineUrl, `${applicationPath(applicationId)}/submitted`, {
+      token: connection.token,
+      body: { reports, confirmationUrl },
+    }),
     MarkSubmittedResponseSchema,
   );
   return reply.application;

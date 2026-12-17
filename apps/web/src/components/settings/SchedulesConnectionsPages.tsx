@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { queryKeys, setConnectionSecret, testGmailConnection, updateAppSettings } from "@/lib/api";
+import { queryKeys, setConnectionSecret, testGmailConnection } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
   AppSettings,
@@ -14,8 +14,8 @@ import type {
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Globe, ImageIcon, Mail, Plus, Save, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { Globe, ImageIcon, Mail, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { ExtensionPairingSection } from "./ExtensionPairingSection";
 import { JobBoardsSection } from "./JobBoardsSection";
 import { LinqConnectionSection } from "./LinqConnectionSection";
@@ -40,11 +40,9 @@ export function SchedulesSettingsPage({
   isSaving: boolean;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
-  const [windows, setWindows] = useState<ScheduleWindow[]>(settings.schedules);
-
-  useEffect(() => {
-    setWindows(settings.schedules);
-  }, [settings.schedules]);
+  const windows = settings.schedules;
+  const setWindows = (update: (items: ScheduleWindow[]) => ScheduleWindow[]) =>
+    onUpdateSettings({ schedules: update(windows) });
 
   const addWindow = () => {
     const next: ScheduleWindow = {
@@ -59,7 +57,6 @@ export function SchedulesSettingsPage({
       enabled: true,
     };
     const updated = [...windows, next];
-    setWindows(updated);
     onUpdateSettings({ schedules: updated });
   };
 
@@ -82,7 +79,6 @@ export function SchedulesSettingsPage({
 
   const removeWindow = (id: string) => {
     const updated = windows.filter((item) => item.id !== id);
-    setWindows(updated);
     onUpdateSettings({ schedules: updated });
   };
 
@@ -110,14 +106,6 @@ export function SchedulesSettingsPage({
             <Button variant="outline" size="sm" onClick={addWindow}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Add window
-            </Button>
-            <Button
-              size="sm"
-              disabled={isSaving}
-              onClick={() => onUpdateSettings({ schedules: windows })}
-            >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              Save
             </Button>
           </div>
         }
@@ -216,8 +204,7 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
     },
   });
 
-  const handleSave = (event: FormEvent) => {
-    event.preventDefault();
+  const handleSave = () => {
     const value = draft.trim();
     if (value.length > 0) {
       keyMutation.mutate(value);
@@ -245,7 +232,7 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
         </div>
       </SettingsRow>
 
-      <form className="space-y-2 px-4 py-3" onSubmit={handleSave}>
+      <div className="space-y-2 px-4 py-3">
         <label htmlFor="conn-logo-dev-key" className="text-xs font-medium text-foreground">
           logo.dev publishable key
         </label>
@@ -256,14 +243,15 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
             type="password"
             autoComplete="off"
             value={draft}
+            disabled={keyMutation.isPending}
+            onBlur={handleSave}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={logoDevKeySaved ? "Key saved. Paste a new key to replace it." : "pk_..."}
             className="min-w-0 flex-1"
           />
-          <Button size="sm" type="submit" disabled={keyMutation.isPending || draft.trim() === ""}>
-            <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            Save
-          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -290,7 +278,7 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
             {keyMutation.error.message}
           </p>
         ) : null}
-      </form>
+      </div>
     </SettingsSection>
   );
 }
@@ -343,17 +331,6 @@ function GmailConnectionSection({
   const testMutation = useMutation({
     mutationFn: async () => {
       await onPersistGmail();
-      const pendingPassword = passwordDraft.trim();
-      if (pendingPassword.length > 0) {
-        const { connectionSecrets } = await setConnectionSecret(
-          "gmail_app_password",
-          pendingPassword,
-        );
-        setPasswordDraft("");
-        queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-          prev ? { ...prev, connectionSecrets } : prev,
-        );
-      }
       return testGmailConnection();
     },
     onSettled: () => {
@@ -363,10 +340,9 @@ function GmailConnectionSection({
 
   const badge = getGmailBadgeMeta(gmail, appPasswordSaved);
 
-  const handleSavePassword = (event: FormEvent) => {
-    event.preventDefault();
-    const value = passwordDraft.trim();
-    if (value.length > 0) {
+  const handleSavePassword = () => {
+    const value = passwordDraft.replace(/\s/g, "");
+    if (value.length === 16) {
       secretMutation.mutate(value);
     }
   };
@@ -407,7 +383,7 @@ function GmailConnectionSection({
             .
           </li>
           <li>
-            Enter your Gmail address, save the 16-character App Password, then test the connection.
+            Enter your Gmail address and 16-character App Password. Leaving the field saves it.
           </li>
         </ul>
       </div>
@@ -460,12 +436,16 @@ function GmailConnectionSection({
         </div>
       </div>
 
-      <form className="space-y-2 px-4 py-3" onSubmit={handleSavePassword}>
+      <div className="space-y-2 px-4 py-3">
         <div className="flex items-center gap-2">
           <label htmlFor="conn-gmail-app-password" className="text-xs font-medium text-foreground">
             App Password
           </label>
-          {appPasswordSaved ? <Badge variant="matched">Saved</Badge> : null}
+          {passwordDraft && passwordDraft.replace(/\s/g, "").length !== 16 ? (
+            <span className="text-xs text-muted-foreground">Enter all 16 characters to save.</span>
+          ) : appPasswordSaved && !passwordDraft ? (
+            <Badge variant="matched">Saved</Badge>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -474,6 +454,11 @@ function GmailConnectionSection({
             type="password"
             autoComplete="off"
             value={passwordDraft}
+            disabled={secretMutation.isPending}
+            onBlur={handleSavePassword}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
             onChange={(event) => setPasswordDraft(event.target.value)}
             placeholder={
               appPasswordSaved
@@ -482,14 +467,6 @@ function GmailConnectionSection({
             }
             className="min-w-0 flex-1"
           />
-          <Button
-            size="sm"
-            type="submit"
-            disabled={secretMutation.isPending || passwordDraft.trim() === ""}
-          >
-            <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            Save
-          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -505,7 +482,7 @@ function GmailConnectionSection({
             {secretMutation.error.message}
           </p>
         ) : null}
-      </form>
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="min-w-0 flex-1 text-xs">
@@ -526,7 +503,7 @@ function GmailConnectionSection({
             </p>
           ) : (
             <p className="text-muted-foreground">
-              Save your Gmail address and App Password, then test the IMAP login.
+              Enter your Gmail address and App Password to test the IMAP login.
             </p>
           )}
         </div>
@@ -534,7 +511,7 @@ function GmailConnectionSection({
           size="sm"
           variant="outline"
           type="button"
-          disabled={testMutation.isPending}
+          disabled={testMutation.isPending || secretMutation.isPending || !!passwordDraft.trim()}
           onClick={() => testMutation.mutate()}
         >
           {testMutation.isPending ? "Testing..." : "Test connection"}
@@ -549,44 +526,21 @@ export function ConnectionsSettingsPage({
   connectionSecrets,
   profile,
   isSaving,
+  onUpdateLinq,
+  persistGmailDraft,
   onUpdateSettings,
 }: {
   settings: AppSettings;
   connectionSecrets: ConnectionSecretsStatus;
   profile: CandidateProfile | null;
   isSaving: boolean;
+  onUpdateLinq: (patch: UpdateAppSettingsRequest) => void;
+  persistGmailDraft: () => Promise<void>;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
-  const queryClient = useQueryClient();
-  const [gmail, setGmail] = useState(settings.connections.gmail);
-
-  useEffect(() => {
-    setGmail(settings.connections.gmail);
-  }, [settings.connections.gmail]);
-
-  const persistGmailDraft = async () => {
-    const normalized: GmailConnectionConfig = {
-      ...gmail,
-      email: gmail.email.trim(),
-      imapHost: gmail.imapHost.trim() || "imap.gmail.com",
-    };
-    const updated = await updateAppSettings({
-      connections: {
-        gmail: normalized,
-      },
-    });
-    queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-      prev ? { ...prev, settings: updated } : prev,
-    );
-  };
-
-  const handleSaveConnections = () => {
-    onUpdateSettings({
-      connections: {
-        gmail,
-      },
-    });
-  };
+  const { gmail } = settings.connections;
+  const setGmail = (update: (value: GmailConnectionConfig) => GmailConnectionConfig) =>
+    onUpdateSettings({ connections: { gmail: update(gmail) } });
 
   return (
     <div className="space-y-6">
@@ -595,10 +549,6 @@ export function ConnectionsSettingsPage({
           Connect recruiting email, iMessage alerts, the browser extension, job boards, company
           logos, and candidate portfolio sources.
         </p>
-        <Button size="sm" disabled={isSaving} onClick={handleSaveConnections}>
-          <Save className="h-3.5 w-3.5" aria-hidden="true" />
-          {isSaving ? "Saving..." : "Save connections"}
-        </Button>
       </div>
 
       <GmailConnectionSection
@@ -612,7 +562,7 @@ export function ConnectionsSettingsPage({
         linq={settings.connections.linq}
         keySaved={connectionSecrets.linq_api_key}
         isSaving={isSaving}
-        onChange={(linq) => onUpdateSettings({ connections: { linq } })}
+        onChange={(linq) => onUpdateLinq({ connections: { linq } })}
       />
 
       <ExtensionPairingSection />

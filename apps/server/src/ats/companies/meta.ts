@@ -42,7 +42,7 @@ const META_HOSTS = new Set([
   "www.facebookcareers.com",
   "facebookcareers.com",
 ]);
-const META_JOB_PATH = /^\/(?:profile\/job_details|jobs|v2\/jobs)\/(\d+)\/?$/;
+const META_JOB_PATH = /^\/(?:profile\/(?:job_details|create_application)|jobs|v2\/jobs)\/(\d+)\/?$/;
 
 /** Meta answers 200 for any job ID; a missing one renders this empty query result. */
 const MISSING_JOB_MARKER = '"xcp_requisition_job_description":null';

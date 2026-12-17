@@ -5,6 +5,7 @@ import {
   type SourceId,
   companyBoardToken,
 } from "@nightswatch/shared";
+import { postingPath } from "@nightswatch/shared/submission-url";
 import type { CompanyJobUrl } from "./client.js";
 import { amazonJobUrl } from "./companies/amazon.js";
 import { appleJobUrl } from "./companies/apple.js";
@@ -213,7 +214,10 @@ export type PostingRef =
 /** Reads the posting a tab or frame URL shows, or null when it shows none. */
 export function parsePostingRef(rawUrl: string): PostingRef | null {
   try {
-    return parseJobUrl(rawUrl);
+    const page = URL.parse(rawUrl);
+    if (!page) return null;
+    page.pathname = postingPath(page.pathname);
+    return parseJobUrl(page.href);
   } catch (error) {
     if (!(error instanceof UnsupportedJobUrlError)) {
       throw error;

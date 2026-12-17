@@ -14,6 +14,11 @@ describe("job page launcher", () => {
     ["ats.rippling.com/acme/jobs/109", "109"],
     ["jobs.gem.com/acme/110", "110"],
     ["jobs.smartrecruiters.com/acme/111-engineer", "111"],
+    [
+      "jobs.smartrecruiters.com/oneclick-ui/company/Acme/publication/c6cb1b81-4a45-4a51-89b0-ef47adf97efa?dcr_ci=Acme",
+      "c6cb1b81-4a45-4a51-89b0-ef47adf97efa",
+    ],
+    ["jobs.smartrecruiters.com/oneclick-ui/company/Acme/publication/111/", "111"],
     ["acme.wd5.myworkdayjobs.com/en-US/External/job/112/apply/autofillWithResume", "112"],
     ["acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/113", "113"],
     ["careers-acme.icims.com/jobs/114/engineer/job", "114"],
@@ -25,6 +30,9 @@ describe("job page launcher", () => {
     ["careers.ibm.com/en_US/careers/JobDetail?jobId=120", "120"],
     ["jobs.uber.com/en/jobs/121", "121"],
     ["www.metacareers.com/profile/job_details/122", "122"],
+    ["www.metacareers.com/profile/create_application/122/", "122"],
+    ["atoz.amazon/en-us/jobs/job/117", "117"],
+    ["atoz.amazon/jobs/job/117", "117"],
   ])("recognizes %s", (path, expectedId) => {
     expect(launcherJob(new URL(`https://${path}`))).toBe(expectedId);
   });
@@ -35,6 +43,8 @@ describe("job page launcher", () => {
     "jobs.ashbyhq.com/acme?department=engineering",
     "jobs.ashbyhq.com/acme/jobs",
     "jobs.lever.co/acme/",
+    "jobs.smartrecruiters.com/oneclick-ui/company/Acme/publication/",
+    "jobs.smartrecruiters.com.invalid/oneclick-ui/company/Acme/publication/111",
     "job-boards.greenhouse.io/acme/jobs",
     "boards.greenhouse.io/embed/job_app?for=acme",
     "ats.rippling.com/acme/jobs",

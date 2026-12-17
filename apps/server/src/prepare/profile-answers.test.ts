@@ -212,7 +212,7 @@ function staticChoiceField(
   label: string,
   options: readonly [string, string][],
   required = true,
-): FormField {
+) {
   return {
     key,
     label,
@@ -223,7 +223,7 @@ function staticChoiceField(
       mode: "static",
       options: options.map(([id, optionLabel]) => ({ id, label: optionLabel })),
     },
-  };
+  } satisfies FormField;
 }
 
 describe("planProfileAnswer for citizenship and passport country", () => {
@@ -656,5 +656,293 @@ describe("planProfileAnswer for EEO / demographics", () => {
     expect(planProfileAnswer(noNonBinary, nb)).toMatchObject({
       answer: { status: "ready", value: { kind: "choice", optionIds: ["d"] }, origin: "profile" },
     });
+  });
+});
+
+describe("consent and contact preferences", () => {
+  const profile = profileWith({});
+  const checkbox: FormField = {
+    key: "consent",
+    label: "Consent",
+    kind: "boolean",
+    source: "page",
+    options: null,
+    required: false,
+  };
+  const choice = (label: string) =>
+    staticChoiceField("question", label, [
+      ["y", "Yes"],
+      ["n", "No"],
+    ]);
+  it.each([
+    "I have read the privacy policy",
+    "I acknowledge the candidate privacy notice",
+    "I consent to GDPR data processing",
+    "Do you agree to the processing of your personal data?",
+    "I agree to the terms of service",
+    "I certify that the information provided is true and accurate",
+    "I acknowledge the use of AI in hiring",
+    "I understand the automated screening notice",
+    "I agree to receive SMS recruiting updates",
+    "I consent to recruitment communications",
+    "I authorize a background check",
+  ])("accepts %s", (label) => {
+    expect(planProfileAnswer({ ...checkbox, label }, profile)).toMatchObject({
+      answer: { origin: "profile", status: "ready", value: { kind: "boolean", value: true } },
+    });
+    expect(planProfileAnswer(choice(label), profile)).toMatchObject({
+      answer: { value: { kind: "choice", optionIds: ["y"] } },
+    });
+  });
+  it.each([
+    "marketing SMS",
+    "promotional emails",
+    "newsletters",
+    "talent community",
+    "talent network",
+    "future job alerts",
+    "sharing with third parties",
+  ])("rejects %s even alongside privacy consent", (optIn) => {
+    const label = `I agree to the privacy policy and ${optIn}`;
+    expect(planProfileAnswer({ ...checkbox, label }, profile)).toMatchObject({
+      answer: { value: { kind: "boolean", value: false } },
+    });
+    expect(planProfileAnswer(choice(label), profile)).toMatchObject({
+      answer: { value: { kind: "choice", optionIds: ["n"] } },
+    });
+  });
+  it("leaves work experience and background history questions to drafting", () => {
+    expect(planProfileAnswer(choice("Have you worked in marketing?"), profile)).toEqual({
+      kind: "draft",
+    });
+    expect(planProfileAnswer(choice("Have you failed a background check?"), profile)).toEqual({
+      kind: "draft",
+    });
+  });
+});
+
+describe("salary and private identifiers", () => {
+  const salary: FormField = {
+    key: "q",
+    label: "Desired salary",
+    kind: "text",
+    source: "page",
+    options: null,
+    required: true,
+  };
+  it.each([
+    ["$150,000 - $190,000", "Salary $100k–$120k", "170000"],
+    ["$160k–$200k", "", "180000"],
+    ["150,000 to 180,000", "", "165000"],
+    [null, "Serving 80,000 to 120,000 users. Annual base pay $150k to $180k.", "165000"],
+    [null, "3-5 years. Annual compensation USD 150000 to 190000 plus stock.", "170000"],
+    ["Competitive", "Range: $150,000.00 – $190,001.00 per year", "170001"],
+    [null, "2025-2026, $50–$65/hour", "Negotiable"],
+  ])("uses %s then %s", (salaryRange, description, text) => {
+    expect(planProfileAnswer(salary, profileWith({}), { salaryRange, description })).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text } },
+    });
+  });
+  it("uses a profile minimum and leaves numeric or unmatched choices to the model without a number", () => {
+    const minimum = profileWith({
+      discoveryRules: { minSalaryUsd: 145000 } as CandidateProfile["discoveryRules"],
+    });
+    expect(planProfileAnswer(salary, minimum)).toMatchObject({
+      answer: { value: { text: "145000" } },
+    });
+    expect(
+      planProfileAnswer({ ...salary, label: "Salary (numbers only)" }, profileWith({})),
+    ).toEqual({ kind: "draft" });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("salary", "Expected salary", [["a", "100k-200k"]]),
+        profileWith({}),
+      ),
+    ).toEqual({ kind: "draft" });
+  });
+  it.each([
+    "SSN",
+    "SIN",
+    "Tax ID",
+    "Driver’s license number",
+    "Passport number",
+    "DOB",
+    "Date of birth",
+  ])("keeps %s private", (label) => {
+    expect(planProfileAnswer({ ...salary, label }, profileWith({}))).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", origin: null, value: null },
+    });
+  });
+});
+
+describe("profile location choices", () => {
+  it("matches a unique location variant and refuses conflicting cities", () => {
+    const field = staticChoiceField("place", "City of residence", [
+      ["ott", "Ottawa, Ontario, Canada"],
+      ["tor", "Toronto, Canada"],
+    ]);
+    expect(planFor(field, "Toronto, ON")).toMatchObject({
+      answer: { value: { kind: "choice", optionIds: ["tor"] } },
+    });
+    expect(planFor(field, "Vancouver, BC")).toMatchObject({
+      answer: { status: "unresolved", value: null },
+    });
+  });
+  it("searches a country picker using the country alone", () => {
+    expect(planFor({ ...SEARCH_LOCATION, label: "Country" }, "Toronto, ON")).toMatchObject({
+      answer: { value: { kind: "search_choice", query: "Canada", accept: ["Canada"] } },
+    });
+  });
+});
+
+describe("profile facts on generic forms", () => {
+  const profile = profileWith({
+    address: {
+      line1: "12 Oak St",
+      line2: "",
+      city: "Ottawa",
+      region: "Ontario",
+      country: "Canada",
+      postalCode: "K1A 0B1",
+      county: "",
+    },
+    conflictOfInterest: "no",
+    website: "https://alex.example",
+    linkedin: "https://linkedin.com/in/alex",
+    github: "https://github.com/alex",
+    demographics: {
+      ...profileWith({}).demographics,
+      ethnicity: "south_asian",
+      veteranStatus: "no",
+    },
+  });
+  const text = (label: string): FormField => ({
+    key: "q",
+    label,
+    kind: "text",
+    required: true,
+    source: "page",
+    options: null,
+  });
+
+  it.each([
+    ["Address Line 1", "12 Oak St"],
+    ["ZIP Code", "K1A 0B1"],
+    ["City", "Ottawa"],
+    ["Province", "Ontario"],
+  ])("uses the recorded %s for text and search controls", (label, value) => {
+    expect(planProfileAnswer(text(label), profile)).toMatchObject({
+      answer: { origin: "profile", value: { text: value } },
+    });
+    expect(planProfileAnswer({ ...SEARCH_LOCATION, label }, profile)).toMatchObject({
+      answer: { value: { kind: "search_choice", query: value, accept: [value] } },
+    });
+  });
+
+  it.each(["ZIP Code", "Address Line 1", "County", "State / Province", "Postal Code"])(
+    "never guesses a missing %s",
+    (label) => {
+      expect(planProfileAnswer({ ...SEARCH_LOCATION, label }, profileWith({}))).toMatchObject({
+        answer: { status: "unresolved" },
+      });
+    },
+  );
+
+  it.each([
+    ["Canada", "M"],
+    ["US", "1234"],
+  ])("leaves an incomplete %s postal code for review", (country, postalCode) => {
+    if (!profile.address) throw new Error("Expected a profile address");
+    const address = { ...profile.address, country, postalCode };
+    expect(planProfileAnswer(text("ZIP Code"), { ...profile, address })).toMatchObject({
+      answer: { status: "unresolved" },
+    });
+  });
+
+  it("uses an equivalent region abbreviation from a static dropdown", () => {
+    expect(
+      planProfileAnswer(
+        staticChoiceField("state", "State", [
+          ["1", "ON"],
+          ["2", "BC"],
+        ]),
+        profile,
+      ),
+    ).toMatchObject({ answer: { value: { optionIds: ["1"] } } });
+  });
+
+  it("assigns generic links in order and skips duplicate sites", () => {
+    for (const [i, url] of [profile.website, profile.linkedin, profile.github].entries()) {
+      expect(planProfileAnswer(text(`Link ${i + 1}`), profile)).toMatchObject({
+        answer: { origin: "profile", value: { text: url } },
+      });
+    }
+    expect(
+      planProfileAnswer(text("Link 2"), { ...profile, website: profile.linkedin }),
+    ).toMatchObject({ answer: { value: { text: profile.github } } });
+  });
+
+  it("requires an explicit answer before denying conflicts and leaves descriptions for review", () => {
+    const field: FormField = {
+      ...text("Please share any potential conflicts of interest or outside activities"),
+      kind: "textarea",
+      options: null,
+    };
+    expect(planProfileAnswer(field, profile)).toMatchObject({
+      answer: { origin: "profile", value: { text: "No" } },
+    });
+    for (const conflictOfInterest of ["yes", "unknown"] as const) {
+      expect(planProfileAnswer(field, { ...profile, conflictOfInterest })).toMatchObject({
+        answer: { status: "unresolved" },
+      });
+    }
+    expect(
+      planProfileAnswer(
+        {
+          ...text("I confirm that I have no conflicts of interest"),
+          kind: "boolean",
+          options: null,
+        },
+        profile,
+      ),
+    ).toMatchObject({ answer: { status: "unresolved" } });
+    expect(
+      planProfileAnswer(text("Tell us how you resolved a conflict with a teammate"), profile),
+    ).toEqual({ kind: "draft" });
+  });
+
+  it("keeps standalone race controls out of drafting and uses grouped options for self-identification", () => {
+    for (const label of [
+      "American Indian or Alaska Native",
+      "Asian",
+      "Black or African American",
+      "Native Hawaiian or Pacific Islander",
+      "White",
+    ]) {
+      expect(
+        planProfileAnswer(
+          { ...text(label), kind: "boolean", options: null, required: false },
+          profileWith({}),
+        ),
+      ).toMatchObject({ answer: { origin: "profile", value: null } });
+    }
+    const field = staticChoiceField("group", "Ethnicity", [
+      ["1", "White"],
+      ["2", "Asian"],
+    ]);
+    expect(planProfileAnswer({ ...field, kind: "multi_choice" }, profile)).toMatchObject({
+      answer: { value: { optionIds: ["2"] } },
+    });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("v", "Veteran Status", [
+          ["1", "Protected Veteran"],
+          ["2", "Not a Protected Veteran"],
+        ]),
+        profile,
+      ),
+    ).toMatchObject({ answer: { value: { optionIds: ["2"] } } });
   });
 });

@@ -59,6 +59,22 @@ export function pairedConnection(stored: StoredConnection): Connection | null {
   return stored.pairing ? { engineUrl: stored.engineUrl, token: stored.pairing.token } : null;
 }
 
+/** Only a loopback proxy may direct the pairing token to another loopback port. */
+export async function directConnection(
+  stored: StoredConnection,
+  hint?: string,
+): Promise<StoredConnection> {
+  if (!stored.pairing || !hint || hint === stored.engineUrl) return stored;
+  const local = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/;
+  if (!local.test(stored.engineUrl) || !local.test(hint)) return stored;
+  try {
+    await status({ engineUrl: hint, token: stored.pairing.token });
+    return { ...stored, engineUrl: hint };
+  } catch {
+    return stored;
+  }
+}
+
 /** Asks the engine whether this browser is still paired, and names the answer. */
 export async function probeConnection(stored: StoredConnection): Promise<ConnectionState> {
   const { engineUrl, pairing } = stored;
@@ -66,8 +82,16 @@ export async function probeConnection(stored: StoredConnection): Promise<Connect
     return { kind: "unpaired", engineUrl };
   }
   try {
-    const { extension } = await status({ engineUrl, token: pairing.token });
-    return { kind: "connected", engineUrl, deviceName: extension.deviceName };
+    const reply = await status({ engineUrl, token: pairing.token });
+    const direct = await directConnection(stored, reply.engineUrl);
+    if (direct !== stored) {
+      const latest = await loadConnection();
+      if (latest.pairing?.token === pairing.token && latest.engineUrl === engineUrl) {
+        await saveConnection(direct);
+      }
+    }
+    const { extension } = reply;
+    return { kind: "connected", engineUrl: direct.engineUrl, deviceName: extension.deviceName };
   } catch (error) {
     if (error instanceof EngineError && error.status === 401) {
       return { kind: "revoked", engineUrl };

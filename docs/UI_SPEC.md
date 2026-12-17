@@ -64,7 +64,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 
 ## Mission Control layout
 
-Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb.
+Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb. Recent Findings keeps the search query and active filters while you navigate between pages. Clearing filters, reloading the app, or ending the signed-in session resets them.
 
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
 - Use the time zone in **Settings > General** for the **Activity** heatmap and monthly totals. Start each day at local midnight and leave future cells empty.

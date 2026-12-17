@@ -3,6 +3,7 @@ import {
   ApplicationStatusSchema,
   type FormField,
   NeedsInputReasonSchema,
+  type ResolveProfileResponse,
   SOURCE_REGISTRY,
   SourceIdSchema,
   isPreparedNeedsInputReason,
@@ -29,8 +30,8 @@ import type { FinalResumeValidator } from "../resume/index.js";
 import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../settings/index.js";
 import { enqueueSubmit } from "../submit/runs.js";
 import { usageRecorder } from "../usage/record.js";
-import { type CapturablePosting, captureFormSchema } from "./capture-form.js";
-import { draftAnswers } from "./draft-answers.js";
+import { type CapturablePosting, captureFormSchema, hasFormApi } from "./capture-form.js";
+import { draftAnswers, resolveProfileAnswers } from "./draft-answers.js";
 import { type EnqueuePrepareResult, enqueuePrepare } from "./jobs.js";
 
 export interface PrepareDependencies {
@@ -100,8 +101,11 @@ export function publishApplicationState(
   }
 }
 
-async function captureForm(deps: PrepareDependencies, applicationId: string): Promise<void> {
-  const row = loadPreparable(deps.db, applicationId);
+async function captureForm(
+  deps: PrepareDependencies,
+  applicationId: string,
+  row: ReturnType<typeof loadPreparable>,
+): Promise<void> {
   const source = SourceIdSchema.parse(row.posting.source);
   const step = startTraceStep(deps.db, { applicationId, stage: "capture_form" });
   try {
@@ -149,6 +153,18 @@ async function tailorResume(deps: PrepareDependencies, applicationId: string): P
   });
 }
 
+export function draftConfiguration(deps: PrepareDependencies, applicationId: string) {
+  return {
+    db: deps.db,
+    applicationId,
+    runner:
+      deps.structuredRunner ??
+      createCliProviderRunner({ onUsage: usageRecorder(deps.db, "draft_answers") }),
+    target: resolveStageTarget(deps.db, "draft_answers"),
+    promptOverride: getCustomStagePrompt(deps.db, "draft_answers"),
+  };
+}
+
 /**
  * The `draft_answers` stage: drafts the given fields, or every field nobody has answered, and
  * records a trace step. Prepare runs it on the whole form; the extension runs it on the fields it
@@ -158,25 +174,16 @@ export async function draftApplicationAnswers(
   deps: PrepareDependencies,
   applicationId: string,
   fieldKeys?: readonly string[],
+  allowCompanyResearch = true,
 ): Promise<void> {
-  const target = resolveStageTarget(deps.db, "draft_answers");
+  const config = draftConfiguration(deps, applicationId);
   const step = startTraceStep(deps.db, {
     applicationId,
     stage: "draft_answers",
-    provider: target.provider,
-    model: target.model,
+    ...config.target,
   });
   try {
-    const result = await draftAnswers({
-      db: deps.db,
-      applicationId,
-      ...(fieldKeys ? { fieldKeys } : {}),
-      runner:
-        deps.structuredRunner ??
-        createCliProviderRunner({ onUsage: usageRecorder(deps.db, "draft_answers") }),
-      target,
-      promptOverride: getCustomStagePrompt(deps.db, "draft_answers"),
-    });
+    const result = await draftAnswers({ ...config, fieldKeys, allowCompanyResearch });
     // A form the profile answered alone made no model call.
     step.finish({
       status: "succeeded",
@@ -193,6 +200,44 @@ export async function draftApplicationAnswers(
   }
 }
 
+function storePageFields(db: AppDatabase, applicationId: string, pageFields: readonly FormField[]) {
+  upsertFormFields(db, applicationId, pageFields, {
+    replace: false,
+    now: new Date().toISOString(),
+  });
+}
+
+function requestedFields(db: AppDatabase, applicationId: string, pageFields: readonly FormField[]) {
+  const byKey = new Map(
+    listApplicationFields(db, applicationId).map((entry) => [entry.field.key, entry]),
+  );
+  return pageFields.flatMap((field) => byKey.get(field.key) ?? []);
+}
+
+export function resolvePageProfile(
+  deps: PrepareDependencies,
+  applicationId: string,
+  pageFields: readonly FormField[],
+): ResolveProfileResponse {
+  const result = deps.db.transaction(() => {
+    storePageFields(deps.db, applicationId, pageFields);
+    const { toDraft } = resolveProfileAnswers({
+      db: deps.db,
+      applicationId,
+      fieldKeys: pageFields.map((field) => field.key),
+      refreshProfile: true,
+    });
+    refreshPreparedNeedsInput(deps.db, applicationId);
+    const pending = new Set(toDraft.map((field) => field.key));
+    return {
+      fields: requestedFields(deps.db, applicationId, pageFields),
+      pendingAiKeys: pageFields.map((field) => field.key).filter((key) => pending.has(key)),
+    };
+  });
+  publishApplicationState(deps, applicationId);
+  return result;
+}
+
 /**
  * Stores fields read off the live page and drafts the ones nobody has answered, so asking again
  * spends nothing. Returns the fields in the order given. Throws what drafting throws, after the
@@ -203,26 +248,19 @@ export async function draftPageFields(
   applicationId: string,
   pageFields: readonly FormField[],
 ): Promise<ApplicationField[]> {
-  upsertFormFields(deps.db, applicationId, pageFields, {
-    replace: false,
-    now: new Date().toISOString(),
-  });
-  const requested = new Set(pageFields.map((field) => field.key));
-  const unanswered = listApplicationFields(deps.db, applicationId)
-    .filter((entry) => requested.has(entry.field.key) && entry.answer.origin === null)
+  storePageFields(deps.db, applicationId, pageFields);
+  const unanswered = requestedFields(deps.db, applicationId, pageFields)
+    .filter((entry) => entry.answer.origin === null)
     .map((entry) => entry.field.key);
   try {
     if (unanswered.length > 0) {
-      await draftApplicationAnswers(deps, applicationId, unanswered);
+      await draftApplicationAnswers(deps, applicationId, unanswered, true);
     }
   } finally {
     refreshPreparedNeedsInput(deps.db, applicationId);
     publishApplicationState(deps, applicationId);
   }
-  const byKey = new Map(
-    listApplicationFields(deps.db, applicationId).map((entry) => [entry.field.key, entry]),
-  );
-  return pageFields.flatMap((field) => byKey.get(field.key) ?? []);
+  return requestedFields(deps.db, applicationId, pageFields);
 }
 
 /**
@@ -234,11 +272,11 @@ export async function draftPageFields(
 export async function runPrepare(deps: PrepareDependencies, applicationId: string): Promise<void> {
   publishApplicationState(deps, applicationId);
 
-  await captureForm(deps, applicationId);
+  const initial = loadPreparable(deps.db, applicationId);
+  const capture = hasFormApi(SourceIdSchema.parse(initial.posting.source));
+  if (capture) await captureForm(deps, applicationId, initial);
 
-  const spans: unknown[] = JSON.parse(
-    loadPreparable(deps.db, applicationId).posting.keywordSpansJson,
-  );
+  const spans: unknown[] = JSON.parse(initial.posting.keywordSpansJson);
   if (spans.length > 0) {
     skipStep(deps.db, applicationId, "extract_keywords", "Reused the posting's keywords");
   } else {
@@ -251,7 +289,7 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
   }
 
   await tailorResume(deps, applicationId);
-  await draftApplicationAnswers(deps, applicationId);
+  if (capture) await draftApplicationAnswers(deps, applicationId, undefined, false);
 
   const row = loadPreparable(deps.db, applicationId);
   if (row.status !== "working") {
@@ -259,7 +297,7 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
     return;
   }
   const reason = preparedReason(deps.db, applicationId, row.posting.source);
-  if (reason === "review_before_submit" && readyForAutoSubmit(deps.db, applicationId)) {
+  if (reason === "review_before_submit" && getAppSettings(deps.db).autoSubmit) {
     // Auto Submit takes over: the application stays in Working with a queued Submit Runner run.
     if (enqueueSubmit(deps.db, applicationId, "auto").kind === "enqueued") {
       return;
@@ -267,22 +305,13 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
   }
   deps.db
     .update(applications)
-    .set({ status: "needs_input", needsInputReason: reason, updatedAt: new Date().toISOString() })
+    .set({
+      status: "needs_input",
+      needsInputReason: capture ? reason : "extension_required",
+      updatedAt: new Date().toISOString(),
+    })
     .where(eq(applications.id, applicationId))
     .run();
-}
-
-/**
- * Auto Submit only takes an application nobody needs to look at: with it on, every answer Prepare
- * drafted is ready. An answer flagged for review waits for the user like Auto Submit off.
- */
-function readyForAutoSubmit(db: AppDatabase, applicationId: string): boolean {
-  return (
-    getAppSettings(db).autoSubmit &&
-    listApplicationFields(db, applicationId).every(
-      (entry) => entry.answer.status !== "needs_review",
-    )
-  );
 }
 
 function preparedReason(db: AppDatabase, applicationId: string, source: string) {

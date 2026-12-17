@@ -36,7 +36,22 @@ export type FieldOptions = z.infer<typeof FieldOptionsSchema>;
 export const SchemaSourceSchema = z.enum(["api", "page", "profile"]);
 export type SchemaSource = z.infer<typeof SchemaSourceSchema>;
 
+export function profileLinks(profile: {
+  website: string;
+  linkedin: string;
+  github: string;
+}): string[] {
+  return [
+    ...new Set(
+      [profile.website, profile.linkedin, profile.github]
+        .map((link) => link.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 const FormFieldBaseShape = {
+  helpText: z.string().max(2000).optional(),
   /** The platform id when one exists (`question_67165648`), otherwise `fieldKeyForShape`. */
   key: z.string().min(1),
   label: z.string().min(1),
@@ -81,7 +96,7 @@ export type AnswerKind = AnswerValue["kind"];
 export const AnswerOriginSchema = z.enum(["profile", "ai", "user"]);
 export type AnswerOrigin = z.infer<typeof AnswerOriginSchema>;
 
-export const AnswerStatusSchema = z.enum(["ready", "needs_review", "unresolved"]);
+export const AnswerStatusSchema = z.enum(["ready", "unresolved"]);
 export type AnswerStatus = z.infer<typeof AnswerStatusSchema>;
 
 /**
@@ -92,11 +107,6 @@ export const FieldAnswerSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ready"),
     value: AnswerValueSchema.nullable(),
-    origin: AnswerOriginSchema,
-  }),
-  z.object({
-    status: z.literal("needs_review"),
-    value: AnswerValueSchema,
     origin: AnswerOriginSchema,
   }),
   z.object({ status: z.literal("unresolved"), value: z.null(), origin: z.null() }),
