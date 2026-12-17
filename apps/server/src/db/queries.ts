@@ -979,6 +979,8 @@ export function completeOnboarding(
     sponsorshipLater: input.profile.sponsorshipLater,
     willingToRelocate: input.profile.willingToRelocate,
     noticePeriod: input.profile.noticePeriod,
+    address: input.profile.address,
+    conflictOfInterest: input.profile.conflictOfInterest,
     demographics: input.profile.demographics,
     education: extractedEducation,
     skills: extractedSkills,

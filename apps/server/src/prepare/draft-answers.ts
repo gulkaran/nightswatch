@@ -33,7 +33,7 @@ import {
   needsExternalResearch,
 } from "./company-research.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "./draft-prompt.js";
-import { isGovernmentIdField, planProfileAnswer } from "./profile-answers.js";
+import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const POSTING_DESCRIPTION_CHARS = 12_000;
 const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
@@ -148,7 +148,7 @@ function describeExpectedShape(field: FormField): string {
 function describeFieldForPrompt(entry: ApplicationField, toDraft: boolean): string {
   const { field, answer } = entry;
   const header = `- key ${JSON.stringify(field.key)}: ${JSON.stringify(field.label)} (${field.kind}${field.required ? ", required" : ", optional"})`;
-  const lines = [header];
+  const lines = [field.helpText ? `${header} Help: ${JSON.stringify(field.helpText)}` : header];
   if (
     (field.kind === "single_choice" || field.kind === "multi_choice") &&
     field.options.mode === "static"
@@ -160,7 +160,7 @@ function describeFieldForPrompt(entry: ApplicationField, toDraft: boolean): stri
   if (toDraft) {
     lines.push("  TO DRAFT. Answer with one of:");
     lines.push(`  ${describeExpectedShape(field)}`);
-  } else if (isGovernmentIdField(field)) {
+  } else if (isSensitiveField(field)) {
     lines.push("  private");
   } else if (answer.value !== null) {
     lines.push(`  answered: ${JSON.stringify(formatAnswerValue(field, answer.value))}`);
@@ -334,7 +334,9 @@ function loadCandidateAndPosting(input: ApplicationInput) {
   };
 }
 
-export function resolveProfileAnswers(input: ApplicationInput & { fieldKeys?: readonly string[] }) {
+export function resolveProfileAnswers(
+  input: ApplicationInput & { fieldKeys?: readonly string[]; refreshProfile?: boolean },
+) {
   const { profile, posting } = loadCandidateAndPosting(input);
   const fields = listApplicationFields(input.db, input.applicationId);
   const requested = input.fieldKeys ? new Set(input.fieldKeys) : null;
@@ -344,11 +346,12 @@ export function resolveProfileAnswers(input: ApplicationInput & { fieldKeys?: re
 
   const decided = new Map<string, FieldAnswer>();
   const toDraft: FormField[] = [];
-  for (const { field } of targets) {
+  for (const { field, answer } of targets) {
+    if (input.refreshProfile && answer.origin === "user") continue;
     const plan = planProfileAnswer(field, profile, posting);
     if (plan.kind === "decided") {
       decided.set(field.key, plan.answer);
-    } else {
+    } else if (!input.refreshProfile || answer.origin === null) {
       toDraft.push(field);
     }
   }

@@ -63,7 +63,7 @@ const DEFAULT_MAX_PASSES = 5;
 type WriteOutcome =
   | { kind: "skipped" }
   | { kind: "written" }
-  | { kind: "refused"; reason: string }
+  | { kind: "refused"; reason: string; offered?: FieldOption[] }
   | { kind: "failed"; reason: string };
 
 function message(error: unknown): string {
@@ -88,7 +88,9 @@ async function write(
       answer.value,
       actuator,
     );
-    return result.ok ? { kind: "written" } : { kind: "refused", reason: result.reason };
+    return result.ok
+      ? { kind: "written" }
+      : { kind: "refused", reason: result.reason, offered: result.offered };
   } catch (error) {
     return { kind: "failed", reason: message(error) };
   }
@@ -172,6 +174,13 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       return false;
     }
     const answer = answers.get(entry.field.key);
+    if (
+      plan.layout.generic &&
+      plan.draftUnresolved &&
+      answer?.origin !== "user" &&
+      entry.field.kind !== "file"
+    )
+      return true;
     if (plan.draftUnresolved && answer?.status === "unresolved") return true;
     if (!entry.gap) return false;
     const value = answer?.value;
@@ -179,8 +188,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       value === undefined || (value !== null && describeAnswerMismatch(entry.field, value) !== null)
     );
   };
-  const draftGaps = async (pending: readonly ReconciledField[]) => {
-    const gaps = pending.filter(needsDraft).map((entry) => entry.field);
+  const draftFields = async (gaps: FormField[]) => {
     if (!plan.draft || gaps.length === 0) {
       return;
     }
@@ -201,6 +209,26 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
+  const draftGaps = async (pending: readonly ReconciledField[]) => {
+    const gaps = pending.filter(needsDraft);
+    for (const entry of gaps) {
+      const live = entry.page.field;
+      if (live.helpText) entry.field = { ...entry.field, helpText: live.helpText };
+      if (
+        plan.layout.generic &&
+        plan.draft &&
+        live.key === entry.field.key &&
+        entry.field.options?.mode === "search" &&
+        live.options?.mode === "static"
+      ) {
+        entry.field = { ...live, required: entry.field.required };
+        const index = schema.findIndex((field) => field.key === live.key);
+        if (index >= 0) schema[index] = entry.field;
+      }
+    }
+    await draftFields(gaps.map((entry) => entry.field));
+  };
+
   const step = async (event: FillStep) => {
     try {
       await plan.onStep?.(event);
@@ -209,15 +237,32 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
-  /** What each list button offered once opened, by key: its listbox renders only while open. */
+  /** Preserve popup options across the confirming read, after the menu closes. */
   const listed = new Map<string, FieldOption[]>();
   const withOptions = async (entry: PageField): Promise<PageField> => {
     const { field, widget } = entry;
-    if (widget.kind !== "list_button" || field.kind !== "single_choice") {
+    if (
+      field.kind !== "single_choice" ||
+      (widget.kind !== "list_button" && widget.kind !== "combobox")
+    ) {
       return entry;
     }
     let options = listed.get(field.key);
     if (!options) {
+      if (widget.kind === "combobox") {
+        if (
+          widget.input.matches(
+            'input:is([aria-autocomplete="list"], [aria-autocomplete="both"]):not([readonly])',
+          )
+        )
+          return entry;
+        const answer = answers.get(field.key);
+        const refresh =
+          plan.draftUnresolved &&
+          answer?.origin !== "user" &&
+          answer?.value?.kind === "search_choice";
+        if (!plan.layout.generic || !plan.draft || (answer?.value && !refresh)) return entry;
+      }
       try {
         options = await listOptions(widget, plan.actuator, env.timing);
       } catch {
@@ -250,7 +295,26 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
     const anchor = widgetAnchor(entry.page.widget);
     await step({ phase: "start", field: entry.field, anchor });
-    const outcome = await write(entry, answers.get(key), env, plan.actuator);
+    let outcome = await write(entry, answers.get(key), env, plan.actuator);
+    if (
+      outcome.kind === "refused" &&
+      outcome.offered?.length &&
+      plan.layout.generic &&
+      plan.draft &&
+      entry.field.kind === "single_choice" &&
+      entry.field.options.mode === "search" &&
+      answers.get(key)?.origin !== "user"
+    ) {
+      listed.set(key, outcome.offered);
+      entry.field = { ...entry.field, options: { mode: "static", options: outcome.offered } };
+      const index = schema.findIndex((field) => field.key === key);
+      if (index >= 0) schema[index] = entry.field;
+      else schema.push(entry.field);
+      answers.delete(key);
+      await draftFields([entry.field]);
+      if (!plan.shouldFill || plan.shouldFill(entry))
+        outcome = await write(entry, answers.get(key), env, plan.actuator);
+    }
     outcomes.set(key, outcome);
     await step({
       phase: "done",

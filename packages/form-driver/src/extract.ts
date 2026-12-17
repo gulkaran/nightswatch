@@ -453,8 +453,12 @@ function optionFor(id: string, label: string): FieldOption | null {
 }
 
 function choiceOptions(controls: HTMLInputElement[]): FieldOption[] {
+  const values = new Set(controls.map((control) => control.value));
   return controls.flatMap((control) => {
-    const option = optionFor(control.value, optionLabelText(control));
+    const option = optionFor(
+      values.size === controls.length ? control.value : control.id,
+      optionLabelText(control),
+    );
     return option ? [option] : [];
   });
 }
@@ -726,6 +730,23 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
     const resolvedKey = key && !usedKeys.has(key) ? key : syntheticKey(label);
     usedKeys.add(resolvedKey);
     const field = fieldFor(resolvedKey, widget, label, controls);
+    const help = controls.flatMap((control) => referenced(control, "aria-describedby"));
+    let container = parentDeep(controls[0] as Control);
+    while (container && container !== root && !holdsOthers(container)) {
+      const hints = queryAllDeep(
+        container,
+        'small,blockquote,[class*="help" i],[class*="hint" i],[class*="description" i],[class*="instruction" i]',
+      ).filter((el) => isRendered(el) && !queryDeep(el, CONTROLS));
+      if (hints.length) {
+        help.push(...hints);
+        break;
+      }
+      container = parentDeep(container);
+    }
+    const text = [...new Set(help.map(labelText).filter((text) => text && text !== field.label))]
+      .join(" ")
+      .slice(0, 2000);
+    if (text) field.helpText = text;
     if (widget.kind === "file" && widget.zone) uploadFields.set(widget.zone.container, field);
     fields.push({ field, widget });
   };
@@ -871,6 +892,29 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
     }
   }
 
+  if (generic) {
+    for (const heading of queryAllDeep<HTMLElement>(
+      root,
+      'legend,h1,h2,h3,h4,h5,h6,[role="heading"],[role="group"][aria-label],[role="group"][aria-labelledby],label',
+    )) {
+      const group = heading.matches('[role="group"]');
+      const question = group ? ownLabel(heading) : fromLabelElement(heading);
+      if (!question || !/\b(race|ethnicity|racial|ethnic)\b/i.test(question.text)) continue;
+      let container: Element | null = group ? heading : parentDeep(heading);
+      while (container && container !== root) {
+        const controls = queryAllDeep<Control>(container, CONTROLS).filter(
+          (c) => !claimed.has(c) && usable(c, root, true),
+        );
+        if (!controls.every((c) => isInput(c) && c.type === "checkbox")) break;
+        if (controls.length >= 2) {
+          for (const box of controls) claimed.add(box);
+          add(keyOf(container, root, layout), widgetFor(controls, root), controls, question);
+          break;
+        }
+        container = parentDeep(container);
+      }
+    }
+  }
   const groups = new Map<string, Control[]>();
   const namelessRadioGroups = new Map<Element, HTMLInputElement[]>();
   const standalone: Array<{ key: string | null; control: Control }> = [];

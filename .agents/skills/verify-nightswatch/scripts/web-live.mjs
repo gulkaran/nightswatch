@@ -62,6 +62,37 @@ try {
     await salary.waitFor();
     if ((await salary.inputValue()) !== "$240k base") throw new Error("Lost the latest edit");
     if (await button("Mark reviewed").count()) throw new Error("Unexpected review button");
+  } else if (action === "autosave") {
+    if (scenario !== "manual-review") throw new Error("Autosave requires manual-review");
+    const profile = async () => {
+      await button("Settings").click();
+      await role("navigation", "Settings sections")
+        .getByRole("button", { name: "Profile", exact: true })
+        .click();
+    };
+    await profile();
+    await button("Add education").click();
+    const address = role("textbox", "Street address");
+    const saved = page.waitForResponse(
+      (r) => r.url() === `${baseUrl}/api/settings/profile` && r.request().method() === "PATCH",
+    );
+    await address.fill("45 Example Street");
+    if (!(await saved).ok()) throw new Error("Incomplete education row blocked address save");
+    await page.getByText("Profile saved", { exact: true }).waitFor();
+    await capture("address");
+    await role("textbox", "School").last().fill("Example University");
+    const flushed = page.waitForResponse(
+      (r) => r.url() === `${baseUrl}/api/settings/profile` && r.request().method() === "PATCH",
+    );
+    await button("Close settings").click();
+    if (!(await flushed).ok()) throw new Error("Close failed to flush profile");
+    await page.reload();
+    await profile();
+    if (
+      (await address.inputValue()) !== "45 Example Street" ||
+      (await role("textbox", "School").last().inputValue()) !== "Example University"
+    )
+      throw new Error("Profile changes lost");
   } else if (action === "settings") {
     await button("Settings").click();
     await role("navigation", "Settings sections")
@@ -137,7 +168,7 @@ try {
     if (action === "dismiss") await button("Undo").waitFor();
   } else
     throw new Error(
-      "Expected canvas, answers, settings, sections, findings, prepare, dismiss or submit",
+      "Expected canvas, answers, settings, autosave, sections, findings, prepare, dismiss or submit",
     );
   await capture("after");
 } finally {

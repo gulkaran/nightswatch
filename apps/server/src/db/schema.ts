@@ -238,6 +238,7 @@ export const applicationFields = sqliteTable(
     kind: text("kind").notNull(),
     required: integer("required", { mode: "boolean" }).notNull(),
     optionsJson: text("options_json"),
+    helpText: text("help_text"),
     schemaSource: text("schema_source").notNull(),
     valueJson: text("value_json"),
     origin: text("origin"),

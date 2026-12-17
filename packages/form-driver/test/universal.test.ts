@@ -675,3 +675,102 @@ it("searches an editable list opened by a combobox button", async () => {
     observed: { accept: ["Toronto, ON"] },
   });
 });
+
+describe("application context", () => {
+  it("keeps instructions separate and groups individually keyed demographics", async () => {
+    const doc =
+      page(`<div><label for="outside">Outside work?</label><div class="help-text">Answer No if none.</div><textarea id="outside" aria-describedby="policy"></textarea><p id="policy">Review the policy.</p></div>
+    <fieldset><legend>Ethnicity</legend><label><input id="one" type="checkbox" value="true">Asian</label><label><input id="two" type="checkbox" value="true">White</label></fieldset>
+    <label><input type="checkbox" id="consent">Marketing</label>`);
+    const fields = extract(doc, layout)?.fields.map((entry) => entry.field) ?? [];
+    expect(fields.find((f) => f.key === "outside")).toMatchObject({
+      label: "Outside work?",
+      helpText: expect.stringContaining("Answer No if none."),
+    });
+    expect(fields.find((f) => f.key === "outside")?.helpText).toContain("Review the policy.");
+    const group = required(fields.find((f) => f.label === "Ethnicity") ?? null);
+    expect(group.kind).toBe("multi_choice");
+    expect(fields.find((f) => f.key === "consent")?.kind).toBe("boolean");
+    expect(
+      reported(
+        await fill(plan(doc, { [group.key]: { kind: "choice", optionIds: ["one"] } })),
+        group.key,
+      ).status,
+    ).toBe("verified");
+  });
+  it.each([false, true])(
+    "drafts from live labels, including after a failed search (%s)",
+    async (filtered) => {
+      const doc = page(
+        '<input id="prior" role="combobox" aria-label="Prior employment" aria-controls="menu"><div role="listbox" id="menu" hidden></div>',
+      );
+      const input = required(doc.querySelector<HTMLInputElement>("#prior"));
+      const menu = required(doc.querySelector<HTMLElement>("#menu"));
+      const label = "I have never worked for this company";
+      function show() {
+        menu.hidden = false;
+        menu.innerHTML = `<div role="option">${label}</div><div role="option">Current employee</div>`;
+      }
+      input.onclick = () => {
+        if (!filtered) show();
+      };
+      input.oninput = () => {
+        if (input.value) show();
+      };
+      input.onkeydown = (event) => {
+        if (event.key === "Escape") menu.hidden = true;
+      };
+      menu.onclick = () => {
+        input.value = label;
+        menu.hidden = true;
+      };
+      const report = await fill({
+        ...plan(
+          doc,
+          filtered ? { prior: { kind: "search_choice", query: "No", accept: ["No"] } } : {},
+        ),
+        draft: async (gaps) =>
+          gaps
+            .filter(
+              (f) =>
+                f.key === "prior" &&
+                f.options?.mode === "static" &&
+                f.options.options.some((o) => o.label === label),
+            )
+            .map((f) => ({ key: f.key, answer: ready({ kind: "choice", optionIds: [label] }) })),
+      });
+      expect(reported(report, "prior").status).toBe("verified");
+      expect(input.value).toBe(label);
+    },
+  );
+});
+
+it("searches an editable city instead of restricting it to the initial suggestion", async () => {
+  const doc = page(
+    '<input role="combobox" aria-autocomplete="list" aria-label="City" id="city" aria-controls="cities"><div id="cities" role="listbox" hidden><div role="option">Seattle</div></div>',
+  );
+  const input = required(doc.querySelector<HTMLInputElement>("#city"));
+  const cities = required(doc.querySelector<HTMLElement>("#cities"));
+  input.onclick = () => {
+    cities.hidden = false;
+  };
+  input.oninput = () => {
+    cities.hidden = false;
+    cities.innerHTML = '<div role="option">Toronto</div>';
+  };
+  cities.onclick = () => {
+    input.value = "Toronto";
+    cities.hidden = true;
+  };
+  const report = await fill({
+    ...plan(doc, {}),
+    draft: async (fields) =>
+      fields
+        .filter((field) => field.key === "city" && field.options?.mode === "search")
+        .map((field) => ({
+          key: field.key,
+          answer: ready({ kind: "search_choice", query: "Toronto", accept: ["Toronto"] }),
+        })),
+  });
+  expect(reported(report, "city").status).toBe("verified");
+});

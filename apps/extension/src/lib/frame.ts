@@ -137,7 +137,7 @@ export async function fillFrame(
     };
   }
   clearFlags(doc);
-  const drafted: PlannedField[] = [];
+  const drafted = new Map<string, PlannedField>();
   const { draft } = options;
   const prior = heldResume(doc, job);
   const report = await fill({
@@ -152,7 +152,7 @@ export async function fillFrame(
           for (const { key, answer } of answers) {
             const field = gaps.find((gap) => gap.key === key);
             if (field) {
-              drafted.push({ field, answer });
+              drafted.set(key, { field, answer });
             }
           }
           return answers;
@@ -164,10 +164,7 @@ export async function fillFrame(
   });
   const after: FrameJob = {
     ...job,
-    fields: [
-      ...job.fields.filter((entry) => !drafted.some((d) => d.field.key === entry.field.key)),
-      ...drafted,
-    ],
+    fields: [...job.fields.filter((entry) => !drafted.has(entry.field.key)), ...drafted.values()],
   };
   if (report) {
     verifyResume(doc, after, report, prior, !!files.tailored_resume);

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AppSettingsSchema,
+  ApplicationFacts,
   ApplicationStatusSchema,
   AtsSourceIdSchema,
   BoardFailureKindSchema,
@@ -504,6 +505,7 @@ export const CompleteOnboardingRequestSchema = z.object({
     sponsorshipLater: YesNoUnknownSchema.default("unknown"),
     willingToRelocate: YesNoUnknownSchema.default("unknown"),
     noticePeriod: z.string().trim().default(""),
+    ...ApplicationFacts,
     demographics: CandidateDemographicsSchema.default({}),
     targetRoles: z.array(z.string().trim().min(1)).default([]),
     discoveryRules: DiscoveryFilterRulesSchema.default({}),
@@ -594,6 +596,7 @@ export const UpdateProfileSettingsRequestSchema = z.object({
   sponsorshipLater: YesNoUnknownSchema.default("unknown"),
   willingToRelocate: YesNoUnknownSchema.default("unknown"),
   noticePeriod: z.string().trim().default(""),
+  ...ApplicationFacts,
   demographics: CandidateDemographicsSchema.default({}),
   education: z.array(EducationEntrySchema).default([]),
   skills: z.array(z.string().trim().min(1)).default([]),

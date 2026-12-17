@@ -34,7 +34,22 @@ export type FieldOptions = z.infer<typeof FieldOptionsSchema>;
 export const SchemaSourceSchema = z.enum(["api", "page", "profile"]);
 export type SchemaSource = z.infer<typeof SchemaSourceSchema>;
 
+export function profileLinks(profile: {
+  website: string;
+  linkedin: string;
+  github: string;
+}): string[] {
+  return [
+    ...new Set(
+      [profile.website, profile.linkedin, profile.github]
+        .map((link) => link.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 const FormFieldBaseShape = {
+  helpText: z.string().max(2000).optional(),
   /** The platform id when one exists (`question_67165648`), otherwise `fieldKeyForShape`. */
   key: z.string().min(1),
   label: z.string().min(1),
