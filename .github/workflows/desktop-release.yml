@@ -43,4 +43,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: apps/desktop/release
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.dmg *.zip latest-mac.yml *.blockmap
+        run: |
+          cp "Nightswatch-${GITHUB_REF_NAME#v}-arm64.dmg" Nightswatch-mac-arm64.dmg
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.dmg *.zip latest-mac.yml *.blockmap

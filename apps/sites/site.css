@@ -594,8 +594,7 @@ details {
   margin: 8px 0 24px;
   font-size: 15px;
 }
-.contact a,
-#start a {
+.contact a {
   font-size: 14px;
 }
 details + details {
@@ -747,30 +746,14 @@ dialog .round {
   width: 34px;
   height: 34px;
 }
-#start {
-  width: min(440px, 92vw);
-  padding: 32px;
-}
-#start img {
-  margin: auto;
-}
-#start h2 {
-  font-size: 30px;
+.mac-info {
+  display: block;
   margin-top: 12px;
+  font-size: 14px;
 }
-#start p {
-  margin: 14px 0 18px;
-  font-size: 15px;
-}
-#start hr {
-  border: 0;
-  border-top: 1px solid var(--line);
-  margin-block: 26px;
-}
-.installers .button {
-  display: flex;
-  overflow-wrap: anywhere;
-  margin-bottom: 12px;
+.mac-info a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 #viewer {
   background: #000;
@@ -1039,9 +1022,6 @@ dialog .round {
   }
   .end {
     padding-block: 26px;
-  }
-  #start {
-    padding: 26px 22px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

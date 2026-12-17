@@ -79,6 +79,17 @@ gallery.addEventListener("click", (event) => {
   viewer.showModal();
   image.parentElement.scrollTo(0, 0);
 });
+viewer.addEventListener("click", (event) => {
+  if (event.target !== viewer) return;
+  const rect = viewer.getBoundingClientRect();
+  if (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  )
+    viewer.close();
+});
 
 const providers = document.querySelectorAll(".providers button");
 const wires = document.querySelectorAll(".wires path");
@@ -92,66 +103,3 @@ function connect(provider) {
 }
 connect(document.querySelector('.providers [aria-pressed="true"]'));
 for (const provider of providers) provider.addEventListener("click", () => connect(provider));
-
-for (const dialog of document.querySelectorAll("dialog")) {
-  dialog.addEventListener("click", (event) => {
-    if (event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    if (
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom
-    )
-      dialog.close();
-  });
-}
-
-// Only contact GitHub on request. Always offer a self-hosted option and a
-// direct link to the release list, including before the first Mac release.
-const start = document.querySelector("#start");
-const statusText = start.querySelector('[role="status"]');
-const installers = start.querySelector(".installers");
-const repo = "gulkaran/nightswatch";
-async function getStarted(event) {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  installers.replaceChildren();
-  statusText.textContent = "Checking for a Mac build…";
-  start.showModal();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  start.onclose = () => controller.abort();
-  try {
-    const result = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      signal: controller.signal,
-    });
-    if (!result.ok && result.status !== 404) throw new Error("Release unavailable");
-    const release = result.ok ? await result.json() : { assets: [] };
-    const mac = release.assets.filter(
-      (item) =>
-        /\.(dmg|pkg)$/i.test(item.name) &&
-        item.browser_download_url.startsWith(`https://github.com/${repo}/releases/download/`),
-    );
-    if (controller.signal.aborted) return;
-    statusText.textContent = mac.length
-      ? "Choose an installer for your Mac."
-      : "The Mac app is coming soon. We’ll post the first build on GitHub.";
-    for (const asset of mac) {
-      const link = document.createElement("a");
-      link.className = "button primary";
-      link.textContent = asset.name;
-      link.href = asset.browser_download_url;
-      installers.append(link);
-    }
-  } catch {
-    if (start.open)
-      statusText.textContent =
-        "We couldn’t check for a Mac build. See the latest releases on GitHub.";
-  } finally {
-    clearTimeout(timer);
-  }
-}
-for (const link of document.querySelectorAll("[data-start]")) {
-  link.addEventListener("click", getStarted);
-}
