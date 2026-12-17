@@ -46,6 +46,7 @@ import {
 
 /** A form announces changes in bursts while a step renders; tell the panel once it settles. */
 const CHANGE_SETTLE_MS = 300;
+const MAX_DRAFT_ROUNDS = 5;
 
 type SubmitIntent = Extract<FrameEvent, { kind: "frame.submitting" }>;
 
@@ -168,7 +169,7 @@ async function fillTab(tabId: number, job: FrameJob, files: WireFiles) {
   }
   const { applicationId } = job;
   // A drafted choice can reveal another conditional question.
-  for (;;) {
+  for (let round = 0; round < MAX_DRAFT_ROUNDS; round += 1) {
     const count = replies.reduce((total, { reply }) => total + (reply?.pending ?? 0), 0);
     if (!count) break;
     const tab = await record(job, tabForms(replies));

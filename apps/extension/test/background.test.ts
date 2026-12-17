@@ -335,3 +335,32 @@ it("finishes every frame before drafting and reports progress with the first pas
   draft.resolve();
   expect(await result).toMatchObject({ ok: true, value: { uploadFailed: false } });
 });
+
+it("stops after five draft rounds and releases the tab queue when new questions keep appearing", async () => {
+  chrome.webNavigation.getAllFrames = vi.fn().mockResolvedValue([{ frameId: 0, url: frameUrl }]);
+  const job = {
+    applicationId: application.id,
+    source: "greenhouse" as const,
+    fields: [],
+    fileNames: {},
+  };
+  let rounds = 0;
+  probe.mockImplementation(async (_, { kind }) => {
+    if (kind === "frame.fill_drafts") rounds++;
+    return {
+      ok: true,
+      value: {
+        report: { ...report, passes: rounds + 1 },
+        supported: true,
+        confirmed: false,
+        pending: rounds < 6 ? 1 : 0,
+        uploadFailed: false,
+      },
+    };
+  });
+  const fill = send({ kind: "tab.fill", tabId: 17, job, files: {} });
+  const read = send({ kind: "tab.read", tabId: 17, job });
+  expect(await fill).toMatchObject({ ok: true, value: { forms: [{ report: { passes: 6 } }] } });
+  expect(await read).toMatchObject({ ok: true, value: { reached: true } });
+  expect(rounds).toBe(5);
+});
