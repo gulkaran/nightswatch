@@ -56,6 +56,7 @@ import {
   appSettings,
   applicationFields,
   applications,
+  assistantMessages,
   boards,
   candidateEvidenceBank,
   candidateProfiles,
@@ -64,6 +65,8 @@ import {
   connectionSecrets,
   jobPostings,
   knowledgeDocs,
+  linqPairingCodes,
+  notifications,
   onboardingAgentRuns,
   onboardingResumeSources,
   prepareJobs,
@@ -2147,6 +2150,9 @@ export function seedScenario(
     db.delete(onboardingAgentRuns).run();
     db.delete(onboardingResumeSources).run();
     db.delete(tailorTraces).run();
+    db.delete(notifications).run();
+    db.delete(assistantMessages).run();
+    db.delete(linqPairingCodes).run();
     db.delete(chatMessages).run();
     db.delete(traceSteps).run();
     db.delete(applicationFields).run();

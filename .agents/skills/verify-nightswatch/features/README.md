@@ -38,6 +38,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
+- [Linq, Raven and notifications](./linq.md) covers iMessage setup, contact download, private pairing, assistant routing and prompts, preferences and Gmail alert history.
 - [Gmail recruiting feed](./gmail.md) covers selective IMAP sync, linked emails, stage updates, review and dismissal with a local mailbox.
 - [Mission Control](./mission-control.md) covers daemon pause and resume, live SSE updates, sidebar filtering, and onboarding state.
 - [Dismiss and Dismiss company](./dismiss.md) covers `POST /api/postings/<id>/dismiss`, `POST /api/companies/dismiss`, `POST /api/postings/restore`, the `postings.dismissal_changed` SSE event, HTTP `409` for submitted applications, the **Recent Findings** dismiss buttons, the undo toast, and the **Dismissed** canvas badge.

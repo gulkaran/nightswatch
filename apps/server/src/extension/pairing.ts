@@ -8,12 +8,7 @@ import {
 import { asc, eq } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { extensionPairingCodes, extensionTokens } from "../db/schema.js";
-
-export const PAIRING_CODE_TTL_MS = 10 * 60_000;
-
-/** Unambiguous when read off a screen: no 0, O, 1, or I. 32 symbols, 5 bits each. */
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CODE_LENGTH = 8;
+import { generatePairingCode } from "../pairing-code.js";
 
 function sha256(value: string): string {
   return crypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -35,22 +30,18 @@ function toPairedExtension(row: typeof extensionTokens.$inferSelect): PairedExte
 
 /** Issues a fresh pairing code, replacing any code shown before. */
 export function createPairingCode(db: AppDatabase, now: Date = new Date()): ExtensionPairingCode {
-  const symbols = Array.from(
-    crypto.randomBytes(CODE_LENGTH),
-    (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length],
-  ).join("");
-  const code = `${symbols.slice(0, 4)}-${symbols.slice(4)}`;
+  const { code, expiresAt } = generatePairingCode(now);
   const row = {
     id: 1,
-    codeHash: sha256(symbols),
-    expiresAt: new Date(now.getTime() + PAIRING_CODE_TTL_MS).toISOString(),
+    codeHash: sha256(normalizeCode(code)),
+    expiresAt,
     createdAt: now.toISOString(),
   };
   db.insert(extensionPairingCodes)
     .values(row)
     .onConflictDoUpdate({ target: extensionPairingCodes.id, set: row })
     .run();
-  return { code, expiresAt: row.expiresAt };
+  return { code, expiresAt };
 }
 
 /**

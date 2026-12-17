@@ -23,6 +23,7 @@ export async function spawnCliExecutor(
   return new Promise<CliExecResult>((resolve, reject) => {
     const child = spawn(spec.command, spec.args, {
       cwd: options.cwd,
+      env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
     });
 

@@ -95,7 +95,7 @@ The collapsible sidebar holds the single list of application agents. Nightswatch
 
 ## Usage
 
-Select **Tokens**, **Est. cost**, or **Runs** to chart the last seven days, the last 30 days, or all recorded months. **By stage** uses the same five tasks as Model Routing. Each provider attempt counts as one run, including retries. History starts when tracking is installed.
+Select **Tokens**, **Est. cost**, or **Runs** to chart the last seven days, the last 30 days, or all recorded months. **By stage** uses the same six tasks as Model Routing. Each provider attempt counts as one run, including retries. History starts when tracking is installed.
 
 Costs use the provider's reported amount or an estimate at standard API rates. A plus sign marks a partial total. A dash means no run supplied that metric. **Remaining by plan** shows account-wide limits for enabled providers, independent of the selected dates.
 
@@ -135,9 +135,9 @@ Settings exposes ten configuration areas for the daemon and candidate profile.
 - **Profile** stores a single candidate profile in the initial build. It holds contact information, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
 - **Job Discovery** configures target roles, seniority, locations, remote and hybrid preferences, compensation, polling interval (default 15 minutes), how many days closed postings are kept before deletion (default 7), and optional daily submission cap.
 - **Appearance** selects light, dark, or custom themes with SF Pro typography and crisp density.
-- **Notifications** sends Linq alerts only when an application enters **Needs Your Input**. Email alerts and periodic recaps are out of scope for the initial build.
+- **Notifications** sends Linq alerts when an application enters **Needs Your Input** or Gmail detects a recruiting update. Interviews, assessments, possible offers and application blockers default on. Rejections and messages needing review default off. Raven can answer follow-up questions in the paired private chat.
 - **Providers** manages subscription CLIs (`codex`, `claude`, and `agy` OAuth) behind one provider interface. It displays install status, sign-in status, exact login commands, health checks, and token and run counts without dollar cost estimates. API keys and Ollama are excluded from the initial build.
-- **Stage Model Routing** assigns a provider, model, and reasoning effort to `extract_keywords`, `tailor_resume`, `draft_answers`, and the two onboarding stages.
+- **Stage Model Routing** assigns a provider, model, and reasoning effort to `extract_keywords`, `tailor_resume`, `draft_answers`, the two onboarding stages, and Raven (`assistant`).
 - **Prompts** displays and edits the system prompt for each stage, with a reset-to-default action.
 - **Connections** manages Gmail IMAP, Linq iMessage, job boards, company logos, the browser extension, and portfolio sources with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** shows whether logos come from logo.dev or the free Hunter API, and saves or clears a logo.dev publishable key. Saving, replacing, or clearing the key refreshes visible provider logos immediately. Other logos load on demand. Nightswatch never shows a saved key again. **Browser extension** issues pairing codes and lists paired browsers with **Revoke**.
 - **Schedules & Night Mode** stores recurring work windows and one-time sessions, each with a name, days or a date, a start time, an end time, and a time zone. No server code reads the windows yet.
