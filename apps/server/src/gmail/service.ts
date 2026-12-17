@@ -64,7 +64,6 @@ export async function testGmailConnection(db: AppDatabase): Promise<TestGmailCon
       : "Save a Gmail App Password before testing the connection";
     updateGmailConnectionStatus(db, {
       status: "error",
-      lastSyncAt: checkedAt,
       error: message,
     });
     return TestGmailConnectionResponseSchema.parse({
@@ -87,7 +86,6 @@ export async function testGmailConnection(db: AppDatabase): Promise<TestGmailCon
     const message = `Connected to ${gmail.imapHost}`;
     updateGmailConnectionStatus(db, {
       status: "connected",
-      lastSyncAt: checkedAt,
       error: null,
     });
     return TestGmailConnectionResponseSchema.parse({
@@ -104,7 +102,6 @@ export async function testGmailConnection(db: AppDatabase): Promise<TestGmailCon
     );
     updateGmailConnectionStatus(db, {
       status: "error",
-      lastSyncAt: checkedAt,
       error: message,
     });
     return TestGmailConnectionResponseSchema.parse({

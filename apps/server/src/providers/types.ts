@@ -8,6 +8,7 @@ export interface CliCommandSpec {
 }
 
 export interface CliExecOptions {
+  env?: NodeJS.ProcessEnv;
   timeoutMs: number;
   cwd?: string;
   killGraceMs?: number;

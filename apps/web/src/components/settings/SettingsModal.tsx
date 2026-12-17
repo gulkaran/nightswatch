@@ -45,15 +45,13 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AppearanceSettingsPage,
-  GeneralSettingsPage,
-  NotificationsSettingsPage,
-} from "./GeneralAppearancePages";
+import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import { AppearanceSettingsPage, GeneralSettingsPage } from "./GeneralAppearancePages";
+import { NotificationsSettingsPage } from "./NotificationsSettingsPage";
 import { JobDiscoverySettingsPage, ProfileSettingsPage } from "./ProfileDiscoveryPages";
 import {
   ModelRoutingSettingsPage,
+  type PromptChange,
   PromptsSettingsPage,
   ProvidersSettingsPage,
 } from "./ProvidersRoutingPromptsPages";
@@ -96,7 +94,8 @@ const NAV_ITEMS: readonly NavItem[] = [
     id: "notifications",
     label: "Notifications",
     icon: Bell,
-    keywords: "alerts linq imessage needs input blockers",
+    keywords:
+      "alerts linq imessage raven gmail interview assessment rejection offer needs review input blockers",
   },
   {
     id: "profile",
@@ -125,14 +124,15 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Model Routing",
     group: "Agents",
     icon: GitFork,
-    keywords: "models thinking effort stage extract keywords tailor draft answers autofill",
+    keywords:
+      "raven assistant models thinking effort stage extract keywords tailor draft answers autofill",
   },
   {
     id: "prompts",
     label: "Prompts",
     group: "Agents",
     icon: FileCode2,
-    keywords: "system prompt editor customize reset default",
+    keywords: "raven assistant system prompt editor customize reset default",
   },
   {
     id: "schedules",
@@ -146,9 +146,12 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Connections",
     group: "Automation",
     icon: Plug,
-    keywords: "gmail imap linq imessage job boards portfolio github linkedin",
+    keywords:
+      "gmail imap linq imessage raven assistant pairing job boards portfolio github linkedin",
   },
 ];
+
+export const OpenSettingsContext = createContext<(tab: SettingsTabId) => void>(() => {});
 
 export function SettingsModal({
   open,
@@ -165,6 +168,19 @@ export function SettingsModal({
   const [busyProvider, setBusyProvider] = useState<CliProvider | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const jumpToLinq = useRef(false);
+  useEffect(() => {
+    if (activeTab !== "connections" || !jumpToLinq.current) return;
+    jumpToLinq.current = false;
+    const content = contentRef.current;
+    if (!content) return;
+    const section = content.querySelector<HTMLElement>("#linq-connection");
+    if (!section) return;
+    content.scrollTop = section.offsetTop;
+    section.focus({ preventScroll: true });
+  }, [activeTab]);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const statusTimerRef = useRef<number | null>(null);
 
@@ -241,10 +257,17 @@ export function SettingsModal({
           settings: {
             ...prev.settings,
             ...patch,
+            notifications: { ...prev.settings.notifications, ...patch.notifications },
+            connections: {
+              ...prev.settings.connections,
+              ...patch.connections,
+              linq: { ...prev.settings.connections.linq, ...patch.connections?.linq },
+            },
           },
         };
       });
     },
+    onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
     onSuccess: (updated, patch) => {
       if (patch.timezone) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
@@ -333,24 +356,15 @@ export function SettingsModal({
     },
   });
 
-  const savePromptMutation = useMutation({
-    mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
-      updateStagePrompt(input.stage, { prompt: input.prompt }),
-    onSuccess: ({ entry }) => {
-      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-        prev
-          ? {
-              ...prev,
-              prompts: prev.prompts.map((item) => (item.stage === entry.stage ? entry : item)),
-            }
-          : prev,
-      );
+  const promptMutation = useMutation({
+    scope: { id: "stage-prompts" },
+    mutationFn: async ({ stage, prompt }: PromptChange) => {
+      const result = await (prompt === null
+        ? resetStagePrompt(stage)
+        : updateStagePrompt(stage, { prompt }));
+      return result.entry;
     },
-  });
-
-  const resetPromptMutation = useMutation({
-    mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
-    onSuccess: ({ entry }) => {
+    onSuccess: (entry, { prompt }) => {
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev
           ? {
@@ -359,7 +373,7 @@ export function SettingsModal({
             }
           : prev,
       );
-      flashSaved("Reset to default");
+      if (prompt === null) flashSaved("Reset to default");
     },
   });
 
@@ -624,7 +638,11 @@ export function SettingsModal({
             </div>
 
             <div className="flex items-center gap-3">
-              {statusMessage ? (
+              {appSettingsMutation.isError ? (
+                <span role="alert" className="text-xs text-error-foreground">
+                  Couldn’t save settings. Try again.
+                </span>
+              ) : statusMessage ? (
                 <span className="text-xs text-success-foreground">{statusMessage}</span>
               ) : null}
               <Button variant="ghost" size="icon-sm" aria-label="Close settings" onClick={onClose}>
@@ -633,7 +651,7 @@ export function SettingsModal({
             </div>
           </header>
 
-          <div className="flex-1 overflow-y-auto px-6 py-6">
+          <div ref={contentRef} key={activeTab} className="flex-1 overflow-y-auto px-6 py-6">
             {settingsQuery.isPending || !data ? (
               <div className="space-y-4">
                 <Skeleton className="h-5 w-32" />
@@ -645,7 +663,7 @@ export function SettingsModal({
                 Failed to load settings: {settingsQuery.error.message}
               </div>
             ) : (
-              <div className="mx-auto max-w-2xl">
+              <div className="relative mx-auto max-w-2xl">
                 {activeTab === "general" ? (
                   <GeneralSettingsPage
                     settings={data.settings}
@@ -665,6 +683,11 @@ export function SettingsModal({
 
                 {activeTab === "notifications" ? (
                   <NotificationsSettingsPage
+                    onOpenLinq={() => {
+                      jumpToLinq.current = true;
+                      setSearch("");
+                      setActiveTab("connections");
+                    }}
                     settings={data.settings}
                     isSaving={appSettingsMutation.isPending}
                     onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
@@ -728,15 +751,8 @@ export function SettingsModal({
                 {activeTab === "prompts" ? (
                   <PromptsSettingsPage
                     prompts={data.prompts}
-                    isResetting={resetPromptMutation.isPending}
-                    onSavePrompt={async (stage, prompt) => {
-                      const result = await savePromptMutation.mutateAsync({ stage, prompt });
-                      return result.entry;
-                    }}
-                    onResetPrompt={async (stage) => {
-                      const result = await resetPromptMutation.mutateAsync(stage);
-                      return result.entry;
-                    }}
+                    inFlight={promptMutation.isPending ? promptMutation.variables : undefined}
+                    onSavePrompt={promptMutation.mutateAsync}
                   />
                 ) : null}
 

@@ -14,10 +14,11 @@ import type {
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Globe, ImageIcon, Mail, MessageSquare, Plus, Save, Trash2 } from "lucide-react";
+import { Globe, ImageIcon, Mail, Plus, Save, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { ExtensionPairingSection } from "./ExtensionPairingSection";
 import { JobBoardsSection } from "./JobBoardsSection";
+import { LinqConnectionSection } from "./LinqConnectionSection";
 import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
 const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
@@ -558,12 +559,10 @@ export function ConnectionsSettingsPage({
 }) {
   const queryClient = useQueryClient();
   const [gmail, setGmail] = useState(settings.connections.gmail);
-  const [linq, setLinq] = useState(settings.connections.linq);
 
   useEffect(() => {
     setGmail(settings.connections.gmail);
-    setLinq(settings.connections.linq);
-  }, [settings.connections]);
+  }, [settings.connections.gmail]);
 
   const persistGmailDraft = async () => {
     const normalized: GmailConnectionConfig = {
@@ -574,7 +573,6 @@ export function ConnectionsSettingsPage({
     const updated = await updateAppSettings({
       connections: {
         gmail: normalized,
-        linq,
       },
     });
     queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
@@ -586,7 +584,6 @@ export function ConnectionsSettingsPage({
     onUpdateSettings({
       connections: {
         gmail,
-        linq,
       },
     });
   };
@@ -611,55 +608,12 @@ export function ConnectionsSettingsPage({
         onPersistGmail={persistGmailDraft}
       />
 
-      <SettingsSection title="iMessage (Linq)">
-        <SettingsRow
-          label="Blocker alerts & status queries"
-          description="Receive Needs Your Input notifications and ask status questions over iMessage."
-        >
-          <div className="flex items-center gap-2.5">
-            <MessageSquare className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            <Badge variant={linq.enabled ? "matched" : "secondary"}>
-              {linq.enabled ? "Configured" : "Disconnected"}
-            </Badge>
-            <SettingsToggle
-              checked={linq.enabled}
-              ariaLabel="Enable Linq iMessage"
-              onChange={(enabled) => setLinq((prev) => ({ ...prev, enabled }))}
-            />
-          </div>
-        </SettingsRow>
-
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="conn-linq-endpoint" className="text-xs font-medium text-foreground">
-              Linq webhook / API URL
-            </label>
-            <Input
-              id="conn-linq-endpoint"
-              size="sm"
-              value={linq.endpointUrl}
-              onChange={(event) =>
-                setLinq((prev) => ({ ...prev, endpointUrl: event.target.value }))
-              }
-              placeholder="https://api.linqapp.com/..."
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="conn-linq-recipient" className="text-xs font-medium text-foreground">
-              Recipient phone or handle
-            </label>
-            <Input
-              id="conn-linq-recipient"
-              size="sm"
-              value={linq.recipientHandle}
-              onChange={(event) =>
-                setLinq((prev) => ({ ...prev, recipientHandle: event.target.value }))
-              }
-              placeholder="+1 (555) 123-4567"
-            />
-          </div>
-        </div>
-      </SettingsSection>
+      <LinqConnectionSection
+        linq={settings.connections.linq}
+        keySaved={connectionSecrets.linq_api_key}
+        isSaving={isSaving}
+        onChange={(linq) => onUpdateSettings({ connections: { linq } })}
+      />
 
       <ExtensionPairingSection />
 

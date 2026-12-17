@@ -209,7 +209,7 @@ describe("HTTP API & SSE", () => {
       expect(report.stages.find((row) => row.stage === "draft_answers")).toMatchObject(
         report.totals,
       );
-      expect(report.stages).toHaveLength(5);
+      expect(report.stages).toHaveLength(6);
     } finally {
       await app.drainQueues();
       handle.close();

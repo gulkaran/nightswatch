@@ -46,6 +46,7 @@ export function getConnectionSecretsStatus(db: AppDatabase): ConnectionSecretsRe
   );
   return {
     connectionSecrets: {
+      linq_api_key: saved.has("linq_api_key"),
       logo_dev: saved.has("logo_dev"),
       gmail_app_password: saved.has("gmail_app_password"),
     },

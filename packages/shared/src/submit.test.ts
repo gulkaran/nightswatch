@@ -93,10 +93,12 @@ describe("ConnectionSecretsStatusSchema", () => {
     expect(
       ConnectionSecretsStatusSchema.parse({
         logo_dev: false,
+        linq_api_key: false,
         gmail_app_password: true,
       }),
     ).toEqual({
       logo_dev: false,
+      linq_api_key: false,
       gmail_app_password: true,
     });
     expect(

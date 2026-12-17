@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -19,10 +20,14 @@ import {
   DeleteKnowledgeDocResponseSchema,
   DismissCompanyRequestSchema,
   ExtensionPairingCodeSchema,
+  GmailReviewSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
   KnowledgeDocResponseSchema,
+  LinqPairingCodeResponseSchema,
+  LinqSendTestResponseSchema,
+  LinqTestResponseSchema,
   OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
@@ -116,9 +121,14 @@ import {
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
 import { createPairingCode, listPairedExtensions, revokeExtension } from "../extension/pairing.js";
+import { gmailFeed, reviewMessage } from "../gmail/feed.js";
 import { type pollGmailVerificationCode, testGmailConnection } from "../gmail/service.js";
+import { createGmailSync } from "../gmail/sync.js";
 import { type JobQueue, createJobQueue } from "../jobs/queue.js";
+import { createLinqService } from "../linq/service.js";
+import { ravenVCard } from "../linq/vcard.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
+import { createNotificationService, recentNotifications } from "../notifications/service.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
 import { discoveryRulesEqual } from "../pipeline/filter.js";
 import {
@@ -171,8 +181,8 @@ import {
   getStageModelRoute,
   listStageModelRoutes,
   listStagePrompts,
+  patchAppSettings,
   resetStagePrompt,
-  updateAppSettings,
   updateCandidateProfileSettings,
   updateGmailConnectionStatus,
   upsertStageModelRoute,
@@ -376,6 +386,12 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   prepareQueue.kick();
   submitQueue.kick();
 
+  const linq = createLinqService(db, eventBus, {
+    request: deps.fetchImpl,
+    runner: deps.structuredRunner,
+  });
+  const alerts = createNotificationService(db, linq.delivery);
+  const gmail = createGmailSync(db, eventBus);
   const rawScheduler = createPollScheduler({
     db,
     sqlite,
@@ -391,6 +407,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       baselinedRefilterAbort = null;
       await Promise.allSettled([
         rawScheduler.stop(),
+        gmail.stop(),
+        linq.stop(),
+        alerts.stop(),
         baselinedRefilterPromise ?? Promise.resolve(),
       ]);
       baselinedRefilterPromise = null;
@@ -398,6 +417,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   };
   if (deps.startScheduler) {
     scheduler.start();
+    linq.start();
+    alerts.start();
+    gmail.start();
   }
   const PROVIDER_CACHE_TTL_MS = 60_000;
   let cachedProviders: {
@@ -1420,7 +1442,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!parsed.success) {
       return c.json({ error: "Invalid settings payload", issues: parsed.error.issues }, 400);
     }
-    const updated = updateAppSettings(db, parsed.data);
+    const updated = patchAppSettings(db, parsed.data);
+    if (parsed.data.connections?.linq) linq.refresh();
     return c.json(updated, 200);
   });
 
@@ -1549,7 +1572,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         400,
       );
     }
-    setConnectionSecret(db, idParsed.data, parsed.data.value);
+    if (idParsed.data === "linq_api_key") linq.saveKey(parsed.data.value);
+    else setConnectionSecret(db, idParsed.data, parsed.data.value);
     if (idParsed.data === "logo_dev") {
       logos.clearCache();
     }
@@ -1561,6 +1585,57 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       });
     }
     return c.json(ConnectionSecretsResponseSchema.parse(getConnectionSecretsStatus(db)), 200);
+  });
+
+  app.get("/api/notifications", (c) => c.json(recentNotifications(db)));
+  app.post("/api/connections/linq/test", async (c) => {
+    const result = await linq.test();
+    if (!result) return c.json({ error: "Save a Linq API key first." }, 409);
+    return c.json(
+      LinqTestResponseSchema.parse({ ok: result.status === "connected", linq: result }),
+    );
+  });
+  app.post("/api/connections/linq/pairing-code", (c) => {
+    const code = linq.pairingCode();
+    if (!code) return c.json({ error: "Enable and test an unpaired Linq line first." }, 409);
+    c.header("Cache-Control", "no-store");
+    return c.json(LinqPairingCodeResponseSchema.parse(code), 201);
+  });
+  app.post("/api/connections/linq/send-test", async (c) => {
+    const channel = linq.delivery("linq");
+    if (!channel) return c.json({ error: "Pair Linq first." }, 409);
+    try {
+      await channel.send("Hi, it’s Raven. Your Nightswatch alerts are connected.", randomUUID());
+    } catch {
+      return c.json({ error: "Linq delivery failed." }, 502);
+    }
+    return c.json(LinqSendTestResponseSchema.parse({ ok: true }));
+  });
+  app.get("/api/connections/linq/raven.vcf", (c) => {
+    const number = getAppSettings(db).connections.linq.senderPhoneNumber;
+    if (!number) return c.json({ error: "Test Linq first." }, 409);
+    return c.body(ravenVCard(number), 200, {
+      "Content-Type": "text/vcard; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="Raven.vcf"',
+      "Cache-Control": "no-store",
+    });
+  });
+
+  app.get("/api/gmail", (c) => c.json(gmailFeed(db)));
+
+  app.post("/api/gmail/sync", async (c) => {
+    const error = await gmail.sync();
+    if (error) return c.json({ error }, 409);
+    return c.json(gmailFeed(db));
+  });
+
+  app.post("/api/gmail/:id/review", async (c) => {
+    const body = await readJsonBody(c);
+    const review = GmailReviewSchema.safeParse(body.ok ? body.data : null);
+    if (!review.success) return c.json({ error: "Invalid Gmail review" }, 400);
+    if (!reviewMessage(db, eventBus, c.req.param("id"), review.data))
+      return c.json({ error: "Message or application not found" }, 404);
+    return c.json(gmailFeed(db));
   });
 
   app.post("/api/connections/gmail/test", async (c) => {
