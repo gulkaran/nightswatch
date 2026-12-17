@@ -3,8 +3,7 @@ import { pathToFileURL } from "node:url";
 import { AttentionSnapshotSchema } from "@nightswatch/shared";
 import { BrowserWindow, Menu, Notification, app, ipcMain, shell } from "electron";
 import { createAttention } from "./attention";
-import { connection, readConnection, saveConnection, webUrl } from "./connection";
-import type { Connection } from "./connection";
+import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
 import { focusWindow, navigation, partition } from "./window";
 

@@ -4,8 +4,9 @@ import { promisify } from "node:util";
 
 export function extractPath(output: string) {
   const [, value] = output.split("\x1eNIGHTSWATCH_PATH=");
-  const end = value?.indexOf("\x1e") ?? -1;
-  return end > 0 ? value?.slice(0, end) : undefined;
+  if (!value) return undefined;
+  const end = value.indexOf("\x1e");
+  return end > 0 ? value.slice(0, end) : undefined;
 }
 
 export async function shellPath(shell = userInfo().shell ?? "/bin/zsh") {
