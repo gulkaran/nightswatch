@@ -101,6 +101,11 @@ function restoreLater(el: HTMLElement): void {
   }
 }
 
+export function flashVerified(el: HTMLElement) {
+  outline(el, "verified");
+  restoreLater(el);
+}
+
 /** Gives every field the last walk left outlined its own style back. */
 export function clearFlags(doc: Document): void {
   for (const el of queryAllDeep<HTMLElement>(doc, `[${FLAG_ATTRIBUTE}]`)) {
@@ -134,8 +139,7 @@ export function visibleWalk(options: WalkOptions): (step: FillStep) => void {
     if (needsAttention(status)) {
       outline(target, "flagged");
     } else {
-      outline(target, "verified");
-      restoreLater(target);
+      flashVerified(target);
     }
     options.onProgress({ key: step.field.key, label: step.field.label, status });
   };

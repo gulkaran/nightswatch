@@ -1,8 +1,8 @@
+// @vitest-environment jsdom
 import { type FieldAnswer, type FormField, UNRESOLVED_ANSWER } from "@nightswatch/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FillReply, FrameEvent, FrameJob, FrameRequest, Reply } from "../src/lib/messages.js";
 import { unwrap } from "../src/lib/messages.js";
-// @vitest-environment jsdom
 import { deferred } from "./deferred.js";
 
 const job: FrameJob = {
@@ -38,7 +38,44 @@ function send(request: FrameRequest) {
 const requests = vi.fn();
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 
+let root: ShadowRoot;
+let animate: FrameRequestCallback;
 beforeEach(async () => {
+  const attach = Element.prototype.attachShadow;
+  vi.spyOn(Element.prototype, "attachShadow").mockImplementation(function (this: Element, options) {
+    root = attach.call(this, options);
+    return root;
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (entries: { target: Element; isIntersecting: boolean }[]) => void,
+      ) {}
+      observe(target: Element) {
+        this.callback([{ target, isIntersecting: true }]);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    animate = cb;
+    return 1;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  HTMLElement.prototype.checkVisibility = () => true;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ x: 60, y: 80, width: 250, height: 46 }),
+  );
   document.body.innerHTML = `<form id="application-form">
     <div class="field"><label for="first_name">First Name*</label><input id="first_name" name="first_name"></div>
     <div class="field"><label for="question_9">Why us?*</label><textarea id="question_9" name="question_9"></textarea></div>
@@ -73,7 +110,8 @@ beforeEach(async () => {
   vi.resetModules();
   await import("../src/content.js");
 });
-afterEach(() => {
+afterEach(async () => {
+  await send({ kind: "frame.read", job });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -124,6 +162,12 @@ it("finishes profile, conditional fields and the tailored PDF before a pending d
   expect(input("last_name").value).toBe("Lovelace");
   expect(input("resume").files?.[0]?.name).toBe("Ada.pdf");
   expect(input("question_9").value).toBe("");
+  animate(0);
+  expect(root.querySelectorAll("button")).toHaveLength(1);
+  const badge = root.querySelector("button");
+  expect(badge?.title).toBe("Drafting answer…");
+  expect(badge?.disabled).toBe(true);
+  expect(badge?.hidden).toBe(false);
   input("first_name").value = "Augusta";
   draft.resolve([{ key: "question_9", answer: answer("Your team.") }]);
   const completed = await finish;
@@ -136,4 +180,164 @@ it("finishes profile, conditional fields and the tailored PDF before a pending d
     }),
   );
   expect(completed.pending).toBe(0);
+  expect(badge?.title).toBe("Edit with Nightswatch AI");
+  expect(badge?.disabled).toBe(false);
+  expect(input("question_9").style.outline).toContain("solid");
+});
+
+it("reads AI answers without filling, isolates chat, and revises the live textarea with native events", async () => {
+  const form = document.querySelector("form") as HTMLFormElement;
+  const control = input("question_9");
+  control.value = "The prepared answer";
+  input("first_name").value = "Ada";
+  const children = [...form.querySelectorAll("*")];
+  const revision = deferred<unknown>();
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.field_chat")
+      return { messages: [{ role: "user", content: "Earlier instruction" }] };
+    if (event.kind === "frame.revise_field") return revision.promise;
+  });
+  const fields = [
+    { field: why, answer: answer(control.value) },
+    {
+      field: { ...why, key: "first_name", kind: "text" as const, label: "First name" },
+      answer: answer("Ada", "profile"),
+    },
+  ];
+  await send({ kind: "frame.read", job: { ...job, fields } });
+  animate(0);
+  expect(document.querySelectorAll("nightswatch-field-overlays")).toHaveLength(1);
+  expect(root.host.parentElement).toBe(document.documentElement);
+  expect(root.querySelectorAll("button")).toHaveLength(1);
+  expect(root.querySelector("img")?.getAttribute("src")).toBe("nightswatch-crow.png");
+  root.querySelector("button")?.click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Earlier instruction"));
+  const prompt = root.querySelector("textarea") as HTMLTextAreaElement;
+  expect(prompt.placeholder).toBe("Ask for an edit…");
+  expect([...form.querySelectorAll("*")]).toEqual(children);
+  expect((await send({ kind: "frame.read", job: { ...job, fields } })).report?.fields).toHaveLength(
+    3,
+  );
+  control.value = "A manual edit.";
+  const events: string[] = [];
+  for (const name of ["input", "change"]) control.addEventListener(name, () => events.push(name));
+  const setter = vi.fn();
+  Object.defineProperty(control, "value", {
+    configurable: true,
+    get: Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.get,
+    set: setter,
+  });
+  prompt.value = "Make it direct";
+  prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }));
+  expect(requests).not.toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "frame.revise_field" }),
+  );
+  prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+  expect(requests).toHaveBeenCalledWith({
+    kind: "frame.revise_field",
+    applicationId: "app",
+    fieldKey: why.key,
+    edit: { instruction: "Make it direct", fieldLabel: "Why us?", currentText: "A manual edit." },
+  });
+  expect(root.querySelector<HTMLButtonElement>('[aria-label="Send edit"]')?.disabled).toBe(true);
+  revision.resolve({
+    text: "Revised.",
+    answer: answer("Revised."),
+    messages: [
+      { role: "user", content: "Make it direct" },
+      { role: "assistant", content: "Revised." },
+    ],
+  });
+  await vi.waitFor(() => expect(control.value).toBe("Revised."));
+  expect(setter).not.toHaveBeenCalled();
+  expect(events).toEqual(["input", "change"]);
+  expect(prompt.value).toBe("");
+  expect(root.querySelector('[role="log"]')?.textContent).toBe("Make it directRevised.");
+  root.querySelector<HTMLButtonElement>(".undo")?.click();
+  await vi.waitFor(() => expect(control.value).toBe("A manual edit."));
+  expect(events).toEqual(["input", "change", "input", "change"]);
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(root.querySelector('[role="dialog"]')).toBeNull();
+  expect([...form.querySelectorAll("*")]).toEqual(children);
+});
+
+it("fills stored AI text immediately, skips deterministic and non-text fields, and switches between questions", async () => {
+  const form = document.querySelector("form") as HTMLFormElement;
+  const extra = [
+    "Last name",
+    "Email",
+    "Phone",
+    "Location",
+    "Gender",
+    "Consent",
+    "Salary",
+    "Tell us more",
+  ];
+  const fields: FrameJob["fields"] = [{ field: why, answer: answer("I build tools.") }];
+  for (const [index, label] of extra.entries()) {
+    const key = `q${index}`;
+    form.insertAdjacentHTML(
+      "beforeend",
+      `<div class="field"><label for="${key}">${label}</label><input name="${key}" id="${key}"></div>`,
+    );
+    fields.push({
+      field: { ...why, key, label, kind: "text" },
+      answer: answer("Example", label === "Tell us more" ? "ai" : "profile"),
+    });
+  }
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") return profile(event.fields);
+    if (event.kind === "frame.field_chat") return { messages: [] };
+  });
+  await send({ kind: "frame.fill", job: { ...job, fields }, files });
+  animate(0);
+  expect(input("question_9").value).toBe("I build tools.");
+  expect(requests).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "frame.draft" }));
+  const badges = [...root.querySelectorAll("button")];
+  expect(badges).toHaveLength(2);
+  badges[0]?.click();
+  badges[1]?.click();
+  expect(root.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  expect(root.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Tell us more");
+  form.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(root.querySelector('[role="dialog"]')).toBeNull();
+  input("q7").remove();
+  input("question_9").getBoundingClientRect = () =>
+    DOMRect.fromRect({ x: 0, y: 10000, width: 300, height: 60 });
+  window.dispatchEvent(new Event("scroll"));
+  animate(0);
+  expect(root.querySelectorAll("button")).toHaveLength(1);
+  expect(root.querySelector("button")?.hidden).toBe(true);
+});
+
+it("clears processing on a failed draft and leaves the profile and PDF intact", async () => {
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") return profile(event.fields);
+    if (event.kind === "frame.draft") throw new Error("Draft unavailable");
+  });
+  await send({ kind: "frame.fill", job, files });
+  const result = await send({ kind: "frame.fill_drafts", applicationId: job.applicationId, files });
+  expect(result.draftError).toBe("Draft unavailable");
+  expect(document.querySelector("nightswatch-field-overlays")).toBeNull();
+  expect(input("first_name").value).toBe("Ada");
+  expect(input("resume").files?.[0]?.name).toBe("Ada.pdf");
+});
+
+it("keeps text the person typed while a draft was in flight", async () => {
+  const draft = deferred<{ key: string; answer: FieldAnswer }[]>();
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") return profile(event.fields);
+    if (event.kind === "frame.draft") return draft.promise;
+  });
+  await send({ kind: "frame.fill", job, files });
+  const finish = send({ kind: "frame.fill_drafts", applicationId: job.applicationId, files });
+  input("question_9").value = "My own answer";
+  draft.resolve([{ key: why.key, answer: answer("The AI draft") }]);
+  const result = await finish;
+  expect(input("question_9").value).toBe("My own answer");
+  expect(result.report?.fields.find(({ field }) => field.key === why.key)).toMatchObject({
+    observed: { kind: "text", text: "My own answer" },
+    expected: { kind: "text", text: "The AI draft" },
+    status: "mismatch",
+  });
 });

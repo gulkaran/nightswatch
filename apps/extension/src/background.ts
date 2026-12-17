@@ -236,7 +236,14 @@ function announceChange(tabId: number): void {
 
 type FieldRequest = Extract<
   FrameEvent,
-  { kind: "frame.resolve_profile" | "frame.draft" | "frame.field_chat" | "frame.revise_field" }
+  {
+    kind:
+      | "frame.resolve_profile"
+      | "frame.draft"
+      | "frame.field_chat"
+      | "frame.revise_field"
+      | "frame.debugger_attach";
+  }
 >;
 
 async function handleField(
@@ -246,6 +253,11 @@ async function handleField(
   const { applicationId } = event;
   if ((await tabState(tabId))?.applicationId !== applicationId)
     throw new Error("The application changed");
+  if (event.kind === "frame.debugger_attach") {
+    const path = await saveToDisk(event.file, applicationId);
+    await setFilesWithDebugger(tabId, { attribute: ATTACH_MARKER, value: event.marker }, path);
+    return null;
+  }
   const connection = pairedConnection(await loadConnection());
   if (!connection) throw new Error("Pair the extension first");
   switch (event.kind) {
@@ -484,25 +496,12 @@ chrome.runtime.onMessage.addListener(
           sendResponse,
         );
       case "frame.debugger_attach":
-        return respond(
-          (async () => {
-            if ((await tabState(tabId))?.applicationId !== event.applicationId)
-              throw new Error("The application changed");
-            const path = await saveToDisk(event.file, event.applicationId);
-            await setFilesWithDebugger(
-              tabId,
-              { attribute: ATTACH_MARKER, value: event.marker },
-              path,
-            );
-            return null;
-          })(),
-          sendResponse,
-        );
       case "frame.resolve_profile":
       case "frame.revise_field":
       case "frame.field_chat":
       case "frame.draft":
         return respond(handleField(tabId, event), sendResponse);
+      case "frame.revised":
       case "frame.step":
         // For the panel, which shows the walk's progress.
         return false;

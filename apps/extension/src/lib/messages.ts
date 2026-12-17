@@ -136,6 +136,7 @@ export type FrameEvent =
   | { kind: "frame.confirmed" }
   /** The number of form controls changed: a step or a conditional question appeared. */
   | { kind: "frame.controls_changed" }
+  | { kind: "frame.revised"; applicationId: string; key: string; answer: FieldAnswer }
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
   /** The person pressed the employer's submit: the form as it was sent. */
   | { kind: "frame.submitting"; applicationId?: string; report: FillReport | null }
@@ -156,6 +157,7 @@ export interface FrameEventResponses {
   "frame.confirmed": null;
   "frame.controls_changed": null;
   "frame.step": null;
+  "frame.revised": null;
   "frame.submitting": null;
   "frame.debugger_attach": null;
   "frame.resolve_profile": ResolveProfileResponse;

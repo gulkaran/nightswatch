@@ -30,7 +30,7 @@ import {
   bytesFromBase64,
   tellExtension,
 } from "./messages.js";
-import { clearFlags, needsAttention, outline, visibleTarget } from "./walk.js";
+import { clearFlags, flashVerified, needsAttention, outline, visibleTarget } from "./walk.js";
 
 const RESUME: AnswerValue = { kind: "file", asset: "tailored_resume" };
 /** How long a resume handed over by the debugger may take to upload. */
@@ -81,7 +81,7 @@ export function flagReport(
   layout: BoardLayout,
   job: FrameJob,
   report: FillReport,
-  pending?: ReadonlySet<string>,
+  pending?: ReadonlyMap<string, string | undefined>,
 ): void {
   clearFlags(doc);
   const attention = new Set(
@@ -126,7 +126,7 @@ export async function fillFrame(
   job: FrameJob,
   files: WireFiles,
   options: Pick<FillPlan, "draft" | "draftUnresolved" | "shouldFill" | "onStep"> & {
-    pending?: ReadonlySet<string>;
+    pending?: ReadonlyMap<string, string | undefined>;
   },
 ): Promise<FrameFill> {
   const layout = layoutFor(job);
@@ -266,7 +266,7 @@ export async function attachInFrame(
   ) {
     const held = heldResume(doc, job);
     if (held) uploads.set(held, job.applicationId);
-    outline(target, "verified");
+    flashVerified(target);
     return { kind: "verified" };
   }
   outline(target, "flagged");
@@ -299,7 +299,7 @@ export async function awaitUpload(doc: Document, job: FrameJob): Promise<boolean
     ) {
       const held = heldResume(doc, job);
       if (held) uploads.set(held, job.applicationId);
-      outline(visibleTarget(widgetAnchor(found.entry.page.widget)), "verified");
+      flashVerified(visibleTarget(widgetAnchor(found.entry.page.widget)));
       return true;
     }
     if (Date.now() > deadline) {

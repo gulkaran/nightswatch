@@ -699,7 +699,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
   const hasForm = (current.tab?.forms.length ?? 0) > 0;
   const busy = current.busy !== null;
   const autofilling = current.busy?.action === "autofill";
-  const missing = missingFields(onScreen(current), current.attempted);
+  const missing = autofilling ? [] : missingFields(onScreen(current), current.attempted);
   const appPath = `/apps/${encodeURIComponent(application.id)}`;
 
   const autofillButton = h(
@@ -836,6 +836,12 @@ async function mount() {
       void readForms();
     } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
       void rematch();
+    } else if (message.kind === "frame.revised" && sender.tab?.id === tabId) {
+      const current = prepared();
+      if (current?.application.id === message.applicationId) {
+        const entry = current.application.fields.find(({ field }) => field.key === message.key);
+        if (entry) entry.answer = message.answer;
+      }
     } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
       const current = prepared();
       if (current?.busy && current.application.id === message.applicationId) {

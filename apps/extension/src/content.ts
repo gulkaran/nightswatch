@@ -4,6 +4,7 @@ import {
   queryAllDeep,
   submissionConfirmed,
 } from "@nightswatch/form-driver";
+import { syncOverlays } from "./lib/field-overlay.js";
 import {
   fillFrame,
   flagReport,
@@ -100,6 +101,7 @@ function watch(): void {
       timer = null;
       observeTrees();
       const next = countControls();
+      updateOverlays();
       if (next !== count) {
         count = next;
         announce({ kind: "frame.controls_changed" });
@@ -147,12 +149,23 @@ document.addEventListener("click", submitIntent, true);
 document.addEventListener("submit", submitIntent, true);
 
 // Remember the text as drafting starts so an answer typed while waiting wins.
-let pending = new Map<string, string | undefined>();
+const pending = new Map<string, string | undefined>();
+
+function updateOverlays() {
+  if (!currentJob) return;
+  syncOverlays(currentJob, pending, (key, answer) => {
+    const entry = currentJob?.fields.find(({ field }) => field.key === key);
+    if (entry && answer && currentJob) {
+      entry.answer = answer;
+      announce({ kind: "frame.revised", applicationId: currentJob.applicationId, key, answer });
+    }
+    announce({ kind: "frame.controls_changed" });
+  });
+}
 
 async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Promise<FillReply> {
   const { applicationId } = job;
-  const previous = pending;
-  pending = new Map();
+  const previous = new Map(pending);
   if (drafting) {
     const fields = job.fields
       .filter(({ field }) => previous.has(field.key))
@@ -164,11 +177,11 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
       if (answer) entry.answer = answer;
     }
   }
-  const waiting = new Set<string>();
+  pending.clear();
   let wroteResume = false;
   const filled = await fillFrame(document, job, files, {
     draftUnresolved: !drafting,
-    pending: waiting,
+    pending,
     draft: async (gaps) => {
       const fields = gaps.map((field) => ({ ...field, source: "page" as const }));
       const resolved = await tellExtension({
@@ -176,11 +189,24 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
         applicationId,
         fields,
       });
-      for (const key of resolved.pendingAiKeys) waiting.add(key);
+      if (resolved.pendingAiKeys.length) {
+        const keys = new Set(resolved.pendingAiKeys);
+        for (const {
+          field,
+          page: { widget },
+        } of reconciled(document, layoutFor(job), job) ?? []) {
+          if (keys.has(field.key))
+            pending.set(
+              field.key,
+              widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
+            );
+        }
+        updateOverlays();
+      }
       return resolved.fields.map(({ field, answer }) => ({ key: field.key, answer }));
     },
     shouldFill: ({ field, page, gap }) => {
-      if (waiting.has(field.key)) return false;
+      if (pending.has(field.key)) return false;
       if (!drafting || gap) {
         if (field.kind === "file") wroteResume = true;
         return true;
@@ -198,17 +224,7 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
   });
   currentJob = filled.job;
   let { reply } = filled;
-  for (const {
-    field,
-    page: { widget },
-  } of reconciled(document, layoutFor(currentJob), currentJob) ?? []) {
-    if (waiting.has(field.key)) {
-      pending.set(
-        field.key,
-        widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
-      );
-    }
-  }
+  updateOverlays();
   let uploadFailed = false;
   const file = files.tailored_resume;
   if (
@@ -239,15 +255,18 @@ async function handle(request: FrameRequest): Promise<FrameResponses[FrameReques
       return await fillPass(currentJob, request.files, true);
     } catch (error) {
       pending.clear();
+      updateOverlays();
       const reply = readFrame(document, currentJob);
       if (reply.report) flagReport(document, layoutFor(currentJob), currentJob, reply.report);
       return { ...reply, pending: 0, uploadFailed: false, draftError: errorText(error) };
     }
   }
+  pending.clear();
   currentJob = request.job;
   watch();
   switch (request.kind) {
     case "frame.read":
+      updateOverlays();
       return readFrame(document, request.job);
     case "frame.fill":
       return fillPass(request.job, request.files, false);
