@@ -23,6 +23,7 @@ function senderDomain(from: string) {
 }
 
 function employer(domain: string, candidate: Candidate) {
+  if (domain === "recruiting.facebook.com") return candidate.domain === "metacareers.com";
   return (
     !!candidate.domain && (domain === candidate.domain || domain.endsWith(`.${candidate.domain}`))
   );
