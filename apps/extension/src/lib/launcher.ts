@@ -19,7 +19,7 @@ const routes: [RegExp, RegExp][] = [
   [/^(?!www\.|api\.|login\.)[a-z0-9-]+\.icims\.com$/, /^\/(?:careers-home\/)?jobs\/(\d+)(?:\/|$)/],
   [/^jobs\.jobvite\.com$/, /^\/[^/]+\/job\/([a-zA-Z0-9]+)\/?$/],
   [/^(?!www\.)[a-z0-9-]+\.applytojob\.com$/, /^\/apply\/([a-zA-Z0-9]+)(?:\/[^/]+)?\/?$/],
-  [/^(?:(?:www|account)\.)?amazon\.jobs$/, /\/jobs\/(\d+)(?:\/|$)/],
+  [/^(?:(?:(?:www|account)\.)?amazon\.jobs|atoz\.amazon)$/, /\/jobs\/(?:job\/)?(\d+)(?:\/|$)/],
   [
     /^(?:(?:www|careers)\.)?google\.com$/,
     /^(?:\/about\/careers\/applications(?:\/u\/\d+)?)?\/jobs\/results\/(\d+)(?:-[^/]*)?\/?$/,
@@ -29,7 +29,7 @@ const routes: [RegExp, RegExp][] = [
   [/^www\.uber\.com$/, /^\/[a-z-]+\/[a-z-]+\/careers\/list\/(\d+)\/?$/i],
   [
     /^(?:www\.)?(?:meta|facebook)careers\.com$/,
-    /^\/(?:profile\/job_details|jobs|v2\/jobs)\/(\d+)\/?$/,
+    /^\/(?:profile\/(?:job_details|create_application)|jobs|v2\/jobs)\/(\d+)\/?$/,
   ],
 ];
 
