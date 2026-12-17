@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ApplicationField } from "./form.js";
+import { type ApplicationField, E164PhoneSchema } from "./form.js";
 import { ResumeDiffHunkSchema, ResumeDocumentSchema } from "./resume-document.js";
 import type { SubmitRunStatus } from "./submit.js";
 
@@ -1019,14 +1019,23 @@ export const GmailConnectionConfigSchema = z.object({
 });
 export type GmailConnectionConfig = z.infer<typeof GmailConnectionConfigSchema>;
 
+export const LinqPhoneSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/[\p{Zs}().\p{Pd}]/gu, ""))
+  .pipe(E164PhoneSchema);
+export const LinqRecipientSchema = z
+  .string()
+  .trim()
+  .pipe(z.union([z.literal(""), LinqPhoneSchema]));
+
 export const LinqConnectionConfigSchema = z.object({
   enabled: z.boolean().default(false),
-  senderPhoneNumber: z.string().nullable().default(null),
+  senderPhoneNumber: E164PhoneSchema.nullable().default(null),
   chatId: z.string().nullable().default(null),
   pairedAt: z.string().datetime().nullable().default(null),
   assistantEnabled: z.boolean().default(true),
-  recipientHandle: z.string().default(""),
-
+  recipientHandle: LinqRecipientSchema.default(""),
   status: ConnectionStatusSchema.default("disconnected"),
   lastTestedAt: z.string().datetime({ offset: true }).nullable().default(null),
   error: z.string().nullable().default(null),

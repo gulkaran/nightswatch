@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import { E164PhoneSchema } from "@nightswatch/shared";
 
 const photo = readFileSync(new URL("../../assets/raven.png", import.meta.url)).toString("base64");
 export function ravenVCard(senderPhoneNumber: string) {
-  if (!/^\+[1-9]\d{6,14}$/.test(senderPhoneNumber)) throw new Error("Invalid sender number");
+  E164PhoneSchema.parse(senderPhoneNumber);
   const image = `PHOTO;ENCODING=b;TYPE=PNG:${photo}`;
   return [
     "BEGIN:VCARD",

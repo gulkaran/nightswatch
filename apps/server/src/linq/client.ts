@@ -1,16 +1,14 @@
+import { LinqPhoneSchema } from "@nightswatch/shared";
 import { z } from "zod";
 import { ravenVCard } from "./vcard.js";
 
 const base = "https://api.linqapp.com/api/partner/v3";
-const lines = z.object({
-  phone_numbers: z.array(
-    z.object({
-      phone_number: z.string().regex(/^\+[1-9]\d{6,14}$/),
-      line_status: z.string(),
-      line_type: z.string(),
-    }),
-  ),
+const activeLine = z.object({
+  phone_number: LinqPhoneSchema,
+  line_status: z.literal("ACTIVE"),
+  line_type: z.literal("iMessage"),
 });
+const lines = z.object({ phone_numbers: z.array(activeLine.nullable().catch(null)) });
 const upload = z.object({
   attachment_id: z.string(),
   upload_url: z.string().url().startsWith("https://"),
@@ -18,7 +16,7 @@ const upload = z.object({
 });
 const receipt = z.object({
   chat_id: z.string(),
-  message: z.object({ id: z.string(), delivery_status: z.string() }),
+  message: z.object({ delivery_status: z.string().min(1) }),
 });
 type Part = { type: "text"; value: string } | { type: "media"; attachment_id: string };
 
@@ -39,21 +37,18 @@ export function createLinqClient(token: string, request: typeof fetch = fetch) {
       message: { parts, idempotency_key: key, preferred_service: "iMessage" },
     });
     const sent = receipt.parse(await res.json());
-    if (sent.chat_id !== chatId || sent.message.delivery_status === "failed")
+    if (sent.chat_id !== chatId || sent.message.delivery_status.toLowerCase() === "failed")
       throw new Error("Linq send failed");
-    return sent.message.id;
   }
   return {
     async testConnection(preferred?: string | null) {
       const res = await api("/phone_numbers", "GET");
       const available = lines
         .parse(await res.json())
-        .phone_numbers.filter(
-          (line) => line.line_status === "ACTIVE" && line.line_type === "iMessage",
-        );
-      const line = available.find((l) => l.phone_number === preferred) ?? available[0];
+        .phone_numbers.flatMap((line) => (line ? [line.phone_number] : []));
+      const line = preferred && available.includes(preferred) ? preferred : available[0];
       if (!line) throw new Error("No active iMessage line");
-      return line.phone_number;
+      return line;
     },
     sendMessage: (chatId: string, text: string, key?: string) =>
       send(chatId, [{ type: "text", value: text }], key),
@@ -83,4 +78,3 @@ export function createLinqClient(token: string, request: typeof fetch = fetch) {
     },
   };
 }
-export type LinqClient = ReturnType<typeof createLinqClient>;

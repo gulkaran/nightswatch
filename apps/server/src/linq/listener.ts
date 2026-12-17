@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { LinqPhoneSchema } from "@nightswatch/shared";
 import { z } from "zod";
 
-const phone = z.string().regex(/^\+[1-9]\d{6,14}$/);
 const inbound = z.object({
   event_type: z.literal("message.received"),
   data: z.object({
@@ -15,13 +15,13 @@ const inbound = z.object({
     chat: z.object({
       id: z.string().min(1),
       is_group: z.literal(false),
-      owner_handle: z.object({ handle: phone, is_me: z.literal(true) }),
+      owner_handle: z.object({ handle: LinqPhoneSchema, is_me: z.literal(true) }),
     }),
-    sender_handle: z.object({ handle: phone, is_me: z.literal(false) }),
+    sender_handle: z.object({ handle: LinqPhoneSchema, is_me: z.literal(false) }),
     parts: z.array(z.object({ type: z.string(), value: z.unknown() })),
   }),
 });
-export function parseInbound(raw: unknown) {
+function parseInbound(raw: unknown) {
   const event = inbound.safeParse(raw);
   if (!event.success) return null;
   const { chat, sender_handle, parts, id } = event.data.data;

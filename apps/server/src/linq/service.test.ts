@@ -140,8 +140,12 @@ it("parses CLI pretty JSON amid noise, ignoring groups, outbound and malformed e
     id: "inbound",
     direction: "inbound",
     service: "iMessage",
-    chat: { id: "private", is_group: false, owner_handle: { handle: line, is_me: true } },
-    sender_handle: { handle: sender, is_me: false },
+    chat: {
+      id: "private",
+      is_group: false,
+      owner_handle: { handle: "+1 (202) 555-0101", is_me: true },
+    },
+    sender_handle: { handle: "+1 202.555.0102", is_me: false },
     parts: [{ type: "text", value: inbound.text }],
   };
   const event = { event_type: "message.received", data };
@@ -153,6 +157,26 @@ it("parses CLI pretty JSON amid noise, ignoring groups, outbound and malformed e
   read(JSON.stringify({ ...event, event_type: "message.sent" }));
   JSON.stringify(event, null, 2).split("\n").forEach(read);
   expect(receive.mock.calls).toEqual([[inbound]]);
+});
+
+it("keeps the paired line when other Linq entries are unavailable or malformed", async () => {
+  const { service, pair, request } = setup();
+  await pair();
+  request.mockResolvedValueOnce(
+    Response.json({
+      phone_numbers: [
+        { line_status: "INACTIVE" },
+        { line_status: "ACTIVE", line_type: "iMessage", phone_number: "invalid" },
+        { line_status: "ACTIVE", line_type: "iMessage", phone_number: sender },
+        { line_status: "ACTIVE", line_type: "iMessage", phone_number: "+1 (202) 555‑0101" },
+      ],
+    }),
+  );
+  expect(await service.test()).toMatchObject({
+    status: "connected",
+    senderPhoneNumber: line,
+    chatId: chat.chatId,
+  });
 });
 
 it("binds a single active code to the configured private chat, uploads Raven and rejects other senders, lines, chats and replays", async () => {
@@ -176,7 +200,7 @@ it("binds a single active code to the configured private chat, uploads Raven and
   await service.receive({ ...inbound, text: code, sender: line });
   await service.receive({ ...inbound, text: code, line: sender });
   expect(sent).toHaveLength(0);
-  await service.receive({ ...inbound, text: code });
+  await service.receive({ ...inbound, text: code.toLowerCase().replace("-", " – ") });
   expect(db.select().from(linqPairingCodes).get()).toBeUndefined();
   expect(uploaded()).toContain("FN:Raven\r\n");
   expect(uploaded()).toContain("PHOTO;ENCODING=b;TYPE=PNG:iVBOR");
@@ -348,6 +372,10 @@ it("protects server-owned settings, tests the saved key and exposes pairing, vCa
     expect(card.headers.get("content-type")).toContain("text/vcard");
     expect(await card.text()).toContain("ORG:Nightswatch");
     await service.receive({ ...inbound, text: code });
+    const recipient = (recipientHandle: string) =>
+      api("settings", "PATCH", { connections: { linq: { recipientHandle } } });
+    expect((await recipient("()-")).status).toBe(400);
+    expect((await recipient("+1 (202) 555.0102")).status).toBe(200);
     expect((await post("send-test")).status).toBe(200);
     const raw = await (await api("settings")).text();
     expect(raw).not.toContain("test-key");

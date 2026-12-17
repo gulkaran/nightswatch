@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { LinqConnectionConfig } from "@nightswatch/shared";
 import { and, eq, gt } from "drizzle-orm";
 import { remember } from "../assistant/history.js";
@@ -7,6 +7,7 @@ import type { AppDatabase } from "../db/client.js";
 import { linqPairingCodes as codes } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import type { DeliveryChannel } from "../notifications/types.js";
+import { generatePairingCode } from "../pairing-code.js";
 import type { StructuredProviderRunner } from "../providers/types.js";
 import { getAppSettings, updateAppSettings } from "../settings/index.js";
 import { getConnectionSecret, setConnectionSecret } from "../settings/secrets.js";
@@ -87,12 +88,7 @@ export function createLinqService(
   function pairingCode() {
     const { senderPhoneNumber, enabled, chatId } = config();
     if (!enabled || !token() || !senderPhoneNumber || chatId) return null;
-    const symbols = Array.from(
-      randomBytes(8),
-      (n) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[n % 32],
-    ).join("");
-    const code = `${symbols.slice(0, 4)}-${symbols.slice(4)}`;
-    const expiresAt = new Date(Date.now() + 600000).toISOString();
+    const { code, expiresAt } = generatePairingCode();
     const row = { id: 1, hash: hash(code), expiresAt };
     db.insert(codes).values(row).onConflictDoUpdate({ target: codes.id, set: row }).run();
     return { code, expiresAt, senderPhoneNumber };
@@ -110,9 +106,7 @@ export function createLinqService(
           ...row.metadata,
         });
       },
-      send: async (text, id) => {
-        await client(key).sendMessage(chatId, text, id);
-      },
+      send: (text, id) => client(key).sendMessage(chatId, text, id),
     };
   }
   async function receive(message: Inbound) {
@@ -127,16 +121,15 @@ export function createLinqService(
       return;
     const api = client(key);
     const chat = { channel: "linq", chatId: message.chatId } as const;
-    const isCode = /^[a-z0-9]{4}-[a-z0-9]{4}$/i.test(message.text);
+    const code = message.text.replace(/\p{Zs}*\p{Pd}\p{Zs}*/u, "-").toUpperCase();
+    const isCode = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code);
     if (!state.chatId) {
       if (!isCode) return;
       const pairedAt = new Date().toISOString();
       const paired = db.transaction((tx) => {
         const used = tx
           .delete(codes)
-          .where(
-            and(eq(codes.hash, hash(message.text.toUpperCase())), gt(codes.expiresAt, pairedAt)),
-          )
+          .where(and(eq(codes.hash, hash(code)), gt(codes.expiresAt, pairedAt)))
           .run();
         if (!used.changes) return false;
         updateAppSettings(tx, {

@@ -61,7 +61,7 @@ const restrictedCli: CliExecutor = async (spec, options) => {
   ])
     delete env[key];
   const args = [...spec.args];
-  args.splice(1, 0, ...flags);
+  args.splice(spec.command === "codex" ? 1 : 0, 0, ...flags);
   try {
     return await spawnCliExecutor({ ...spec, args }, { ...options, cwd, env });
   } finally {

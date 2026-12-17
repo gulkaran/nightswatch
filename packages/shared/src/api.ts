@@ -20,6 +20,7 @@ import {
   JobPostingSchema,
   KnowledgeDocSchema,
   LinqConnectionConfigSchema,
+  LinqPhoneSchema,
   NeedsInputReasonSchema,
   NotificationKindSchema,
   NotificationPreferencesSchema,
@@ -583,14 +584,11 @@ export const UpdateAppSettingsRequestSchema = z.object({
   connections: z
     .object({
       gmail: ConnectionsConfigSchema.shape.gmail.removeDefault().optional(),
-      linq: LinqConnectionConfigSchema.pick({ enabled: true, assistantEnabled: true })
-        .extend({
-          recipientHandle: z
-            .string()
-            .trim()
-            .transform((v) => v.replace(/[ ()-]/g, ""))
-            .pipe(z.string().regex(/^(?:\+[1-9]\d{6,14})?$/)),
-        })
+      linq: LinqConnectionConfigSchema.pick({
+        enabled: true,
+        assistantEnabled: true,
+        recipientHandle: true,
+      })
         .partial()
         .optional(),
     })
@@ -685,7 +683,7 @@ export type LinqTestResponse = z.infer<typeof LinqTestResponseSchema>;
 export const LinqPairingCodeResponseSchema = z.object({
   code: z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
   expiresAt: z.string().datetime(),
-  senderPhoneNumber: z.string(),
+  senderPhoneNumber: LinqPhoneSchema,
 });
 export type LinqPairingCodeResponse = z.infer<typeof LinqPairingCodeResponseSchema>;
 export const LinqSendTestResponseSchema = z.object({ ok: z.literal(true) });
