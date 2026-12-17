@@ -9,7 +9,7 @@ it("canonicalizes a server origin", () => {
     mode: "remote",
     origin: "https://home.test",
   });
-  expect(connection("http://[::1]:3000")?.origin).toBe("http://[::1]:3000");
+  expect(connection("http://[::1]:3000")).toEqual({ mode: "remote", origin: "http://[::1]:3000" });
 });
 
 it.each([
@@ -25,11 +25,13 @@ it.each([
   42,
 ])("rejects %s", (value) => expect(connection(value)).toBeNull());
 
-it("restores only valid remote settings", () => {
+it("restores valid local and remote settings", () => {
   const dir = mkdtempSync(join(tmpdir(), "desktop-"));
   try {
     const file = join(dir, "connection.json");
     expect(readConnection(file)).toBeNull();
+    saveConnection(file, { mode: "local" });
+    expect(readConnection(file)).toEqual({ mode: "local" });
     const value = { mode: "remote", origin: "http://localhost:3000" } as const;
     saveConnection(file, value);
     expect(readConnection(file)).toEqual(value);
