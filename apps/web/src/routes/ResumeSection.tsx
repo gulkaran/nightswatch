@@ -3,6 +3,7 @@ import { ResumePdfPreview } from "@/components/ResumePdfPreview";
 import { TailorTraceWaterfall } from "@/components/TailorTraceWaterfall";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { API_ENDPOINTS, fetchTailorTrace, queryKeys, tailorApplicationResume } from "@/lib/api";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
 import type { TailorTraceSnapshot } from "@nightswatch/shared";
@@ -195,31 +196,12 @@ export function ResumeSection() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div
-            role="tablist"
-            aria-label="Resume view mode"
-            className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5"
-          >
-            {resumeTabs.map(({ id, label, icon: Icon }) =>
-              id === "trace" && !activeTrace ? null : (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === id}
-                  onClick={() => setActiveTab(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    view === id
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  {label}
-                </button>
-              ),
-            )}
-          </div>
+          <SegmentedTabs
+            label="Resume view mode"
+            tabs={resumeTabs.filter(({ id }) => id !== "trace" || activeTrace)}
+            value={view}
+            onChange={setActiveTab}
+          />
 
           {view === "trace" && activeTrace ? (
             <TailorTraceWaterfall trace={activeTrace} />

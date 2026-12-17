@@ -82,6 +82,7 @@ export NIGHTSWATCH_PLAYWRIGHT="$PWD/apps/server/node_modules/playwright-core"
 W="$S/web-live.mjs"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/settings" settings General "Auto Prepare"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/connections" settings Connections
+node "$W" "$RUN_DIR" "$EVIDENCE_DIR/raven" raven-prompt
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/findings" findings Ramp
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/canvas" canvas app-ramp-senior-fe
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/answers" answers
@@ -90,7 +91,7 @@ node "$W" "$RUN_DIR" "$EVIDENCE_DIR/prepare" prepare "<exact title>" "<collapsed
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/submit" submit "Data Engineer"
 ```
 
-Choose one command per check. The first opens and cancels the warning with Auto Prepare initially off. The next five use manual-review. Omit the company label on expanded groups. Prepare can spend quota. Submit only runs on ready-to-submit with the Greenhouse loopback map from [Submit Runner](features/submit-runner.md). The driver records screenshots, ARIA snapshots and mutation responses. Re-read the application or findings after a mutation.
+Choose one command per check. The first opens and cancels the warning with Auto Prepare initially off. The next six use manual-review. The Raven command checks a single autosave and resets the default prompt. Omit the company label on expanded groups. Prepare can spend quota. Submit only runs on ready-to-submit with the Greenhouse loopback map from [Submit Runner](features/submit-runner.md). The driver records screenshots, ARIA snapshots and mutation responses. Re-read the application or findings after a mutation.
 
 Cached npx Playwright 1.66 may lack the matching Chromium build. The web driver launches installed Chrome with `channel: "chrome"`. Use `--channel chrome` for form-driver-live and `--executable` pointing to a cached Chromium for extension-live. See [the extension recipe](features/extension.md).
 
@@ -123,6 +124,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
 - **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
+- **Connections > Linq (iMessage)** offers **Already have an account** and **New to Linq**. **Notifications** holds six switches and recent alerts. **Model Routing** and **Prompts** both include **Raven Assistant**. See [Linq, Raven and notifications](features/linq.md).
 - **Gmail** opens `/gmail`. Use **Connect Gmail** or **Sync now**, **Needs review**, **Review** and **Edit**. Submitted applications have a **Linked emails** link. See [Gmail](features/gmail.md).
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
@@ -140,6 +142,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
 
+- `POST /api/connections/linq/test` verifies an active line. The same prefix serves `POST /pairing-code`, `GET /raven.vcf` and `POST /send-test`. Check pairing changes with `linq.updated` and re-read `GET /api/settings`. Read alert history with `GET /api/notifications`.
 - `GET $BASE_URL/api/gmail` returns recruiting emails and submitted applications. `POST /api/gmail/sync` reads the inbox. `POST /api/gmail/<id>/review` links or dismisses a message. Watch for `gmail.updated` and, when a stage changes, `application.updated`.
 - `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists (each summary carries `postingUrl` and `submitStatus`, the status of its latest submit run), and every open, undismissed, filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
 - `POST $BASE_URL/api/postings/<id>/application` returns the posting's application ID and creates it on first call (HTTP `201`, then `200`).
@@ -166,7 +169,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
-- `GET $BASE_URL/api/events` streams `connected`, `gmail.updated`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
+- `GET $BASE_URL/api/events` streams `connected`, `gmail.updated`, `linq.updated`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
 
@@ -177,7 +180,7 @@ Save every proof artifact inside `$EVIDENCE_DIR` (outside `$RUN_DIR`) so teardow
 Follow these proof standards on every verification run:
 
 - Exercise the real user path through the built server and web bundle. Never substitute unit tests or direct SQL writes for a runtime check.
-- Capture both the action and the resulting state. For mutations, record the request payload, the response body, the live SSE frame when emitted, and a second read-only request that proves SQLite persistence.
+- Capture both the action and the resulting state. Omit secrets and active pairing codes from all evidence, including command lines and screenshots. For mutations, record the request payload, the response body, the live SSE frame when emitted, and a second read-only request that proves SQLite persistence.
 - Capture `doctor` JSON output at the start of the run to record the server version, auth mode, and schema version.
 - For UI checks, save an ARIA snapshot or rendered HTML check plus screenshots where a browser is available.
 - Record the scenario name and feature ID with the artifacts. If a precondition is missing in the seed data, report a failure instead of weakening the check.
