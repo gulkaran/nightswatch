@@ -24,6 +24,7 @@ const server = serve(
     port: config.port,
   },
   (info) => {
+    config.port = info.port;
     const schemaVersion = getSchemaVersion(dbHandle.sqlite);
     const startupLine = {
       event: "server.started",
