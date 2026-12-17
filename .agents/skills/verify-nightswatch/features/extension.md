@@ -4,6 +4,7 @@ The Chrome extension (`apps/extension`, Manifest V3) finishes an application in 
 
 ## Sub-features
 
+- `xt-board` verifies a live posting with an isolated synthetic application, a guarded browser and a JSON scorecard.
 - `xt-pair`: the options page takes **Nightswatch address**, **Pairing code**, and **This browser's name**. **Pair** trades the code for a token, kept in `chrome.storage.local`. The status line `#connection-status` polls `GET /api/extension/status` every 3 seconds and reads `Connected to <address> as <name>.`, or says the token was revoked, refused (HTTP `403`, wrong extension id), or unreachable. **Forget this pairing** drops the token.
 - `xt-status`: `GET /api/extension/status` returns `{extension: {id, deviceName, pairedAt, lastUsedAt}}` for a paired token and HTTP `401` once Settings revokes it.
 - `xt-match` sends the posting and frame URLs to `/api/extension/match`. Verify the company, job title, available location, salary and age, then **Prepare Application** or **Autofill**.
@@ -61,6 +62,24 @@ node "$L" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday" \
   Set `CHROMIUM` to the cached executable above. Check `submitted-application.json` for Country and Phone Device Type as choices with option IDs, and `primaryQuestionnaire--q3` with Yes/No options and profile answer `{"kind":"choice","optionIds":["No"]}`. Check the attachment on step two, `verified` for q3 in `fill-reports-after-autofill-3.json`, and three steps in `submitted-request-reports.json`.
 
 - **Check the Workday prompt.** On a fresh Acme seed, run the command above with `--steps autofill` to capture step one. Save `{"value":{"kind":"search_choice","query":"LinkedIn","accept":["LinkedIn Jobs"]}}` with `PATCH /api/applications/app-acme-senior-swe/fields/source--source`. Repeat with `--steps autofill` on the same instance. Require the **LinkedIn Jobs** chip and a verified observation for `source--source`. The page handler requires native `keyCode` 13 from the extension.
+
+### Live board sweep
+
+Use this standalone recipe for any of the 18 sources. It replaces the database copy and Prepare steps above. Run `pnpm run build` once from the repository root and use Node 24. Set `CHROMIUM` to Chrome for Testing if necessary. Each invocation creates its own Chrome profile, loopback port, migrated `onboarded` snapshot, paused daemon, prepared posting, test PDF and CLI doubles. The script checks all three provider paths before it pairs through the options page.
+
+```bash
+S=.agents/skills/verify-nightswatch/scripts
+node --test "$S/board-guard.test.mjs"
+node "$S/verify-board.mjs" --source "$SOURCE" --url "$POSTING_URL" \
+  --out-dir "$EVIDENCE_DIR" --title "$TITLE" --company "$COMPANY" \
+  --external-id "$EXTERNAL_ID" --board-token "$BOARD_TOKEN" --timeout-ms 45000
+```
+
+Only `--source`, `--url` and `--out-dir` are required. Pass the original HTTPS posting URL. For the local sweep, choose one row from the flat array in `/tmp/nightswatch-board-sweep/targets.json` and pass its `source`, `url`, `title`, `company`, `externalId` and `boardToken` verbatim. Give each parallel worker a new output directory outside the repository. The timeout covers the live drive. Launch, pairing, evidence capture and teardown take additional time.
+
+- **Safety.** The driver can open Apply and Workday’s Apply Manually, then presses only the extension’s Autofill. It cancels submit events and submit clicks, disables native form submission, blocks page service workers and closes WebSockets. External GET, HEAD and OPTIONS requests load the page. Only explicit JSON queries on recognized hosts can use POST. Every GraphQL batch member must pass, and redirects are refused. Uploads get a local receipt. Other writes abort. Never sign in, solve a challenge or retry with the guard removed.
+- **Evidence.** Check `doctor.json`, `audit.json` (pairing, Autofill, request decisions, local application status and teardown), `page.png`, `panel.yml` when present and `scorecard.json`. A completed run can still report an absent form, a login wall, a CAPTCHA or unverified answers. A nonzero exit means the drive or setup failed. Check any evidence already written.
+- **Interpretation.** Field statuses and typed values come from the extension’s session reports. Controls detected without a report are unresolved. Failure snippets retain structural markup up to 600 characters, including pre-fill markup if a widget vanished. A verified resume means local attachment. `uploadRequestObserved` records a mocked upload. The provider double supplies fixed text and leaves unknown choices unresolved. `aiFields.count` counts persisted AI answers. `overlayButtonCount` counts top-document badges and `hostMutations` counts child-list changes inside forms during Autofill, including the employer’s own rendering.
 
 ### Gem and other generic boards
 
