@@ -1,6 +1,6 @@
 ---
 name: verify-nightswatch
-description: "Verify the Nightswatch web UI, HTTP API, SSE stream, and SQLite persistence against an isolated running instance of the built server. Use before marking backend, database, or frontend work complete, or when reproducing a UI or API regression."
+description: "Verify the Nightswatch macOS Electron app, web UI, HTTP API, SSE stream, and SQLite persistence against an isolated running instance of the built server. Use before marking backend, database, or frontend work complete, or when reproducing a UI or API regression."
 ---
 
 # Verify Nightswatch
@@ -72,6 +72,28 @@ BASE_URL="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(proc
 
 Drive Nightswatch through its real user routes and API endpoints. Do not call internal database functions or test-only shortcuts during verification.
 
+### macOS desktop
+
+Use [the desktop recipe](features/desktop.md) on a Mac with Chrome. Run this block in a subshell after the workspace build. It creates a fresh Remote seed and checks Chrome, Electron and the packaged Local app.
+
+```bash
+(
+  set -e
+  S=.agents/skills/verify-nightswatch/scripts
+  RUN_DIR="$(mktemp -d)"
+  EVIDENCE_DIR="$PWD/artifacts/desktop-$(date +%s)"
+  node "$S/control-nightswatch.mjs" launch --scenario manual-review --auth-mode token \
+    --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"
+  trap 'node "$S/control-nightswatch.mjs" stop --run-dir "$RUN_DIR"' EXIT
+  node "$S/control-nightswatch.mjs" doctor --run-dir "$RUN_DIR" > "$EVIDENCE_DIR/doctor.json"
+  node "$S/desktop-live.mjs" "$RUN_DIR" "$EVIDENCE_DIR/desktop"
+  pnpm run desktop:pack
+  node apps/desktop/scripts/smoke-package.mjs "$EVIDENCE_DIR/package"
+)
+```
+
+Report native banner delivery separately from the simulated click. The update check simulates release events and install handoff.
+
 ### Local Playwright drivers
 
 Use the installed server dependency from the repository root:
@@ -83,15 +105,15 @@ W="$S/web-live.mjs"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/settings" settings General "Auto Prepare"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/connections" settings Connections
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/raven" raven-prompt
-node "$W" "$RUN_DIR" "$EVIDENCE_DIR/findings" findings Ramp
+node "$W" "$RUN_DIR" "$EVIDENCE_DIR/findings" findings "Product Engineer, Notion AI"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/canvas" canvas app-ramp-senior-fe
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/answers" answers
-node "$W" "$RUN_DIR" "$EVIDENCE_DIR/dismiss" dismiss "Product Engineer, Notion AI" "Notion, 3 roles"
-node "$W" "$RUN_DIR" "$EVIDENCE_DIR/prepare" prepare "<exact title>" "<collapsed company button label>"
+node "$W" "$RUN_DIR" "$EVIDENCE_DIR/dismiss" dismiss "Product Engineer, Notion AI"
+node "$W" "$RUN_DIR" "$EVIDENCE_DIR/prepare" prepare "<exact title>"
 node "$W" "$RUN_DIR" "$EVIDENCE_DIR/submit" submit "Data Engineer"
 ```
 
-Choose one command per check. The first opens and cancels the warning with Auto Prepare initially off. The next six use manual-review. The Raven command checks a single autosave and resets the default prompt. Omit the company label on expanded groups. Prepare can spend quota. Submit only runs on ready-to-submit with the Greenhouse loopback map from [Submit Runner](features/submit-runner.md). The driver records screenshots, ARIA snapshots and mutation responses. Re-read the application or findings after a mutation.
+Choose one command per check. The first opens and cancels the warning with Auto Prepare initially off. The next six use manual-review. The Raven command checks a single autosave and resets the default prompt. Use a fresh finding for Prepare. Prepare can spend quota. Submit only runs on ready-to-submit with the Greenhouse loopback map from [Submit Runner](features/submit-runner.md). The driver records screenshots, ARIA snapshots and mutation responses. Re-read the application or findings after a mutation.
 
 Cached npx Playwright 1.66 may lack the matching Chromium build. The web driver launches installed Chrome with `channel: "chrome"`. Use `--channel chrome` for form-driver-live and `--executable` pointing to a cached Chromium for extension-live. See [the extension recipe](features/extension.md).
 
@@ -126,7 +148,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Nightswatch address` with button `Copy Nightswatch address`, output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
 - **Connections > Linq (iMessage)** offers **Already have an account** and **New to Linq**. **Notifications** holds six switches and recent alerts. **Model Routing** and **Prompts** both include **Raven Assistant**. See [Linq, Raven and notifications](features/linq.md).
 - **Gmail** opens `/gmail`. Use **Connect Gmail** or **Sync now**, **Needs review**, **Review** and **Edit**. Submitted applications have a **Linked emails** link. See [Gmail](features/gmail.md).
-- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
+- `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, open a row for **Prepare Application** or use `Dismiss <title>` on the row. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
 - `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`.

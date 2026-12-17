@@ -34,14 +34,13 @@ Prepare never submits anything.
   2. A sensitive gate stops EEO, government ID, authorization, sponsorship, and residence questions from ever reaching the model. The profile answers them, or they stay `unresolved`.
   3. One model call drafts the rest. It is limited to each choice field's option ids and may reply `unresolved`. Every valid answer, including an essay, is ready.
 - `prepare-auto`: a poll after first sync queues each new passing posting while Auto Prepare is on and reports them in `queuedPrepareIds`. With Auto Prepare off, nothing is queued.
-- `prepare-ui` shows the job state in three places:
-  - Each **Recent Findings** row has button `Prepare <title>` and a **Queued**, **Preparing**, or **Prepare failed** badge.
+- `prepare-ui` shows the job state in two places:
   - The canvas **Application context** card has button **Prepare** or **Prepare again**, with the last error.
   - The sidebar **Working** group shows **Queued to prepare**, then the running stage (such as **Tailoring resume**), or **Prepare failed**.
 
 ## How to get to it (user POV)
 
-- Hover a row under **Recent Findings** on `/` and click **Prepare <title>**.
+- Open a finding under **Recent Findings** and click **Prepare Application**.
 - Open `/apps/<id>` and click **Prepare** (or **Prepare again** after a failure) in the context card.
 - Turn on **Auto Prepare** in **Settings > General** and click **Scan now**.
 - Call `POST /api/postings/<id>/prepare`.
@@ -58,9 +57,8 @@ Preconditions:
 
 Steps:
 
-- **Queue from the UI.** Open `$BASE_URL/`, hover a Greenhouse finding, and click **Prepare <title>**.
+- **Queue from the UI.** Open `$BASE_URL/`, open a Greenhouse finding, and click **Prepare Application**.
   - The `POST /api/postings/<id>/prepare` response is HTTP `202` with `{applicationId, prepare: {status: "queued", attempts: 0}}`.
-  - The row badge reads **Queued**, then **Preparing**.
   - `GET /api/mission-control` lists the application in `working` with `prepareStatus` set to `queued` or `running`.
 - **Queue over HTTP with SSE.** Run `node .agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs sse-probe --run-dir "$RUN_DIR" --timeout-ms 8000 --trigger-cmd 'curl -fsS -X POST "$NIGHTSWATCH_BASE_URL/api/postings/<postingId>/prepare"' > "$EVIDENCE_DIR/prepare-sse.json"`.
   - The output holds `application.updated` frames with `status: "working"`.

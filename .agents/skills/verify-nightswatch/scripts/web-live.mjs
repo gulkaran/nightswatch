@@ -233,12 +233,18 @@ try {
     if ((await query.inputValue()) || (await chip.count()))
       throw new Error("Cleared filters returned");
   } else if (action === "findings") {
-    await role("button", `Dismiss company ${name}`).waitFor();
+    await role("button", `Dismiss ${name}`).waitFor();
   } else if (["prepare", "dismiss", "submit"].includes(action)) {
-    if (toggle)
-      await page.getByRole("button", { name: toggle, exact: true, expanded: false }).click();
-    const target = button(`${action[0].toUpperCase() + action.slice(1)} ${name}`);
-    await page.getByRole("listitem").filter({ has: target }).last().hover();
+    const row = page
+      .getByRole("listitem")
+      .filter({ has: button(`${action === "submit" ? "Submit" : "Dismiss"} ${name}`) });
+    await row.hover();
+    if (action === "prepare") await row.getByRole("button").filter({ hasText: name }).click();
+    const target =
+      action === "prepare"
+        ? button("Prepare Application")
+        : button(`${action === "submit" ? "Submit" : "Dismiss"} ${name}`);
+    await target.waitFor();
     await capture("before");
     const response = page.waitForResponse(
       (r) =>
