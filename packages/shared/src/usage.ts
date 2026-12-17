@@ -17,7 +17,12 @@ export type UsageTotals = z.infer<typeof UsageTotalsSchema>;
 export const UsageResponseSchema = z.object({
   totals: UsageTotalsSchema,
   series: z.array(UsageTotalsSchema.extend({ date: z.string().date() })),
-  stages: z.array(UsageTotalsSchema.extend({ stage: RoutableStageSchema })),
+  stages: z.array(
+    UsageTotalsSchema.extend({
+      stage: RoutableStageSchema,
+      providers: z.array(UsageTotalsSchema.extend({ provider: CliProviderSchema })),
+    }),
+  ),
 });
 export type UsageResponse = z.infer<typeof UsageResponseSchema>;
 

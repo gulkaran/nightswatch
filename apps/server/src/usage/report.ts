@@ -67,6 +67,7 @@ export function usageReport(db: AppDatabase, range: UsageRange, now = new Date()
     .select({
       date: bucket,
       stage: aiUsage.stage,
+      provider: aiUsage.provider,
       runs: count(),
       tokens: sql<number>`total(${aiUsage.inputTokens}) + total(${aiUsage.outputTokens})`,
       costUsd: sql<number>`total(${aiUsage.costUsd})`,
@@ -75,13 +76,20 @@ export function usageReport(db: AppDatabase, range: UsageRange, now = new Date()
     })
     .from(aiUsage)
     .where(monthly ? undefined : gte(aiUsage.recordedAt, start.toISOString()))
-    .groupBy(bucket, aiUsage.stage)
+    .groupBy(bucket, aiUsage.stage, aiUsage.provider)
     .orderBy(bucket)
     .all();
 
   const totals = emptyTotals();
   const stages = new Map(
-    RoutableStageSchema.options.map((stage) => [stage, { stage, ...emptyTotals() }]),
+    RoutableStageSchema.options.map((stage) => [
+      stage,
+      {
+        stage,
+        ...emptyTotals(),
+        providers: CliProviderSchema.options.map((provider) => ({ provider, ...emptyTotals() })),
+      },
+    ]),
   );
   const series = new Map<string, UsageTotals & { date: string }>();
   const cursor = monthly ? new Date(`${rows[0]?.date ?? dateKey(now)}T00:00:00`) : start;
@@ -96,8 +104,19 @@ export function usageReport(db: AppDatabase, range: UsageRange, now = new Date()
     add(totals, row);
     const stage = stages.get(row.stage);
     const point = series.get(row.date);
-    if (stage) add(stage, row);
+    if (stage) {
+      add(stage, row);
+      const provider = stage.providers.find((item) => item.provider === row.provider);
+      if (provider) add(provider, row);
+    }
     if (point) add(point, row);
   }
-  return { totals, stages: [...stages.values()], series: [...series.values()] };
+  return {
+    totals,
+    stages: [...stages.values()].map((stage) => ({
+      ...stage,
+      providers: stage.providers.filter((item) => item.runs > 0),
+    })),
+    series: [...series.values()],
+  };
 }

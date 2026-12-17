@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
 import { STAGE_META } from "@/lib/stages";
 import { formatCompactTokens } from "@/lib/tokens";
-import type { UsageRange, UsageResponse, UsageTotals } from "@nightswatch/shared";
+import type { CliProvider, UsageRange, UsageResponse, UsageTotals } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useState } from "react";
@@ -161,11 +161,23 @@ function UsageChart({
   );
 }
 
+const providerColors: Record<CliProvider, string> = {
+  codex: "bg-teal-600 dark:bg-teal-400",
+  claude: "bg-orange-500 dark:bg-orange-400",
+  agy: "bg-blue-600 dark:bg-blue-400",
+};
+
 function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
+  const peak = Math.max(0, ...stages.map((stage) => stage.costUsd));
   return (
     <section>
       <h2 className="mb-3 text-sm font-semibold">By stage</h2>
-      <table aria-label="Usage by stage" className="w-full text-right text-xs @sm:text-[13px]">
+      {peak > 0 && (
+        <p className="mb-2 text-[13px] text-muted-foreground">
+          Bars compare estimated cost by provider.
+        </p>
+      )}
+      <table aria-label="Usage by stage" className="w-full text-right text-[13px]">
         <thead className="text-xs text-muted-foreground">
           <tr>
             <th scope="col" className="text-left font-normal">
@@ -178,20 +190,61 @@ function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
             ))}
           </tr>
         </thead>
-        <tbody>
-          {stages.map((row) => (
-            <tr key={row.stage} title={detail(row)} className="hover:bg-accent/50">
-              <th scope="row" className="py-3 text-left font-medium">
-                {STAGE_META[row.stage].label}
+        {stages.map((stage) => (
+          <tbody key={stage.stage} aria-label={STAGE_META[stage.stage].label}>
+            <tr title={detail(stage)} className="font-medium hover:bg-accent/50">
+              <th scope="rowgroup" className="pb-1 pt-4 text-left font-medium">
+                {STAGE_META[stage.stage].label}
               </th>
               {metrics.map(([key]) => (
-                <td key={key} className="whitespace-nowrap pl-2">
-                  {figure(row, key)}
+                <td key={key} className="whitespace-nowrap pb-1 pl-2 pt-4">
+                  {figure(stage, key)}
                 </td>
               ))}
             </tr>
-          ))}
-        </tbody>
+            {stage.costUsd > 0 && (
+              <tr>
+                <td colSpan={metrics.length + 1} className="py-1">
+                  <div
+                    aria-hidden="true"
+                    className="flex h-1.5 overflow-hidden rounded-full bg-accent"
+                  >
+                    {stage.providers.map(({ provider, costUsd }) => (
+                      <span
+                        key={provider}
+                        className={providerColors[provider]}
+                        style={{ width: `${(costUsd / peak) * 100}%` }}
+                      />
+                    ))}
+                  </div>
+                </td>
+              </tr>
+            )}
+            {stage.providers.map((row) => (
+              <tr
+                key={row.provider}
+                title={detail(row)}
+                className="text-foreground/75 hover:bg-accent/50"
+              >
+                <th scope="row" className="py-1 text-left font-normal">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mr-2 inline-block size-2 rounded-full",
+                      providerColors[row.provider],
+                    )}
+                  />
+                  {PROVIDER_LABELS[row.provider]}
+                </th>
+                {metrics.map(([key]) => (
+                  <td key={key} className="whitespace-nowrap pl-2">
+                    {figure(row, key)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        ))}
       </table>
     </section>
   );
