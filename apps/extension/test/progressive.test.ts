@@ -261,6 +261,23 @@ it("reads AI answers without filling, isolates chat, and revises the live textar
   expect([...form.querySelectorAll("*")]).toEqual(children);
 });
 
+it("reopens saved AI chat on a blank form after reload without writing the answer", async () => {
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.field_chat")
+      return { messages: [{ role: "assistant", content: "Saved revision" }] };
+  });
+  const fields = [{ field: why, answer: answer("Saved revision") }];
+  await send({ kind: "frame.read", job: { ...job, fields } });
+  animate(0);
+  const badge = root.querySelector("button");
+  expect(badge?.title).toBe("Edit with Nightswatch AI");
+  badge?.click();
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role="log"]')?.textContent).toBe("Saved revision"),
+  );
+  expect(input("question_9").value).toBe("");
+});
+
 it("fills stored AI text immediately, skips deterministic and non-text fields, and switches between questions", async () => {
   const form = document.querySelector("form") as HTMLFormElement;
   const extra = [

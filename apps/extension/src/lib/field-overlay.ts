@@ -334,9 +334,10 @@ export function syncOverlays(
       continue;
     const answer = answers.get(field.key);
     const processing = pending.has(field.key);
+    // A fresh page can have an empty control and an existing draft with chat history.
     if (
       !processing &&
-      !(answer?.origin === "ai" && answer.value?.kind === "text" && widget.input.value.trim())
+      !(answer?.origin === "ai" && answer.value?.kind === "text" && answer.value.text.trim())
     )
       continue;
     targets.push({
