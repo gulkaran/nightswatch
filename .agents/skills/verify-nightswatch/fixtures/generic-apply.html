@@ -58,12 +58,42 @@
     <input id="password" type="password" autocomplete="new-password" placeholder="Leave blank to apply as a guest">
   </form>
 </template>
+<template id="questions">
+  <style>
+    label { margin-top:14px }
+    select, textarea { box-sizing:border-box; width:100%; border:1px solid #c7cfdd; border-radius:8px;
+      padding:10px 13px; font:15px/1.5 system-ui; color:inherit; background:white }
+    textarea { padding-right:40px; resize:vertical }
+    input[type=checkbox] { width:16px; height:16px; vertical-align:middle; margin:0 7px 0 0 }
+  </style>
+  <div class="row">
+    <div><label for="salary">Desired salary</label><input id="salary" required></div>
+    <div><label for="gender">Gender (optional)</label><select id="gender">
+      <option value="">Select an option</option><option>Female</option><option>Male</option>
+      <option value="decline">Prefer not to say</option>
+    </select></div>
+  </div>
+  <label for="privacy"><input type="checkbox" id="privacy" required>I agree to the privacy policy</label>
+  <label for="why">Why Atlas?</label>
+  <textarea rows="5" name="why" id="why" required></textarea>
+</template>
 <script>
-  const mode = new URL(location.href).searchParams.get("mode");
+  const params = new URL(location.href).searchParams;
+  const mode = params.get("mode");
+  const inline = params.has("inline");
   const root = document.querySelector("job-application").attachShadow({ mode: "open" });
   root.append(document.querySelector("template").content.cloneNode(true));
   const find = selector => root.querySelector(selector);
   const city = find("#location");
+  if (inline) {
+    for (const selector of ['label[for=location]', '#location', '#authorized', 'label[for=password]', '#password']) {
+      find(selector).remove();
+    }
+    find("form").append(document.querySelector("#questions").content.cloneNode(true));
+    window.formMutations = 0;
+    new MutationObserver(records => { window.formMutations += records.length; })
+      .observe(find("form"), { childList:true, subtree:true });
+  }
   const combo = mode === "drop" || mode === "debugger";
   if (combo) city.setAttribute("role", "combobox");
   else city.className = "pac-target-input";
@@ -114,16 +144,16 @@
         mode === "debugger" && type === "change" && event.isTrusted)) return;
       setTimeout(() => {
         find("span").className = "chip";
-        find("span").textContent = "✓  " + file.name;
+        find("span").firstChild.data = "✓  " + file.name;
         if (mode !== "keep") input.value = "";
-        find("small").textContent = event.isTrusted ? "Accepted through the browser file picker" :
+        find("small").firstChild.data = event.isTrusted ? "Accepted through the browser file picker" :
           type === "drop" ? "Accepted by drag and drop" : "PDF attached";
       }, 80);
     });
   }
   window.fixtureState = () => ({
     events, location: city.value, selected: find('[aria-pressed="true"]')?.textContent,
-    passwordEmpty: !find("#password").value, remainingFiles: input.files.length,
+    passwordEmpty: !find("#password")?.value, remainingFiles: input.files.length,
     chip: find(".chip")?.textContent, alert: find("[role=alert]")?.textContent,
   });
 </script>

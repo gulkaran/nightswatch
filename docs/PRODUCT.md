@@ -49,11 +49,10 @@ The Nightswatch Chrome extension (`apps/extension`) fills prepared applications 
 2. In the extension's options page, enter the Nightswatch address, the code, and a name for this browser, then press **Pair**.
 3. Open a prepared posting. The panel opens automatically on recognized job pages. Click the toolbar button to reopen it.
 
-The side panel matches the tab, and every frame in it, to a posting Nightswatch stored. For a prepared application, it lists the step's required fields and has four buttons.
+The side panel matches the tab and its frames to a stored posting. For a prepared application, it lists the step’s missing required fields.
 
-- **Autofill** fills the form with the stored answers. Each field scrolls into view and is outlined as it fills. A field with no answer is outlined in amber and never guessed.
-- **Draft missing answers** asks Nightswatch to draft the fields on the page that Prepare never saw, then fills them.
-- **Attach resume** sets the tailored resume PDF on the page's upload field.
+- **Autofill** fills profile details and stored answers and attaches the tailored resume across frames. Nightswatch then drafts remaining questions in the background. The panel shows how many answers are in progress. A spinning ring marks each pending text question. Verified fields flash green and fields needing attention get an amber outline.
+- Click the crow on an AI-filled text answer to see its edit history. Type an instruction and press Enter to revise the current text, including any manual edits. Shift+Enter adds a line. **Undo** restores the previous text on the page. The engine keeps the revision and chat history.
 - **Mark as Submitted** records an application you already sent if the extension missed the employer’s confirmation. It also works after a reload when no fill reports remain.
 
 After you press Submit, the extension watches for a confirmation page or a visible receipt replacing the form. It records the submission and shows a green **Submitted** check when you reopen the posting or receipt. During a temporary connection loss, the panel keeps your current view and shows **Reconnecting to Nightswatch…** after two missed checks.

@@ -61,7 +61,7 @@ interface PreparedView {
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
   attempted: Set<string>;
-  busy: { action: Action; label: string | null; done: number } | null;
+  busy: { action: Action; label: string | null; done: number; drafting?: number } | null;
   notice: Notice | null;
   confirmingSubmit: boolean;
 }
@@ -352,10 +352,6 @@ async function prepare(current: Extract<View, { kind: "not_prepared" }>): Promis
   }
 }
 
-/**
- * Fills the form, drafting any questions Prepare never saw as it goes, then attaches the tailored
- * resume if the page ignored DataTransfer and refreshes stored answers from Nightswatch.
- */
 async function autofill(): Promise<void> {
   const current = prepared();
   if (!current) {
@@ -369,43 +365,21 @@ async function autofill(): Promise<void> {
   try {
     const job = jobOf(current);
     const files = await filesFor(current, job);
-    const tab = await askWorker({ kind: "tab.fill", tabId, job, files, draft: true });
+    const tab = await askWorker({ kind: "tab.fill", tabId, job, files });
     const reports = tab.forms.map((form) => form.report);
     for (const report of reports) {
       for (const entry of report.fields) {
         if (entry.status !== "missing") current.attempted.add(entry.field.key);
       }
     }
-    let notice: Notice | null = null;
-    // Live-drafted file fields may not have been in the original job.
-    const retry = reports
-      .flatMap((report) => report.fields)
-      .find(
-        ({ expected, status, unverifiedFile }) =>
-          expected?.kind === "file" &&
-          expected.asset === "tailored_resume" &&
-          status === "mismatch" &&
-          !unverifiedFile,
-      );
-    if (files.tailored_resume && !resumeAttached(reports) && retry && retry.expected) {
-      const fields = job.fields.filter((entry) => entry.field.key !== retry.field.key);
-      fields.push({
-        field: retry.field,
-        answer: { status: "ready", value: retry.expected, origin: "profile" },
-      });
-      const result = await askWorker({
-        kind: "tab.attach",
-        tabId,
-        job: { ...job, fields },
-        file: files.tailored_resume,
-      });
-      if (result.kind === "download") {
-        notice = {
+    const notice: Notice | null = tab.uploadFailed
+      ? {
           tone: "error",
           text: "Open the PDF and attach it manually. The form did not accept the upload.",
-        };
-      }
-    }
+        }
+      : tab.draftError
+        ? { tone: "error", text: tab.draftError }
+        : null;
     // Sync any newly drafted answers back into the panel's application state.
     try {
       const refreshed = await matchTab(connection(), await askWorker({ kind: "tab.urls", tabId }));
@@ -416,9 +390,6 @@ async function autofill(): Promise<void> {
       // Non-fatal: the form is already filled on the page.
     }
     patch(applicationId, { tab, busy: null, notice });
-    if (notice === null && files.tailored_resume && !resumeAttached(reports)) {
-      await readForms();
-    }
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
   }
@@ -690,6 +661,13 @@ function busyLine(current: PreparedView): HTMLElement | null {
   if (!busy) {
     return null;
   }
+  if (busy.drafting) {
+    return h(
+      "p",
+      { class: "progress", role: "status" },
+      `Drafting ${busy.drafting} AI answer${busy.drafting === 1 ? "" : "s"}…`,
+    );
+  }
   const copy: Record<Action, string> = {
     autofill: "Filling the form",
     submit: "Marking as submitted",
@@ -721,7 +699,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
   const hasForm = (current.tab?.forms.length ?? 0) > 0;
   const busy = current.busy !== null;
   const autofilling = current.busy?.action === "autofill";
-  const missing = missingFields(onScreen(current), current.attempted);
+  const missing = autofilling ? [] : missingFields(onScreen(current), current.attempted);
   const appPath = `/apps/${encodeURIComponent(application.id)}`;
 
   const autofillButton = h(
@@ -847,10 +825,23 @@ async function mount() {
     if (sender.id !== chrome.runtime.id) {
       return false;
     }
-    if (message.kind === "tab.changed" && message.tabId === tabId) {
+    if (message.kind === "tab.drafting" && message.tabId === tabId) {
+      const current = prepared();
+      if (current?.busy)
+        patch(message.applicationId, {
+          tab: message.tab,
+          busy: { ...current.busy, drafting: message.count },
+        });
+    } else if (message.kind === "tab.changed" && message.tabId === tabId) {
       void readForms();
     } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
       void rematch();
+    } else if (message.kind === "frame.revised" && sender.tab?.id === tabId) {
+      const current = prepared();
+      if (current?.application.id === message.applicationId) {
+        const entry = current.application.fields.find(({ field }) => field.key === message.key);
+        if (entry) entry.answer = message.answer;
+      }
     } else if (message.kind === "frame.step" && sender.tab?.id === tabId) {
       const current = prepared();
       if (current?.busy && current.application.id === message.applicationId) {

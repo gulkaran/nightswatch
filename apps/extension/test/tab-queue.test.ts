@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createTabQueue } from "../src/lib/tab-queue.js";
 
-function deferred() {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
+import { deferred } from "./deferred.js";
 
 describe("createTabQueue", () => {
   it("runs a tab's tasks one at a time, in the order they were asked for", async () => {

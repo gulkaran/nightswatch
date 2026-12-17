@@ -1,6 +1,7 @@
 import type { FillReport } from "@nightswatch/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FrameEvent, PanelRequest, Reply } from "../src/lib/messages.js";
+import { deferred } from "./deferred.js";
 
 const frameUrl = "https://job-boards.greenhouse.io/discord/jobs/123";
 const report: FillReport = {
@@ -222,4 +223,144 @@ it("keeps the newest 200 normalized URLs when tabs finish together", async () =>
   expect(keys).toHaveLength(200);
   expect(keys).not.toContain(`${origin}/0`);
   expect(keys).toContain(`${origin}/100/success`);
+});
+
+it("relays only the bound application's field requests with encoded keys and live text", async () => {
+  const applicationId = application.id;
+  const fieldKey = "why/now?";
+  const fields = [
+    {
+      kind: "textarea" as const,
+      label: "Why now?",
+      required: true,
+      options: null,
+      source: "page" as const,
+      key: fieldKey,
+    },
+  ];
+  const edit = { instruction: "Shorter", currentText: "My edit", fieldLabel: "Why now?" };
+  const revised = {
+    text: "Done",
+    answer: { status: "ready", origin: "ai", value: { kind: "text", text: "Done" } },
+    messages: [],
+  };
+  const resolved = { fields: [], pendingAiKeys: [fieldKey] };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(resolved))
+    .mockResolvedValueOnce(Response.json({ fields: [] }))
+    .mockResolvedValueOnce(Response.json(revised))
+    .mockResolvedValueOnce(Response.json({ messages: [] }));
+  vi.stubGlobal("fetch", request);
+  expect(await send({ kind: "frame.resolve_profile", applicationId, fields })).toEqual({
+    ok: true,
+    value: resolved,
+  });
+  expect(await send({ kind: "frame.draft", applicationId, fields })).toEqual({
+    ok: true,
+    value: [],
+  });
+  expect(await send({ kind: "frame.revise_field", applicationId, fieldKey, edit })).toEqual({
+    ok: true,
+    value: revised,
+  });
+  expect(await send({ kind: "frame.field_chat", applicationId, fieldKey })).toEqual({
+    ok: true,
+    value: { messages: [] },
+  });
+  expect(await send({ kind: "frame.field_chat", applicationId: "other", fieldKey })).toMatchObject({
+    ok: false,
+  });
+  expect(
+    request.mock.calls.map(([url, init]) => [
+      url.split("/api/extension/applications/app-1/")[1],
+      init.method,
+      init.headers.Authorization,
+      init.body,
+    ]),
+  ).toEqual([
+    ["resolve-profile", "POST", "Bearer token", JSON.stringify({ fields })],
+    ["draft", "POST", "Bearer token", JSON.stringify({ fields })],
+    ["fields/why%2Fnow%3F/revise", "POST", "Bearer token", JSON.stringify(edit)],
+    ["fields/why%2Fnow%3F/chat", "GET", "Bearer token", undefined],
+  ]);
+});
+
+it("finishes every frame before drafting and reports progress with the first pass", async () => {
+  chrome.webNavigation.getAllFrames = vi.fn().mockResolvedValue([
+    { frameId: 0, url: frameUrl },
+    { frameId: 4, url: frameUrl },
+  ]);
+  const job = {
+    applicationId: application.id,
+    source: "greenhouse" as const,
+    fields: [],
+    fileNames: {},
+  };
+  const calls: string[] = [];
+  const draft = deferred<void>();
+  const started = deferred<void>();
+  probe.mockImplementation(async (_, { kind }, { frameId }) => {
+    calls.push(`${kind}:${frameId}`);
+    if (kind === "frame.fill_drafts") {
+      started.resolve();
+      await draft.promise;
+    }
+    return {
+      ok: true,
+      value: {
+        report,
+        supported: true,
+        confirmed: false,
+        pending: kind === "frame.fill" && frameId === 0 ? 2 : 0,
+        uploadFailed: false,
+      },
+    };
+  });
+  const result = send({ kind: "tab.fill", tabId: 17, job, files: {} });
+  await started.promise;
+  expect(calls).toEqual(["frame.fill:0", "frame.fill:4", "frame.fill_drafts:0"]);
+  expect(broadcast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "tab.drafting",
+      count: 2,
+      tab: expect.objectContaining({
+        forms: [
+          { frameId: 0, report },
+          { frameId: 4, report },
+        ],
+      }),
+    }),
+  );
+  draft.resolve();
+  expect(await result).toMatchObject({ ok: true, value: { uploadFailed: false } });
+});
+
+it("stops after five draft rounds and releases the tab queue when new questions keep appearing", async () => {
+  chrome.webNavigation.getAllFrames = vi.fn().mockResolvedValue([{ frameId: 0, url: frameUrl }]);
+  const job = {
+    applicationId: application.id,
+    source: "greenhouse" as const,
+    fields: [],
+    fileNames: {},
+  };
+  let rounds = 0;
+  probe.mockImplementation(async (_, { kind }) => {
+    if (kind === "frame.fill_drafts") rounds++;
+    return {
+      ok: true,
+      value: {
+        report: { ...report, passes: rounds + 1 },
+        supported: true,
+        confirmed: false,
+        pending: rounds < 6 ? 1 : 0,
+        uploadFailed: false,
+      },
+    };
+  });
+  const fill = send({ kind: "tab.fill", tabId: 17, job, files: {} });
+  const read = send({ kind: "tab.read", tabId: 17, job });
+  expect(await fill).toMatchObject({ ok: true, value: { forms: [{ report: { passes: 6 } }] } });
+  expect(await read).toMatchObject({ ok: true, value: { reached: true } });
+  expect(rounds).toBe(5);
 });

@@ -101,6 +101,11 @@ function restoreLater(el: HTMLElement): void {
   }
 }
 
+export function flashVerified(el: HTMLElement) {
+  outline(el, "verified");
+  restoreLater(el);
+}
+
 /** Gives every field the last walk left outlined its own style back. */
 export function clearFlags(doc: Document): void {
   for (const el of queryAllDeep<HTMLElement>(doc, `[${FLAG_ATTRIBUTE}]`)) {
@@ -114,8 +119,6 @@ export function needsAttention(status: FillStatus): boolean {
 }
 
 export interface WalkOptions {
-  /** How long each field stays in view before the next one fills. */
-  paceMs: number;
   onProgress: (progress: { key: string; label: string; status: FillStatus | null }) => void;
 }
 
@@ -123,22 +126,20 @@ export interface WalkOptions {
  * The fill as a person watches it: each field scrolls into view and is outlined while it fills,
  * then turns green once it reads back, or amber when it needs the person. The walk is the review.
  */
-export function visibleWalk(options: WalkOptions): (step: FillStep) => Promise<void> {
-  return async (step) => {
+export function visibleWalk(options: WalkOptions): (step: FillStep) => void {
+  return (step) => {
     const target = visibleTarget(step.anchor);
     if (step.phase === "start") {
       target.scrollIntoView({ block: "center", inline: "nearest" });
       outline(target, "active");
       options.onProgress({ key: step.field.key, label: step.field.label, status: null });
-      await new Promise((resolve) => setTimeout(resolve, options.paceMs));
       return;
     }
     const { status } = step.report;
     if (needsAttention(status)) {
       outline(target, "flagged");
     } else {
-      outline(target, "verified");
-      restoreLater(target);
+      flashVerified(target);
     }
     options.onProgress({ key: step.field.key, label: step.field.label, status });
   };

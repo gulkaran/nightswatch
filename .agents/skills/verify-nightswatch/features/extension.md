@@ -11,6 +11,8 @@ The Chrome extension (`apps/extension`, Manifest V3) finishes an application in 
 - `xt-checklist` shows only missing fields from the current step. An unverified file is distinct from a missing file.
 - `xt-autofill`: one click disables **Autofill**, shows **Autofilling…** with an inline `.spinner` and `aria-busy="true"`, and walks the frames. Blue marks the current field, green a verified fill and amber a field needing attention.
 - `xt-draft`: during Autofill, unanswered page-only fields go to `POST /api/extension/applications/<id>/draft`. Workday dropdowns open first so the drafter sees their options. Unresolved questions stay amber.
+- `xt-progressive` fills profile answers and attaches the PDF before drafting. The panel counts pending answers and each pending text question has a spinning ring around the crow.
+- `xt-inline` opens the edit history on an AI answer. Send an instruction with **↑** or Enter. **Undo** restores the previous page text while the engine retains the revision.
 - `xt-attach`: **Autofill** sets the tailored PDF on the file input through a `DataTransfer`. If the page ignores that, the service worker saves the PDF with `chrome.downloads` and sets it through `chrome.debugger` `DOM.setFileInputFiles`, which fires trusted events. If that fails too, the panel opens the PDF in a new tab on click. It never replaces a file the field already holds.
 - `xt-multistep`: when the number of form controls in a frame changes, the frame announces it and the panel reads again. Each step's report is kept in `chrome.storage.session`. A report replaces an earlier one only when the fields one shows contain the other's, and a step that shows no fields adds nothing.
 - `xt-submitted`: **Mark as Submitted** asks `Did you press the employer's Submit button?`, then **Yes, mark as submitted** posts every kept report. The panel shows a green **Submitted** check and the app shows the application under Submitted with each field's submitted value.
@@ -97,6 +99,24 @@ node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EV
 - **Change and drop.** Run `keep` and `change` for a delayed filename chip with the picker retained and cleared respectively. Run `drop` for a synthetic drop after an ignored change.
 - **Debugger and refusal.** Run `debugger`, then `reject`. Look for a trusted change on the marked input after both synthetic paths. Only the first shows **✓ Attached**. The refused PDF must read back as `mismatch` with a null observation.
 - **Read the form.** Compare the six fields in each report with the open shadow root in `page.aria.yml` and the fixture event log in `summary.json`. Expect the Yes pill selected and the optional password empty. The plain Places input selects Toronto, ON, Canada. The unlinked portaled combobox selects Toronto, ON, Canada in `drop` and Toronto, Ontario, Canada in `debugger`. Require an option click and a verified typed observation in both cases.
+
+### Progressive Autofill and inline chat
+
+Use the local Atlas fixture and Chrome for Testing. Run once with `MODE=change` and again with `MODE=debugger`, using new run and evidence directories each time. The CLI double holds the server's draft open until the driver captures phase one. No model quota or live employer is needed.
+
+```bash
+S=.agents/skills/verify-nightswatch/scripts
+mkdir -p "$EVIDENCE_DIR"
+"$S/provider-probe.sh" "$EVIDENCE_DIR/probe"
+cp "$S/atlas-provider.mjs" "$EVIDENCE_DIR/probe/codex"
+PATH="$EVIDENCE_DIR/probe:$PATH" node "$S/control-nightswatch.mjs" launch --scenario generic-apply --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"
+node "$S/control-nightswatch.mjs" doctor --run-dir "$RUN_DIR" > "$EVIDENCE_DIR/doctor.json"
+node "$S/extension-inline.mjs" "$RUN_DIR" "$CHROMIUM" "$MODE"
+```
+
+- **Autofill.** Compare `01-drafting.png`, `phase.json` and `pending.json`. Require profile values, salary, consent, a declined EEO choice, the attached PDF and one spinning ring around the crow on **Why Atlas?**. Debugger mode requires a trusted file change after the ignored change and drop.
+- **Edit.** After drafting, replace the answer manually, click the crow and send an instruction with **↑**. Compare `exchanges.json` with the edited text, the green outline in `03-revised.png` and the two chat turns. The driver inspects the closed root through Chrome and checks for child-list changes throughout the host form.
+- **Undo and reload.** Require the manual text after Undo. Reload the blank fixture, click the crow, and compare the history with `after.json` and the read-only rows in `sqlite.json`. Stop the instance even on failure.
 
 ### Connection and confirmation fixtures
 

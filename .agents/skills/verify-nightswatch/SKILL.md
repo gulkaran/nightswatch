@@ -137,6 +137,8 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 For [generic applications](features/extension.md#generic-application-fixture), use a fresh `generic-apply` instance per mode. Run `node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EVIDENCE_DIR" "$CHROMIUM" change` and repeat with `keep`, `drop`, `debugger` and `reject`. Each uses the unpacked extension and a local shadow DOM fixture.
 
+For [progressive Autofill and inline chat](features/extension.md#progressive-autofill-and-inline-chat), set up the Atlas probe before launching a fresh `generic-apply` server, then run `node .agents/skills/verify-nightswatch/scripts/extension-inline.mjs "$RUN_DIR" "$CHROMIUM" change`. Repeat on a fresh instance with `debugger`.
+
 For [proxy pairing, reconnects and receipt reloads](features/extension.md#connection-and-confirmation-fixtures), use a fresh isolated `manual-review` seed. Set `CHROMIUM` to the Chrome for Testing executable. This driver only submits local fixtures.
 
 ```bash
