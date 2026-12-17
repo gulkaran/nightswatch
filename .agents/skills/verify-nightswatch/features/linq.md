@@ -5,7 +5,7 @@ Pair a private iMessage chat to receive recruiting alerts and ask Raven read-onl
 ## Sub-features
 
 - `linq-connection` saves a write-only key and discovers an active iMessage line.
-- `linq-pair` downloads Raven’s contact and verifies a private chat with a ten-minute code.
+- `linq-pair` downloads Raven's contact and verifies a private chat with a ten-minute code.
 - `raven-assistant` uses the `assistant` model route and system prompt for replies.
 - `notifications` stores six preferences and the delivery outcome of each alert.
 
@@ -22,9 +22,9 @@ Preconditions:
 - Launch `manual-review` with local auth and run `doctor` as in [the skill](../SKILL.md). Require schema version 29 or later. Set `S=.agents/skills/verify-nightswatch/scripts`.
 - For offline Gmail checks, launch with [provider probes](../SKILL.md#count-provider-attempts). Keep Linq unpaired. A live connection test needs an authorized Linq API key and active iMessage line. Real pairing also needs the Linq CLI on the server PATH, an authorized private chat and permission to send messages.
 
-- **Check guards.** Before saving a key, run `curl -iX POST "$BASE_URL/api/connections/linq/test"`. Expect HTTP 409. The same applies to POSTs to `pairing-code` and `send-test` and GET of `raven.vcf` under that prefix.
+- **Check guards.** Before saving a key, run `curl -iX POST "$BASE_URL/api/connections/linq/test"`. Expect HTTP 409. Under the same prefix, expect 409 for `POST pairing-code`, `POST send-test` and `GET raven.vcf`.
 - **Check preferences.** Toggle each switch twice. After each PATCH, run `curl -fsS "$BASE_URL/api/settings" | jq .settings.notifications`. Application needs your input, Interview, Possible offer and Assessment default on. Rejection and Needs review default off.
-- **Check history.** Follow [Gmail](gmail.md) through the repeat sync. Require `gmail.updated`, Vercel’s `application.updated` with `screening`, and no new provider calls. Run the reads below. Expect one row each for `gmail.assessment`, `gmail.rejection` and `gmail.needs_review`. All three are skipped without pairing. With a paired test transport and defaults, only the assessment should move from pending to sent. Reopen **Notifications** to compare **Recent notifications** with the API.
+- **Check history.** Follow [Gmail](gmail.md) through the repeat sync. Require `gmail.updated`, Vercel's `application.updated` with `screening`, and no new provider calls. Run the reads below. Expect one row each for `gmail.assessment`, `gmail.rejection` and `gmail.needs_review`. All three are skipped without pairing. With the default preferences and a paired test transport, only the assessment moves from pending to sent. Reopen **Notifications** to compare **Recent notifications** with the API.
 
 ```bash
 curl -fsS "$BASE_URL/api/notifications" | jq '.notifications[] | {kind,status,title}'
@@ -48,6 +48,6 @@ assert.deepEqual(Buffer.from(photo[1], "base64"), fs.readFileSync("apps/server/a
 
 ## Gotchas
 
-- A successful line lookup does not verify webhook delivery. Report simulated transport and provider results separately from live checks. Pairing automatically sends a contact and welcome message. Never pair a real chat for fixture alerts.
-- The UI shows the latest five alerts and polls every 30 seconds. The API returns up to 100. Repeat sync must preserve IDs.
+- Test webhook delivery separately from the line lookup. Report simulated transport and provider results separately from live checks. Pairing automatically sends a contact and welcome message. Never pair a real chat for fixture alerts.
+- The UI shows the latest five alerts and polls every 30 seconds. The API returns up to 100. Syncing again must preserve the alert IDs.
 - Keep credentials, phone numbers and pairing codes out of public artifacts. **Clear** deletes the key, disables Linq and revokes pairing. Always stop the isolated server and mailbox and confirm the run directory is gone.

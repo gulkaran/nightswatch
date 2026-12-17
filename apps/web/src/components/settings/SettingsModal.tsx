@@ -45,7 +45,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppearanceSettingsPage, GeneralSettingsPage } from "./GeneralAppearancePages";
 import { NotificationsSettingsPage } from "./NotificationsSettingsPage";
 import { JobDiscoverySettingsPage, ProfileSettingsPage } from "./ProfileDiscoveryPages";
@@ -170,15 +170,14 @@ export function SettingsModal({
   const contentRef = useRef<HTMLDivElement>(null);
   const jumpToLinq = useRef(false);
   useEffect(() => {
-    if (activeTab === "connections" && jumpToLinq.current) {
-      jumpToLinq.current = false;
-      const content = contentRef.current;
-      const section = content?.querySelector<HTMLElement>("#linq-connection");
-      if (content && section) {
-        content.scrollTop = section.offsetTop;
-        section.focus({ preventScroll: true });
-      }
-    }
+    if (activeTab !== "connections" || !jumpToLinq.current) return;
+    jumpToLinq.current = false;
+    const content = contentRef.current;
+    if (!content) return;
+    const section = content.querySelector<HTMLElement>("#linq-connection");
+    if (!section) return;
+    content.scrollTop = section.offsetTop;
+    section.focus({ preventScroll: true });
   }, [activeTab]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -370,12 +369,6 @@ export function SettingsModal({
       );
     },
   });
-
-  // The prompt editor flushes pending edits when its save callback changes.
-  const handleSavePrompt = useCallback(
-    async (stage: RoutableStage, prompt: string) => (await savePrompt({ stage, prompt })).entry,
-    [savePrompt],
-  );
 
   const resetPromptMutation = useMutation({
     mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
@@ -767,7 +760,9 @@ export function SettingsModal({
                   <PromptsSettingsPage
                     prompts={data.prompts}
                     isResetting={resetPromptMutation.isPending}
-                    onSavePrompt={handleSavePrompt}
+                    onSavePrompt={async (stage, prompt) =>
+                      (await savePrompt({ stage, prompt })).entry
+                    }
                     onResetPrompt={async (stage) => {
                       const result = await resetPromptMutation.mutateAsync(stage);
                       return result.entry;

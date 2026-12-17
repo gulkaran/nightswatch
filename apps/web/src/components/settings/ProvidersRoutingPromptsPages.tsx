@@ -158,7 +158,7 @@ export function PromptsSettingsPage({
   const [draft, setDraft] = useState(activePrompt);
   const [saveStatus, setSaveStatus] = useState<PromptSaveStatus>("idle");
 
-  const debounceTimerRef = useRef<number | null>(null);
+  const pendingSave = useRef<{ timer: number; save: () => Promise<void> } | null>(null);
   const savedBadgeTimerRef = useRef<number | null>(null);
   const lastPersistedRef = useRef<{ stage: RoutableStage; prompt: string }>({
     stage: activeStage,
@@ -169,59 +169,54 @@ export function PromptsSettingsPage({
     prompt: activePrompt,
   });
 
-  const clearDebounce = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
+  const clearPendingSave = useCallback(() => {
+    const pending = pendingSave.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingSave.current = null;
+    return pending.save;
   }, []);
 
-  const persistPrompt = useCallback(
-    async (stage: RoutableStage, promptText: string) => {
-      const trimmed = promptText.trim();
-      if (trimmed.length === 0) {
-        setSaveStatus("empty");
-        return;
+  const flushPendingSave = useCallback(() => {
+    const save = clearPendingSave();
+    if (save) void save();
+  }, [clearPendingSave]);
+
+  const persistPrompt = async (stage: RoutableStage, promptText: string) => {
+    const trimmed = promptText.trim();
+    if (trimmed.length === 0) {
+      setSaveStatus("empty");
+      return;
+    }
+    if (
+      lastPersistedRef.current.stage === stage &&
+      lastPersistedRef.current.prompt.trim() === trimmed
+    ) {
+      return;
+    }
+
+    setSaveStatus("saving");
+    try {
+      const entry = await onSavePrompt(stage, promptText);
+      if (lastPersistedRef.current.stage === stage) {
+        lastPersistedRef.current = { stage, prompt: entry.prompt };
       }
       if (
-        lastPersistedRef.current.stage === stage &&
-        lastPersistedRef.current.prompt.trim() === trimmed
+        latestDraftRef.current.stage === stage &&
+        latestDraftRef.current.prompt.trim() === trimmed
       ) {
-        return;
-      }
-
-      setSaveStatus("saving");
-      try {
-        const entry = await onSavePrompt(stage, promptText);
-        if (lastPersistedRef.current.stage === stage) {
-          lastPersistedRef.current = { stage, prompt: entry.prompt };
+        setSaveStatus("saved");
+        if (savedBadgeTimerRef.current !== null) {
+          window.clearTimeout(savedBadgeTimerRef.current);
         }
-        if (
-          latestDraftRef.current.stage === stage &&
-          latestDraftRef.current.prompt.trim() === trimmed
-        ) {
-          setSaveStatus("saved");
-          if (savedBadgeTimerRef.current !== null) {
-            window.clearTimeout(savedBadgeTimerRef.current);
-          }
-          savedBadgeTimerRef.current = window.setTimeout(() => {
-            setSaveStatus((prev) => (prev === "saved" ? "idle" : prev));
-          }, 1800);
-        }
-      } catch {
-        setSaveStatus("error");
+        savedBadgeTimerRef.current = window.setTimeout(() => {
+          setSaveStatus((prev) => (prev === "saved" ? "idle" : prev));
+        }, 1800);
       }
-    },
-    [onSavePrompt],
-  );
-
-  const flushPendingSave = useCallback(() => {
-    // Blur, stage changes and unmount can all flush the same edit.
-    if (debounceTimerRef.current === null) return;
-    clearDebounce();
-    const { stage, prompt } = latestDraftRef.current;
-    void persistPrompt(stage, prompt);
-  }, [clearDebounce, persistPrompt]);
+    } catch {
+      setSaveStatus("error");
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -249,7 +244,7 @@ export function PromptsSettingsPage({
   const handleDraftChange = (nextValue: string) => {
     setDraft(nextValue);
     latestDraftRef.current = { stage: activeStage, prompt: nextValue };
-    clearDebounce();
+    clearPendingSave();
 
     if (nextValue.trim().length === 0) {
       setSaveStatus("empty");
@@ -265,15 +260,14 @@ export function PromptsSettingsPage({
     }
 
     setSaveStatus("pending");
-    const targetStage = activeStage;
-    debounceTimerRef.current = window.setTimeout(() => {
-      debounceTimerRef.current = null;
-      void persistPrompt(targetStage, nextValue);
-    }, AUTOSAVE_DELAY_MS);
+    pendingSave.current = {
+      timer: window.setTimeout(flushPendingSave, AUTOSAVE_DELAY_MS),
+      save: () => persistPrompt(activeStage, nextValue),
+    };
   };
 
   const handleReset = async () => {
-    clearDebounce();
+    clearPendingSave();
     const entry = await onResetPrompt(activeStage);
     setDraft(entry.prompt);
     lastPersistedRef.current = { stage: activeStage, prompt: entry.prompt };
