@@ -58,6 +58,8 @@ node "$L" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday" \
 
   Set `CHROMIUM` to the cached executable above. Check `submitted-application.json` for Country and Phone Device Type as choices with option IDs, and `primaryQuestionnaire--q3` with Yes/No options and profile answer `{"kind":"choice","optionIds":["No"]}`. Check the attachment on step two, `verified` for q3 in `fill-reports-after-autofill-3.json`, and three steps in `submitted-request-reports.json`.
 
+- **Check the Workday prompt.** On a fresh Acme seed, run the command above with `--steps autofill` to capture step one. Save `{"value":{"kind":"search_choice","query":"LinkedIn","accept":["LinkedIn Jobs"]}}` with `PATCH /api/applications/app-acme-senior-swe/fields/source--source`. Repeat with `--steps autofill` on the same instance. Require the **LinkedIn Jobs** chip and a verified observation for `source--source`. The page handler requires native `keyCode` 13 from the extension.
+
 ### Gem and other generic boards
 
 - **Prove the tenant match.** Use a prepared, editable Gem application with a previously unseen question and a configured `draft_answers` provider. Get `TOKEN` from [extension pairing](./extension-api.md). Set `GEM_URL=https://jobs.gem.com/<boardToken>/<externalId>` using the actual posting. Check the isolated copy with `sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" "SELECT id, external_id, url FROM job_postings WHERE source='gem'"`. Require `${boardToken.toLowerCase()}:${externalId}` with the job ID's case intact.
@@ -83,6 +85,18 @@ curl -fsS "$BASE_URL/api/applications/$APP_ID" > "$EVIDENCE_DIR/after.json"
 
 - **Verify the result.** Check the panel and report for readable sibling labels, one Yes/No question and no `generic:field_N` labels or **Draft missing answers** button. The driver requires the busy spinner and waits for it and progress to clear. Require a successful `draftResponses` entry for this application in `gem/summary.json`, a newly persisted answer in `after.json`, and zero cancelled submits. Compare the typed `observed` values in `gem/fill-reports-after-autofill.json` to the actual text and selected radio in `gem/05-page-autofill.png`. Follow the [DOM checks](./form-driver.md#generic-board-checklist) for ambiguous results.
 - **Report coverage accurately.** Repeat without `--fixture` for live SPA coverage. If the write guard blocks Gem's GraphQL POST and the form cannot load, record the live check as blocked and keep the fixture evidence separate.
+
+### Generic application fixture
+
+Use a fresh `generic-apply` seed for each mode. Atlas is a constructed Gem page with a prepared PDF, no saved answers and a Toronto, ON profile. Set `CHROMIUM` to Chrome for Testing as above. Run from the repository root after launch and doctor.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EVIDENCE_DIR" "$CHROMIUM" change
+```
+
+- **Change and drop.** Run `keep` and `change` for a delayed filename chip with the picker retained and cleared respectively. Run `drop` for a synthetic drop after an ignored change.
+- **Debugger and refusal.** Run `debugger`, then `reject`. Look for a trusted change on the marked input after both synthetic paths. Only the first shows **✓ Attached**. The refused PDF must read back as `mismatch` with a null observation.
+- **Read the form.** Compare the six fields in each report with the open shadow root in `page.aria.yml` and the fixture event log in `summary.json`. Expect the Yes pill selected and the optional password empty. The plain Places input selects Toronto, ON, Canada. The unlinked portaled combobox selects Toronto, ON, Canada in `drop` and Toronto, Ontario, Canada in `debugger`. Require an option click and a verified typed observation in both cases.
 
 ### Connection and confirmation fixtures
 

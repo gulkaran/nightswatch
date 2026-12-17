@@ -510,6 +510,7 @@ export const SeedScenarioSchema = z.enum([
   "active-autopilot",
   "manual-review",
   "ready-to-submit",
+  "generic-apply",
 ]);
 export type SeedScenario = z.infer<typeof SeedScenarioSchema>;
 

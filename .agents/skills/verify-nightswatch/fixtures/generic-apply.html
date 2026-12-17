@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Atlas · Senior Platform Engineer</title>
+<style>
+  body { background:#f1f4f8; margin:0; font:16px system-ui; color:#17233e }
+  main { max-width:684px; margin:32px auto; padding:0 24px }
+  header { display:flex; align-items:center; gap:12px; font-size:22px; font-weight:750; letter-spacing:-.6px }
+  header span { font-size:14px; font-weight:500; color:#637087; letter-spacing:0 }
+  h1 { margin:26px 0 6px; font-size:32px; letter-spacing:-1px }
+  p { color:#606d84; margin:0 0 24px }
+  .pac-container, [role=listbox] { background:white; box-shadow:0 4px 16px #15203920; position:fixed }
+</style>
+<main>
+  <header><svg width="36" height="36" viewBox="0 0 36 36" fill="#335ad5"><path d="M0 32 16 3h5L5 32zm10 0 13-23 13 23h-7l-6-11-6 11z"/></svg>Atlas <span> / &nbsp; Careers</span></header>
+  <h1>Senior Platform Engineer</h1>
+  <p>Engineering &nbsp;·&nbsp; San Francisco, CA &nbsp;·&nbsp; Hybrid</p>
+  <job-application></job-application>
+</main>
+<template>
+  <style>
+    form { padding:28px 32px; border:1px solid #dce2ed; border-radius:16px; background:white; box-shadow:0 4px 8px #17233e06 }
+    h2 { margin:0; font-size:21px; letter-spacing:-.5px }
+    label, h3 { display:block; font-size:14px; font-weight:600; margin:19px 0 8px }
+    input:not([type=file]), button { box-sizing:border-box; border:1px solid #c7cfdd; border-radius:8px; font:15px system-ui; color:inherit; background:white; padding:10px 13px }
+    input { width:100% }
+    .row { display:flex; gap:20px }
+    .row div { flex:1 }
+    button { width:90px; margin-right:4px }
+    button[aria-pressed=true] { background:#edf2ff; color:#244dc5; border-color:#325cda; font-weight:650 }
+    .dropzone { border:1px dashed #acb9cf; padding:15px; border-radius:9px; background:#f7f9fd; font-size:15px }
+    .chip { color:#11714f; font-weight:600 }
+    small { display:block; margin-top:6px; color:#54627b; font-size:13px }
+    [role=alert] { color:#aa3021 }
+  </style>
+  <form>
+    <h2>Application</h2>
+    <div class="row">
+      <div><label for="first">First name</label><input id="first" required></div>
+      <div><label for="last">Last name</label><input id="last" required></div>
+    </div>
+    <label for="email">Email</label><input id="email" type="email" required>
+    <label for="location">Location</label><input id="location" required>
+    <div id="authorized">
+      <h3>Are you authorized to work in the United States?</h3>
+      <button type="button" aria-pressed="false">Yes</button>
+      <button type="button" aria-pressed="false">No</button>
+    </div>
+    <div class="field">
+      <label for="resume">Resume</label>
+      <div class="dropzone">
+        <input type="file" id="resume" accept=".pdf" required hidden>
+        <span>Drop your PDF here or browse files</span>
+        <small>PDF up to 10 MB</small>
+      </div>
+    </div>
+    <label for="password">Create an account password (optional)</label>
+    <input id="password" type="password" autocomplete="new-password" placeholder="Leave blank to apply as a guest">
+  </form>
+</template>
+<script>
+  const mode = new URL(location.href).searchParams.get("mode");
+  const root = document.querySelector("job-application").attachShadow({ mode: "open" });
+  root.append(document.querySelector("template").content.cloneNode(true));
+  const find = selector => root.querySelector(selector);
+  const city = find("#location");
+  const combo = mode === "drop" || mode === "debugger";
+  if (combo) city.setAttribute("role", "combobox");
+  else city.className = "pac-target-input";
+  const events = [];
+  let popup;
+  city.oninput = () => {
+    popup?.remove();
+    events.push({ type: "query", value: city.value });
+    if (!city.value) return;
+    popup = document.createElement("div");
+    if (combo) popup.setAttribute("role", "listbox");
+    else popup.className = "pac-container";
+    const box = city.getBoundingClientRect();
+    Object.assign(popup.style, { left: box.left + "px", top: box.bottom + "px", width: box.width + "px" });
+    for (const text of ["Ottawa, ON, Canada", mode === "debugger" ? "Toronto, Ontario, Canada" : "Toronto, ON, Canada"]) {
+      const option = document.createElement("div");
+      if (combo) option.setAttribute("role", "option");
+      else option.className = "pac-item";
+      option.textContent = text;
+      option.onclick = () => {
+        events.push({ type: "pick", value: text });
+        city.value = text;
+        popup.remove();
+      };
+      popup.append(option);
+    }
+    document.body.append(popup);
+  };
+  const buttons = root.querySelectorAll("#authorized button");
+  for (const button of buttons) button.onclick = () => {
+    for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
+  };
+  const input = find("#resume");
+  const zone = find(".dropzone");
+  for (const type of ["input", "change", "dragenter", "dragover", "drop"]) {
+    zone.addEventListener(type, event => {
+      event.preventDefault();
+      const file = (event.dataTransfer ?? input).files[0];
+      events.push({ type, trusted: event.isTrusted, name: file?.name, bytes: file?.size,
+        marked: input.hasAttribute("data-nightswatch-attach") });
+      if (!file || !["change", "drop"].includes(type)) return;
+      if (mode === "reject" && event.isTrusted) {
+        find("span").setAttribute("role", "alert");
+        find("span").textContent = "Upload rejected for " + file.name;
+        return;
+      }
+      if (!(["keep", "change"].includes(mode) && type === "change" || mode === "drop" && type === "drop" ||
+        mode === "debugger" && type === "change" && event.isTrusted)) return;
+      setTimeout(() => {
+        find("span").className = "chip";
+        find("span").textContent = "✓  " + file.name;
+        if (mode !== "keep") input.value = "";
+        find("small").textContent = event.isTrusted ? "Accepted through the browser file picker" :
+          type === "drop" ? "Accepted by drag and drop" : "PDF attached";
+      }, 80);
+    });
+  }
+  window.fixtureState = () => ({
+    events, location: city.value, selected: find('[aria-pressed="true"]')?.textContent,
+    passwordEmpty: !find("#password").value, remainingFiles: input.files.length,
+    chip: find(".chip")?.textContent, alert: find("[role=alert]")?.textContent,
+  });
+</script>
+</html>

@@ -12,6 +12,7 @@ const VALID_SCENARIOS = new Set([
   "active-autopilot",
   "manual-review",
   "ready-to-submit",
+  "generic-apply",
 ]);
 const VALID_AUTH_MODES = new Set(["local", "token"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +24,7 @@ const WEB_INDEX_HTML = path.join(WEB_DIST_DIR, "index.html");
 function printUsage() {
   const lines = [
     "Usage:",
-    "  control-nightswatch.mjs launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]",
+    "  control-nightswatch.mjs launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit|generic-apply> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]",
     "  control-nightswatch.mjs doctor --run-dir <dir>",
     "  control-nightswatch.mjs sse-probe --run-dir <dir> [--timeout-ms <ms>] [--trigger-cmd <cmd>] [--max-events <n>]",
     "  control-nightswatch.mjs stop --run-dir <dir>",

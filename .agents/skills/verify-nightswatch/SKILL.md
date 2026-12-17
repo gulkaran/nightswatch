@@ -17,7 +17,7 @@ Build the workspace before starting a verification instance when source files ch
 pnpm run build
 ```
 
-Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, `active-autopilot`, or `ready-to-submit` to match the scenario you need:
+Start an isolated instance with the bundled control script. Replace `manual-review` with `fresh`, `onboarded`, `active-autopilot`, `ready-to-submit`, or `generic-apply` to match the scenario you need:
 
 ```bash
 RUN_DIR="/tmp/nightswatch-verify-$(date +%s)"
@@ -135,6 +135,8 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - The options page (`chrome-extension://<id>/options.html`) has fields `Nightswatch address`, `Pairing code`, and `This browser's name`, buttons `Pair` and `Forget this pairing`, and status `#connection-status`.
 - The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify **Autofilling…** with its inline spinner, automatic drafting, DOM values, missing fields, the PDF preview, and **Mark as Submitted**.
 
+For [generic applications](features/extension.md#generic-application-fixture), use a fresh `generic-apply` instance per mode. Run `node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EVIDENCE_DIR" "$CHROMIUM" change` and repeat with `keep`, `drop`, `debugger` and `reject`. Each uses the unpacked extension and a local shadow DOM fixture.
+
 For [proxy pairing, reconnects and receipt reloads](features/extension.md#connection-and-confirmation-fixtures), use a fresh isolated `manual-review` seed. Set `CHROMIUM` to the Chrome for Testing executable. This driver only submits local fixtures.
 
 ```bash
@@ -202,7 +204,7 @@ After `stop` exits `0`, confirm that `<run-dir>` no longer exists and that your 
 
 All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/scripts/control-nightswatch.mjs` (Node 24 ESM, zero external dependencies):
 
-- `launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
+- `launch (--scenario <fresh|onboarded|active-autopilot|manual-review|ready-to-submit|generic-apply> | --from-db <path>) [--port <port>] [--run-dir <dir>] [--evidence-dir <dir>] [--auth-mode <local|token>] [--token <token>] [--submit-url-map <json>]` seeds an isolated SQLite database, starts the built server, verifies `/api/health` and `/`, and writes `<run-dir>/state.json`.
 - `doctor --run-dir <dir>` checks PID liveness, `/api/health`, `/` HTML root mount, and `/api/events` initial `connected` frame.
 - `sse-probe --run-dir <dir> [--timeout-ms 4000] [--trigger-cmd "<cmd>"] [--max-events <n>]` subscribes to `/api/events`, runs `--trigger-cmd` after `connected` arrives (with `NIGHTSWATCH_BASE_URL` and `NIGHTSWATCH_RUN_DIR` exported), and prints all captured SSE frames as JSON.
 - `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.
