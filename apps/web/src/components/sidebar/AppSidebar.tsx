@@ -1,5 +1,6 @@
 import { fetchMissionControl, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { attentionSnapshot } from "@/lib/desktop";
 import type { ApplicationSummary } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
@@ -19,8 +20,8 @@ import {
 
 const COLLAPSED_WIDTH = 56;
 
-function matchesSidebarCriteria(
-  app: ApplicationSummary,
+export function matchesSidebarCriteria(
+  app: Pick<ApplicationSummary, "company" | "title" | "source">,
   query: string,
   filters: SidebarFilterState,
   bucketStatus: SidebarStatusFacet,
@@ -70,6 +71,11 @@ export function AppSidebar({
     queryKey: queryKeys.missionControl,
     queryFn: () => fetchMissionControl(),
   });
+
+  const allNeedsInput = missionQuery.data?.needsInput;
+  useEffect(() => {
+    if (allNeedsInput) window.nightswatchDesktop?.setAttention(attentionSnapshot(allNeedsInput));
+  }, [allNeedsInput]);
 
   const availableCompanies = useMemo(() => {
     const data = missionQuery.data;

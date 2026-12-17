@@ -1305,11 +1305,15 @@ export function useNightswatchEvents(): SseConnectionStatus {
       }
     };
 
+    let reconnecting = false;
     const handleOpen = () => {
+      if (reconnecting) void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      reconnecting = false;
       setStatus("connected");
     };
 
     const handleError = () => {
+      reconnecting = true;
       setStatus("disconnected");
     };
 
