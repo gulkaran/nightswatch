@@ -8,6 +8,7 @@ import {
   dismissPosting,
   fetchApplicationDetail,
   fetchBoards,
+  fetchGmail,
   fetchMissionControl,
   fetchPairedExtensions,
   ingestJobUrl,
@@ -16,9 +17,11 @@ import {
   parseSseEvent,
   preparePosting,
   restorePostings,
+  reviewGmail,
   revokePairedExtension,
   submitApplication,
   submitVerificationCode,
+  syncGmail,
   testGmailConnection,
   updateApplicationField,
   updateDaemonState,
@@ -819,5 +822,31 @@ describe("verification code & Gmail test clients", () => {
       { url: "/api/connections/gmail/test", method: "POST", body: undefined },
     ]);
     expect(result).toEqual(payload);
+  });
+});
+
+describe("Gmail feed", () => {
+  it("fetches, syncs, links and dismisses email through the recruiting feed", async () => {
+    const feed = { messages: [], applications: [] };
+    const { fetchImpl, requests } = createRecordedFetch(200, feed);
+    expect(await fetchGmail(fetchImpl)).toEqual(feed);
+    expect(await syncGmail(fetchImpl)).toEqual(feed);
+    await reviewGmail(
+      "a/b",
+      { action: "link", applicationId: "app-42", category: "interview" },
+      fetchImpl,
+    );
+    await reviewGmail("a/b", { action: "dismiss" }, fetchImpl);
+    expect(requests).toEqual([
+      { url: "/api/gmail", method: "GET" },
+      { url: "/api/gmail/sync", method: "POST" },
+      {
+        url: "/api/gmail/a%2Fb/review",
+        method: "POST",
+        body: { action: "link", applicationId: "app-42", category: "interview" },
+      },
+      { url: "/api/gmail/a%2Fb/review", method: "POST", body: { action: "dismiss" } },
+    ]);
+    expect(parseSseEvent('{"type":"gmail.updated"}')).toEqual({ type: "gmail.updated" });
   });
 });

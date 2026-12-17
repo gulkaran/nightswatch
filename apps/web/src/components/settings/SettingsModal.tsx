@@ -45,7 +45,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppearanceSettingsPage,
   GeneralSettingsPage,
@@ -149,6 +149,8 @@ const NAV_ITEMS: readonly NavItem[] = [
     keywords: "gmail imap linq imessage job boards portfolio github linkedin",
   },
 ];
+
+export const OpenSettingsContext = createContext<(tab: SettingsTabId) => void>(() => {});
 
 export function SettingsModal({
   open,

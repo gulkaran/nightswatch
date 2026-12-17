@@ -1,5 +1,6 @@
 import { AppShell } from "@/components/AppShell";
 import { ApplicationLayout } from "@/routes/ApplicationLayout";
+import { GmailPage } from "@/routes/GmailPage";
 import { MissionControlPage } from "@/routes/MissionControlPage";
 import { UsagePage } from "@/routes/UsagePage";
 import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
@@ -16,6 +17,14 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   component: MissionControlPage,
+});
+
+const gmailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/gmail",
+  validateSearch: (search: Record<string, unknown>): { applicationId?: string } =>
+    typeof search.applicationId === "string" ? { applicationId: search.applicationId } : {},
+  component: GmailPage,
 });
 
 const usageRoute = createRoute({
@@ -51,6 +60,7 @@ const applicationAnswersRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   indexRoute,
   usageRoute,
+  gmailRoute,
   applicationRoute.addChildren([
     applicationPostingRoute,
     applicationResumeRoute,

@@ -34,6 +34,8 @@ import {
   DeleteKnowledgeDocResponseSchema,
   type ExtensionPairingCode,
   ExtensionPairingCodeSchema,
+  GmailFeedSchema,
+  type GmailReview,
   type IngestJobUrlResponse,
   IngestJobUrlResponseSchema,
   type KnowledgeDocResponse,
@@ -138,6 +140,9 @@ export const API_ENDPOINTS = {
   settingsStory: (id: string) => `/api/settings/stories/${encodeURIComponent(id)}`,
   connectionSecret: (id: ConnectionSecretId) =>
     `/api/connections/secrets/${encodeURIComponent(id)}`,
+  gmail: "/api/gmail",
+  gmailSync: "/api/gmail/sync",
+  gmailReview: (id: string) => `/api/gmail/${encodeURIComponent(id)}/review`,
   gmailTest: "/api/connections/gmail/test",
   pairedExtensions: "/api/connections/extensions",
   pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
@@ -176,6 +181,7 @@ export const queryKeys = {
   onboarding: ["onboarding"] as const,
   providers: ["providers"] as const,
   settings: ["settings"] as const,
+  gmail: ["gmail"] as const,
   pairedExtensions: ["paired-extensions"] as const,
   boardsSummary: ["boards-summary"] as const,
   boards: (filters: { q: string; status?: BoardStatus }) => ["boards", filters] as const,
@@ -714,6 +720,33 @@ export function testGmailConnection(fetchImpl?: FetchLike): Promise<TestGmailCon
   });
 }
 
+function parseGmailFeed(payload: unknown) {
+  return parseApiResponse(GmailFeedSchema, payload, "Gmail feed");
+}
+
+export function fetchGmail(fetchImpl?: FetchLike) {
+  return requestJson({ url: API_ENDPOINTS.gmail, parse: parseGmailFeed, fetchImpl });
+}
+
+export function syncGmail(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.gmailSync,
+    method: "POST",
+    parse: parseGmailFeed,
+    fetchImpl,
+  });
+}
+
+export function reviewGmail(id: string, review: GmailReview, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.gmailReview(id),
+    method: "POST",
+    body: review,
+    parse: parseGmailFeed,
+    fetchImpl,
+  });
+}
+
 export function fetchPairedExtensions(fetchImpl?: FetchLike): Promise<PairedExtensionsResponse> {
   return requestJson({
     url: API_ENDPOINTS.pairedExtensions,
@@ -1084,6 +1117,7 @@ const SSE_EVENT_NAMES = [
   "connected",
   "heartbeat",
   "application.updated",
+  "gmail.updated",
   "postings.dismissal_changed",
   "postings.updated",
   "daemon.state_changed",
@@ -1162,6 +1196,11 @@ export function useNightswatchEvents(): SseConnectionStatus {
         case "daemon.state_changed":
           setStatus("connected");
           void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          break;
+        case "gmail.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.gmail });
+          void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
           break;
         case "application.updated":
           setStatus("connected");
