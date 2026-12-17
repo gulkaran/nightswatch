@@ -30,20 +30,22 @@ async function syncInbox(db: AppDatabase, bus: EventBus) {
     const lastUid = cursor?.uidValidity === uidValidity ? cursor.lastUid : 0;
     const uids = await client.searchNewUids(lastUid, new Date(Date.now() - 30 * 86400000));
     const headers = await client.fetchHeaders(uids);
-    const apps = candidates(db);
-    const tracked = threadLinks(db, account);
     const incoming: Incoming[] = [];
-    for (const header of headers) {
-      if (!shouldFetch(header.raw, apps, tracked.has(header.threadId))) continue;
-      const raw = await client.fetchBody(header.uid);
-      if (!raw) continue;
-      const { messageId, threadId, receivedAt } = header;
-      const eligible = apps.filter((a) => Date.parse(a.submittedAt) <= receivedAt.getTime());
-      const result = analyze(raw, eligible, tracked.get(threadId) ?? null);
-      if (!result) continue;
-      incoming.push({ ...result, messageId, threadId, receivedAt });
-      if (result.applicationId && !tracked.has(threadId))
-        tracked.set(threadId, result.applicationId);
+    if (headers.length) {
+      const apps = candidates(db);
+      const tracked = threadLinks(db, account);
+      for (const header of headers) {
+        if (!shouldFetch(header.raw, apps, tracked.has(header.threadId))) continue;
+        const raw = await client.fetchBody(header.uid);
+        if (!raw) continue;
+        const { messageId, threadId, receivedAt } = header;
+        const eligible = apps.filter((a) => Date.parse(a.submittedAt) <= receivedAt.getTime());
+        const result = analyze(raw, eligible, tracked.get(threadId) ?? null);
+        if (!result) continue;
+        incoming.push({ ...result, messageId, threadId, receivedAt });
+        if (result.applicationId && !tracked.has(threadId))
+          tracked.set(threadId, result.applicationId);
+      }
     }
     if (!current()) return "Gmail settings changed during sync.";
     if (incoming.length) ingest(db, bus, account, incoming);
