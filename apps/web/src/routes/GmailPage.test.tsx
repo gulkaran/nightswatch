@@ -21,10 +21,12 @@ async function renderGmail(path: string, enabled = true) {
   const gmail = {
     email: "sam+jobs@example.com",
     enabled,
+    lastSyncAt: "2026-12-16T00:00:00Z",
     imapHost: "imap.gmail.com",
     imapPort: 993,
   };
   client.setQueryData(queryKeys.settings, {
+    logoVersion: "hunter",
     settings: { connections: { gmail } },
     connectionSecrets: { gmail_app_password: true },
   });
@@ -54,10 +56,14 @@ async function renderGmail(path: string, enabled = true) {
   );
 }
 
-it("opens the right Gmail account and preserves the full thread ID, rendering email as text", async () => {
+it("opens the right Gmail account and preserves the full thread ID, keeping details collapsed", async () => {
   const html = await renderGmail("/gmail");
   expect(html).toContain("sam%2Bjobs%40example.com#all/ffffffffffffffff");
-  expect(html).toContain("&lt;span&gt;Thursday?&lt;/span&gt;");
+  expect(html).not.toContain("Thursday?");
+  expect(html).not.toContain("Last sync");
+  expect(html).toContain("/api/logos/acme.com");
+  expect(html).toContain("Acme");
+  expect(html).toContain("Interview invitation");
   expect(html).toContain("Needs review 1");
   expect(html).toContain('href="/apps/app-1"');
 });

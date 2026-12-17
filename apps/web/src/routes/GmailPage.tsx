@@ -1,3 +1,4 @@
+import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { OpenSettingsContext } from "@/components/settings/SettingsModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,11 +17,10 @@ import {
   type GmailFeed,
   type GmailMessage,
   type GmailReview,
-  formatRelativeTime,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { ArrowUpRight, Mail, RefreshCw, Settings } from "lucide-react";
+import { Ellipsis, Mail, RefreshCw, Settings } from "lucide-react";
 import { useContext, useState } from "react";
 
 const labels: Record<GmailCategory, string> = {
@@ -53,6 +53,11 @@ function ReviewForm({
   });
   return (
     <div className="mt-3 space-y-2 rounded-lg bg-muted p-3">
+      <div className="space-y-1 wrap-anywhere text-xs text-muted-foreground">
+        <p className="font-medium text-foreground">{message.subject || "(No subject)"}</p>
+        <p>{message.sender}</p>
+        <p>{message.snippet}</p>
+      </div>
       <div className="grid grid-cols-1 gap-2 @lg:grid-cols-[minmax(0,1fr)_auto]">
         <Select value={applicationId} onValueChange={setApplicationId} disabled={review.isPending}>
           <SelectTrigger className="min-w-0 w-full" size="sm" aria-label="Application">
@@ -146,7 +151,7 @@ function MessageList({
           </Link>
         </div>
       )}
-      <div className="flex gap-1 border-b border-border pb-2">
+      <div className="flex gap-1 pb-2">
         <Button
           variant={!reviewOnly ? "secondary" : "ghost"}
           size="sm"
@@ -173,57 +178,64 @@ function MessageList({
               : "No recruiting emails yet."}
         </p>
       )}
-      <ul className="divide-y divide-border">
+      <ul className="space-y-0.5">
         {visible.map((message) => {
           const app = message.applicationId && applications.get(message.applicationId);
           const thread = BigInt(message.threadId).toString(16);
           return (
-            <li key={message.id} className="py-4 text-[13px]">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="truncate">{message.sender}</span>
-                <time
-                  className="ml-auto shrink-0"
-                  title={new Date(message.receivedAt).toLocaleString()}
-                  dateTime={message.receivedAt}
-                >
-                  {formatRelativeTime(message.receivedAt)}
-                </time>
-              </div>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${thread}`}
-                className="my-1 block w-fit max-w-full font-medium wrap-anywhere hover:underline"
-                title="Open in Gmail"
-              >
-                {message.subject || "(No subject)"}{" "}
-                <ArrowUpRight className="inline size-3.5 text-icon-muted" aria-hidden="true" />
-              </a>
-              <p className="wrap-anywhere text-muted-foreground">{message.snippet}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Badge variant={message.needsReview ? "stretch" : "secondary"}>
-                  {labels[message.category]}
-                </Badge>
-                {app && (
+            <li key={message.id}>
+              <div className="flex items-center gap-2 rounded-xl py-2 pl-1 pr-1 text-[13px] transition-colors hover:bg-accent/70 focus-within:bg-accent/50 @lg:gap-3 @lg:pl-3">
+                {app ? (
                   <Link
                     to="/apps/$id"
                     params={{ id: app.id }}
-                    className="truncate text-xs hover:underline"
+                    title={`${app.company} · ${app.title}`}
+                    className="flex w-[34%] max-w-40 shrink-0 items-center gap-2 font-medium hover:underline @lg:gap-3"
                   >
-                    {app.company} · {app.title}
+                    <CompanyAvatar company={app.company} className="size-7 rounded-lg text-xs" />
+                    <span className="truncate">{app.company}</span>
                   </Link>
+                ) : (
+                  <div
+                    className="flex w-[34%] max-w-40 shrink-0 items-center gap-2 font-medium @lg:gap-3"
+                    title={message.sender}
+                  >
+                    <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-sidebar-row-active text-icon-muted">
+                      <Mail className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="truncate">
+                      {message.sender.split("<")[0]?.trim().replace(/^"|"$/g, "") || message.sender}
+                    </span>
+                  </div>
                 )}
-                {editing !== message.id && (
-                  <div className="ml-auto">
+                <a
+                  target="_blank"
+                  rel="noreferrer"
+                  href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${thread}`}
+                  className="min-w-0 flex-1 truncate text-muted-foreground hover:text-foreground hover:underline"
+                  title={message.subject || "Open in Gmail"}
+                >
+                  {message.subject || "(No subject)"}
+                </a>
+                <div className="hidden @lg:block">
+                  <Badge variant={message.needsReview ? "stretch" : "secondary"}>
+                    {labels[message.category]}
+                  </Badge>
+                </div>
+                <div className="flex shrink-0 justify-end @sm:w-16">
+                  {editing !== message.id && (
                     <Button
                       size="sm"
                       variant={message.needsReview ? "outline" : "ghost"}
                       onClick={() => setEditing(message.id)}
                     >
-                      {message.needsReview ? "Review" : "Edit"}
+                      <span className="sr-only @sm:not-sr-only">
+                        {message.needsReview ? "Review" : "Edit"}
+                      </span>
+                      <Ellipsis aria-hidden="true" className="size-4 @sm:hidden" />
                     </Button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
               {editing === message.id && (
                 <ReviewForm
@@ -267,15 +279,7 @@ export function GmailPage() {
   return (
     <div className="@container mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 sm:py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold tracking-tight">Gmail</h1>
-          {configured && (
-            <p className="truncate text-xs text-muted-foreground">
-              {gmail.email}
-              {gmail.lastSyncAt && ` · Last sync ${new Date(gmail.lastSyncAt).toLocaleString()}`}
-            </p>
-          )}
-        </div>
+        <h1 className="text-[22px] font-semibold tracking-tight">Gmail</h1>
         {configured && (
           <div className="flex items-center gap-1">
             <Button
