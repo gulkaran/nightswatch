@@ -62,17 +62,17 @@ const KEY_CODES: Readonly<Record<string, number>> = {
 
 function key(el: Element, type: "keydown" | "keypress" | "keyup", name: string): void {
   const win = windowOf(el);
+  // Workday reads keyCode in the page world. Properties defined on the extension's
+  // isolated wrapper aren't visible there, so initialize the native event itself.
+  const code = KEY_CODES[name] ?? (name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0);
   const event = new win.KeyboardEvent(type, {
     key: name,
+    keyCode: code,
+    which: code,
     bubbles: true,
     composed: true,
     cancelable: true,
   });
-  // Workday's prompts act on Enter only when keyCode says 13, and the constructor leaves it 0.
-  const code = KEY_CODES[name] ?? (name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0);
-  for (const legacy of ["keyCode", "which"]) {
-    Object.defineProperty(event, legacy, { get: () => code });
-  }
   el.dispatchEvent(event);
 }
 
