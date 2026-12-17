@@ -301,7 +301,7 @@ async function enter(initialPage, deadline) {
     }
     const name = clicked
       ? /^Apply manually$/i
-      : /^(?:Apply(?: now| for this (?:job(?: online)?|position|role)| to this job)?|I['’]m interested|Submit Resume)$/i;
+      : /^(?:Apply(?: now| for this (?:job(?: online)?|position|role)| to this job)?|I['’]m interested)$/i;
     for (const frame of webFrames(page)) {
       const action =
         clicked && source === "oracle"
