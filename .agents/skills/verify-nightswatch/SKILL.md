@@ -123,6 +123,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
 - **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
+- **Gmail** opens `/gmail`. Use **Connect Gmail** or **Sync now**, **Needs review**, **Review** and **Edit**. Submitted applications have a **Linked emails** link. See [Gmail](features/gmail.md).
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
@@ -139,6 +140,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
 
+- `GET $BASE_URL/api/gmail` returns recruiting emails and submitted applications. `POST /api/gmail/sync` reads the inbox. `POST /api/gmail/<id>/review` links or dismisses a message. Watch for `gmail.updated` and, when a stage changes, `application.updated`.
 - `GET $BASE_URL/api/mission-control` returns daemon state, the `needsInput`, `working`, and `submitted` application lists (each summary carries `postingUrl` and `submitStatus`, the status of its latest submit run), and every open, undismissed, filter-passing posting in `findings`, each with a `match` score, breakdown, and matched and missing skills, best score first.
 - `POST $BASE_URL/api/postings/<id>/application` returns the posting's application ID and creates it on first call (HTTP `201`, then `200`).
 - `POST $BASE_URL/api/postings/<id>/prepare` queues the posting for Prepare (form capture, keywords, tailoring, answer drafting) and returns `{applicationId, prepare}` with HTTP `202`. It returns `200` when the job is already queued, running, or done, and `409` for a dismissed posting or a read-only application.
@@ -164,7 +166,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
-- `GET $BASE_URL/api/events` streams `connected`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
+- `GET $BASE_URL/api/events` streams `connected`, `gmail.updated`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
 
@@ -208,6 +210,8 @@ All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/script
 `.agents/skills/verify-nightswatch/scripts/form-driver-live.mjs` drives the Form Driver bundle on a real application page in headless Chrome. It never submits. It aborts every request except GET, HEAD, and OPTIONS, and it cancels any `submit` event.
 
 - `--url <page> --board <greenhouse|lever|ashby|workable> (--plan <plan.json> | --run-dir <dir> --application <id>) --evidence-dir <dir> [--answers <answers.json>] [--resume <file.pdf>] [--playwright <dir>] [--channel <chrome|chromium>]` injects `packages/form-driver/dist/form-driver.iife.js` and runs `extract` and `fill`. It writes `fill-report.json`, `extracted.json`, `plan.json`, `summary.json` (pass count, status counts, blocked requests, cancelled submits), and a full-page `fill.png`. Playwright comes from `--playwright` or `NIGHTSWATCH_PLAYWRIGHT`, because the `playwright` package is not a workspace dependency (the server depends only on `playwright-core`).
+
+Run `node .agents/skills/verify-nightswatch/scripts/gmail-fixture.mjs` to serve a loopback IMAP inbox. It prints `{pid, host, port, email, password}` and logs commands except login to stderr. Follow [Gmail](features/gmail.md) to configure the disposable instance and stop the mailbox.
 
 `.agents/skills/verify-nightswatch/scripts/ats-fixture-server.mjs` serves saved real Greenhouse, Lever, Ashby, and Workable application pages on loopback with their widgets played by `packages/form-driver/test/saved-page.ts`. Their submit buttons post here and then show each board's real confirmation.
 
