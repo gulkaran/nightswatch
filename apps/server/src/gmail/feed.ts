@@ -12,7 +12,7 @@ import type { AppDatabase } from "../db/client.js";
 import { applications, gmailEvents, gmailMessages, jobPostings } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { getAppSettings } from "../settings/index.js";
-import type { analyze } from "./rules.js";
+import { type analyze, canMatchSubmission } from "./rules.js";
 
 export function accountKey(db: AppDatabase) {
   const { email, imapHost, imapPort } = getAppSettings(db).connections.gmail;
@@ -207,7 +207,7 @@ export function ingest(db: AppDatabase, bus: EventBus, account: string, incoming
         .run();
       if (!inserted.changes) continue;
       const app = apps.find(
-        (a) => a.id === applicationId && Date.parse(a.submittedAt) <= receivedAt.getTime(),
+        (a) => a.id === applicationId && canMatchSubmission(a.submittedAt, receivedAt, category),
       );
       const review =
         !app || category === "unknown" || category === "rejection" || category === "offer";

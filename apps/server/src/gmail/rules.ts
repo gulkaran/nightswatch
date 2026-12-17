@@ -88,7 +88,17 @@ function words(value: string) {
     .trim()} `;
 }
 
-export function analyze(raw: string, candidates: Candidate[], linkedId: string | null) {
+export function canMatchSubmission(submittedAt: string, receivedAt: Date, category: GmailCategory) {
+  const graceMs = category === "confirmation" ? 60_000 : 0;
+  return Date.parse(submittedAt) <= receivedAt.getTime() + graceMs;
+}
+
+export function analyze(
+  receivedAt: Date,
+  raw: string,
+  applications: Candidate[],
+  linkedId: string | null,
+) {
   const { from, subject, text, html, authenticationResults } = parseRawEmail(raw);
   const htmlBody = html.split(/<blockquote\b|<div\b[^>]*class=["']gmail_quote/i, 1)[0] ?? "";
   const body =
@@ -105,6 +115,9 @@ export function analyze(raw: string, candidates: Candidate[], linkedId: string |
   }
   const category = classify(/^(?:re|fw|fwd):/i.test(subject) ? body.replace(/\s+/g, " ") : content);
   const domain = senderDomain(from);
+  const candidates = applications.filter((app) =>
+    canMatchSubmission(app.submittedAt, receivedAt, category),
+  );
   const authenticated =
     /^mx\.google\.com;/i.test(authenticationResults) &&
     /(?:^|;)\s*dmarc=pass\b[^;]*\bheader\.from=([\w.-]+)/i
