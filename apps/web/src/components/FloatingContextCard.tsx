@@ -43,6 +43,8 @@ import { type FormEvent, useState } from "react";
 
 function formatStageLabel(stage: PipelineStage): string {
   switch (stage) {
+    case "assistant":
+      return "Raven";
     case "discover":
       return "Discover";
     case "filter":

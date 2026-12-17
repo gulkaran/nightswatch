@@ -20,7 +20,6 @@ import {
   type CompleteOnboardingRequest,
   type DaemonState,
   DaemonStateSchema,
-  type Finding,
   FindingSchema,
   JobPostingSchema,
   KeywordSpanSchema,
@@ -45,7 +44,7 @@ import {
   isApplicationReadOnly,
   tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
-import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getAppSettings } from "../settings/index.js";
 import {
@@ -345,10 +344,12 @@ function listFindings(
   db: AppDatabase,
   nowMs: number,
   getScoringContext: () => ScoringContext,
-): Finding[] {
+  search?: JobSearch,
+) {
   const rows = db
     .select({
       postingId: jobPostings.id,
+      url: jobPostings.url,
       applicationId: applications.id,
       applicationStatus: applications.status,
       prepareStatus: prepareJobs.status,
@@ -373,10 +374,24 @@ function listFindings(
         isNull(jobPostings.dismissedAt),
         eq(jobPostings.filterVerdict, "passed"),
         eq(jobPostings.baselined, false),
+        search?.discoveredWithinMinutes !== undefined
+          ? gte(
+              jobPostings.discoveredAt,
+              new Date(nowMs - search.discoveredWithinMinutes * 60000).toISOString(),
+            )
+          : undefined,
+        search?.excludeApplied ? isNull(applications.submittedAt) : undefined,
       ),
     )
     .all()
     .filter((row) => {
+      if (search)
+        return (
+          (!search.location ||
+            row.location.toLowerCase().includes(search.location.toLowerCase())) &&
+          (search.remote === undefined ||
+            search.remote === (row.remotePolicy.toLowerCase() === "remote"))
+        );
       if (row.applicationStatus === null) {
         return true;
       }
@@ -399,8 +414,9 @@ function listFindings(
   if (rows.length === 0) return [];
 
   const { candidate, relevance } = getScoringContext();
-  const findings = rows.map(({ skillTagsJson, submitStatus: _submitStatus, ...row }) =>
-    FindingSchema.parse({
+  const findings = rows.map(({ skillTagsJson, submitStatus: _submitStatus, ...row }) => ({
+    url: row.url,
+    ...FindingSchema.parse({
       ...row,
       match: scoreFinding({
         company: row.company,
@@ -413,12 +429,67 @@ function listFindings(
         nowMs,
       }),
     }),
-  );
+  }));
+  if (search) return findings;
   return findings.sort(
     (a, b) =>
       (b.publishedAt ?? b.discoveredAt).localeCompare(a.publishedAt ?? a.discoveredAt) ||
       b.match.score - a.match.score,
   );
+}
+
+export const JobSearchSchema = z.object({
+  discoveredWithinMinutes: z.number().int().positive().max(5256000).optional(),
+  minScore: z.number().min(0).max(100).default(0),
+  sortBy: z.enum(["matchScore", "recent"]).default("matchScore"),
+  excludeApplied: z.boolean().default(true),
+  location: z.string().optional(),
+  remote: z.boolean().optional(),
+  limit: z.number().int().min(1).max(20).default(5),
+});
+type JobSearch = z.infer<typeof JobSearchSchema>;
+export function searchJobs(
+  db: AppDatabase,
+  input: z.input<typeof JobSearchSchema>,
+  now = Date.now(),
+) {
+  const search = JobSearchSchema.parse(input);
+  return listFindings(db, now, createScoringContextLoader(db), search)
+    .filter((row) => row.match.score >= search.minScore)
+    .sort(
+      (a, b) =>
+        (search.sortBy === "matchScore" ? b.match.score - a.match.score : 0) ||
+        b.discoveredAt.localeCompare(a.discoveredAt),
+    )
+    .slice(0, search.limit)
+    .map(({ postingId, company, title, url, location, remotePolicy, discoveredAt, match }) => ({
+      postingId,
+      company,
+      title,
+      url,
+      location,
+      remotePolicy,
+      discoveredAt,
+      matchScore: match.score,
+    }));
+}
+
+export function getJob(db: AppDatabase, postingId: string) {
+  const row = db
+    .select({
+      id: jobPostings.id,
+      company: jobPostings.company,
+      title: jobPostings.title,
+      url: jobPostings.url,
+      location: jobPostings.location,
+      remotePolicy: jobPostings.remotePolicy,
+      salary: jobPostings.salaryRange,
+      closedAt: jobPostings.closedAt,
+    })
+    .from(jobPostings)
+    .where(eq(jobPostings.id, postingId))
+    .get();
+  return row ? { ...row, description: getPostingDescription(db, postingId).slice(0, 6000) } : null;
 }
 
 export function getMissionControl(db: AppDatabase): MissionControlResponse {

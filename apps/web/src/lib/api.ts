@@ -40,8 +40,12 @@ import {
   IngestJobUrlResponseSchema,
   type KnowledgeDocResponse,
   KnowledgeDocResponseSchema,
+  LinqPairingCodeResponseSchema,
+  LinqSendTestResponseSchema,
+  LinqTestResponseSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
+  NotificationsResponseSchema,
   type OnboardingAgentsResponse,
   OnboardingAgentsResponseSchema,
   type OnboardingStateResponse,
@@ -144,6 +148,11 @@ export const API_ENDPOINTS = {
   gmailSync: "/api/gmail/sync",
   gmailReview: (id: string) => `/api/gmail/${encodeURIComponent(id)}/review`,
   gmailTest: "/api/connections/gmail/test",
+  linqTest: "/api/connections/linq/test",
+  linqPairingCode: "/api/connections/linq/pairing-code",
+  linqSendTest: "/api/connections/linq/send-test",
+  ravenVCard: "/api/connections/linq/raven.vcf",
+  notifications: "/api/notifications",
   pairedExtensions: "/api/connections/extensions",
   pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
   extensionPairingCode: "/api/connections/extensions/pairing-code",
@@ -182,6 +191,7 @@ export const queryKeys = {
   providers: ["providers"] as const,
   settings: ["settings"] as const,
   gmail: ["gmail"] as const,
+  notifications: ["notifications"] as const,
   pairedExtensions: ["paired-extensions"] as const,
   boardsSummary: ["boards-summary"] as const,
   boards: (filters: { q: string; status?: BoardStatus }) => ["boards", filters] as const,
@@ -720,6 +730,42 @@ export function testGmailConnection(fetchImpl?: FetchLike): Promise<TestGmailCon
   });
 }
 
+export function testLinqConnection(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.linqTest,
+    method: "POST",
+    parse: (payload) => parseApiResponse(LinqTestResponseSchema, payload, "Linq connection test"),
+    fetchImpl,
+  });
+}
+
+export function createLinqPairingCode(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.linqPairingCode,
+    method: "POST",
+    parse: (payload) =>
+      parseApiResponse(LinqPairingCodeResponseSchema, payload, "Linq pairing code"),
+    fetchImpl,
+  });
+}
+
+export function sendLinqTestMessage(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.linqSendTest,
+    method: "POST",
+    parse: (payload) => parseApiResponse(LinqSendTestResponseSchema, payload, "Linq test message"),
+    fetchImpl,
+  });
+}
+
+export function fetchNotifications(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.notifications,
+    parse: (payload) => parseApiResponse(NotificationsResponseSchema, payload, "notifications"),
+    fetchImpl,
+  });
+}
+
 function parseGmailFeed(payload: unknown) {
   return parseApiResponse(GmailFeedSchema, payload, "Gmail feed");
 }
@@ -1117,6 +1163,7 @@ const SSE_EVENT_NAMES = [
   "connected",
   "heartbeat",
   "application.updated",
+  "linq.updated",
   "gmail.updated",
   "postings.dismissal_changed",
   "postings.updated",
@@ -1196,6 +1243,10 @@ export function useNightswatchEvents(): SseConnectionStatus {
         case "daemon.state_changed":
           setStatus("connected");
           void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          break;
+        case "linq.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
           break;
         case "gmail.updated":
           setStatus("connected");
