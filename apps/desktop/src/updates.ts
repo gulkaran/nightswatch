@@ -4,14 +4,8 @@ import type { AppUpdater } from "electron-updater";
 
 export function signedBuild(packaged: boolean, executable: string) {
   if (!packaged || process.platform !== "darwin") return false;
-  try {
-    const details = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", executable], {
-      stdio: "pipe",
-    });
-    return details.status === 0 && details.stderr.includes("Developer ID Application:");
-  } catch {
-    return false;
-  }
+  const { status, stderr } = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", executable]);
+  return status === 0 && stderr.includes("Developer ID Application:");
 }
 
 type Updater = Pick<AppUpdater, "checkForUpdates" | "quitAndInstall" | "autoInstallOnAppQuit"> & {
