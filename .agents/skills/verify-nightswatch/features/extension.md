@@ -13,12 +13,14 @@ The Chrome extension (`apps/extension`, Manifest V3) finishes an application in 
 - `xt-draft`: during Autofill, unanswered page-only fields go to `POST /api/extension/applications/<id>/draft`. Workday dropdowns open first so the drafter sees their options. Unresolved questions stay amber.
 - `xt-attach`: **Autofill** sets the tailored PDF on the file input through a `DataTransfer`. If the page ignores that, the service worker saves the PDF with `chrome.downloads` and sets it through `chrome.debugger` `DOM.setFileInputFiles`, which fires trusted events. If that fails too, the panel opens the PDF in a new tab on click. It never replaces a file the field already holds.
 - `xt-multistep`: when the number of form controls in a frame changes, the frame announces it and the panel reads again. Each step's report is kept in `chrome.storage.session`. A report replaces an earlier one only when the fields one shows contain the other's, and a step that shows no fields adds nothing.
-- `xt-submitted`: **Mark as Submitted** asks `Did you press the employer's Submit button?`, then **Yes, mark as submitted** posts every kept report. The panel reads `Marked as submitted.` and the app shows the application under Submitted with each field's submitted value.
+- `xt-submitted`: **Mark as Submitted** asks `Did you press the employer's Submit button?`, then **Yes, mark as submitted** posts every kept report. The panel shows a green **Submitted** check and the app shows the application under Submitted with each field's submitted value.
+- `xt-reconnect` verifies direct loopback pairing and a **Reconnecting to Nightswatch…** banner after two missed status checks. The prepared application stays on screen.
+- `xt-receipt` verifies automatic detection after a submit click, the stored confirmation URL, and the green **Submitted** check after reloading or opening the receipt in a new tab.
 
 ## How to get to it (user POV)
 
 - Load `apps/extension/dist` unpacked in Chrome (`chrome://extensions`, Developer mode, **Load unpacked**). The options page opens from the extension's details, or from the panel's pairing prompt.
-- In Nightswatch, open **Settings > Connections > Browser extension** and click **Pair extension**. Type the code on the options page and press **Pair**.
+- In Nightswatch, open **Settings > Connections > Browser extension** and click **Pair extension**. Click **Copy Nightswatch address**. Paste the address into the options page, enter the code and press **Pair**.
 - Visit a supported posting. Verify the embedded panel opens automatically and that the toolbar reopens it after dismissal.
 
 ## Driving it with control-nightswatch
@@ -81,6 +83,20 @@ curl -fsS "$BASE_URL/api/applications/$APP_ID" > "$EVIDENCE_DIR/after.json"
 
 - **Verify the result.** Check the panel and report for readable sibling labels, one Yes/No question and no `generic:field_N` labels or **Draft missing answers** button. The driver requires the busy spinner and waits for it and progress to clear. Require a successful `draftResponses` entry for this application in `gem/summary.json`, a newly persisted answer in `after.json`, and zero cancelled submits. Compare the typed `observed` values in `gem/fill-reports-after-autofill.json` to the actual text and selected radio in `gem/05-page-autofill.png`. Follow the [DOM checks](./form-driver.md#generic-board-checklist) for ambiguous results.
 - **Report coverage accurately.** Repeat without `--fixture` for live SPA coverage. If the write guard blocks Gem's GraphQL POST and the form cannot load, record the live check as blocked and keep the fixture evidence separate.
+
+### Connection and confirmation fixtures
+
+Start with a fresh `manual-review` seed and a passing doctor. This standalone path needs no live postings, provider, or Prepare run. Set `CHROMIUM` as above and run the driver from the repository root.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR" "$EVIDENCE_DIR/receipts" "$CHROMIUM"
+```
+
+- **Pair through a proxy.** Verify the Settings address and clipboard equal the direct server address. Enter the proxy URL on the options page. Require a successful direct status probe and `chrome.storage.local.connection.engineUrl` equal to the server URL.
+- **Lose and recover connectivity.** The driver returns HTTP 503 and then simulates failed connections in separate runs of two status polls. Check the banner, original resume canvas, Autofill and manual action, then the same view after recovery.
+- **Confirm automatically.** The Ramp fixture navigates to a generic thank-you URL without a job ID. The Notion fixture replaces the application with receipt text and a survey at a path without a confirmation keyword. Require a green check on both, on a full reload and in a fresh tab.
+- **Confirm manually.** Acme opens on an already completed page with no form. Press **Mark as Submitted**, then **Yes, mark as submitted**. Require `reports: []` in the request and the same green check.
+- **Read the evidence.** Compare the submission requests and responses, application read-backs, and `events.json` with the read-only SQLite rows and timings in `summary.json`. The driver serves constructed board documents and blocks external board requests. Never use these submit actions on live employers.
 
 ## Gotchas
 
