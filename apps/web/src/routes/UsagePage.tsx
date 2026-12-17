@@ -232,7 +232,7 @@ function UsageChart({
 const providerColors: Record<CliProvider, string> = {
   codex: "bg-foreground",
   claude: "bg-[#D97757]",
-  agy: "bg-purple-500",
+  agy: "bg-[#8C7BD1]",
 };
 
 function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
