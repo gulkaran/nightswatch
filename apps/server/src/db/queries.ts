@@ -692,7 +692,7 @@ export function getApplicationDetail(
   const chatRows = db
     .select({ section: chatMessages.section })
     .from(chatMessages)
-    .where(eq(chatMessages.applicationId, applicationId))
+    .where(and(eq(chatMessages.applicationId, applicationId), isNull(chatMessages.fieldKey)))
     .all();
 
   const chatCounts: ChatCounts = {

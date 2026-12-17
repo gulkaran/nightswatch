@@ -1,6 +1,6 @@
 # Extension pairing and the engine API
 
-The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension can do five things. It checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
+The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
 
 ## Sub-features
 
@@ -19,6 +19,8 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
   - `unknown` is returned for anything else.
   - A careers page carrying only `?gh_jid=<id>` matches a Greenhouse posting with that job id on any board. So does the `.../embed/job_app?for=<board>&token=<id>` iframe.
   - A Workday apply URL matches its posting on the same host and site by the last path segment (`<Title>_<JRid>`). It can have any locale, any location segment, and a trailing `/apply/...`.
+- `ext-resolve` uses the same page fields as draft. POST them to `/api/extension/applications/<id>/resolve-profile` and confirm that `pendingAiKeys` contains the essay, the name is ready, and the provider probe logs no calls.
+- `ext-revise` sends `instruction` and `currentText` to `POST /api/extension/applications/<id>/fields/<fieldKey>/revise`. Verify the saved answer and both turns through the application detail and the same field's `GET .../chat`. Another field must have its own history.
 - `ext-draft`: `POST /api/extension/applications/<id>/draft` with `{"fields": FormField[]}` upserts the fields as `source: "page"`. It then runs `draftAnswers` only on the requested fields that have no answer yet, records a `draft_answers` trace step, emits `application.updated`, and returns those fields in request order.
   - Profile labels such as `Preferred first name` are answered from the profile with no model call.
   - Sending the same fields again makes no provider call.
@@ -50,7 +52,7 @@ Preconditions:
 The `manual-review` seed holds these applications:
 
 - `app-ramp-senior-fe` is Greenhouse posting `6210` on board `ramp`, with reason `unresolved_fields`.
-- `app-acme-senior-swe` is the Workday posting `https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041`, with reason `extension_required` (**Finish in your browser**). Its fields are the standard profile fields.
+- `app-acme-senior-swe` is the Workday posting `https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041`, with reason `extension_required` (**Finish in your browser**). It has no fields until the extension captures them.
 - Notion Ashby posting `8822` has no application.
 - `db:seed` writes a one-page PDF for every seeded tailored resume.
 
@@ -67,8 +69,21 @@ Steps:
   - `{"tabUrl":"https://acme.wd5.myworkdayjobs.com/en-US/External_Careers/job/Canada-Toronto/Senior-Software-Engineer_JR2041/apply/applyManually"}` returns `prepared` for `app-acme-senior-swe`.
   - `https://jobs.ashbyhq.com/notion/8822/application` returns `not_prepared` with `applicationId: null`.
   - `https://boards.greenhouse.io/ramp/jobs/9999999` returns `unknown`.
+- **Resolve without drafting (fresh manual-review).** Launch with the [provider probe](../SKILL.md#count-provider-attempts), confirm all three paths, and pair. Under `sse-probe`, POST the following body to `/api/extension/applications/app-acme-senior-swe/resolve-profile` with the extension headers.
+  ```json
+  {"fields":[
+    {"key":"first","label":"First name","kind":"text","required":true,"source":"page","options":null},
+    {"key":"salary","label":"Desired salary","kind":"text","required":true,"source":"page","options":null},
+    {"key":"privacy","label":"I have read the privacy policy","kind":"boolean","required":true,"source":"page","options":null},
+    {"key":"marketing","label":"I agree to receive marketing emails","kind":"boolean","required":false,"source":"page","options":null},
+    {"key":"why","label":"Why Acme Robotics?","kind":"textarea","required":true,"source":"page","options":null}
+  ]}
+  ```
+  - Expect HTTP 200, `ready` profile answers `Alex`, `250000` (midpoint of $220k–$280k), `true`, `false`, then an unresolved essay. Require `pendingAiKeys: ["why"]`, an `application.updated` frame, matching fields in `GET /api/applications/app-acme-senior-swe`, and an empty `calls.log` even after repeating the POST.
+- **Revise one question.** With a working provider or an isolated CLI double that returns structured responses, POST `{"instruction":"Make this more specific","currentText":"I build fleet tools."}` to `/api/extension/applications/app-acme-senior-swe/fields/why/revise` under `sse-probe`. Expect `application.updated` and a ready AI answer whose value matches the response text. GET the same field's `/chat` and check the user instruction and assistant text in order. Repeat with another instruction and expect four turns. Require empty `/fields/first/chat`, the latest answer in application detail and a matching `value_json` in `application_fields`. Check `SELECT field_key,role,content FROM chat_messages WHERE application_id='app-acme-senior-swe' AND field_key IS NOT NULL ORDER BY rowid` on the isolated database. The default fail-closed probe cannot produce successful revisions.
+- **Compare the two Answers states.** On a separate `ready-to-submit` seed with a working provider or structured CLI double, pair and repeat resolution for `app-palantir-abp` with the label `Why Palantir?`. Open `/apps/app-palantir-abp/answers`. Require `Alex`, `250000`, privacy **Yes**, marketing **No** and one required unresolved question. Revise `why` with the paired token. Reload and verify the saved text replaces the empty editor, **Submit** appears, and Mission Control shows **Ready for your review**. Check both pages for console errors and obsolete **Needs review** or **Mark reviewed** controls. Leave **Submit** untouched.
 - **Draft gap fields.** Under `sse-probe --timeout-ms 300000 --max-events 4 --trigger-cmd "<curl>"`, POST `{"fields":[{"key":"wd-preferred-first-name","label":"Preferred first name","kind":"text","required":false,"source":"page","options":null},{"key":"wd-why-acme","label":"Why do you want to build fleet software at Acme Robotics?","kind":"textarea","required":true,"source":"page","options":null}]}` to `/api/extension/applications/app-acme-senior-swe/draft`.
-  - The first field comes back `ready` with `origin: "profile"`. The second comes back `needs_review` with `origin: "ai"`.
+  - The first field comes back `ready` with `origin: "profile"`. The second comes back `ready` with `origin: "ai"`.
   - The probe captures `application.updated` for `app-acme-senior-swe`.
   - `GET /api/applications/app-acme-senior-swe` shows both fields with `source: "page"` and a new `draft_answers` trace step that names the routed provider.
   - Sending the same request again returns in milliseconds, and the trace step count stays the same.

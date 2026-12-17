@@ -105,8 +105,10 @@ function createHarness(options: HarnessOptions = {}) {
     })();
 
   const draftPrompts: string[] = [];
+  const researchPrompts: string[] = [];
   const structuredRunner: StructuredProviderRunner = {
     async runStructured<T>(request: ProviderRunRequest<T>) {
+      if (request.webSearch) researchPrompts.push(request.userPrompt);
       let reply: unknown;
       if (request.userPrompt.includes("## Application form")) {
         draftPrompts.push(request.userPrompt);
@@ -235,7 +237,18 @@ function createHarness(options: HarnessOptions = {}) {
       { timeout: 10_000, interval: 20 },
     );
 
-  return { app, handle, dataDir, events, draftPrompts, prepare, detail, working, settled };
+  return {
+    app,
+    handle,
+    dataDir,
+    events,
+    draftPrompts,
+    researchPrompts,
+    prepare,
+    detail,
+    working,
+    settled,
+  };
 }
 
 describe("Prepare", () => {
@@ -308,6 +321,7 @@ describe("Prepare", () => {
       prepareStatus: "succeeded",
     });
     expect(prepared.tailoredResume?.pdfPath).toBeTruthy();
+    expect(harness.researchPrompts).toEqual([]);
     const pdf = await harness.app.request(`/api/applications/${queued.applicationId}/resume.pdf`);
     expect(pdf.headers.get("content-type")).toBe("application/pdf");
 
@@ -335,32 +349,34 @@ describe("Prepare", () => {
     expect(last.at(-1)).toMatchObject({ status: "needs_input" });
   });
 
-  it("asks for the extension on an assisted board and for answers when a required field is unresolved", async () => {
+  it.each(["rippling", "lever"])(
+    "waits for the live form on %s without capturing or drafting",
+    async (source) => {
+      const harness = createHarness({ draft: () => ({ answers: [] }) });
+      harness.handle.db
+        .update(jobPostings)
+        .set({ source })
+        .where(eq(jobPostings.id, "job-notion-ai-pe"))
+        .run();
+
+      const assisted = PreparePostingResponseSchema.parse(
+        await (await harness.prepare("job-notion-ai-pe")).json(),
+      );
+      const assistedDetail = await harness.settled(assisted.applicationId);
+      expect(assistedDetail.application.needsInputReason).toBe("extension_required");
+      expect(assistedDetail.fields).toEqual([]);
+      expect(assistedDetail.traceSteps.map((step) => step.stage)).toEqual([
+        "discover",
+        "filter",
+        "extract_keywords",
+        "tailor_resume",
+      ]);
+      expect(harness.draftPrompts).toEqual([]);
+    },
+  );
+
+  it("flags missing required API answers", async () => {
     const harness = createHarness({ draft: () => ({ answers: [] }) });
-    harness.handle.db
-      .update(jobPostings)
-      .set({ source: "rippling" })
-      .where(eq(jobPostings.id, "job-notion-ai-pe"))
-      .run();
-
-    const assisted = PreparePostingResponseSchema.parse(
-      await (await harness.prepare("job-notion-ai-pe")).json(),
-    );
-    const assistedDetail = await harness.settled(assisted.applicationId);
-    expect(assistedDetail.application.needsInputReason).toBe("extension_required");
-    // Only the standard profile fields, all answered from the profile with no model call.
-    expect(assistedDetail.fields.every((row) => row.field.source === "profile")).toBe(true);
-    expect(
-      assistedDetail.fields.find((row) => row.field.label === "Resume/CV")?.answer.value,
-    ).toEqual({
-      kind: "file",
-      asset: "tailored_resume",
-    });
-    expect(assistedDetail.traceSteps.find((step) => step.stage === "draft_answers")).toMatchObject({
-      status: "succeeded",
-      provider: null,
-    });
-
     const automatic = PreparePostingResponseSchema.parse(
       await (await harness.prepare("job-notion-editor-swe")).json(),
     );

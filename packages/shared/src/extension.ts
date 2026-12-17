@@ -2,11 +2,17 @@ import { z } from "zod";
 import {
   ApplicationStatusSchema,
   CandidateProfileSchema,
+  ChatMessageSchema,
   NeedsInputReasonSchema,
   PrepareJobStatusSchema,
   SourceIdSchema,
 } from "./domain.js";
-import { ApplicationFieldSchema, FillReportSchema, FormFieldSchema } from "./form.js";
+import {
+  ApplicationFieldSchema,
+  FieldAnswerSchema,
+  FillReportSchema,
+  FormFieldSchema,
+} from "./form.js";
 
 const TimestampSchema = z.string().datetime({ offset: true });
 
@@ -128,7 +134,11 @@ export const DraftPageFieldsRequestSchema = z.object({
       }),
     )
     .min(1)
-    .max(100),
+    .max(100)
+    .refine(
+      (fields) => new Set(fields.map((field) => field.key)).size === fields.length,
+      "Page field keys must be unique",
+    ),
 });
 export type DraftPageFieldsRequest = z.infer<typeof DraftPageFieldsRequestSchema>;
 
@@ -137,6 +147,32 @@ export const DraftPageFieldsResponseSchema = z.object({
   fields: z.array(ApplicationFieldSchema),
 });
 export type DraftPageFieldsResponse = z.infer<typeof DraftPageFieldsResponseSchema>;
+
+export const ResolveProfileRequestSchema = DraftPageFieldsRequestSchema;
+export type ResolveProfileRequest = z.infer<typeof ResolveProfileRequestSchema>;
+
+export const ResolveProfileResponseSchema = DraftPageFieldsResponseSchema.extend({
+  pendingAiKeys: z.array(z.string().min(1)),
+});
+export type ResolveProfileResponse = z.infer<typeof ResolveProfileResponseSchema>;
+
+export const ReviseFieldRequestSchema = z.object({
+  instruction: z.string().trim().min(1),
+  currentText: z.string(),
+  fieldLabel: z.string().trim().min(1).optional(),
+});
+export type ReviseFieldRequest = z.infer<typeof ReviseFieldRequestSchema>;
+
+export const FieldChatResponseSchema = z.object({
+  messages: z.array(ChatMessageSchema),
+});
+export type FieldChatResponse = z.infer<typeof FieldChatResponseSchema>;
+
+export const ReviseFieldResponseSchema = FieldChatResponseSchema.extend({
+  text: z.string().min(1),
+  answer: FieldAnswerSchema,
+});
+export type ReviseFieldResponse = z.infer<typeof ReviseFieldResponseSchema>;
 
 /**
  * The record of what was sent: the final fill report of every frame and form step. A field in

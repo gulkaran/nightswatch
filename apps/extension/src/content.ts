@@ -2,7 +2,12 @@
 // service worker gave this frame, and it acts only when asked: read the form, fill it, attach the
 // resume. Once a frame has a job, it also reports when its form grows or shrinks, and records
 // the form as it stands when the person presses the employer's submit button.
-import { BOARD_LAYOUTS, detectVerificationCode, isConfirmed } from "@nightswatch/form-driver";
+import {
+  detectVerificationCode,
+  extract,
+  isConfirmed,
+  layoutForSource,
+} from "@nightswatch/form-driver";
 import { attachInFrame, awaitUpload, fillFrame, layoutFor, readFrame } from "./lib/frame.js";
 import {
   type FrameEvent,
@@ -21,6 +26,19 @@ const WALK_PACE_MS = 160;
 /** Mutations arrive in bursts while a step renders; count controls once the burst settles. */
 const RECOUNT_DELAY_MS = 250;
 
+const GENERIC_SUBMIT_TEXT =
+  /^(?:submit(?:\s+application)?|apply(?:\s+now)?|send\s+application|complete\s+application)$/i;
+
+function isSubmitClick(target: Element, layout: ReturnType<typeof layoutForSource>): boolean {
+  if (target.closest(layout.submitButton)) {
+    return true;
+  }
+  if (!layout.generic) {
+    return false;
+  }
+  const btn = target.closest('button, [role="button"]');
+  return btn !== null && GENERIC_SUBMIT_TEXT.test((btn.textContent ?? "").trim());
+}
 let currentJob: FrameJob | null = null;
 let watching = false;
 
@@ -70,11 +88,7 @@ function watch(): void {
         return;
       }
       const layout = layoutFor(job);
-      if (
-        !layout ||
-        !event.target.closest(layout.submitButton) ||
-        detectVerificationCode(document, layout)
-      ) {
+      if (!isSubmitClick(event.target, layout) || detectVerificationCode(document, layout)) {
         return;
       }
       const { report, confirmed } = readFrame(document, job);
@@ -93,8 +107,10 @@ function watch(): void {
 
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
   if (request.kind === "frame.confirmation") {
-    const layout = BOARD_LAYOUTS[request.source];
-    return { url: document.URL, marker: !!layout && isConfirmed(document, layout) };
+    const layout = layoutForSource(request.source);
+    const marker =
+      (!layout.generic || extract(document, layout) === null) && isConfirmed(document, layout);
+    return { url: document.URL, marker };
   }
   currentJob = request.job;
   watch();

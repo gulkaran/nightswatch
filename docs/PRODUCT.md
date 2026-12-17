@@ -17,16 +17,16 @@ Nightswatch pulls only from employer ATS boards and company career pages. It doe
 
 ## Prepare, submit, and daemon control
 
-Prepare is the job that readies one application. It captures the form, extracts keywords, tailors the resume, and drafts every answer. When it finishes, the application waits in **Needs Your Input** with a reason.
+Prepare is the job that readies one application. It extracts keywords and tailors the resume. On Greenhouse, Ashby, and Workable it also captures the form and drafts answers. Other boards provide their questions on the live page. When it finishes, the application waits in **Needs Your Input** with a reason.
 
 - `review_before_submit` means an automatic application is ready for your review and **Submit**.
-- `extension_required` means an assisted application is ready to finish in your browser.
+- `extension_required` means the application is ready to finish in your browser.
 - `unresolved_fields` means a required field has no answer. Answer it in **Application Answers**, and the application moves to the board's next step.
 
 Two switches in **Settings > General** decide how much runs without you. Both start off.
 
 - **Auto Prepare** queues Prepare for each new posting that passes your filters when a poll finds it. Turning it on asks you to confirm, because each Prepare spends model usage. With it off, new postings wait in **Recent Findings** until you press **Prepare** or **Dismiss**.
-- **Auto Submit** lets the Submit Runner submit an automatic application as soon as Prepare finishes. It submits only when every answer is ready. An answer that needs review, such as an AI-drafted essay, holds the application at `review_before_submit`.
+- **Auto Submit** lets the Submit Runner submit an automatic application as soon as Prepare finishes. It submits only when every answer is ready. Lever reads its form in the Submit Runner when Auto Submit is on.
 
 The Submit Runner checks five gates before it clicks submit. The board must be automatic. You pressed **Submit**, or Auto Submit is still on. Every field on the page has a ready answer, and every field reads back as that answer. The page shows no CAPTCHA or sign-in wall. A gate that fails moves the application to **Needs Your Input** with the reason. The Submit Runner never solves a CAPTCHA or signs in, and it never runs again after a submit click it could not confirm.
 
@@ -121,7 +121,7 @@ Each application opens in a single center canvas with three sections.
 
 - **Job Posting** displays the company logo, title, salary range, location, full description, AI-highlighted matched keywords, missing and stretch skills, and the deterministic filter verdict.
 - **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. It becomes read-only once submitted.
-- **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready`, `needs_review`, or `unresolved`, and comes from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
+- **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready` or `unresolved`. Answers can come from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
 
 Each section has its own conversation thread in the bottom composer. **Tailored Resume** and **Application Answers** chats reuse the agentic tool-calling editing loop while the application is editable. After submission, **Tailored Resume** and **Application Answers** lock while **Job Posting** chat stays open for interview preparation.
 

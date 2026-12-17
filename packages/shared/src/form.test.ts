@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  AnswerStatusSchema,
   type ApplicationField,
   ApplicationFieldSchema,
+  FieldAnswerSchema,
   type FormField,
   describeAnswerMismatch,
   fieldKeyForShape,
@@ -152,6 +154,17 @@ describe("parsePhoneForRegion", () => {
 });
 
 describe("ApplicationFieldSchema", () => {
+  it("only accepts ready answers and unresolved fields", () => {
+    expect(AnswerStatusSchema.options).toEqual(["ready", "unresolved"]);
+    expect(
+      FieldAnswerSchema.safeParse({
+        status: "pending",
+        origin: "ai",
+        value: { kind: "text", text: "Draft" },
+      }).success,
+    ).toBe(false);
+  });
+
   const row = (answer: unknown) =>
     ApplicationFieldSchema.safeParse({
       applicationId: "app-1",

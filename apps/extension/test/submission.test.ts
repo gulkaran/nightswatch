@@ -51,4 +51,16 @@ describe("the submitting frame after a user click", () => {
     );
     expect(confirmationState("workday", stepOne, stepTwo, true)).toBe("unrelated");
   });
+
+  it("follows confirmation on generic boards like Gem on the same posting or confirmation URL", () => {
+    const gem = new URL("https://jobs.gem.com/vorsystems/am9icG9zdDrUZqz3dGA3td9R7KJzOS-X");
+    expect(confirmationState("gem", gem, gem, false)).toBe("waiting");
+    expect(confirmationState("gem", gem, gem, true)).toBe("confirmed");
+    expect(confirmationState("gem", gem, new URL("/vorsystems/confirmation", gem), true)).toBe(
+      "confirmed",
+    );
+    expect(confirmationState("gem", gem, new URL("/other-company/other-job", gem), true)).toBe(
+      "unrelated",
+    );
+  });
 });

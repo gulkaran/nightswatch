@@ -1,4 +1,4 @@
-import type { ApplicationField, FieldFillReport, FillReport, FormField } from "@nightswatch/shared";
+import type { FieldFillReport, FillReport, FormField } from "@nightswatch/shared";
 
 /** The most reports the engine takes when marking an application submitted. */
 export const MAX_REPORTS = 50;
@@ -75,25 +75,4 @@ export function resumeAttached(reports: readonly FillReport[]): boolean {
     ({ status, observed }) =>
       status === "verified" && observed?.kind === "file" && observed.asset === "tailored_resume",
   );
-}
-
-/**
- * Fields the page shows that Prepare never saw and nobody has answered: what "Draft missing
- * answers" sends the engine. A file field has nothing to draft.
- */
-export function draftableGaps(
-  reports: readonly FillReport[],
-  stored: readonly ApplicationField[],
-): FormField[] {
-  const storedKeys = new Set(stored.map((entry) => entry.field.key));
-  return latestEntries(reports)
-    .filter(
-      (entry) =>
-        entry.status === "unresolved" &&
-        entry.observed === null &&
-        entry.field.source === "page" &&
-        entry.field.kind !== "file" &&
-        !storedKeys.has(entry.field.key),
-    )
-    .map((entry) => entry.field);
 }

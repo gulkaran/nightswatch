@@ -479,6 +479,7 @@ export const ChatMessageSchema = z.object({
   id: z.string().min(1),
   applicationId: z.string().min(1),
   section: ChatSectionSchema,
+  fieldKey: z.string().min(1).optional(),
   role: ChatMessageRoleSchema,
   content: z.string(),
   createdAt: z.string().datetime({ offset: true }),

@@ -15,7 +15,9 @@ export type ConfirmationMarker =
   | { kind: "url"; pattern: RegExp }
   | { kind: "element"; selector: string }
   /** An element whose whole text is exactly this phrase. */
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: string }
+  /** Visible confirmation wording matched anywhere in the document body. */
+  | { kind: "textPattern"; pattern: RegExp };
 
 export interface FileUploadLayout {
   /** The uploader's root, rendered before, during, and after an upload. */
@@ -179,7 +181,7 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
  * iCIMS, company career pages, etc.). Uses heuristic form-root discovery and standard HTML/ARIA
  * control keys so the extension can read, fill, and live-draft on any job board.
  */
-export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze({
+export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze<BoardLayout>({
   generic: true,
   formRoot: "",
   submitButton: 'button[type="submit"], input[type="submit"]',
@@ -192,7 +194,14 @@ export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze({
     { attribute: "data-automation-id" },
   ],
   listButton: { button: 'button[aria-haspopup="listbox"]', placeholder: "" },
-  confirmation: [],
+  confirmation: [
+    { kind: "url", pattern: /\/(?:confirmation|thanks|thank-you|submitted)\/?$/i },
+    {
+      kind: "textPattern",
+      pattern:
+        /\b(?:application\s+(?:has\s+been\s+)?submitted|thank(?:s|\s+you)\s+for\s+applying|we(?:'ve|\s+have)?\s+received\s+your\s+application|application\s+received|your\s+application\s+(?:was|is)\s+submitted)\b/i,
+    },
+  ],
 });
 
 /** The recorded layout for a board, or the generic fallback when none is recorded. */
@@ -214,6 +223,8 @@ export function isConfirmed(doc: Document, layout: BoardLayout): boolean {
         return Array.from(doc.body?.querySelectorAll("*") ?? []).some(
           (el) => collapse(el.textContent) === marker.text && isRendered(el),
         );
+      case "textPattern":
+        return doc.body !== null && marker.pattern.test(collapse(doc.body.textContent));
       default: {
         const _exhaustive: never = marker;
         return _exhaustive;

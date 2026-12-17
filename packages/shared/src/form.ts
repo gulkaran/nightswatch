@@ -79,7 +79,7 @@ export type AnswerKind = AnswerValue["kind"];
 export const AnswerOriginSchema = z.enum(["profile", "ai", "user"]);
 export type AnswerOrigin = z.infer<typeof AnswerOriginSchema>;
 
-export const AnswerStatusSchema = z.enum(["ready", "needs_review", "unresolved"]);
+export const AnswerStatusSchema = z.enum(["ready", "unresolved"]);
 export type AnswerStatus = z.infer<typeof AnswerStatusSchema>;
 
 /**
@@ -90,11 +90,6 @@ export const FieldAnswerSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ready"),
     value: AnswerValueSchema.nullable(),
-    origin: AnswerOriginSchema,
-  }),
-  z.object({
-    status: z.literal("needs_review"),
-    value: AnswerValueSchema,
     origin: AnswerOriginSchema,
   }),
   z.object({ status: z.literal("unresolved"), value: z.null(), origin: z.null() }),

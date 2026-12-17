@@ -251,7 +251,7 @@ export const applicationFields = sqliteTable(
     ),
     check(
       "application_fields_answer",
-      sql`(${table.status} = 'unresolved') = (${table.origin} IS NULL) AND (${table.status} != 'unresolved' OR ${table.valueJson} IS NULL) AND (${table.status} != 'needs_review' OR ${table.valueJson} IS NOT NULL) AND (${table.status} != 'ready' OR ${table.required} = 0 OR ${table.valueJson} IS NOT NULL)`,
+      sql`(${table.status} = 'unresolved' AND ${table.origin} IS NULL AND ${table.valueJson} IS NULL) OR (${table.status} = 'ready' AND ${table.origin} IS NOT NULL AND (${table.required} = 0 OR ${table.valueJson} IS NOT NULL))`,
     ),
   ],
 );
@@ -339,12 +339,17 @@ export const chatMessages = sqliteTable(
       .notNull()
       .references(() => applications.id, { onDelete: "cascade" }),
     section: text("section").notNull(),
+    fieldKey: text("field_key"),
     role: text("role").notNull(),
     content: text("content").notNull(),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
-    index("idx_chat_messages_application_section").on(table.applicationId, table.section),
+    index("idx_chat_messages_application_section_field").on(
+      table.applicationId,
+      table.section,
+      table.fieldKey,
+    ),
   ],
 );
 

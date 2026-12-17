@@ -176,7 +176,7 @@ describe("filling a frame", () => {
           asked.push(...gaps.map((gap) => gap.key));
           return gaps.map((gap) => ({
             key: gap.key,
-            answer: { status: "needs_review", value: drafted, origin: "ai" },
+            answer: { status: "ready", value: drafted, origin: "ai" },
           }));
         },
       },

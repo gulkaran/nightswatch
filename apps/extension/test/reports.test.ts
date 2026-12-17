@@ -1,6 +1,5 @@
 import {
   type AnswerValue,
-  type ApplicationField,
   type FieldFillReport,
   type FillReport,
   type FillStatus,
@@ -8,7 +7,7 @@ import {
   MarkSubmittedRequestSchema,
 } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { draftableGaps, mergeReport, missingFields, resumeAttached } from "../src/lib/reports.js";
+import { mergeReport, missingFields, resumeAttached } from "../src/lib/reports.js";
 
 function field(key: string, overrides: Partial<FormField> = {}): FormField {
   return {
@@ -34,16 +33,6 @@ function entry(
 
 function report(frameUrl: string, fields: FieldFillReport[]): FillReport {
   return { frameUrl, passes: 1, stable: true, fields };
-}
-
-function stored(form: FormField, answer: ApplicationField["answer"]): ApplicationField {
-  return {
-    applicationId: "app-1",
-    field: form,
-    answer,
-    submittedValue: null,
-    updatedAt: "2026-12-12T00:00:00.000Z",
-  };
 }
 
 const PAGE = "https://boards.example/jobs/1";
@@ -150,33 +139,5 @@ describe("the current form", () => {
     expect(resumeAttached([attached, other])).toBe(true);
     expect(resumeAttached([attached, report(PAGE, [entry(upload, "mismatch")])])).toBe(false);
     expect(resumeAttached([other])).toBe(false);
-  });
-});
-
-describe("draftableGaps", () => {
-  it("sends only unanswered page fields Prepare never stored, and never a file", () => {
-    const upload = field("cover_letter", { source: "page", kind: "file" });
-    const answeredGap = field("question_7", { source: "page" });
-    const unstoredApiField = field("api_only", { source: "api" });
-    const userFilledPageField = field("question_10", { source: "page" });
-    const gaps = draftableGaps(
-      [
-        report(PAGE, [
-          entry(NAME, "unresolved"),
-          entry(unstoredApiField, "unresolved"),
-          entry(SPONSOR, "unresolved"),
-          entry(userFilledPageField, "unresolved", TEXT("Typed by user")),
-          entry(upload, "unresolved"),
-          entry(answeredGap, "unresolved"),
-          entry(field("question_8", { source: "page" }), "verified"),
-        ]),
-      ],
-      [
-        stored(NAME, { status: "unresolved", value: null, origin: null }),
-        stored(answeredGap, { status: "needs_review", value: TEXT("Drafted"), origin: "ai" }),
-      ],
-    );
-
-    expect(gaps).toEqual([SPONSOR]);
   });
 });

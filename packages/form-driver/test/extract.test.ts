@@ -285,4 +285,81 @@ describe("extract with the generic board layout", () => {
       ["school#2", "text"],
     ]);
   });
+
+  it("reads Gem-style sibling span labels and groups nameless radio buttons", () => {
+    const doc = domOf(`
+      <main>
+        <div class="form">
+          <div class="field">
+            <span>First name<span> *</span></span>
+            <div class="input-wrap"><input type="text"></div>
+          </div>
+          <div class="field">
+            <span>Resume<span> *</span></span>
+            <div class="uploader"><input type="file" style="display: none;"></div>
+          </div>
+          <div class="field">
+            <span>Why this role?<span> *</span></span>
+            <div class="ta-wrap"><textarea></textarea></div>
+          </div>
+          <div class="field">
+            <span>Are you authorized to work in the US?<span> *</span></span>
+            <div class="radios">
+              <div><input id="opt-yes" type="radio"><label for="opt-yes">Yes</label></div>
+              <div><input id="opt-no" type="radio"><label for="opt-no">No</label></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    `);
+
+    const form = extract(doc, layoutForSource("gem"));
+    expect(form).not.toBeNull();
+    expect(
+      form?.fields.map(({ field, widget }) => ({
+        key: field.key,
+        label: field.label,
+        kind: field.kind,
+        required: field.required,
+        widget: widget.kind,
+        options:
+          field.options?.mode === "static"
+            ? field.options.options.map((option) => option.label)
+            : null,
+      })),
+    ).toEqual([
+      {
+        key: "generic:first_name",
+        label: "First name",
+        kind: "text",
+        required: true,
+        widget: "text",
+        options: null,
+      },
+      {
+        key: "generic:resume",
+        label: "Resume",
+        kind: "file",
+        required: true,
+        widget: "file",
+        options: null,
+      },
+      {
+        key: "generic:why_this_role",
+        label: "Why this role?",
+        kind: "textarea",
+        required: true,
+        widget: "textarea",
+        options: null,
+      },
+      {
+        key: "generic:are_you_authorized_to_work_in_the_us",
+        label: "Are you authorized to work in the US?",
+        kind: "single_choice",
+        required: true,
+        widget: "radio_group",
+        options: ["Yes", "No"],
+      },
+    ]);
+  });
 });

@@ -9,8 +9,8 @@ The Chrome extension (`apps/extension`, Manifest V3) finishes an application in 
 - `xt-match` sends the posting and frame URLs to `/api/extension/match`. Verify the company, job title, available location, salary and age, then **Prepare Application** or **Autofill**.
 - `xt-frames`: a content script runs in every frame (`all_frames`). Frames report to the service worker, which reads and fills them one task per tab, so a read never races a fill. Reads asked for while a task waits share one read.
 - `xt-checklist` shows only missing fields from the current step. An unverified file is distinct from a missing file.
-- `xt-autofill`: **Autofill** fills every frame in turn with a visible walk: a blue outline while a field fills, green when it verifies, amber when it needs the person. The notice reads `Filled <n> of <total> fields. <k> need you, outlined in amber.`
-- `xt-draft`: **Draft missing answers (<n>)** fills the step and, on the way, sends its page-only fields with no answer to `/api/extension/applications/<id>/draft`. The fill opens each Workday dropdown first, so a dropdown question reaches the drafter with the options it lists and comes back as an option id. A field the drafter leaves unresolved stays amber.
+- `xt-autofill`: one click disables **Autofill**, shows **Autofilling…** with an inline `.spinner` and `aria-busy="true"`, and walks the frames. Blue marks the current field, green a verified fill and amber a field needing attention.
+- `xt-draft`: during Autofill, unanswered page-only fields go to `POST /api/extension/applications/<id>/draft`. Workday dropdowns open first so the drafter sees their options. Unresolved questions stay amber.
 - `xt-attach`: **Autofill** sets the tailored PDF on the file input through a `DataTransfer`. If the page ignores that, the service worker saves the PDF with `chrome.downloads` and sets it through `chrome.debugger` `DOM.setFileInputFiles`, which fires trusted events. If that fails too, the panel opens the PDF in a new tab on click. It never replaces a file the field already holds.
 - `xt-multistep`: when the number of form controls in a frame changes, the frame announces it and the panel reads again. Each step's report is kept in `chrome.storage.session`. A report replaces an earlier one only when the fields one shows contain the other's, and a step that shows no fields adds nothing.
 - `xt-submitted`: **Mark as Submitted** asks `Did you press the employer's Submit button?`, then **Yes, mark as submitted** posts every kept report. The panel reads `Marked as submitted.` and the app shows the application under Submitted with each field's submitted value.
@@ -27,12 +27,12 @@ Preconditions:
 
 - Run `pnpm run build`. It builds `apps/extension/dist` last. The driver refuses to start without `dist/manifest.json`.
 - Playwright and a Chromium that still honors `--load-extension` are needed. Branded Google Chrome 137 and later ignore that flag, so pass Playwright's cached Chromium with `--executable "$HOME/Library/Caches/ms-playwright/chromium-<n>/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"`, and Playwright's module directory with `--playwright <dir>`.
-- Launch from a database with a real profile and a real Greenhouse posting: `control-nightswatch.mjs launch --from-db apps/server/data/nightswatch.sqlite --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`. Pause the daemon with `PATCH /api/runtime`, copy `apps/server/data/bin/tectonic` into `$RUN_DIR/data/bin/`, and route `extract_keywords` and `tailor_resume` to an installed provider.
+- Launch from a database with a real profile and a real posting for the board under test: `control-nightswatch.mjs launch --from-db apps/server/data/nightswatch.sqlite --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`. Pause the daemon with `PATCH /api/runtime`, copy `apps/server/data/bin/tectonic` into `$RUN_DIR/data/bin/`, and route `extract_keywords` and `tailor_resume` to an installed provider.
 - Prepare one posting with `POST /api/postings/<id>/prepare` and poll `GET /api/applications/<appId>` until `prepare.status` is `succeeded`. The run spends model usage. Back up `$RUN_DIR/data/nightswatch.sqlite` with `sqlite3 .backup` before any step that submits, and keep the tailored PDF: `stop` removes the run directory and the database stores the PDF's absolute path.
 
 Steps (`L=.agents/skills/verify-nightswatch/scripts/extension-live.mjs`; every run pairs a fresh browser profile from Settings, then opens the panel bound to the tab on the posting):
 
-- **Full flow on Greenhouse.** Run `node $L --run-dir "$RUN_DIR" --url https://job-boards.greenhouse.io/discord/jobs/8942144002 --evidence-dir "$EVIDENCE_DIR/greenhouse" --steps autofill,draft,submit --playwright <dir> --executable <chromium>`.
+- **Full flow on Greenhouse.** Run `node $L --run-dir "$RUN_DIR" --url https://job-boards.greenhouse.io/discord/jobs/8942144002 --evidence-dir "$EVIDENCE_DIR/greenhouse" --steps autofill,submit --playwright <dir> --executable <chromium>`.
   - `01` to `03` show the code in Settings, `Connected to ...` on the options page, and the `Revoke <name>` row.
   - `04-panel-matched` shows the tailored PDF and missing fields.
   - After Autofill, check the attachment status and remaining fields.
@@ -50,11 +50,37 @@ curl -fsS -X PATCH -H 'Content-Type: application/json' -d "$PROFILE" "$BASE_URL/
 node "$L" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday" \
   --url https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041/apply/applyManually \
   --fixture packages/form-driver/test/fixtures/workday-constructed-apply.html \
-  --steps autofill,draft,next,autofill,next,draft,next,submit \
+  --steps autofill,next,autofill,next,autofill,next,submit \
   --playwright apps/server/node_modules/playwright-core --executable "$CHROMIUM"
 ```
 
-  Set `CHROMIUM` to the cached executable above. Check `submitted-application.json` for Country and Phone Device Type as choices with option IDs, and `primaryQuestionnaire--q3` with Yes/No options and profile answer `{"kind":"choice","optionIds":["No"]}`. Check the attachment on step two, `verified` for q3 in `fill-reports-after-draft-2.json`, and three steps in `submitted-request-reports.json`.
+  Set `CHROMIUM` to the cached executable above. Check `submitted-application.json` for Country and Phone Device Type as choices with option IDs, and `primaryQuestionnaire--q3` with Yes/No options and profile answer `{"kind":"choice","optionIds":["No"]}`. Check the attachment on step two, `verified` for q3 in `fill-reports-after-autofill-3.json`, and three steps in `submitted-request-reports.json`.
+
+### Gem and other generic boards
+
+- **Prove the tenant match.** Use a prepared, editable Gem application with a previously unseen question and a configured `draft_answers` provider. Get `TOKEN` from [extension pairing](./extension-api.md). Set `GEM_URL=https://jobs.gem.com/<boardToken>/<externalId>` using the actual posting. Check the isolated copy with `sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" "SELECT id, external_id, url FROM job_postings WHERE source='gem'"`. Require `${boardToken.toLowerCase()}:${externalId}` with the job ID's case intact.
+
+```bash
+for url in "$GEM_URL" "$GEM_URL/apply" "https://jobs.gem.com/unused-tenant/${GEM_URL##*/}"; do
+  curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "$(jq -nc --arg tabUrl "$url" '{tabUrl:$tabUrl}')" "$BASE_URL/api/extension/match"
+done | jq -s . > "$EVIDENCE_DIR/gem-matches.json"
+```
+
+  Both real URLs must return `prepared` with the same expected `posting.id` and `application.id`. The unused tenant must return `unknown`. Repeat the positive and wrong-tenant checks with source-specific URLs for Rippling, SmartRecruiters, Workable, Oracle, iCIMS, Jobvite and JazzHR when checking those adapters.
+
+- **Exercise a Gem-style page.** Save the [generic test markup](./form-driver.md#generic-board-checklist) as `$EVIDENCE_DIR/gem.html`. Set `APP_ID` to the matched application ID. Capture the baseline and run one click.
+
+```bash
+curl -fsS "$BASE_URL/api/applications/$APP_ID" > "$EVIDENCE_DIR/before.json"
+node "$L" --run-dir "$RUN_DIR" --url "$GEM_URL/apply" --fixture "$EVIDENCE_DIR/gem.html" \
+  --steps autofill --evidence-dir "$EVIDENCE_DIR/gem" --executable "$CHROMIUM" \
+  --playwright apps/server/node_modules/playwright-core
+curl -fsS "$BASE_URL/api/applications/$APP_ID" > "$EVIDENCE_DIR/after.json"
+```
+
+- **Verify the result.** Check the panel and report for readable sibling labels, one Yes/No question and no `generic:field_N` labels or **Draft missing answers** button. The driver requires the busy spinner and waits for it and progress to clear. Require a successful `draftResponses` entry for this application in `gem/summary.json`, a newly persisted answer in `after.json`, and zero cancelled submits. Compare the typed `observed` values in `gem/fill-reports-after-autofill.json` to the actual text and selected radio in `gem/05-page-autofill.png`. Follow the [DOM checks](./form-driver.md#generic-board-checklist) for ambiguous results.
+- **Report coverage accurately.** Repeat without `--fixture` for live SPA coverage. If the write guard blocks Gem's GraphQL POST and the form cannot load, record the live check as blocked and keep the fixture evidence separate.
 
 ## Gotchas
 

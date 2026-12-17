@@ -22,14 +22,14 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
 const EXTENSION_DIST = path.join(REPO_ROOT, "apps/extension/dist");
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const GREENHOUSE_UPLOAD = /^https:\/\/grnhse-[a-z0-9-]+\.s3\.amazonaws\.com\//;
-const STEPS = new Set(["autofill", "draft", "next", "submit"]);
+const STEPS = new Set(["autofill", "next", "submit"]);
 
 function usage() {
   process.stderr.write(
     [
       "Usage:",
       "  extension-live.mjs --run-dir <dir> --url <posting or application page> --evidence-dir <dir>",
-      "    [--steps autofill,draft,next,submit] [--click <name>,<name>] [--upload sink|block]",
+      "    [--steps autofill,next,submit] [--click <name>,<name>] [--upload sink|block]",
       "    [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>]",
       "    [--playwright <module dir>] [--executable <chromium binary>] [--headed]",
       "",
@@ -38,8 +38,8 @@ function usage() {
       "  --click             Page buttons or links to press, by accessible name, before the panel opens.",
       "  --upload            sink sends Greenhouse's S3 upload to a loopback server (default);",
       "                      block aborts it.",
-      "  --reject-dom-files  The page ignores files set by script, as some portals do, so Attach",
-      "                      resume has to fall back to the debugger.",
+      "  --reject-dom-files  The page ignores files set by script, as some portals do, so Autofill",
+      "                      has to fall back to the debugger.",
       "  --embed             Serves a local careers page at --url's path that embeds this iframe,",
       "                      as a company site embeds Greenhouse. --url must carry ?gh_jid=.",
       "  --fixture           Answers --url with this page file instead of the network.",
@@ -252,6 +252,7 @@ async function main() {
     steps,
     upload,
     rejectDomFiles: Boolean(flags["reject-dom-files"]),
+    draftResponses: [],
     blockedRequests: [],
     sunkUploads: [],
     submitEventsCancelled: 0,
@@ -387,6 +388,12 @@ async function main() {
       { rejectDomFiles: Boolean(flags["reject-dom-files"]) },
     );
 
+    context.on("response", (response) => {
+      const url = response.url();
+      if (url.startsWith(`${baseUrl}/api/extension/applications/`) && url.endsWith("/draft")) {
+        summary.draftResponses.push({ url, status: response.status() });
+      }
+    });
     const page = await context.newPage();
     await page.goto(pageUrl, { waitUntil: "load", timeout: 60_000 });
     for (const name of (flags.click ?? "").split(",").filter(Boolean)) {
@@ -404,7 +411,10 @@ async function main() {
       .find((frame) => frame.url().startsWith(`chrome-extension://${extensionId}/sidepanel.html`));
     if (!panel) throw new Error("Nightswatch did not appear on the posting");
     const settle = async () => {
-      await panel.locator(".progress").waitFor({ state: "detached", timeout: 300_000 });
+      await panel
+        .locator('.progress, .spinner, [data-action="autofill"][aria-busy="true"]')
+        .first()
+        .waitFor({ state: "detached", timeout: 300_000 });
       await panel.waitForTimeout(600);
     };
     await panel
@@ -431,7 +441,6 @@ async function main() {
       );
       summary.panel[name] = await panel.locator("main").innerText();
     };
-    await capture("matched");
 
     const applicationId = await panel.evaluate(async () => {
       const all = await chrome.storage.session.get(null);
@@ -445,6 +454,25 @@ async function main() {
         return (await chrome.storage.session.get(key))[key] ?? [];
       }, applicationId);
 
+    const checkPanel = async (name, savedReports) => {
+      await capture(name);
+      if (await panel.getByRole("button", { name: /^Draft missing answers/i }).count()) {
+        throw new Error(`${name}: obsolete Draft missing answers button`);
+      }
+      const synthetic = /generic:field_/;
+      if (
+        synthetic.test(await panel.locator("main").textContent()) ||
+        savedReports.some(({ fields }) =>
+          fields.some(
+            ({ field }) => synthetic.test(field.label) || /^generic:field_\d+$/.test(field.key),
+          ),
+        )
+      ) {
+        throw new Error(`${name}: synthetic generic:field_ label`);
+      }
+    };
+    await checkPanel("matched", await reports());
+
     const seen = new Map();
     for (const step of steps) {
       const started = Date.now();
@@ -453,19 +481,15 @@ async function main() {
       seen.set(step, count);
       const name = count === 1 ? step : `${step}-${count}`;
       if (step === "autofill") {
-        await panel.getByRole("button", { name: "Autofill" }).click();
+        const autofill = panel.getByRole("button", { name: "Autofill", exact: true });
+        await autofill.click();
         await panel
-          .locator(".progress")
-          .waitFor({ timeout: 10_000 })
-          .catch(() => {});
+          .getByRole("button", { name: "Autofilling…", exact: true })
+          .and(panel.locator('button[aria-busy="true"]:disabled'))
+          .locator(".spinner")
+          .waitFor({ state: "visible", timeout: 10_000 });
         await settle();
-      } else if (step === "draft") {
-        await panel.getByRole("button", { name: /^Draft missing answers/ }).click();
-        await panel
-          .locator(".progress")
-          .waitFor({ timeout: 10_000 })
-          .catch(() => {});
-        await settle();
+        await autofill.waitFor({ state: "visible", timeout: 10_000 });
       } else if (step === "next") {
         await page.getByRole("button", { name: "Save and Continue", exact: true }).click();
         // The step's controls change, and the panel reads the new step.
@@ -494,8 +518,12 @@ async function main() {
         writeJson(path.join(evidence, "submitted-application.json"), detail);
       }
       summary.timingsMs[name] = Date.now() - started;
-      writeJson(path.join(evidence, `fill-reports-after-${name}.json`), await reports());
-      await capture(name);
+      const savedReports = await reports();
+      writeJson(path.join(evidence, `fill-reports-after-${name}.json`), savedReports);
+      await checkPanel(name, savedReports);
+      if (step === "autofill" && !savedReports.some((report) => report.fields.length)) {
+        throw new Error(`${name}: no form fields recorded`);
+      }
     }
 
     summary.submitEventsCancelled = await page.evaluate(() => window.__nightswatchSubmits);

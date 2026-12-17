@@ -42,12 +42,12 @@ import {
   tellExtension,
 } from "./lib/messages.js";
 import { reportsKey, storedReports } from "./lib/report-store.js";
-import { draftableGaps, missingFields, resumeAttached } from "./lib/reports.js";
+import { missingFields, resumeAttached } from "./lib/reports.js";
 
 const CONNECTION_POLL_MS = 5_000;
 const PREPARE_POLL_MS = 5_000;
 
-type Action = "autofill" | "draft" | "submit";
+type Action = "autofill" | "submit";
 
 interface Notice {
   tone: "info" | "success" | "error";
@@ -312,26 +312,31 @@ async function prepare(current: Extract<View, { kind: "not_prepared" }>): Promis
   }
 }
 
-async function autofill(draft: boolean): Promise<void> {
+/**
+ * Fills the form, drafting any questions Prepare never saw as it goes, then attaches the tailored
+ * resume if the page ignored DataTransfer and refreshes stored answers from Nightswatch.
+ */
+async function autofill(): Promise<void> {
   const current = prepared();
   if (!current) {
     return;
   }
   const applicationId = current.application.id;
   patch(applicationId, {
-    busy: { action: draft ? "draft" : "autofill", label: null, done: 0 },
+    busy: { action: "autofill", label: null, done: 0 },
     notice: null,
   });
   try {
     const job = jobOf(current);
     const files = await filesFor(current, job);
-    const tab = await askWorker({ kind: "tab.fill", tabId, job, files, draft });
+    const tab = await askWorker({ kind: "tab.fill", tabId, job, files, draft: true });
     const reports = tab.forms.map((form) => form.report);
     for (const report of reports) {
       for (const entry of report.fields) {
         if (entry.status !== "missing") current.attempted.add(entry.field.key);
       }
     }
+    let notice: Notice | null = null;
     if (
       files.tailored_resume &&
       !resumeAttached(reports) &&
@@ -351,20 +356,26 @@ async function autofill(draft: boolean): Promise<void> {
         job,
         file: files.tailored_resume,
       });
-      patch(applicationId, {
-        busy: null,
-        notice:
-          result.kind === "download"
-            ? {
-                tone: "error",
-                text: "Open the PDF and attach it manually. The form did not accept the upload.",
-              }
-            : null,
-      });
-      await readForms();
-      return;
+      if (result.kind === "download") {
+        notice = {
+          tone: "error",
+          text: "Open the PDF and attach it manually. The form did not accept the upload.",
+        };
+      }
     }
-    patch(applicationId, { tab, busy: null });
+    // Sync any newly drafted answers back into the panel's application state.
+    try {
+      const refreshed = await matchTab(connection(), await askWorker({ kind: "tab.urls", tabId }));
+      if (refreshed.match === "prepared" && refreshed.application.id === applicationId) {
+        patch(applicationId, { application: refreshed.application });
+      }
+    } catch {
+      // Non-fatal: the form is already filled on the page.
+    }
+    patch(applicationId, { tab, busy: null, notice });
+    if (notice === null && files.tailored_resume && !resumeAttached(reports)) {
+      await readForms();
+    }
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
   }
@@ -376,28 +387,6 @@ async function autofill(draft: boolean): Promise<void> {
  */
 function onScreen(current: PreparedView): FillReport[] {
   return current.tab?.forms.map((form) => form.report) ?? [];
-}
-
-/**
- * Fills the form, drafting the questions Prepare never saw as it goes. The fill opens each
- * dropdown before drafting, so a question reaches the drafter with the options it lists.
- */
-async function draftMissing(): Promise<void> {
-  const current = prepared();
-  if (!current) {
-    return;
-  }
-  const applicationId = current.application.id;
-  await autofill(true);
-  try {
-    // The drafted answers are stored fields now.
-    const result = await matchTab(connection(), await askWorker({ kind: "tab.urls", tabId }));
-    if (result.match === "prepared" && result.application.id === applicationId) {
-      patch(applicationId, { application: result.application });
-    }
-  } catch (error) {
-    patch(applicationId, { notice: { tone: "error", text: errorText(error) } });
-  }
 }
 
 async function markAsSubmitted(): Promise<void> {
@@ -660,8 +649,6 @@ function busyLine(current: PreparedView): HTMLElement | null {
   }
   const copy: Record<Action, string> = {
     autofill: "Filling the form",
-    draft: "Drafting missing answers",
-
     submit: "Marking as submitted",
   };
   const detail = busy.label ? `: ${busy.label}` : "…";
@@ -690,9 +677,24 @@ function renderPrepared(current: PreparedView): HTMLElement {
 
   const hasForm = (current.tab?.forms.length ?? 0) > 0;
   const busy = current.busy !== null;
-  const gaps = draftableGaps(onScreen(current), application.fields);
+  const autofilling = current.busy?.action === "autofill";
   const missing = missingFields(onScreen(current), current.attempted);
   const appPath = `/apps/${encodeURIComponent(application.id)}`;
+
+  const autofillButton = h(
+    "button",
+    {
+      type: "button",
+      class: "button button--primary",
+      "data-action": "autofill",
+      "aria-busy": autofilling ? "true" : undefined,
+      disabled:
+        busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
+      onclick: () => void autofill(),
+    },
+    autofilling && h("span", { class: "spinner", "aria-hidden": "true" }),
+    autofilling ? "Autofilling…" : "Autofill",
+  );
 
   const submission = current.confirmingSubmit
     ? h(
@@ -715,11 +717,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
     "div",
     {},
     postingHeading(current.posting),
-    button("Autofill", () => void autofill(false), {
-      primary: true,
-      disabled:
-        busy || !hasForm || Boolean(application.resumePath && !resumeCache && !current.notice),
-    }),
+    autofillButton,
     formStatus(current),
     busyLine(current),
     current.notice &&
@@ -729,24 +727,15 @@ function renderPrepared(current: PreparedView): HTMLElement {
         current.notice.text,
       ),
     renderResume(current),
-    (missing.length > 0 || gaps.length > 0) &&
+    missing.length > 0 &&
       h(
         "details",
         { class: "card", open: missing.length <= 5 },
-        h(
-          "summary",
-          {},
-          missing.length ? `Missing fields (${missing.length})` : "Optional answers",
-        ),
-        missing.length > 0 &&
-          h("ul", { class: "checklist" }, ...missing.map(({ label }) => h("li", {}, label))),
+        h("summary", {}, `Missing fields (${missing.length})`),
+        h("ul", { class: "checklist" }, ...missing.map(({ label }) => h("li", {}, label))),
         h(
           "div",
           { class: "actions" },
-          gaps.length > 0 &&
-            button(`Draft missing answers (${gaps.length})`, () => void draftMissing(), {
-              disabled: busy,
-            }),
           button("Open answers", () => openInApp(`${appPath}/answers`)),
         ),
       ),

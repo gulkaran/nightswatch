@@ -17,7 +17,6 @@ The Answers view at `/apps/<id>/answers` shows every captured form field with a 
 - `answers-save` saves with `PATCH /api/applications/<id>/fields/<fieldKey>` and a body of `{"value": <AnswerValue> | null}`.
   - The saved answer has `origin: "user"`.
   - The server recomputes `needsInputReason` and emits `application.updated` over `/api/events`.
-- `answers-review` labels a `needs_review` draft's button **Mark reviewed** while it is unedited. Clicking it saves the draft unchanged as the user's answer.
 - `answers-validate` blocks autosave for a value the field can't hold. For example, `Not a CA phone number` appears under a phone set to region `CA`. Over HTTP, a value of the wrong kind or an option id the field doesn't offer returns HTTP `400`.
 - `answers-reset` discards pending typing when you press Escape.
 - `answers-readonly` shows each answer as plain text with no editors. `Submitted as <value>` appears only when the page held something different from the answer. The API returns HTTP `409` for a read-only application.
@@ -39,7 +38,7 @@ Steps:
 
 - **Read editable fields.** Run `curl -fsS "$BASE_URL/api/applications/app-ramp-senior-fe"`.
   - `readOnly` is `false` and `application.needsInputReason` is `"unresolved_fields"`.
-  - `ramp-senior-fe-why` is a `textarea` with `status: "needs_review"`.
+  - `ramp-senior-fe-why` is a `textarea` with `status: "ready"`.
   - `ramp-senior-fe-start` holds `{"kind":"text","text":"30 days from offer acceptance"}`.
   - `ramp-senior-fe-salary` is required and `unresolved`.
 - **Reject a value of the wrong kind.** Run `curl -sS -w "\n%{http_code}\n" -X PATCH -H "Content-Type: application/json" -d '{"value":{"kind":"choice","optionIds":["1"]}}' "$BASE_URL/api/applications/app-ramp-senior-fe/fields/ramp-senior-fe-salary"`. It returns HTTP `400`.
@@ -50,9 +49,8 @@ Steps:
 - **Verify read-only enforcement.** Run `curl -sS -w "\n%{http_code}\n" -X PATCH -H "Content-Type: application/json" -d '{"value":{"kind":"text","text":"https://example.com"}}' "$BASE_URL/api/applications/app-vercel-design-eng/fields/question_27182801"`. It returns HTTP `409` with `status: "submitted"`. The field keeps `submittedValue` equal to its answer.
 - **Test overlapping edits.** Run `node .agents/skills/verify-nightswatch/scripts/web-live.mjs "$RUN_DIR" "$EVIDENCE_DIR/answers" answers` on a fresh instance. The driver holds the first request while you type and checks the latest answer after reload.
 - **Drive the editors in the browser.** Open `$BASE_URL/apps/app-ramp-senior-fe/answers`.
-  - The header shows badges `3 fields`, `1 to review`, and `1 required unresolved`.
+  - The header shows badges `3 fields` and `1 required unresolved`.
   - Type into the input with `aria-label="What are your salary expectations?"`. Wait for **Saved** without leaving the field. Reload and check the value.
-  - The why-essay card's button reads **Mark reviewed**. Clicking it saves the answer with `origin: "user"`.
   - Open `$BASE_URL/apps/app-vercel-design-eng/answers`. The page shows a **Read-only** badge and the text `No` under `Do you require relocation assistance?`. No editor or **Save** button renders.
 
 ## Gotchas

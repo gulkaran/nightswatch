@@ -470,7 +470,7 @@ describe("fill on a search typeahead", () => {
           .map((gap) => ({
             key: gap.key,
             answer: {
-              status: "needs_review",
+              status: "ready",
               value: { kind: "text", text: "Wilfrid Polytechnic" },
               origin: "ai",
             },
