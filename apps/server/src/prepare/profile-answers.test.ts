@@ -776,3 +776,23 @@ describe("salary and private identifiers", () => {
     });
   });
 });
+
+describe("profile location choices", () => {
+  it("matches a unique location variant and refuses conflicting cities", () => {
+    const field = staticChoiceField("place", "City of residence", [
+      ["ott", "Ottawa, Ontario, Canada"],
+      ["tor", "Toronto, Canada"],
+    ]);
+    expect(planFor(field, "Toronto, ON")).toMatchObject({
+      answer: { value: { kind: "choice", optionIds: ["tor"] } },
+    });
+    expect(planFor(field, "Vancouver, BC")).toMatchObject({
+      answer: { status: "unresolved", value: null },
+    });
+  });
+  it("searches a country picker using the country alone", () => {
+    expect(planFor({ ...SEARCH_LOCATION, label: "Country" }, "Toronto, ON")).toMatchObject({
+      answer: { value: { kind: "search_choice", query: "Canada", accept: ["Canada"] } },
+    });
+  });
+});

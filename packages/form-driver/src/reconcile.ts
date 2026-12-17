@@ -25,7 +25,14 @@ const PROFILE_LABEL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   first_name: ["first name", "legal first name", "given name"],
   last_name: ["last name", "legal last name", "family name", "surname"],
   email: ["email", "email address", "e mail", "e mail address"],
-  location: ["location", "current location", "location city"],
+  location: [
+    "location",
+    "current location",
+    "location city",
+    "city",
+    "current city",
+    "city of residence",
+  ],
   linkedin: [
     "linkedin profile",
     "linkedin",

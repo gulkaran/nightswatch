@@ -377,23 +377,26 @@ async function autofill(): Promise<void> {
       }
     }
     let notice: Notice | null = null;
-    if (
-      files.tailored_resume &&
-      !resumeAttached(reports) &&
-      reports.some((report) =>
-        report.fields.some(
-          ({ expected, status, unverifiedFile }) =>
-            expected?.kind === "file" &&
-            expected.asset === "tailored_resume" &&
-            status !== "missing" &&
-            !unverifiedFile,
-        ),
-      )
-    ) {
+    // Live-drafted file fields may not have been in the original job.
+    const retry = reports
+      .flatMap((report) => report.fields)
+      .find(
+        ({ expected, status, unverifiedFile }) =>
+          expected?.kind === "file" &&
+          expected.asset === "tailored_resume" &&
+          status === "mismatch" &&
+          !unverifiedFile,
+      );
+    if (files.tailored_resume && !resumeAttached(reports) && retry && retry.expected) {
+      const fields = job.fields.filter((entry) => entry.field.key !== retry.field.key);
+      fields.push({
+        field: retry.field,
+        answer: { status: "ready", value: retry.expected, origin: "profile" },
+      });
       const result = await askWorker({
         kind: "tab.attach",
         tabId,
-        job,
+        job: { ...job, fields },
         file: files.tailored_resume,
       });
       if (result.kind === "download") {

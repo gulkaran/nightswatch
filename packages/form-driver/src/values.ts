@@ -3,6 +3,7 @@ import {
   type FieldOption,
   type FormField,
   normalizeLabel,
+  placeScore,
 } from "@nightswatch/shared";
 
 function staticOptions(field: FormField): FieldOption[] | null {
@@ -42,6 +43,7 @@ export function valueFromLabels(field: FormField, shown: readonly string[]): Ans
   if (shown.length === 0) {
     return null;
   }
+  if (field.kind === "text" && shown[0]) return { kind: "text", text: shown[0] };
   const normalized = shown.map(normalizeLabel);
   if (field.kind === "boolean") {
     const [only] = normalized;
@@ -68,28 +70,27 @@ export function valueFromLabels(field: FormField, shown: readonly string[]): Ans
   return { kind: "choice", optionIds: ids };
 }
 
-/** The normalized labels a search answer takes, its accepted labels before its fallback. */
-export function searchLabels(value: Extract<AnswerValue, { kind: "search_choice" }>): {
-  accept: string[];
-  fallback: string | null;
-} {
-  return {
-    accept: value.accept.map(normalizeLabel),
-    fallback: value.fallbackOptionLabel ? normalizeLabel(value.fallbackOptionLabel) : null,
-  };
-}
-
 /**
  * Whether the page holds the expected answer. Typed values are compared, never display text, and
  * a search answer holds when the picked label is one it accepts or its fallback.
  */
-export function answersMatch(expected: AnswerValue, observed: AnswerValue | null): boolean {
+export function answersMatch(
+  expected: AnswerValue,
+  observed: AnswerValue | null,
+  field?: FormField,
+): boolean {
   if (observed === null || observed.kind !== expected.kind) {
     return false;
   }
   switch (expected.kind) {
     case "text":
-      return observed.kind === "text" && observed.text === expected.text;
+      return (
+        observed.kind === "text" &&
+        (observed.text === expected.text ||
+          (!!field &&
+            /\b(location|city|country)\b/i.test(field.label) &&
+            placeScore(expected.text, observed.text) > 0))
+      );
     case "choice": {
       if (observed.kind !== "choice") return false;
       const wanted = new Set(expected.optionIds);
@@ -100,9 +101,12 @@ export function answersMatch(expected: AnswerValue, observed: AnswerValue | null
     }
     case "search_choice": {
       if (observed.kind !== "search_choice") return false;
-      const { accept, fallback } = searchLabels(expected);
-      const picked = normalizeLabel(observed.accept[0] ?? "");
-      return accept.includes(picked) || picked === fallback;
+      const { accept, fallbackOptionLabel: fallback } = expected;
+      const picked = observed.accept[0] ?? "";
+      return (
+        accept.some((label) => placeScore(label, picked) > 0) ||
+        (!!fallback && placeScore(fallback, picked) > 0)
+      );
     }
     case "boolean":
       return observed.kind === "boolean" && observed.value === expected.value;

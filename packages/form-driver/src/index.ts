@@ -64,3 +64,5 @@ export {
   probeConfirmation,
   probeForm,
 } from "./remote.js";
+export { heldFile, fileInput } from "./uploads.js";
+export { queryAllDeep, closestDeep, parentDeep } from "./dom.js";
