@@ -43,6 +43,24 @@ describe("recruiting headers", () => {
 });
 
 describe("recruiting mail", () => {
+  it("matches authenticated Meta recruiting mail only to Meta roles", () => {
+    const meta = { ...role, id: "meta", company: "Meta", domain: "metacareers.com" };
+    const raw = email(
+      "Thanks for applying to Meta for the Backend Engineer role.",
+      "Next steps",
+      "Meta <jobs@recruiting.facebook.com>",
+    ).replace("header.from=lever.co", "header.from=recruiting.facebook.com");
+    expect(shouldFetch(raw, [meta], false)).toBe(true);
+    expect(analyze(receivedAt, raw, [role, meta], null)?.applicationId).toBe(meta.id);
+    expect(
+      analyze(receivedAt, raw.replace("dmarc=pass", "dmarc=fail"), [meta], null)?.applicationId,
+    ).toBeNull();
+    expect(
+      analyze(receivedAt, raw.replaceAll("recruiting.facebook.com", "facebook.com"), [meta], null)
+        ?.applicationId,
+    ).toBeNull();
+  });
+
   it("allows early receipts but not early invitations for the same role", () => {
     const early = new Date(receivedAt.getTime() - 16_000);
     const subject = "Acme - Backend Engineer";
