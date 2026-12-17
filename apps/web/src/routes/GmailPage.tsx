@@ -90,10 +90,6 @@ function ReviewForm({
           </SelectContent>
         </Select>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Saving can update the application stage. Dismiss removes this email and its effect on the
-        stage.
-      </p>
       {review.error && (
         <p role="alert" className="text-xs text-error-foreground">
           {review.error.message}
