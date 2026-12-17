@@ -52,6 +52,25 @@ describe("recruiting mail", () => {
     });
   });
 
+  it.each([
+    "This interview has been cancelled.",
+    "Your interview invitation has been withdrawn.",
+    "Please schedule an interview only if you are selected.",
+  ])("queues an uncertain invitation for review: %s", (body) => {
+    expect(
+      analyze(email(body, "Interview invitation - Acme Backend Engineer"), roles, null)?.category,
+    ).toBe("unknown");
+  });
+
+  it("keeps a recruiting follow-up from a known employer for review", () => {
+    const raw = email(
+      "Could you share your availability?",
+      "Next steps",
+      "recruiting@acme.com",
+    ).replace("header.from=lever.co", "header.from=acme.com");
+    expect(analyze(raw, roles, null)).toMatchObject({ category: "unknown", applicationId: null });
+  });
+
   it("reads HTML without quoted content or link tracking in the snippet", () => {
     const raw = email(
       '<p>Please schedule an interview.</p><a href="https://jobs.lever.co/acme/42">Role</a><blockquote>We will not be moving forward.</blockquote>',

@@ -62,9 +62,12 @@ function classify(text: string): GmailCategory {
     const [category] = matches[0];
     if (
       category !== "rejection" &&
-      /\b(?:not|cannot|unable to|won['’]t|if selected|if shortlisted|cancelled|canceled)\b[^.!?]{0,60}(?:interview|assessment|challenge|test|offer)\b/i.test(
+      (/\b(?:cancel(?:led|ed|lation)|withdrawn|rescinded|if (?:you (?:are|were) )?(?:selected|shortlisted))\b/i.test(
         text,
-      )
+      ) ||
+        /\b(?:not|cannot|unable to|won['’]t)\b[^.!?]{0,60}(?:interview|assessment|challenge|test|offer)\b/i.test(
+          text,
+        ))
     ) {
       return "unknown";
     }
@@ -124,7 +127,18 @@ export function analyze(raw: string, candidates: Candidate[], linkedId: string |
       applicationId = match.id;
     }
   }
-  if (!linkedId && !applicationId && category === "unknown" && !recruiting.test(content)) {
+  const followUp =
+    authenticated &&
+    candidates.some((c) => employer(domain, c)) &&
+    (/\b(?:recruiting|recruiter|talent|careers|hiring)\b/i.test(from) ||
+      /\b(?:your availability|time to chat|schedule a call)\b/i.test(content));
+  if (
+    !linkedId &&
+    !applicationId &&
+    category === "unknown" &&
+    !recruiting.test(content) &&
+    !followUp
+  ) {
     return null;
   }
   return {
