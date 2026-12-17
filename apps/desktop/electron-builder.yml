@@ -11,6 +11,7 @@ publish:
   owner: gulkaran
   repo: nightswatch
 mac:
+  icon: build/icon.icns
   target: [dmg, zip]
 extraResources:
   - from: release/runtime

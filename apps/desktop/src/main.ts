@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { AttentionSnapshotSchema } from "@nightswatch/shared";
+import { AttentionSnapshotSchema, type UpdateState } from "@nightswatch/shared";
 import {
   BrowserWindow,
   Menu,
@@ -14,7 +14,7 @@ import { autoUpdater } from "electron-updater";
 import { createAttention } from "./attention";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
-import { createUpdates, signedBuild } from "./updates";
+import { createGithubUpdates, createUpdates, updateMode } from "./updates";
 import { focusWindow, navigation, partition } from "./window";
 
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
@@ -22,18 +22,20 @@ const file = join(app.getPath("userData"), "connection.json");
 let quitting = false;
 let current: BrowserWindow | undefined;
 
-const updates = createUpdates(
-  signedBuild(app.isPackaged, process.execPath) ? autoUpdater : undefined,
-  (state) => {
-    const contents = current?.webContents;
-    if (!contents || !webUrl(contents.getURL())) return;
-    contents.send("update-state", state);
-    if (state.kind === "error" && !owned && !stopping && readConnection(file)?.mode === "local") {
-      void openConnection({ mode: "local" });
-    }
-  },
-  stopLocal,
-);
+function publishUpdate(state: UpdateState) {
+  const contents = current?.webContents;
+  if (!contents || !webUrl(contents.getURL())) return;
+  contents.send("update-state", state);
+  if (state.kind === "error" && !owned && !stopping && readConnection(file)?.mode === "local") {
+    void openConnection({ mode: "local" });
+  }
+}
+
+const mode = updateMode(app.isPackaged, process.execPath);
+const updates =
+  mode === "github"
+    ? createGithubUpdates(app.getVersion(), publishUpdate, shell.openExternal)
+    : createUpdates(mode === "signed" ? autoUpdater : undefined, publishUpdate, stopLocal);
 
 function show(origin: string | null, error = false) {
   const win = new BrowserWindow({

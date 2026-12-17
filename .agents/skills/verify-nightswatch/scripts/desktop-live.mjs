@@ -34,7 +34,9 @@ async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => true));
   writeFileSync(join(out, `${name}.txt`), await page.locator("body").ariaSnapshot());
   await page.screenshot({ path: join(out, `${name}.png`), animations: "disabled" });
-  if (["browser", "downloading", "ready", "collapsed"].includes(name)) {
+  if (
+    ["browser", "downloading", "ready", "collapsed", "github", "github-collapsed"].includes(name)
+  ) {
     await page.getByRole("complementary").screenshot({
       path: join(out, `${name}-sidebar.png`),
       animations: "disabled",
@@ -54,7 +56,8 @@ async function signIn(page, electron) {
       );
   assert(cookies.some((c) => c.name === "nightswatch_session" && c.httpOnly));
 }
-const update = (page) => page.getByRole("button", { name: /Downloading update|Restart to update/ });
+const update = (page) =>
+  page.getByRole("button", { name: /Downloading update|Restart to update|Download Nightswatch/ });
 const pause = await fetch(`${baseUrl}/api/runtime`, {
   method: "PATCH",
   headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -192,7 +195,7 @@ try {
   const main = join(copy, "dist/main.js");
   const source = read(main);
   const fixture = source.replace(
-    /signedBuild\(import_electron.app.isPackaged, process.execPath\) \? .*? : void 0,/,
+    /mode === "signed" \? .*? : void 0,/,
     `
     globalThis.release = Object.assign(new (require("node:events").EventEmitter)(), {
       checkForUpdates() { return null; },
@@ -203,7 +206,6 @@ try {
     }),`,
   );
   assert.notEqual(fixture, source, "Check the bundled updater selection");
-  writeFileSync(main, fixture);
   writeFileSync(join(profile, "connection.json"), JSON.stringify({ mode: "local" }));
   execFileSync(process.execPath, ["apps/server/dist/db/seed.js", "manual-review"], {
     env: {
@@ -212,6 +214,36 @@ try {
       NIGHTSWATCH_DB_PATH: undefined,
     },
   });
+  const dmg =
+    "https://github.com/gulkaran/nightswatch/releases/download/v1.2.3/Nightswatch-1.2.3-arm64.dmg";
+  const github = source.replace(
+    /var mode = updateMode\(.*?\);/,
+    `var mode = "github";
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url, options) => url === "https://api.github.com/repos/gulkaran/nightswatch/releases/latest"
+      ? Response.json({tag_name:"v1.2.3", assets:[{browser_download_url:"${dmg}"}]})
+      : realFetch(url, options);
+    globalThis.opened = [];
+    require("electron").shell.openExternal = async url => globalThis.opened.push(url);`,
+  );
+  assert.notEqual(github, source);
+  writeFileSync(main, github);
+  app = await launch(copy);
+  const unsigned = await app.firstWindow();
+  const download = unsigned.getByRole("button", { name: "Download Nightswatch 1.2.3 from GitHub" });
+  await download.waitFor({ timeout: 15000 });
+  for (const name of ["github", "github-collapsed"]) {
+    await capture(unsigned, name);
+    await download.click();
+    await unsigned.getByRole("button", { name: "Toggle sidebar" }).click();
+    await unsigned
+      .getByRole("searchbox", { name: "Search applications" })
+      .waitFor({ state: name === "github" ? "hidden" : "visible" });
+  }
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), [dmg, dmg]);
+  assert((await fetch(new URL("/api/health", unsigned.url()))).ok);
+  await app.close();
+  writeFileSync(main, fixture);
   app = await launch(copy);
   const local = await app.firstWindow();
   await local.getByText(/Ramp/).first().waitFor();

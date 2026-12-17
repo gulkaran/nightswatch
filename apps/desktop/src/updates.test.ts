@@ -1,6 +1,25 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
-import { createUpdates, signedBuild } from "./updates";
+import { createGithubUpdates, createUpdates, githubUpdate, updateMode } from "./updates";
+
+vi.mock("node:child_process", () => ({
+  spawnSync: (_command: string, args: string[]) => ({
+    status: 0,
+    stderr: Buffer.from(
+      args.at(-1) === "signed-app"
+        ? "Authority=Developer ID Application: Nightswatch"
+        : "Signature=adhoc",
+    ),
+  }),
+}));
+
+it.runIf(process.platform === "darwin")(
+  "uses automatic updates only for Developer ID builds",
+  () => {
+    expect(updateMode(true, "signed-app")).toBe("signed");
+    expect(updateMode(true, "adhoc-app")).toBe("github");
+  },
+);
 
 function setup() {
   const updater = Object.assign(new EventEmitter(), {
@@ -14,9 +33,9 @@ function setup() {
   return { updates, updater, stop, publish };
 }
 
-it("disables dev and unsigned builds", async () => {
-  expect(signedBuild(false, process.execPath)).toBe(false);
-  expect(signedBuild(true, __filename)).toBe(false);
+it("disables dev builds and checks GitHub on unsigned Macs", async () => {
+  expect(updateMode(false, process.execPath)).toBe("disabled");
+  expect(updateMode(true, __filename)).toBe(process.platform === "darwin" ? "github" : "disabled");
   const publish = vi.fn();
   const updates = createUpdates(undefined, publish, vi.fn());
   await updates.check();
@@ -70,4 +89,60 @@ it("waits for shutdown once before installing a ready update", async () => {
   await installing;
   await updates.install();
   expect(updater.quitAndInstall).toHaveBeenCalledOnce();
+});
+
+const releases = "https://github.com/gulkaran/nightswatch/releases";
+const dmg = `${releases}/download/v1.10.0/Nightswatch-1.10.0-arm64.dmg`;
+const release = {
+  tag_name: "v1.10.0",
+  assets: [{ browser_download_url: `${dmg}.blockmap` }, { browser_download_url: dmg }],
+};
+
+it("compares stable release tags by semantic version", () => {
+  expect(githubUpdate(release, "1.9.9")).toEqual({ version: "1.10.0", url: dmg });
+  for (const tag_name of ["v1.9.9", "v1.9.8", "v2.0.0-beta.1", "latest"]) {
+    expect(githubUpdate({ tag_name }, "1.9.9")).toBeUndefined();
+  }
+});
+
+it.each([
+  dmg.replace("https:", "http:"),
+  dmg.replace("github.com", "github.com.evil.test"),
+  dmg.replace("gulkaran", "other"),
+  dmg.replace("Nightswatch", "../Nightswatch"),
+  "file:///app.dmg",
+  `${dmg}.zip`,
+])("falls back to the release page for %s", (url) => {
+  expect(
+    githubUpdate(
+      { ...release, html_url: "file:///bad", assets: [{ browser_download_url: url }] },
+      "1.0.0",
+    )?.url,
+  ).toBe(`${releases}/tag/v1.10.0`);
+});
+
+it("opens only a checked release and refreshes it on subsequent checks", async () => {
+  const open = vi.fn();
+  const publish = vi.fn();
+  const updates = createGithubUpdates("1.9.9", publish, open);
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json(release))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json({ tag_name: "v2.0.0" }));
+  try {
+    await updates.install();
+    expect(open).not.toHaveBeenCalled();
+    await Promise.all([updates.check(), updates.check()]);
+    expect(request).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledWith({ kind: "available", version: "1.10.0" });
+    await updates.check();
+    await updates.install();
+    expect(open).toHaveBeenCalledWith(dmg);
+    await updates.check();
+    await updates.install();
+    expect(open).toHaveBeenLastCalledWith(`${releases}/tag/v2.0.0`);
+  } finally {
+    request.mockRestore();
+  }
 });
