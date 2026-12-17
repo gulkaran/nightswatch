@@ -27,7 +27,11 @@ import { getPostingDescription } from "../db/posting-storage.js";
 import { applications, jobPostings, tailoredResumes } from "../db/schema.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "../resume/evidence-matcher.js";
-import { getOrFetchCompanyBrief, needsExternalResearch } from "./company-research.js";
+import {
+  getCachedCompanyBrief,
+  getOrFetchCompanyBrief,
+  needsExternalResearch,
+} from "./company-research.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "./draft-prompt.js";
 import { isGovernmentIdField, planProfileAnswer } from "./profile-answers.js";
 
@@ -354,11 +358,11 @@ export function resolveProfileAnswers(input: ApplicationInput & { fieldKeys?: re
   return { profile, posting, profileKeys: [...decided.keys()], toDraft };
 }
 
-async function answerContext(
+function answerContext(
   input: DraftAnswersInput,
   { profile, posting }: ReturnType<typeof loadCandidateAndPosting>,
   draftKeys: ReadonlySet<string>,
-  shouldResearch: boolean,
+  companyBrief: string | null,
 ) {
   const resume = loadApplicationResume(input.db, input.applicationId);
   const bank = ensureCandidateEvidenceBank(input.db);
@@ -377,15 +381,6 @@ async function answerContext(
       }).topCards.map((entry) => entry.card)
     : bank.cards.slice(0, MAX_EVIDENCE_CARDS);
 
-  const companyBrief = shouldResearch
-    ? await getOrFetchCompanyBrief({
-        db: input.db,
-        company: posting.company,
-        runner: input.runner,
-        target: input.target,
-      })
-    : null;
-
   return describeContext({
     fields: listApplicationFields(input.db, input.applicationId),
     draftKeys,
@@ -402,7 +397,9 @@ export async function reviseAnswerText(
   input: DraftAnswersInput,
   revision: ReviseFieldRequest & { fieldKey: string; messages: ChatMessage[] },
 ): Promise<string> {
-  const context = await answerContext(input, loadCandidateAndPosting(input), new Set(), true);
+  const candidate = loadCandidateAndPosting(input);
+  const companyBrief = getCachedCompanyBrief(input.db, candidate.posting.company);
+  const context = answerContext(input, candidate, new Set(), companyBrief);
   const result = await input.runner.runStructured({
     ...input.target,
     systemPrompt: `${input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT}
@@ -438,7 +435,15 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
         return items;
       });
     const shouldResearch = input.allowCompanyResearch !== false && needsExternalResearch(toDraft);
-    const context = await answerContext(input, { profile, posting }, draftKeys, shouldResearch);
+    const companyBrief = shouldResearch
+      ? await getOrFetchCompanyBrief({
+          db: input.db,
+          company: posting.company,
+          runner: input.runner,
+          target: input.target,
+        })
+      : null;
+    const context = answerContext(input, { profile, posting }, draftKeys, companyBrief);
     const result = await input.runner.runStructured({
       ...input.target,
       systemPrompt: input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT,

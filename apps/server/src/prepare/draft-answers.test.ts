@@ -14,7 +14,7 @@ import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
-import { draftAnswers } from "./draft-answers.js";
+import { draftAnswers, reviseAnswerText } from "./draft-answers.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 const APP_ID = "app-linear-senior-pe";
@@ -148,6 +148,40 @@ function draftedKeys(prompt: string): string[] {
     (match) => match[1] as string,
   );
 }
+
+describe("reviseAnswerText", () => {
+  it.each(["missing", "expired", "fresh"])(
+    "makes one revision call when the brief is %s",
+    async (state) => {
+      const { db } = await setup();
+      const brief = "- Linear builds issue tracking tools.";
+      if (state !== "missing") {
+        db.insert(companyBriefs)
+          .values({
+            companyKey: "linear",
+            company: "Linear",
+            brief,
+            fetchedAt: (state === "fresh" ? new Date() : new Date(0)).toISOString(),
+          })
+          .run();
+      }
+      const runner = stubRunner(() => ({ text: "I build developer tools." }));
+      await reviseAnswerText(
+        { db, applicationId: APP_ID, runner, target: { provider: "codex" } },
+        {
+          fieldKey: "why",
+          fieldLabel: "Why Linear?",
+          currentText: "I enjoy building tools.",
+          instruction: "Shorten",
+          messages: [],
+        },
+      );
+      expect(runner.researchPrompts).toEqual([]);
+      expect(runner.webSearches).toEqual([undefined]);
+      expect(runner.prompts[0]?.includes(brief)).toBe(state === "fresh");
+    },
+  );
+});
 
 describe("draftAnswers", () => {
   it("answers profile fields without AI and never drafts sensitive ones", async () => {

@@ -650,7 +650,6 @@ describe("extension engine API", () => {
       body.currentText,
       body.instruction,
       body.fieldLabel,
-      "Builds robotics software.",
       "Acme Robotics",
       "## Resume",
       "## Candidate evidence",
@@ -666,7 +665,7 @@ describe("extension engine API", () => {
     expect(second.status).toBe(200);
     expect(revisionPrompts[1]).toContain(body.instruction);
     expect(revisionPrompts[1]).toContain("I wrote this myself.");
-    expect(researchPrompts).toHaveLength(1);
+    expect(researchPrompts).toHaveLength(0);
     expect(await chat(path)).toHaveLength(4);
     const cached = await extensionRequest(`${base}/resolve-profile`, {
       token,
