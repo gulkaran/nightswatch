@@ -32,11 +32,18 @@ export interface FetchedImapMessage {
   raw: string;
 }
 
+export interface GmailHeader {
+  uid: number;
+  messageId: string;
+  threadId: string;
+  receivedAt: Date;
+  raw: string;
+}
+
 interface ParsedImapResponse {
   status: "OK" | "NO" | "BAD";
   message: string;
-  lines: string[];
-  literals: Buffer[];
+  lines: Array<{ line: string; raw?: string }>;
 }
 
 export function isLoopbackHost(host: string): boolean {
@@ -163,37 +170,52 @@ export class ImapClient {
     }
   }
 
-  async selectInbox(): Promise<{ exists: number }> {
+  async selectInbox(): Promise<{ exists: number; uidValidity: number | null }> {
     const response = await this.command("SELECT INBOX");
     if (response.status !== "OK") {
       throw new Error(response.message || "Failed to select INBOX");
     }
     let exists = 0;
-    for (const line of response.lines) {
+    let uidValidity: number | null = null;
+    for (const { line } of response.lines) {
+      const validity = /\[UIDVALIDITY (\d+)\]/i.exec(line);
+      if (validity) uidValidity = Number(validity[1]);
       const match = /^\*\s+(\d+)\s+EXISTS\b/i.exec(line);
       if (match?.[1]) {
         exists = Number.parseInt(match[1], 10);
       }
     }
-    return { exists };
+    return { exists, uidValidity };
   }
 
   async searchSince(date: Date): Promise<number[]> {
-    const response = await this.command(`SEARCH SINCE ${formatImapDate(date)}`);
+    return this.search(`SEARCH SINCE ${formatImapDate(date)}`);
+  }
+
+  async searchNewUids(lastUid: number, since: Date): Promise<number[]> {
+    const criteria = lastUid ? `UID ${lastUid + 1}:*` : `SINCE ${formatImapDate(since)}`;
+    const uids = await this.search(`UID SEARCH ${criteria}`);
+    return uids
+      .filter((uid) => uid > lastUid)
+      .sort((a, b) => a - b)
+      .slice(0, 100);
+  }
+
+  private async search(command: string): Promise<number[]> {
+    const response = await this.command(command);
     if (response.status !== "OK") {
       throw new Error(response.message || "IMAP SEARCH failed");
     }
     const seqs: number[] = [];
-    for (const line of response.lines) {
+    for (const { line } of response.lines) {
       const match = /^\*\s+SEARCH(?:\s+(.*))?$/i.exec(line);
       if (!match?.[1]) {
         continue;
       }
       for (const token of match[1].trim().split(/\s+/)) {
-        const num = Number.parseInt(token, 10);
-        if (Number.isInteger(num) && num > 0) {
-          seqs.push(num);
-        }
+        const num = Number(token);
+        if (!Number.isInteger(num) || num <= 0) throw new Error("Invalid IMAP search result");
+        seqs.push(num);
       }
     }
     return seqs;
@@ -204,29 +226,52 @@ export class ImapClient {
     if (valid.length === 0) {
       return [];
     }
-    const response = await this.command(`FETCH ${valid.join(",")} (INTERNALDATE BODY.PEEK[])`);
+    const messages = await this.fetch(`FETCH ${valid.join(",")} (INTERNALDATE BODY.PEEK[])`);
+    return messages.map(({ seq, line, raw }) => ({
+      seq,
+      internalDate: parseInternalDate(line),
+      raw,
+    }));
+  }
+
+  async fetchHeaders(uids: readonly number[]): Promise<GmailHeader[]> {
+    if (!uids.length) return [];
+    const messages = await this.fetch(
+      `UID FETCH ${uids.join(",")} (UID X-GM-MSGID X-GM-THRID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE)])`,
+    );
+    const headers: GmailHeader[] = [];
+    for (const { uid, line, raw } of messages) {
+      if (!uids.includes(uid)) continue;
+      const messageId = /\bX-GM-MSGID (\d+)/i.exec(line)?.[1];
+      const threadId = /\bX-GM-THRID (\d+)/i.exec(line)?.[1];
+      const receivedAt = parseInternalDate(line);
+      if (!messageId || !threadId || !receivedAt) throw new Error("Missing Gmail message metadata");
+      headers.push({ uid, messageId, threadId, receivedAt, raw });
+    }
+    return headers.sort((a, b) => a.uid - b.uid);
+  }
+
+  async fetchBody(uid: number): Promise<string | null> {
+    const messages = await this.fetch(`UID FETCH ${uid} (UID BODY.PEEK[])`);
+    return messages.find((message) => message.uid === uid)?.raw ?? null;
+  }
+
+  private async fetch(command: string) {
+    const response = await this.command(command);
     if (response.status !== "OK") {
       throw new Error(response.message || "IMAP FETCH failed");
     }
-
-    const messages: FetchedImapMessage[] = [];
-    let literalIndex = 0;
-    for (const line of response.lines) {
-      const fetchMatch = /^\*\s+(\d+)\s+FETCH\s+\((.*)$/i.exec(line);
-      if (!fetchMatch?.[1]) {
+    const messages = [];
+    for (const { line, raw } of response.lines) {
+      const match = /^\*\s+(\d+)\s+FETCH\s+\(/i.exec(line);
+      if (!match) continue;
+      if (raw === undefined) {
+        if (/\bBODY\[/i.test(line)) throw new Error("Missing IMAP message content");
         continue;
       }
-      const seq = Number.parseInt(fetchMatch[1], 10);
-      const internalDate = parseInternalDate(line);
-      const literal = response.literals[literalIndex];
-      if (literal !== undefined) {
-        literalIndex += 1;
-        messages.push({
-          seq,
-          internalDate,
-          raw: literal.toString("utf8"),
-        });
-      }
+      const uid = Number(/\bUID (\d+)/i.exec(line)?.[1]);
+      if (!uid && command.startsWith("UID ")) throw new Error("Missing Gmail UID");
+      messages.push({ seq: Number(match[1]), uid, line, raw });
     }
     return messages;
   }
@@ -262,8 +307,7 @@ export class ImapClient {
       });
     });
 
-    const lines: string[] = [];
-    const literals: Buffer[] = [];
+    const lines: ParsedImapResponse["lines"] = [];
     const taggedPattern = new RegExp(`^${tag}\\s+(OK|NO|BAD)(?:\\s+(.*))?$`, "i");
 
     for (;;) {
@@ -274,11 +318,10 @@ export class ImapClient {
           status: tagged[1].toUpperCase() as "OK" | "NO" | "BAD",
           message: (tagged[2] ?? "").trim(),
           lines,
-          literals,
         };
       }
 
-      // Consume any IMAP literal blocks {N}\r\n<N bytes> attached to this untagged response.
+      let raw: string | undefined;
       for (;;) {
         const literalMatch = /\{(\d+)\}$/.exec(line);
         if (!literalMatch?.[1]) {
@@ -286,12 +329,12 @@ export class ImapClient {
         }
         const byteLength = Number.parseInt(literalMatch[1], 10);
         const literalBytes = await this.readBytes(byteLength);
-        literals.push(literalBytes);
+        raw = literalBytes.toString("utf8");
         const remainder = await this.readLine();
         line = `${line} ${remainder}`;
       }
 
-      lines.push(line);
+      lines.push({ line, raw });
     }
   }
 
@@ -316,11 +359,15 @@ export class ImapClient {
 
   private async readBytes(length: number): Promise<Buffer> {
     const deadline = Date.now() + this.timeoutMs;
-    for (;;) {
-      if (this.buffer.length >= length) {
-        const slice = Buffer.from(this.buffer.subarray(0, length));
-        this.buffer = this.buffer.subarray(length);
-        return slice;
+    const chunks: Buffer[] = [];
+    let remaining = length;
+    while (remaining > 0) {
+      if (this.buffer.length) {
+        const chunk = this.buffer.subarray(0, remaining);
+        chunks.push(chunk);
+        this.buffer = this.buffer.subarray(chunk.length);
+        remaining -= chunk.length;
+        continue;
       }
       if (this.lastError) {
         throw this.lastError;
@@ -330,6 +377,7 @@ export class ImapClient {
       }
       await this.waitForData(deadline);
     }
+    return Buffer.concat(chunks, length);
   }
 
   private waitForData(deadline: number): Promise<void> {

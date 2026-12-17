@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   ApplicationDetailSchema,
+  ConnectionSecretsResponseSchema,
   DraftPageFieldsResponseSchema,
   ExtensionPairingCodeSchema,
   ExtensionStatusResponseSchema,
@@ -553,7 +554,7 @@ describe("extension engine API", () => {
         remotePolicy: "Hybrid",
         salaryRange: null,
         postedAt: "2026-04-15T18:10:00.000Z",
-        companyLogoUrl: "/api/extension/logos/notion.so",
+        companyLogoUrl: "/api/extension/logos/notion.so?v=hunter",
       },
       applicationId: null,
       prepareStatus: null,
@@ -585,7 +586,7 @@ describe("extension engine API", () => {
   });
 
   it("serves the cached company logo only to a paired extension", async () => {
-    const { handle, pair, match, extensionRequest } = createHarness();
+    const { app, handle, pair, match, extensionRequest } = createHarness();
     const { token } = await pair();
     handle.db
       .update(jobPostings)
@@ -603,7 +604,7 @@ describe("extension engine API", () => {
         fetchedAt: new Date().toISOString(),
       })
       .run();
-    const route = "/api/extension/logos/ramp.com";
+    const route = "/api/extension/logos/ramp.com?v=hunter";
     expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
       posting: { companyLogoUrl: route },
     });
@@ -612,7 +613,20 @@ describe("extension engine API", () => {
     const response = await extensionRequest(route, { token });
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Cache-Control")).toBe("private, max-age=2592000");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+
+    const saved = await app.request("/api/connections/secrets/logo_dev", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value: "pk_test" }),
+    });
+    const { logoVersion } = ConnectionSecretsResponseSchema.parse(await saved.json());
+    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
+      posting: {
+        companyLogoUrl: `/api/extension/logos/ramp.com?v=${encodeURIComponent(logoVersion)}`,
+      },
+    });
   });
 
   it("serves the tailored resume PDF to a paired extension only", async () => {

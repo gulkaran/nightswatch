@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ApplicationField } from "./form.js";
+import { type ApplicationField, E164PhoneSchema } from "./form.js";
 import { ResumeDiffHunkSchema, ResumeDocumentSchema } from "./resume-document.js";
 import type { SubmitRunStatus } from "./submit.js";
 
@@ -346,6 +346,7 @@ export function isApplicationReadOnly(status: ApplicationStatus): boolean {
 }
 
 export const PipelineStageSchema = z.enum([
+  "assistant",
   "discover",
   "filter",
   "extract_keywords",
@@ -979,6 +980,7 @@ export const RoutableStageSchema = z.enum([
   "draft_answers",
   "onboarding_conversion",
   "onboarding_research",
+  "assistant",
 ]);
 export type RoutableStage = z.infer<typeof RoutableStageSchema>;
 
@@ -1036,11 +1038,23 @@ export const GmailConnectionConfigSchema = z.object({
 });
 export type GmailConnectionConfig = z.infer<typeof GmailConnectionConfigSchema>;
 
+export const LinqPhoneSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/[\p{Zs}().\p{Pd}]/gu, ""))
+  .pipe(E164PhoneSchema);
+export const LinqRecipientSchema = z
+  .string()
+  .trim()
+  .pipe(z.union([z.literal(""), LinqPhoneSchema]));
+
 export const LinqConnectionConfigSchema = z.object({
   enabled: z.boolean().default(false),
-  endpointUrl: z.string().default(""),
-  recipientHandle: z.string().default(""),
-  hasToken: z.boolean().default(false),
+  senderPhoneNumber: E164PhoneSchema.nullable().default(null),
+  chatId: z.string().nullable().default(null),
+  pairedAt: z.string().datetime().nullable().default(null),
+  assistantEnabled: z.boolean().default(true),
+  recipientHandle: LinqRecipientSchema.default(""),
   status: ConnectionStatusSchema.default("disconnected"),
   lastTestedAt: z.string().datetime({ offset: true }).nullable().default(null),
   error: z.string().nullable().default(null),
@@ -1053,13 +1067,14 @@ export const ConnectionsConfigSchema = z.object({
 });
 export type ConnectionsConfig = z.infer<typeof ConnectionsConfigSchema>;
 
-export const ConnectionSecretIdSchema = z.enum(["logo_dev", "gmail_app_password"]);
+export const ConnectionSecretIdSchema = z.enum(["logo_dev", "gmail_app_password", "linq_api_key"]);
 export type ConnectionSecretId = z.infer<typeof ConnectionSecretIdSchema>;
 
 /** Whether each write-only connection secret is saved. Secret values never leave the server. */
 export const ConnectionSecretsStatusSchema = z.object({
   logo_dev: z.boolean(),
   gmail_app_password: z.boolean(),
+  linq_api_key: z.boolean(),
 }) satisfies z.ZodType<Record<ConnectionSecretId, boolean>>;
 export type ConnectionSecretsStatus = z.infer<typeof ConnectionSecretsStatusSchema>;
 
@@ -1079,6 +1094,24 @@ export const ProviderUsageMetricSchema = z.object({
 });
 export type ProviderUsageMetric = z.infer<typeof ProviderUsageMetricSchema>;
 
+export const NotificationPreferencesSchema = z.object({
+  gmailInterview: z.boolean().default(true),
+  gmailOffer: z.boolean().default(true),
+  gmailAssessment: z.boolean().default(true),
+  gmailRejection: z.boolean().default(false),
+  gmailNeedsReview: z.boolean().default(false),
+  applicationNeedsInput: z.boolean().default(true),
+});
+export const NotificationKindSchema = z.enum([
+  "gmail.interview",
+  "gmail.offer",
+  "gmail.assessment",
+  "gmail.rejection",
+  "gmail.needs_review",
+  "application.needs_input",
+]);
+export type NotificationKind = z.infer<typeof NotificationKindSchema>;
+
 export const AppSettingsSchema = z.object({
   timezone: z.string().min(1).default("UTC"),
   language: z.string().min(1).default("en-US"),
@@ -1088,7 +1121,7 @@ export const AppSettingsSchema = z.object({
   pollingIntervalMinutes: z.number().int().min(1).max(1440).default(15),
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().default(null),
   deleteClosedPostingsAfterDays: z.number().int().min(1).max(365).default(7),
-  notificationsLinqNeedsInput: z.boolean().default(true),
+  notifications: NotificationPreferencesSchema.default({}),
   autoPrepare: z.boolean().default(false),
   autoSubmit: z.boolean().default(false),
   schedulesEnabled: z.boolean().default(false),

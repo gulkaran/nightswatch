@@ -4,7 +4,7 @@ The application canvas displays one job application across three routes (`/apps/
 
 ## Sub-features
 
-- `canvas-posting` renders the job posting title, filter verdict badge, keyword counts, and highlighted `<mark data-keyword-kind="..." data-keyword-category="..." data-keyword-importance="...">` spans at `/apps/<id>`.
+- `canvas-posting` renders the job posting title, available location and salary with icons, keyword counts, and highlighted `<mark data-keyword-kind="..." data-keyword-category="..." data-keyword-importance="...">` spans at `/apps/<id>`.
 - `canvas-resume` renders resume diff hunks against the base resume and the generated LaTeX source at `/apps/<id>/resume`.
 - `canvas-navigation` switches between **Job Posting**, **Resume**, and **Answers** via the **Application sections** rail and updates the **Breadcrumb** navigation.
 - `canvas-submit` shows button `Submit` in **Application context** while the application is ready to submit on an automatic board (next to the link `Open original posting` every application has), **Queued to submit** or **Submitting** while a run is live, and, after a Submit Runner run, dropdown `Submission` with the outcome (**Confirmed**, **CAPTCHA**, **Sign-in wall**, **Unconfirmed**, **Held back**, or **Failed**), its detail, link `View screenshot`, and list `Fill report` with each field's status and observed value. See [Submit Runner](./submit-runner.md).

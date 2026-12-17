@@ -45,12 +45,9 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AppearanceSettingsPage,
-  GeneralSettingsPage,
-  NotificationsSettingsPage,
-} from "./GeneralAppearancePages";
+import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import { AppearanceSettingsPage, GeneralSettingsPage } from "./GeneralAppearancePages";
+import { NotificationsSettingsPage } from "./NotificationsSettingsPage";
 import {
   JobDiscoverySettingsPage,
   ProfileSettingsPage,
@@ -58,11 +55,28 @@ import {
 } from "./ProfileDiscoveryPages";
 import {
   ModelRoutingSettingsPage,
+  type PromptChange,
   PromptsSettingsPage,
   ProvidersSettingsPage,
 } from "./ProvidersRoutingPromptsPages";
 import { ConnectionsSettingsPage, SchedulesSettingsPage } from "./SchedulesConnectionsPages";
 import { useAutosave } from "./useAutosave";
+
+function applySettingsPatch(
+  settings: SettingsResponse["settings"],
+  patch: UpdateAppSettingsRequest = {},
+) {
+  return {
+    ...settings,
+    ...patch,
+    notifications: { ...settings.notifications, ...patch.notifications },
+    connections: {
+      ...settings.connections,
+      ...patch.connections,
+      linq: { ...settings.connections.linq, ...patch.connections?.linq },
+    },
+  };
+}
 
 export type SettingsTabId =
   | "general"
@@ -101,7 +115,8 @@ const NAV_ITEMS: readonly NavItem[] = [
     id: "notifications",
     label: "Notifications",
     icon: Bell,
-    keywords: "alerts linq imessage needs input blockers",
+    keywords:
+      "alerts linq imessage raven gmail interview assessment rejection offer needs review input blockers",
   },
   {
     id: "profile",
@@ -130,14 +145,15 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Model Routing",
     group: "Agents",
     icon: GitFork,
-    keywords: "models thinking effort stage extract keywords tailor draft answers autofill",
+    keywords:
+      "raven assistant models thinking effort stage extract keywords tailor draft answers autofill",
   },
   {
     id: "prompts",
     label: "Prompts",
     group: "Agents",
     icon: FileCode2,
-    keywords: "system prompt editor customize reset default",
+    keywords: "raven assistant system prompt editor customize reset default",
   },
   {
     id: "schedules",
@@ -151,9 +167,12 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Connections",
     group: "Automation",
     icon: Plug,
-    keywords: "gmail imap linq imessage job boards portfolio github linkedin",
+    keywords:
+      "gmail imap linq imessage raven assistant pairing job boards portfolio github linkedin",
   },
 ];
+
+export const OpenSettingsContext = createContext<(tab: SettingsTabId) => void>(() => {});
 
 export function SettingsModal({
   open,
@@ -170,6 +189,19 @@ export function SettingsModal({
   const [busyProvider, setBusyProvider] = useState<CliProvider | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const jumpToLinq = useRef(false);
+  useEffect(() => {
+    if (activeTab !== "connections" || !jumpToLinq.current) return;
+    jumpToLinq.current = false;
+    const content = contentRef.current;
+    if (!content) return;
+    const section = content.querySelector<HTMLElement>("#linq-connection");
+    if (!section) return;
+    content.scrollTop = section.offsetTop;
+    section.focus({ preventScroll: true });
+  }, [activeTab]);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const statusTimerRef = useRef<number | null>(null);
 
@@ -238,7 +270,22 @@ export function SettingsModal({
   const appSettingsMutation = useMutation({
     scope: { id: "settings" },
     mutationFn: (patch: UpdateAppSettingsRequest) => updateAppSettings(patch),
-    onSuccess: (updated) => {
+    onMutate: (patch) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        return {
+          ...prev,
+          settings: applySettingsPatch(prev.settings, patch),
+        };
+      });
+    },
+    onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
+    onSuccess: (updated, patch) => {
+      if (patch.timezone) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      }
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev ? { ...prev, settings: updated } : prev,
       );
@@ -330,31 +377,15 @@ export function SettingsModal({
     },
   });
 
-  const { mutateAsync: savePrompt } = useMutation({
-    scope: { id: "prompts" },
-    mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
-      updateStagePrompt(input.stage, { prompt: input.prompt }),
-    onSuccess: ({ entry }) => {
-      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-        prev
-          ? {
-              ...prev,
-              prompts: prev.prompts.map((item) => (item.stage === entry.stage ? entry : item)),
-            }
-          : prev,
-      );
+  const promptMutation = useMutation({
+    scope: { id: "stage-prompts" },
+    mutationFn: async ({ stage, prompt }: PromptChange) => {
+      const result = await (prompt === null
+        ? resetStagePrompt(stage)
+        : updateStagePrompt(stage, { prompt }));
+      return result.entry;
     },
-  });
-
-  const handleSavePrompt = useCallback(
-    async (stage: RoutableStage, prompt: string) => (await savePrompt({ stage, prompt })).entry,
-    [savePrompt],
-  );
-
-  const resetPromptMutation = useMutation({
-    scope: { id: "prompts" },
-    mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
-    onSuccess: ({ entry }) => {
+    onSuccess: (entry, { prompt }) => {
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev
           ? {
@@ -363,7 +394,7 @@ export function SettingsModal({
             }
           : prev,
       );
-      flashSaved("Reset to default");
+      if (prompt === null) flashSaved("Reset to default");
     },
   });
 
@@ -653,7 +684,7 @@ export function SettingsModal({
             </div>
           </header>
 
-          <div className="flex-1 overflow-y-auto px-6 py-6">
+          <div ref={contentRef} key={activeTab} className="flex-1 overflow-y-auto px-6 py-6">
             {settingsQuery.isPending || !data ? (
               <div className="space-y-4">
                 <Skeleton className="h-5 w-32" />
@@ -665,7 +696,7 @@ export function SettingsModal({
                 Failed to load settings: {settingsQuery.error.message}
               </div>
             ) : (
-              <div className="mx-auto max-w-2xl">
+              <div className="relative mx-auto max-w-2xl">
                 {activeTab === "general" ? (
                   <GeneralSettingsPage
                     settings={data.settings}
@@ -685,6 +716,11 @@ export function SettingsModal({
 
                 {activeTab === "notifications" ? (
                   <NotificationsSettingsPage
+                    onOpenLinq={() => {
+                      jumpToLinq.current = true;
+                      setSearch("");
+                      setActiveTab("connections");
+                    }}
                     settings={data.settings}
                     isSaving={appSettingsMutation.isPending}
                     onUpdateSettings={(patch) => appSettingsMutation.mutate(patch)}
@@ -708,7 +744,7 @@ export function SettingsModal({
                 {activeTab === "discovery" ? (
                   <JobDiscoverySettingsPage
                     draft={profileDraft}
-                    settings={{ ...data.settings, ...appSave.draft }}
+                    settings={applySettingsPatch(data.settings, appSave.draft)}
                     onSaveProfile={profileSave.edit}
                     onUpdateSettings={editSettings}
                   />
@@ -746,18 +782,14 @@ export function SettingsModal({
                 {activeTab === "prompts" ? (
                   <PromptsSettingsPage
                     prompts={data.prompts}
-                    isResetting={resetPromptMutation.isPending}
-                    onSavePrompt={handleSavePrompt}
-                    onResetPrompt={async (stage) => {
-                      const result = await resetPromptMutation.mutateAsync(stage);
-                      return result.entry;
-                    }}
+                    inFlight={promptMutation.isPending ? promptMutation.variables : undefined}
+                    onSavePrompt={promptMutation.mutateAsync}
                   />
                 ) : null}
 
                 {activeTab === "schedules" ? (
                   <SchedulesSettingsPage
-                    settings={{ ...data.settings, ...appSave.draft }}
+                    settings={applySettingsPatch(data.settings, appSave.draft)}
                     isSaving={appSettingsMutation.isPending}
                     onUpdateSettings={editSettings}
                   />
@@ -765,9 +797,11 @@ export function SettingsModal({
 
                 {activeTab === "connections" ? (
                   <ConnectionsSettingsPage
-                    settings={{ ...data.settings, ...appSave.draft }}
+                    settings={applySettingsPatch(data.settings, appSave.draft)}
                     connectionSecrets={data.connectionSecrets}
                     profile={data.profile}
+                    isSaving={appSettingsMutation.isPending}
+                    onUpdateLinq={appSettingsMutation.mutate}
                     persistGmailDraft={appSave.flush}
                     onUpdateSettings={editSettings}
                   />

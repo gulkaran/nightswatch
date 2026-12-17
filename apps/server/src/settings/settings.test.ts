@@ -9,7 +9,7 @@ import {
   type SseEvent,
   UpdateProfileSettingsResponseSchema,
 } from "@nightswatch/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { insertPostingWithDescription } from "../db/posting-storage.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
@@ -56,8 +56,8 @@ describe("Settings HTTP API", () => {
       expect(initial.settings.font).toBe("sf-pro");
       expect(initial.settings.glassOpacity).toBe(75);
       expect(initial.settings.pollingIntervalMinutes).toBe(15);
-      expect(initial.modelRoutes.length).toBe(5);
-      expect(initial.prompts.length).toBe(5);
+      expect(initial.modelRoutes.length).toBe(6);
+      expect(initial.prompts.length).toBe(6);
       expect(initial.prompts.every((p) => !p.isCustom)).toBe(true);
       expect(initial.providerUsage.length).toBe(3);
 
@@ -251,7 +251,7 @@ describe("Settings HTTP API", () => {
     }
   });
 
-  it("stores connection secrets write-only and reports only whether each is saved", async () => {
+  it("keeps secrets write-only and changes the logo version when the key changes", async () => {
     const { app, handle } = createTestServer();
     const key = "pk_test_write_only_value";
     const putSecret = (body: unknown, id = "logo_dev") =>
@@ -267,25 +267,37 @@ describe("Settings HTTP API", () => {
       return { text, settings: SettingsResponseSchema.parse(JSON.parse(text)) };
     };
     try {
-      expect((await readSettings()).settings.connectionSecrets).toEqual({
+      const initial = (await readSettings()).settings;
+      expect(initial.connectionSecrets).toEqual({
         logo_dev: false,
+        linq_api_key: false,
         gmail_app_password: false,
       });
+      expect(initial.logoVersion).toBe("hunter");
 
+      vi.spyOn(Date, "now").mockReturnValue(Date.now());
       const saveRes = await putSecret({ value: `  ${key}  ` });
       expect(saveRes.status).toBe(200);
       const saveText = await saveRes.text();
       expect(saveText).not.toContain(key);
-      expect(ConnectionSecretsResponseSchema.parse(JSON.parse(saveText))).toEqual({
-        connectionSecrets: { logo_dev: true, gmail_app_password: false },
+      const saved = ConnectionSecretsResponseSchema.parse(JSON.parse(saveText));
+      expect(saved.connectionSecrets).toEqual({
+        logo_dev: true,
+        linq_api_key: false,
+        gmail_app_password: false,
       });
+      expect(saved.logoVersion).not.toBe(initial.logoVersion);
 
       const afterSave = await readSettings();
       expect(afterSave.text).not.toContain(key);
-      expect(afterSave.settings.connectionSecrets).toEqual({
-        logo_dev: true,
-        gmail_app_password: false,
-      });
+      expect(afterSave.settings.logoVersion).toBe(saved.logoVersion);
+      expect(afterSave.settings.connectionSecrets).toEqual(saved.connectionSecrets);
+
+      const replaced = ConnectionSecretsResponseSchema.parse(
+        await (await putSecret({ value: "pk_replacement" })).json(),
+      );
+      expect(replaced.logoVersion).not.toBe(saved.logoVersion);
+      expect((await readSettings()).settings.logoVersion).toBe(replaced.logoVersion);
 
       const patchRes = await app.request("/api/settings", {
         method: "PATCH",
@@ -295,6 +307,7 @@ describe("Settings HTTP API", () => {
       expect(patchRes.status).toBe(200);
       expect((await readSettings()).settings.connectionSecrets).toEqual({
         logo_dev: true,
+        linq_api_key: false,
         gmail_app_password: false,
       });
 
@@ -304,19 +317,21 @@ describe("Settings HTTP API", () => {
       expect((await putSecret({ value: key }, "unknown_secret")).status).toBe(404);
       expect((await readSettings()).settings.connectionSecrets).toEqual({
         logo_dev: true,
+        linq_api_key: false,
         gmail_app_password: false,
       });
 
       const clearRes = await putSecret({ value: null });
       expect(clearRes.status).toBe(200);
       expect(ConnectionSecretsResponseSchema.parse(await clearRes.json())).toEqual({
-        connectionSecrets: { logo_dev: false, gmail_app_password: false },
+        connectionSecrets: initial.connectionSecrets,
+        logoVersion: initial.logoVersion,
       });
-      expect((await readSettings()).settings.connectionSecrets).toEqual({
-        logo_dev: false,
-        gmail_app_password: false,
-      });
+      const cleared = (await readSettings()).settings;
+      expect(cleared.connectionSecrets).toEqual(initial.connectionSecrets);
+      expect(cleared.logoVersion).toBe(initial.logoVersion);
     } finally {
+      vi.restoreAllMocks();
       await app.scheduler.stop();
       handle.close();
     }

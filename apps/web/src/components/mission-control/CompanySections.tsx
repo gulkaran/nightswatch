@@ -1,3 +1,4 @@
+import { JobMetadata } from "@/components/JobMetadata";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import {
   ActiveFilterChips,
@@ -256,31 +257,23 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
 }
 
 function FindingRowBody({ finding }: { finding: Finding }) {
-  const locationPill = formatLocationPill(finding.location, finding.remotePolicy);
-  const salaryPill = finding.salaryRange?.trim() || null;
-
   return (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <CompanyAvatar
           company={finding.company}
           logoUrl={finding.companyLogoUrl}
-          className="h-7 w-7 shrink-0 rounded-lg text-xs"
+          className="h-8 w-8 shrink-0 rounded-lg text-xs"
         />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="truncate text-[13px] font-medium text-foreground">{finding.title}</div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-xs text-muted-foreground">{finding.company}</span>
-            {locationPill ? (
-              <Badge variant="glass" className="max-w-full truncate">
-                {locationPill}
-              </Badge>
-            ) : null}
-            {salaryPill ? (
-              <Badge variant="glass" className="max-w-full truncate">
-                {salaryPill}
-              </Badge>
-            ) : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <JobMetadata
+              company={finding.company}
+              location={formatLocationPill(finding.location, finding.remotePolicy)}
+              salaryRange={finding.salaryRange}
+              truncate
+            />
           </div>
         </div>
       </div>

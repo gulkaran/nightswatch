@@ -21,6 +21,7 @@ import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { applications, boards, jobPostings, prepareJobs } from "../db/schema.js";
 import { LogoDomainSchema } from "../logos/index.js";
 import { tailoredResumePdfFile } from "../resume/pdf-file.js";
+import { getConnectionSecretsStatus } from "../settings/secrets.js";
 
 /** Engine path the extension downloads an application's tailored resume from. */
 export function extensionResumePath(applicationId: string): string {
@@ -32,13 +33,15 @@ function isPrepared(status: ApplicationStatus): boolean {
   return status === "needs_input" || isApplicationReadOnly(status);
 }
 
-function extensionLogoUrl(company: string, logoUrl: string | null): string | null {
+function extensionLogoUrl(db: AppDatabase, company: string, logoUrl: string | null): string | null {
   const url = logoUrl && URL.parse(logoUrl);
   if (url && url.protocol === "https:" && !url.username && !url.password) {
     return url.href;
   }
   const domain = LogoDomainSchema.safeParse(deriveCompanyDomain(company));
-  return domain.success ? `/api/extension/logos/${domain.data}` : null;
+  if (!domain.success) return null;
+  const { logoVersion } = getConnectionSecretsStatus(db);
+  return `/api/extension/logos/${domain.data}?v=${encodeURIComponent(logoVersion)}`;
 }
 
 function postingQuery(db: AppDatabase) {
@@ -98,13 +101,16 @@ function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
       token.toLowerCase() === ref.boardToken.toLowerCase()
     );
   });
-  return match ? matchedPosting(match) : null;
+  return match ? matchedPosting(db, match) : null;
 }
 
-function matchedPosting(match: { company: string; companyLogoUrl: string | null }): MatchedPosting {
+function matchedPosting(
+  db: AppDatabase,
+  match: { company: string; companyLogoUrl: string | null },
+): MatchedPosting {
   return MatchedPostingSchema.parse({
     ...match,
-    companyLogoUrl: extensionLogoUrl(match.company, match.companyLogoUrl),
+    companyLogoUrl: extensionLogoUrl(db, match.company, match.companyLogoUrl),
   });
 }
 
@@ -155,7 +161,7 @@ function resolvePosting(
       .where(and(eq(applications.confirmationUrl, key), eq(applications.status, "submitted")))
       .orderBy(desc(eq(applications.id, applicationId ?? "")), desc(applications.submittedAt))
       .get();
-    if (row) return matchedPosting(row);
+    if (row) return matchedPosting(db, row);
   }
 
   const tab = URL.parse(urls[0] ?? "");
@@ -169,7 +175,7 @@ function resolvePosting(
         ),
       )
       .get();
-    if (bound && URL.parse(bound.url)?.origin === tab.origin) return matchedPosting(bound);
+    if (bound && URL.parse(bound.url)?.origin === tab.origin) return matchedPosting(db, bound);
   }
 
   return null;

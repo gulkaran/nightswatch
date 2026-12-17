@@ -72,7 +72,7 @@ export function ActivityHeatmapCard({
   activity: MissionControlActivity;
   className?: string;
 }) {
-  const [hoveredCell, setHoveredCell] = useState<HeatmapCell | null>(null);
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   const { cells, rangeLabel } = useMemo(() => {
     const countByDate = new Map<string, number>();
@@ -80,11 +80,10 @@ export function ActivityHeatmapCard({
       countByDate.set(day.date, day.count);
     }
 
-    const now = new Date();
-    const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const todayDow = todayUtc.getUTCDay(); // 0 = Sun .. 6 = Sat
-    const endOfCurrentWeek = new Date(todayUtc);
-    endOfCurrentWeek.setUTCDate(todayUtc.getUTCDate() + (6 - todayDow));
+    const today = new Date(activity.today);
+    const todayDow = today.getUTCDay(); // 0 = Sun .. 6 = Sat
+    const endOfCurrentWeek = new Date(today);
+    endOfCurrentWeek.setUTCDate(today.getUTCDate() + (6 - todayDow));
 
     const totalCells = WEEKS_TO_SHOW * DAYS_PER_WEEK;
     const startUtc = new Date(endOfCurrentWeek);
@@ -95,7 +94,7 @@ export function ActivityHeatmapCard({
       const cellDate = new Date(startUtc);
       cellDate.setUTCDate(startUtc.getUTCDate() + i);
       const dateKey = cellDate.toISOString().slice(0, 10);
-      const isFuture = cellDate.getTime() > todayUtc.getTime();
+      const isFuture = cellDate.getTime() > today.getTime();
       const count = isFuture ? 0 : (countByDate.get(dateKey) ?? 0);
 
       built.push({
@@ -109,9 +108,11 @@ export function ActivityHeatmapCard({
 
     return {
       cells: built,
-      rangeLabel: formatMonthRange(startUtc, todayUtc),
+      rangeLabel: formatMonthRange(startUtc, today),
     };
-  }, [activity.days]);
+  }, [activity.days, activity.today]);
+
+  const hoveredCell = cells.find((cell) => cell.dateKey === hoveredDate);
 
   return (
     <section
@@ -136,12 +137,12 @@ export function ActivityHeatmapCard({
         className="grid grid-flow-col grid-rows-7 gap-[3px]"
         role="img"
         aria-label={`Application submission activity over the last ${WEEKS_TO_SHOW} weeks: ${countOf(activity.totalSubmitted, "application")} sent`}
-        onMouseLeave={() => setHoveredCell(null)}
+        onMouseLeave={() => setHoveredDate(null)}
       >
         {cells.map((cell) => (
           <div
             key={cell.dateKey}
-            onMouseEnter={() => setHoveredCell(cell)}
+            onMouseEnter={() => setHoveredDate(cell.dateKey)}
             title={
               cell.isFuture ? cell.label : `${countOf(cell.count, "application")} on ${cell.label}`
             }

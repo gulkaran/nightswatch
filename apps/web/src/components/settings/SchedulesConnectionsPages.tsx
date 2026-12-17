@@ -14,10 +14,11 @@ import type {
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Globe, ImageIcon, Mail, MessageSquare, Plus, Trash2 } from "lucide-react";
+import { Globe, ImageIcon, Mail, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ExtensionPairingSection } from "./ExtensionPairingSection";
 import { JobBoardsSection } from "./JobBoardsSection";
+import { LinqConnectionSection } from "./LinqConnectionSection";
 import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
 const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
@@ -195,10 +196,10 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
   const [draft, setDraft] = useState("");
   const keyMutation = useMutation({
     mutationFn: (value: string | null) => setConnectionSecret("logo_dev", value),
-    onSuccess: ({ connectionSecrets }) => {
+    onSuccess: ({ connectionSecrets, logoVersion }) => {
       setDraft("");
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-        prev ? { ...prev, connectionSecrets } : prev,
+        prev ? { ...prev, connectionSecrets, logoVersion } : prev,
       );
     },
   });
@@ -524,20 +525,22 @@ export function ConnectionsSettingsPage({
   settings,
   connectionSecrets,
   profile,
+  isSaving,
+  onUpdateLinq,
   persistGmailDraft,
   onUpdateSettings,
 }: {
   settings: AppSettings;
   connectionSecrets: ConnectionSecretsStatus;
   profile: CandidateProfile | null;
+  isSaving: boolean;
+  onUpdateLinq: (patch: UpdateAppSettingsRequest) => void;
   persistGmailDraft: () => Promise<void>;
   onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
 }) {
-  const { gmail, linq } = settings.connections;
+  const { gmail } = settings.connections;
   const setGmail = (update: (value: GmailConnectionConfig) => GmailConnectionConfig) =>
-    onUpdateSettings({ connections: { gmail: update(gmail), linq } });
-  const setLinq = (update: (value: typeof linq) => typeof linq) =>
-    onUpdateSettings({ connections: { gmail, linq: update(linq) } });
+    onUpdateSettings({ connections: { gmail: update(gmail) } });
 
   return (
     <div className="space-y-6">
@@ -555,55 +558,12 @@ export function ConnectionsSettingsPage({
         onPersistGmail={persistGmailDraft}
       />
 
-      <SettingsSection title="iMessage (Linq)">
-        <SettingsRow
-          label="Blocker alerts & status queries"
-          description="Receive Needs Your Input notifications and ask status questions over iMessage."
-        >
-          <div className="flex items-center gap-2.5">
-            <MessageSquare className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            <Badge variant={linq.enabled ? "matched" : "secondary"}>
-              {linq.enabled ? "Configured" : "Disconnected"}
-            </Badge>
-            <SettingsToggle
-              checked={linq.enabled}
-              ariaLabel="Enable Linq iMessage"
-              onChange={(enabled) => setLinq((prev) => ({ ...prev, enabled }))}
-            />
-          </div>
-        </SettingsRow>
-
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="conn-linq-endpoint" className="text-xs font-medium text-foreground">
-              Linq webhook / API URL
-            </label>
-            <Input
-              id="conn-linq-endpoint"
-              size="sm"
-              value={linq.endpointUrl}
-              onChange={(event) =>
-                setLinq((prev) => ({ ...prev, endpointUrl: event.target.value }))
-              }
-              placeholder="https://api.linqapp.com/..."
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="conn-linq-recipient" className="text-xs font-medium text-foreground">
-              Recipient phone or handle
-            </label>
-            <Input
-              id="conn-linq-recipient"
-              size="sm"
-              value={linq.recipientHandle}
-              onChange={(event) =>
-                setLinq((prev) => ({ ...prev, recipientHandle: event.target.value }))
-              }
-              placeholder="+1 (555) 123-4567"
-            />
-          </div>
-        </div>
-      </SettingsSection>
+      <LinqConnectionSection
+        linq={settings.connections.linq}
+        keySaved={connectionSecrets.linq_api_key}
+        isSaving={isSaving}
+        onChange={(linq) => onUpdateLinq({ connections: { linq } })}
+      />
 
       <ExtensionPairingSection />
 
