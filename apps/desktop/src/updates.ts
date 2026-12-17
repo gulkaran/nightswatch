@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
 import type { UpdateState } from "@nightswatch/shared";
 import type { AppUpdater } from "electron-updater";
+import { gt, prerelease, valid } from "semver";
+import { z } from "zod";
 
-export function signedBuild(packaged: boolean, executable: string) {
-  if (!packaged || process.platform !== "darwin") return false;
+export function updateMode(packaged: boolean, executable: string) {
+  if (!packaged || process.platform !== "darwin") return "disabled";
   const { status, stderr } = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", executable]);
-  return status === 0 && stderr.includes("Developer ID Application:");
+  return status === 0 && stderr.includes("Developer ID Application:") ? "signed" : "github";
 }
 
 type Updater = Pick<AppUpdater, "checkForUpdates" | "quitAndInstall" | "autoInstallOnAppQuit"> & {
@@ -61,6 +63,72 @@ export function createUpdates(
       } catch {
         fail();
       }
+    },
+  };
+}
+
+const releaseSchema = z.object({
+  tag_name: z.string(),
+  draft: z.boolean().optional(),
+  prerelease: z.boolean().optional(),
+  assets: z.array(z.object({ browser_download_url: z.string() })).default([]),
+});
+
+export function githubUpdate(input: unknown, current: string) {
+  const release = releaseSchema.parse(input);
+  const tag = release.tag_name;
+  const version = valid(tag);
+  if (
+    release.draft ||
+    release.prerelease ||
+    !version ||
+    prerelease(version) ||
+    !gt(version, current)
+  )
+    return;
+  const releases = "https://github.com/gulkaran/nightswatch/releases";
+  const prefix = `${releases}/download/${encodeURIComponent(tag)}/`;
+  const dmg = release.assets.find(
+    ({ browser_download_url: url }) =>
+      url.startsWith(prefix) && /^[\w.-]+\.dmg$/i.test(url.slice(prefix.length)),
+  );
+  return {
+    version,
+    url: dmg?.browser_download_url ?? `${releases}/tag/${encodeURIComponent(tag)}`,
+  };
+}
+
+export function createGithubUpdates(
+  current: string,
+  publish: (state: UpdateState) => void,
+  open: (url: string) => Promise<void>,
+) {
+  let state: UpdateState = { kind: "idle" };
+  let available: ReturnType<typeof githubUpdate>;
+  let checking = false;
+  return {
+    state: () => state,
+    async check() {
+      if (checking) return;
+      checking = true;
+      try {
+        const response = await fetch(
+          "https://api.github.com/repos/gulkaran/nightswatch/releases/latest",
+          { signal: AbortSignal.timeout(15000) },
+        );
+        if (!response.ok) throw new Error(response.statusText);
+        available = githubUpdate(await response.json(), current);
+        state = available ? { kind: "available", version: available.version } : { kind: "idle" };
+      } catch {
+        if (available) return;
+        state = { kind: "error", message: "Could not check GitHub for updates." };
+      } finally {
+        checking = false;
+      }
+      publish(state);
+    },
+    async install() {
+      if (available) await open(available.url);
     },
   };
 }

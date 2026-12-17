@@ -16,6 +16,7 @@ export type AttentionSnapshot = z.infer<typeof AttentionSnapshotSchema>;
 export const UpdateStateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.enum(["disabled", "idle", "checking"]) }),
   z.object({ kind: z.literal("downloading"), percent: z.number().min(0).max(100) }),
+  z.object({ kind: z.literal("available"), version: z.string().min(1) }),
   z.object({ kind: z.literal("ready"), version: z.string().min(1) }),
   z.object({ kind: z.literal("error"), message: z.string() }),
 ]);

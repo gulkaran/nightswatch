@@ -22,7 +22,7 @@ jobs:
           npm pkg set version="${GITHUB_REF_NAME#v}" --prefix apps/desktop
       - run: pnpm run build
       - run: node apps/desktop/scripts/stage-server.mjs
-      - name: Sign and notarize
+      - name: Package macOS release
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -30,6 +30,11 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [[ -z "$CSC_LINK" ]]; then
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            CSC_IDENTITY_AUTO_DISCOVERY=false pnpm --filter @nightswatch/desktop exec electron-builder --mac --arm64 --publish never
+            exit 0
+          fi
           pnpm --filter @nightswatch/desktop exec electron-builder --mac --arm64 --publish never -c.forceCodeSigning=true
           app=apps/desktop/release/mac-arm64/Nightswatch.app
           codesign --verify --deep --strict "$app"

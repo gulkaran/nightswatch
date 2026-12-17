@@ -11,26 +11,31 @@ export function DesktopUpdateButton({ collapsed }: { collapsed: boolean }) {
 export function UpdateAction({
   collapsed,
   state,
-  install,
-}: { collapsed: boolean; state: UpdateState; install: () => void }) {
-  if (state.kind !== "ready" && state.kind !== "downloading") return null;
+  onUpdate,
+}: { collapsed: boolean; state: UpdateState; onUpdate: () => void }) {
+  if (state.kind !== "available" && state.kind !== "ready" && state.kind !== "downloading")
+    return null;
   const ready = state.kind === "ready";
-  const label = ready
-    ? `Restart to update to ${state.version}`
-    : `Downloading update ${state.percent}%`;
+  const downloading = state.kind === "downloading";
+  const label =
+    state.kind === "available"
+      ? `Download Nightswatch ${state.version} from GitHub`
+      : ready
+        ? `Restart to update to ${state.version}`
+        : `Downloading update ${state.percent}%`;
   const Icon = ready ? RotateCw : Download;
   return (
     <Button
       className={collapsed ? undefined : "ml-auto"}
-      variant={ready ? "default" : "secondary"}
+      variant={downloading ? "secondary" : "default"}
       size={collapsed ? "icon" : "sm"}
       aria-label={label}
       title={label}
-      disabled={!ready}
-      onClick={install}
+      disabled={downloading}
+      onClick={onUpdate}
     >
       <Icon className="size-4" aria-hidden="true" />
-      {!collapsed && (ready ? "Update" : `${state.percent}%`)}
+      {!collapsed && (downloading ? `${state.percent}%` : ready ? "Update" : "Download")}
     </Button>
   );
 }

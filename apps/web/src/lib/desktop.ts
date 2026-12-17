@@ -49,5 +49,5 @@ export function useDesktopUpdate() {
       unsubscribe();
     };
   }, [desktop]);
-  return { state, install: () => desktop?.installUpdate() };
+  return { state, onUpdate: () => desktop?.installUpdate() };
 }
