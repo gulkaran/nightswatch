@@ -235,15 +235,11 @@ try {
   } else if (action === "findings") {
     await role("button", `Dismiss ${name}`).waitFor();
   } else if (["prepare", "dismiss", "submit"].includes(action)) {
-    const row = page
-      .getByRole("listitem")
-      .filter({ has: button(`${action === "submit" ? "Submit" : "Dismiss"} ${name}`) });
+    const rowAction = button(`${action === "submit" ? "Submit" : "Dismiss"} ${name}`);
+    const row = page.getByRole("listitem").filter({ has: rowAction });
     await row.hover();
     if (action === "prepare") await row.getByRole("button").filter({ hasText: name }).click();
-    const target =
-      action === "prepare"
-        ? button("Prepare Application")
-        : button(`${action === "submit" ? "Submit" : "Dismiss"} ${name}`);
+    const target = action === "prepare" ? button("Prepare Application") : rowAction;
     await target.waitFor();
     await capture("before");
     const response = page.waitForResponse(

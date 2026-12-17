@@ -184,7 +184,6 @@ try {
   app = undefined;
   assert((await fetch(`${baseUrl}/api/health`)).ok);
 
-  // Replace only the release service in a temporary copy. Keep the real IPC and local child.
   const copy = join(root, "apps", "desktop");
   cpSync(join(desktop, "dist"), join(copy, "dist"), { recursive: true });
   cpSync(join(desktop, "package.json"), join(copy, "package.json"));
