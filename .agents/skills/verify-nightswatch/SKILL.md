@@ -142,7 +142,7 @@ node .agents/skills/verify-nightswatch/scripts/verify-board.mjs \
   --source "$SOURCE" --url "$POSTING_URL" --out-dir "$EVIDENCE_DIR"
 ```
 
-Read `scorecard.json`, `page.png` and `audit.json`. Stop at authentication or CAPTCHA. Never relax the write guard to get past a blocked call.
+Run `node --test .agents/skills/verify-nightswatch/scripts/board-guard.test.mjs` after changing request handling. Read `scorecard.json`, `page.png` and `audit.json`. Check local upload receipts and compare final answers with the page. Stop at authentication or CAPTCHA. Never relax the write guard to get past a blocked call.
 
 For [generic applications](features/extension.md#generic-application-fixture), use a fresh `generic-apply` instance per mode. Run `node .agents/skills/verify-nightswatch/scripts/generic-apply.mjs "$RUN_DIR" "$EVIDENCE_DIR" "$CHROMIUM" change` and repeat with `keep`, `drop`, `debugger` and `reject`. Each uses the unpacked extension and a local shadow DOM fixture.
 

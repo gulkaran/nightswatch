@@ -13,12 +13,14 @@ import { insertPostingWithDescription } from "../../../../apps/server/dist/db/po
 import {
   applications,
   boards,
+  candidateProfiles,
   runtimeState,
   tailoredResumes,
 } from "../../../../apps/server/dist/db/schema.js";
 import { buildTestPdf } from "../../../../apps/server/dist/resume/test-pdf.js";
 import { chromium } from "../../../../apps/server/node_modules/playwright-core/index.mjs";
 import { guard } from "./board-guard.mjs";
+import { serveUploadSink } from "./upload-sink.mjs";
 
 const scripts = import.meta.dirname;
 const extension = path.resolve("apps/extension/dist");
@@ -79,6 +81,16 @@ function seed(dir) {
   try {
     const { db, sqlite } = handle;
     seedScenario(db, sqlite, "onboarded", { catalog: "curated" });
+    const profile = db.select().from(candidateProfiles).get();
+    db.update(candidateProfiles)
+      .set({
+        detailsJson: JSON.stringify({
+          ...JSON.parse(profile.detailsJson),
+          phone: "+14155550199",
+          linkedin: "https://linkedin.com/in/alexrivera",
+        }),
+      })
+      .run();
     db.update(runtimeState).set({ daemonState: "paused", firstSyncCompleted: true }).run();
     const boardToken = flags["board-token"] ?? ref.boardToken ?? source;
     const company = flags.company ?? boardToken;
@@ -184,6 +196,7 @@ async function inspect(frame) {
     const blocker = detectBlocker(document)?.kind;
     const fields = extract(document, layoutForSource(source))?.fields ?? [];
     function snippet(node) {
+      if (!node) return "<body></body>";
       // Rebuild inert markup with structural attributes only. Drop URLs, values, text,
       // hidden fields, inline handlers, data attributes and arbitrary child content.
       const clean = (el) => {
@@ -259,7 +272,9 @@ async function survey(page) {
   const fields = active.flatMap((frame) => frame.fields);
   return {
     fields,
-    auth: !fields.length && active.some((frame) => frame.auth),
+    auth:
+      /\/(?:login|sign-?in)(?:\/|$)/i.test(new URL(page.url()).pathname) ||
+      (!fields.length && active.some((frame) => frame.auth)),
     captcha: active.some((frame) => frame.captcha),
     fallback: active[0]?.fallback ?? "<body></body>",
   };
@@ -267,22 +282,41 @@ async function survey(page) {
 
 async function enter(initialPage, deadline) {
   let page = initialPage;
-  // At most one initial Apply action and Workday's optional Apply Manually choice.
+  // Open one application, then at most one manual-entry or guidance dialog.
   let clicked = false;
   const until = Math.min(deadline, Date.now() + 15000);
   while (Date.now() < until) {
     const state = await survey(page);
-    if (state.auth || state.fields.length || page.isClosed()) break;
+    if (state.auth || state.captcha || state.fields.length || page.isClosed()) break;
+    const cookies = page
+      .locator('[data-ui="cookie-consent"], [role="dialog"]')
+      .filter({ hasText: /cookies?/i, visible: true });
+    const dismiss = cookies
+      .getByRole("button", { name: /^(?:decline all|reject all|close|accept all)(?: cookies)?$/i })
+      .filter({ visible: true })
+      .first();
+    if (await dismiss.isVisible()) {
+      await dismiss.click({ timeout: 2000 });
+      continue;
+    }
     const name = clicked
       ? /^Apply manually$/i
-      : /^Apply(?: now| for this (?:job|position|role)| to this job)?$/i;
+      : /^(?:Apply(?: now| for this (?:job(?: online)?|position|role)| to this job)?|I['’]m interested|Submit Resume)$/i;
     for (const frame of webFrames(page)) {
-      const action = frame
-        .getByRole("link", { name })
-        .or(frame.getByRole("button", { name }))
-        .or(frame.getByRole("tab", { name }))
-        .filter({ visible: true })
-        .first();
+      const action =
+        clicked && source === "oracle"
+          ? frame
+              .locator('dialog,[role="dialog"],[role="alertdialog"]')
+              .filter({ hasText: /before you apply/i })
+              .getByRole("button", { name: /^OK$/i })
+              .first()
+          : frame
+              .getByRole("link", { name })
+              .or(frame.getByRole("button", { name }))
+              .or(frame.getByRole("tab", { name }))
+              .or(frame.locator('a, [role="button"], button').filter({ hasText: name }))
+              .filter({ visible: true })
+              .first();
       if (!(await action.isVisible())) continue;
       const href = await action.evaluate((el) => el.closest("a")?.href ?? null);
       if (href) {
@@ -298,10 +332,13 @@ async function enter(initialPage, deadline) {
       )
         continue;
       const popup = page.waitForEvent("popup", { timeout: 1500 }).catch(() => null);
-      await action.click({ timeout: Math.max(1, Math.min(3000, deadline - Date.now())) });
+      await action.click({
+        noWaitAfter: true,
+        timeout: Math.max(1, Math.min(3000, deadline - Date.now())),
+      });
       page = (await popup) ?? page;
       await page.waitForLoadState("domcontentloaded", { timeout: 5000 }).catch(() => {});
-      if (clicked || source !== "workday") return page;
+      if (clicked || !["workday", "oracle"].includes(source)) return page;
       clicked = true;
       break;
     }
@@ -326,7 +363,36 @@ async function badgeCount(page) {
   }
 }
 
-function scoreFields(reports, state, uploadRequestObserved) {
+// Re-read answers after a parser re-enables the controls. Files need the extension's upload identity.
+async function finalAnswers(page, reports) {
+  const entries = new Map();
+  for (const report of reports) {
+    for (const { field, expected } of report.fields) {
+      if (expected && expected.kind !== "file")
+        entries.set(field.key, { field, answer: { status: "ready", value: expected } });
+    }
+  }
+  if (!entries.size) return [];
+  const results = await Promise.all(
+    webFrames(page).map((frame) =>
+      frame.evaluate(
+        ({ source, fields }) => {
+          const driver = window.NightswatchFormDriver;
+          if (!driver) return [];
+          return (
+            driver
+              .check({ doc: document, layout: driver.layoutForSource(source), fields })
+              ?.fields.filter(({ status, expected }) => expected && status !== "missing") ?? []
+          );
+        },
+        { source, fields: [...entries.values()] },
+      ),
+    ),
+  );
+  return results.flat();
+}
+
+function scoreFields(reports, state, uploadRequestObserved, final) {
   const latest = new Map();
   for (const report of reports) {
     for (const { field, status, expected, observed, detail } of report.fields) {
@@ -334,6 +400,13 @@ function scoreFields(reports, state, uploadRequestObserved) {
       const { key, label, kind, required } = field;
       latest.set(key, { key, label, kind, required, status, expected, observed, detail });
     }
+  }
+  for (const [key, readings] of Map.groupBy(final, ({ field }) => field.key)) {
+    const entry = latest.get(key);
+    if (!entry || readings.length !== 1) continue;
+    const { status, observed, expected } = readings[0];
+    if (status === "verified" || entry.status === "verified")
+      Object.assign(entry, { status, observed, expected, detail: null });
   }
   // If the extension never reported an extracted control, keep that failure visible.
   for (const { key, label, kind, required } of state.fields) {
@@ -406,8 +479,8 @@ function scoreFields(reports, state, uploadRequestObserved) {
   };
 }
 
-async function verify(context, baseUrl, audit) {
-  await guard(context, baseUrl, audit.requests);
+async function verify(context, baseUrl, audit, sink) {
+  await guard(context, baseUrl, audit.requests, sink);
   const origin = await pair(context, baseUrl);
   audit.paired = true;
   const errors = new Set();
@@ -443,11 +516,33 @@ async function verify(context, baseUrl, audit) {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: remaining() });
     page = await enter(page, deadline);
     await delay(1800);
-    const readyUntil = Math.min(deadline, Date.now() + 9000);
+    let reloaded = false;
+    const readyStart = Date.now();
+    const readyUntil = Math.min(deadline, readyStart + 15000);
     while (!page.isClosed() && Date.now() < readyUntil) {
       const panel = panelOf(page, origin);
       const state = await survey(page);
-      if (state.auth) break;
+      if (state.auth || (state.captcha && !state.fields.length)) break;
+      const unavailable =
+        !state.fields.length &&
+        (await page
+          .getByText(/this page isn['’]t available/i)
+          .first()
+          .isVisible());
+      const missedLauncher = state.fields.length && !panel && Date.now() - readyStart > 5000;
+      const current = parsePostingRef(page.url());
+      if (
+        !reloaded &&
+        !state.captcha &&
+        (unavailable || missedLauncher) &&
+        current?.source === source &&
+        current.externalId === ref.externalId
+      ) {
+        audit.reload = unavailable ? "unavailable" : "missing launcher";
+        reloaded = true;
+        await page.reload({ waitUntil: "domcontentloaded", timeout: remaining() });
+        continue;
+      }
       const button = panel?.locator('button[data-action="autofill"]:enabled');
       if (state.fields.length && (await button?.isVisible())) {
         before = state.fields;
@@ -475,12 +570,12 @@ async function verify(context, baseUrl, audit) {
     audit.driveError = error.message;
   }
   if (page.isClosed()) throw new Error("Posting closed during verification");
-  const panel = panelOf(page, origin);
   const state = await survey(page);
+  const panel = panelOf(page, origin);
   state.fields.push(...before);
   const worker = context.serviceWorkers().find((item) => item.url().startsWith(origin));
   const reports =
-    (await (panel ?? worker)?.evaluate(
+    (await (worker ?? panel)?.evaluate(
       async (key) => (await chrome.storage.session.get(key))[key] ?? [],
       `reports:${id}`,
     )) ?? [];
@@ -500,7 +595,8 @@ async function verify(context, baseUrl, audit) {
     ...scoreFields(
       reports,
       state,
-      audit.requests.some((item) => item.decision === "sink"),
+      audit.requests.some((item) => item.decision === "sink" && item.method !== "OPTIONS"),
+      await finalAnswers(page, reports),
     ),
     aiFields: {
       count: detail.fields.filter((entry) => entry.answer.origin === "ai").length,
@@ -542,6 +638,7 @@ const audit = {
   engine: [],
 };
 let context;
+let sink;
 // Keep ownership of teardown on interrupts too. Playwright otherwise exits the process
 // before the detached verification server can be stopped.
 let interrupted = false;
@@ -569,6 +666,7 @@ try {
       download: { default_directory: path.join(scratch, "downloads"), prompt_for_download: false },
     }),
   );
+  if (source === "greenhouse") sink = await serveUploadSink(scratch);
   context = await chromium.launchPersistentContext(profile, {
     executablePath,
     headless: true,
@@ -581,13 +679,19 @@ try {
       `--disable-extensions-except=${extension}`,
       `--load-extension=${extension}`,
       "--disable-quic",
+      ...(sink
+        ? [
+            "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights",
+            `--ignore-certificate-errors-spki-list=${sink.fingerprint}`,
+          ]
+        : []),
     ],
   });
   assert(!interrupted, "Verification interrupted");
   const cdp = await context.newCDPSession(context.pages()[0]);
   await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
   await cdp.detach();
-  await verify(context, baseUrl, audit);
+  await verify(context, baseUrl, audit, sink);
 } catch (error) {
   if (!interrupted && fs.existsSync(path.join(run, "state.json")))
     save("doctor-after-error.json", control("doctor"));
@@ -596,6 +700,10 @@ try {
   try {
     await context?.close();
   } finally {
+    if (sink) {
+      sink.server.close();
+      audit.sinkReceived = sink.received;
+    }
     if (fs.existsSync(path.join(run, "state.json"))) audit.teardown = control("stop");
     fs.rmSync(scratch, { recursive: true, force: true });
     save("audit.json", audit);
