@@ -62,6 +62,63 @@ try {
     await salary.waitFor();
     if ((await salary.inputValue()) !== "$240k base") throw new Error("Lost the latest edit");
     await button("Mark reviewed").waitFor();
+  } else if (action === "raven-prompt") {
+    if (scenario !== "manual-review") throw new Error("Raven requires manual-review");
+    const url = `${baseUrl}/api/settings/prompts/assistant`;
+    const readPrompt = async () => {
+      const response = await page.request.get(`${baseUrl}/api/settings`);
+      return (await response.json()).prompts.find((entry) => entry.stage === "assistant");
+    };
+    const original = await readPrompt();
+    if (original.isCustom) throw new Error("Start with the default Raven prompt");
+    const errors = [];
+    const writes = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("request", (request) => {
+      if (request.url() === url && request.method() === "PUT") writes.push(request.postDataJSON());
+    });
+    await button("Settings").click();
+    await role("navigation", "Settings sections").getByRole("button", { name: "Prompts" }).click();
+    await button("Raven Assistant").click();
+    const draft = "You are Raven. Reply in one sentence.";
+    const editor = role("textbox", "Raven Assistant system prompt");
+    const [put] = await Promise.all([page.waitForResponse(url), editor.fill(draft)]);
+    await page.getByText("Saved", { exact: true }).waitFor();
+    const saved = await readPrompt();
+    await capture("custom");
+    const [reset] = await Promise.all([
+      page.waitForResponse(url),
+      button("Reset to default").click(),
+    ]);
+    await button("Raven Assistant").waitFor();
+    const restored = await readPrompt();
+    fs.writeFileSync(
+      path.join(out, "raven-prompt.json"),
+      JSON.stringify(
+        {
+          scenario,
+          action,
+          writes,
+          errors,
+          put: await put.json(),
+          saved,
+          reset: await reset.json(),
+          restored,
+        },
+        null,
+        2,
+      ),
+    );
+    if (errors.length || writes.length !== 1 || !saved.isCustom || saved.prompt !== draft)
+      throw new Error(
+        `Expected one clean Raven save, got ${writes.length} writes and ${errors.length} errors`,
+      );
+    if (
+      reset.request().method() !== "DELETE" ||
+      restored.isCustom ||
+      restored.prompt !== original.prompt
+    )
+      throw new Error("Raven prompt did not reset");
   } else if (action === "settings") {
     await button("Settings").click();
     await role("navigation", "Settings sections")
@@ -137,7 +194,7 @@ try {
     if (action === "dismiss") await button("Undo").waitFor();
   } else
     throw new Error(
-      "Expected canvas, answers, settings, sections, findings, prepare, dismiss or submit",
+      "Expected canvas, answers, raven-prompt, settings, sections, findings, prepare, dismiss or submit",
     );
   await capture("after");
 } finally {
