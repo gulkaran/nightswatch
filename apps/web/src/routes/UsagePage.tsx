@@ -1,12 +1,19 @@
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { fetchUsage, fetchUsagePlans, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
 import { STAGE_META } from "@/lib/stages";
 import { formatCompactTokens } from "@/lib/tokens";
-import type { UsageRange, UsageResponse, UsageTotals } from "@nightswatch/shared";
+import {
+  type CliProvider,
+  CliProviderSchema,
+  type UsageRange,
+  type UsageResponse,
+  type UsageTotals,
+} from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useState } from "react";
@@ -49,6 +56,40 @@ function detail(totals: UsageTotals) {
     .join(" · ");
 }
 
+function UsageTooltip({
+  label,
+  bucket,
+  metric,
+}: {
+  label: string;
+  bucket: UsageResponse["series"][number];
+  metric: Metric;
+}) {
+  return (
+    <TooltipContent className="pointer-events-none space-y-2 tabular-nums">
+      <div>
+        <div className="font-semibold">{label}</div>
+        <div className="text-muted-foreground">
+          {figure(bucket, "tokens")} tokens · {figure(bucket, "costUsd")} ·{" "}
+          {countOf(bucket.runs, "run")}
+        </div>
+      </div>
+      {bucket.providers.map((row) => (
+        <div key={row.provider} className="flex items-center gap-2">
+          <span aria-hidden="true">
+            <ProviderIcon provider={row.provider} />
+          </span>
+          {PROVIDER_LABELS[row.provider]}
+          <span className="ml-auto pl-4 font-medium">
+            {metric === "runs" ? countOf(row.runs, "run") : figure(row, metric)}
+            {metric === "tokens" && " tokens"}
+          </span>
+        </div>
+      ))}
+    </TooltipContent>
+  );
+}
+
 function UsageChart({
   data,
   range,
@@ -60,7 +101,7 @@ function UsageChart({
   metric: Metric;
   setMetric: (metric: Metric) => void;
 }) {
-  const [hovered, setHovered] = useState<string | null>(null);
+  const [openDate, setOpenDate] = useState<string | null>(null);
   const { series, totals } = data;
   const peak = Math.max(0, ...series.map((bucket) => bucket[metric]));
   const date = new Intl.DateTimeFormat(undefined, {
@@ -68,7 +109,9 @@ function UsageChart({
     ...(range === "all" ? { year: "numeric" } : { day: "numeric" }),
     timeZone: "UTC",
   });
-  const selected = series.find((bucket) => bucket.date === hovered);
+  const providers = CliProviderSchema.options.filter((provider) =>
+    series.some((bucket) => bucket.providers.some((row) => row.provider === provider)),
+  );
   return (
     <section
       aria-label="Usage over time"
@@ -104,13 +147,16 @@ function UsageChart({
         </p>
       ) : (
         <div className="flex min-w-0 flex-col text-xs text-muted-foreground">
-          <div className="mb-2 h-6 text-right text-2xs @sm:text-xs">
-            {selected ? (
-              <span className="text-foreground">
-                {date.format(new Date(selected.date))} · {figure(selected, "tokens")} tokens ·{" "}
-                {figure(selected, "costUsd")} · {countOf(selected.runs, "run")}
+          <div className="mb-2 flex min-h-6 flex-wrap items-center justify-end gap-x-4 gap-y-1">
+            {providers.map((provider) => (
+              <span key={provider} className="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={cn("size-2 rounded-full", providerColors[provider])}
+                />
+                {PROVIDER_LABELS[provider]}
               </span>
-            ) : null}
+            ))}
           </div>
           <div className="flex min-h-36 flex-1 gap-2 pb-6">
             <div aria-hidden="true" className="flex flex-col justify-between text-right text-2xs">
@@ -118,41 +164,63 @@ function UsageChart({
               <span>0</span>
             </div>
             <div className="flex flex-1">
-              {series.map((bucket, index) => {
-                const label = date.format(new Date(bucket.date));
-                return (
-                  <button
-                    key={bucket.date}
-                    type="button"
-                    aria-label={`${label} · ${detail(bucket)} · ${figure(bucket, "costUsd")}`}
-                    className="group relative flex min-w-0 flex-1 cursor-crosshair items-end justify-center rounded-sm hover:bg-accent/60 focus-visible:outline-ring"
-                    onClick={() => setHovered(bucket.date)}
-                    onPointerEnter={() => setHovered(bucket.date)}
-                    onPointerLeave={() => setHovered(null)}
-                    onFocus={() => setHovered(bucket.date)}
-                    onBlur={() => setHovered(null)}
-                  >
-                    <span
-                      className="w-3/4 max-w-12 rounded-t-[3px] bg-primary/80 group-hover:bg-primary group-focus-visible:bg-primary"
-                      style={{ height: `${(bucket[metric] / peak) * 100}%` }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "absolute top-full mt-2 whitespace-nowrap text-2xs",
-                        series.length > 1 && index === 0 && "left-0",
-                        series.length > 1 && index === series.length - 1 && "right-0",
-                        series.length <= 7 && "@sm:inset-x-auto",
-                        index > 0 && index < series.length - 1 && "hidden",
-                        (series.length <= 7 || index === Math.floor(series.length / 2)) &&
-                          "@sm:block",
-                      )}
+              <TooltipProvider delayDuration={0} disableHoverableContent>
+                {series.map((bucket, index) => {
+                  const label = date.format(new Date(bucket.date));
+                  return (
+                    <Tooltip
+                      key={bucket.date}
+                      open={openDate === bucket.date}
+                      onOpenChange={(open) => setOpenDate(open ? bucket.date : null)}
                     >
-                      {label}
-                    </span>
-                  </button>
-                );
-              })}
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={`${label} · ${detail(bucket)} · ${figure(bucket, "costUsd")}`}
+                          className="relative flex min-w-0 flex-1 cursor-crosshair items-end justify-center rounded-sm hover:bg-accent/60 focus-visible:outline-ring"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setOpenDate(bucket.date);
+                          }}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="flex w-3/4 max-w-12 flex-col-reverse overflow-hidden rounded-t-[3px]"
+                            style={{ height: `${(bucket[metric] / peak) * 100}%` }}
+                          >
+                            {bucket.providers.map((row) => (
+                              <span
+                                key={row.provider}
+                                className={providerColors[row.provider]}
+                                style={{
+                                  height: bucket[metric]
+                                    ? `${(row[metric] / bucket[metric]) * 100}%`
+                                    : 0,
+                                }}
+                              />
+                            ))}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "absolute top-full mt-2 whitespace-nowrap text-2xs",
+                              series.length > 1 && index === 0 && "left-0",
+                              series.length > 1 && index === series.length - 1 && "right-0",
+                              series.length <= 7 && "@sm:inset-x-auto",
+                              index > 0 && index < series.length - 1 && "hidden",
+                              (series.length <= 7 || index === Math.floor(series.length / 2)) &&
+                                "@sm:block",
+                            )}
+                          >
+                            {label}
+                          </span>
+                        </button>
+                      </TooltipTrigger>
+                      <UsageTooltip label={label} bucket={bucket} metric={metric} />
+                    </Tooltip>
+                  );
+                })}
+              </TooltipProvider>
             </div>
           </div>
         </div>
@@ -161,11 +229,23 @@ function UsageChart({
   );
 }
 
+const providerColors: Record<CliProvider, string> = {
+  codex: "bg-foreground",
+  claude: "bg-[#D97757]",
+  agy: "bg-[#8C7BD1]",
+};
+
 function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
+  const peak = Math.max(0, ...stages.map((stage) => stage.costUsd));
   return (
     <section>
       <h2 className="mb-3 text-sm font-semibold">By stage</h2>
-      <table aria-label="Usage by stage" className="w-full text-right text-xs @sm:text-[13px]">
+      {peak > 0 && (
+        <p className="mb-2 text-[13px] text-muted-foreground">
+          Bars compare estimated cost by provider.
+        </p>
+      )}
+      <table aria-label="Usage by stage" className="w-full text-right text-[13px]">
         <thead className="text-xs text-muted-foreground">
           <tr>
             <th scope="col" className="text-left font-normal">
@@ -178,20 +258,61 @@ function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
             ))}
           </tr>
         </thead>
-        <tbody>
-          {stages.map((row) => (
-            <tr key={row.stage} title={detail(row)} className="hover:bg-accent/50">
-              <th scope="row" className="py-3 text-left font-medium">
-                {STAGE_META[row.stage].label}
+        {stages.map((stage) => (
+          <tbody key={stage.stage} aria-label={STAGE_META[stage.stage].label}>
+            <tr title={detail(stage)} className="font-medium hover:bg-accent/50">
+              <th scope="rowgroup" className="pb-1 pt-4 text-left font-medium">
+                {STAGE_META[stage.stage].label}
               </th>
               {metrics.map(([key]) => (
-                <td key={key} className="whitespace-nowrap pl-2">
-                  {figure(row, key)}
+                <td key={key} className="whitespace-nowrap pb-1 pl-2 pt-4">
+                  {figure(stage, key)}
                 </td>
               ))}
             </tr>
-          ))}
-        </tbody>
+            {stage.costUsd > 0 && (
+              <tr>
+                <td colSpan={metrics.length + 1} className="py-1">
+                  <div
+                    aria-hidden="true"
+                    className="flex h-1.5 overflow-hidden rounded-full bg-accent"
+                  >
+                    {stage.providers.map(({ provider, costUsd }) => (
+                      <span
+                        key={provider}
+                        className={providerColors[provider]}
+                        style={{ width: `${(costUsd / peak) * 100}%` }}
+                      />
+                    ))}
+                  </div>
+                </td>
+              </tr>
+            )}
+            {stage.providers.map((row) => (
+              <tr
+                key={row.provider}
+                title={detail(row)}
+                className="text-foreground/75 hover:bg-accent/50"
+              >
+                <th scope="row" className="py-1 text-left font-normal">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mr-2 inline-block size-2 rounded-full",
+                      providerColors[row.provider],
+                    )}
+                  />
+                  {PROVIDER_LABELS[row.provider]}
+                </th>
+                {metrics.map(([key]) => (
+                  <td key={key} className="whitespace-nowrap pl-2">
+                    {figure(row, key)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        ))}
       </table>
     </section>
   );

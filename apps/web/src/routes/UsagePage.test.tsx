@@ -8,13 +8,17 @@ import { UsagePage } from "./UsagePage";
 function renderUsage(
   totals: UsageTotals,
   windows: UsagePlan["windows"] = [],
-  stages: UsageResponse["stages"] = [{ stage: "draft_answers", ...totals }],
+  stages: UsageResponse["stages"] = [
+    { stage: "draft_answers", providers: [{ provider: "codex", ...totals }], ...totals },
+  ],
 ) {
   const client = new QueryClient();
   client.setQueryData(queryKeys.usage("7d"), {
     totals,
     stages,
-    series: [{ date: "2026-12-01", ...totals }],
+    series: [
+      { date: "2026-12-01", ...totals, providers: stages.flatMap((stage) => stage.providers) },
+    ],
   });
   client.setQueryData(
     queryKeys.usagePlans,
@@ -82,6 +86,7 @@ it("distinguishes missing usage from free runs and an unavailable plan from a de
     [
       {
         stage: "draft_answers",
+        providers: [],
         runs: 1,
         tokens: 0,
         costUsd: 0,
@@ -90,6 +95,7 @@ it("distinguishes missing usage from free runs and an unavailable plan from a de
       },
       {
         stage: "tailor_resume",
+        providers: [],
         runs: 1,
         tokens: 1200,
         costUsd: 0,
@@ -143,4 +149,24 @@ it("shows the time left for each window and leaves unknown reset times unavailab
   expect(otherRow).toContain(">100%<");
   expect(otherRow).toContain('title="Reset time unavailable"');
   expect(otherRow).toContain(">—<");
+});
+
+it("shows provider costs and tokens even when one provider has no pricing", () => {
+  const totals = { runs: 2, tokens: 250, costUsd: 0.15, unmeteredRuns: 0, unpricedRuns: 1 };
+  const html = renderUsage(
+    totals,
+    [],
+    [
+      {
+        stage: "assistant",
+        ...totals,
+        providers: [
+          { ...totals, provider: "codex", runs: 1, tokens: 200, unpricedRuns: 0 },
+          { ...totals, provider: "claude", runs: 1, tokens: 50, costUsd: 0 },
+        ],
+      },
+    ],
+  );
+  expect(html).toMatch(/Codex<\/th><td[^>]*>200<\/td><td[^>]*>\$0.15</);
+  expect(html).toMatch(/Claude<\/th><td[^>]*>50<\/td><td[^>]*>—</);
 });
