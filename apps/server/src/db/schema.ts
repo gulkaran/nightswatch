@@ -2,6 +2,7 @@ import type {
   ApplicationStatus,
   CliProvider,
   GmailCategory,
+  NotificationKind,
   RoutableStage,
 } from "@nightswatch/shared";
 import { sql } from "drizzle-orm";
@@ -394,9 +395,7 @@ export const appSettings = sqliteTable("app_settings", {
   pollingIntervalMinutes: integer("polling_interval_minutes").notNull().default(15),
   dailySubmissionCap: integer("daily_submission_cap"),
   deleteClosedPostingsAfterDays: integer("delete_closed_postings_after_days").notNull().default(7),
-  notificationsLinqNeedsInput: integer("notifications_linq_needs_input", { mode: "boolean" })
-    .notNull()
-    .default(true),
+  notificationsJson: text("notifications_json").notNull().default("{}"),
   autoPrepare: integer("auto_prepare", { mode: "boolean" }).notNull().default(false),
   autoSubmit: integer("auto_submit", { mode: "boolean" }).notNull().default(false),
   schedulesEnabled: integer("schedules_enabled", { mode: "boolean" }).notNull().default(false),
@@ -530,7 +529,51 @@ export const gmailEvents = sqliteTable(
   (t) => [index("gmail_events_message").on(t.messageId, t.id)],
 );
 
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").$type<NotificationKind>().notNull(),
+    dedupeKey: text("dedupe_key").notNull().unique(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    applicationId: text("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    metadata: text("metadata_json", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    channel: text("channel").notNull(),
+    pairedAt: text("paired_at"),
+    status: text("status", { enum: ["pending", "sent", "skipped", "failed"] }).notNull(),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    sentAt: text("sent_at"),
+  },
+  (t) => [index("notification_queue").on(t.status, t.createdAt)],
+);
+export const assistantMessages = sqliteTable(
+  "assistant_messages",
+  {
+    id: integer("id").primaryKey(),
+    channel: text("channel", { enum: ["linq", "in_app"] }).notNull(),
+    chatId: text("chat_id").notNull(),
+    role: text("role", { enum: ["user", "assistant"] }).notNull(),
+    content: text("content").notNull(),
+    metadata: text("metadata_json", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    externalId: text("external_id").unique(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [index("assistant_history").on(t.channel, t.chatId, t.id)],
+);
+export const linqPairingCodes = sqliteTable("linq_pairing_codes", {
+  id: integer("id").primaryKey(),
+  hash: text("hash").notNull(),
+  expiresAt: text("expires_at").notNull(),
+});
+
 export const schema = {
+  notifications,
+  assistantMessages,
+  linqPairingCodes,
   gmailSync,
   gmailMessages,
   gmailEvents,

@@ -417,11 +417,11 @@ export function NotificationsSettingsPage({
           description="Send an iMessage alert via Linq when an application pauses for approval or hits a blocker."
         >
           <SettingsToggle
-            checked={settings.notificationsLinqNeedsInput}
+            checked={settings.notifications.applicationNeedsInput}
             disabled={isSaving}
             ariaLabel="Send Linq alerts for Needs Your Input blockers"
-            onChange={(notificationsLinqNeedsInput) =>
-              onUpdateSettings({ notificationsLinqNeedsInput })
+            onChange={(applicationNeedsInput) =>
+              onUpdateSettings({ notifications: { applicationNeedsInput } })
             }
           />
         </SettingsRow>

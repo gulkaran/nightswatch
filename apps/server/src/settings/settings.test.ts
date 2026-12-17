@@ -56,8 +56,8 @@ describe("Settings HTTP API", () => {
       expect(initial.settings.font).toBe("sf-pro");
       expect(initial.settings.glassOpacity).toBe(75);
       expect(initial.settings.pollingIntervalMinutes).toBe(15);
-      expect(initial.modelRoutes.length).toBe(5);
-      expect(initial.prompts.length).toBe(5);
+      expect(initial.modelRoutes.length).toBe(6);
+      expect(initial.prompts.length).toBe(6);
       expect(initial.prompts.every((p) => !p.isCustom)).toBe(true);
       expect(initial.providerUsage.length).toBe(3);
 
@@ -268,7 +268,11 @@ describe("Settings HTTP API", () => {
     };
     try {
       const initial = (await readSettings()).settings;
-      expect(initial.connectionSecrets).toEqual({ logo_dev: false, gmail_app_password: false });
+      expect(initial.connectionSecrets).toEqual({
+        logo_dev: false,
+        linq_api_key: false,
+        gmail_app_password: false,
+      });
       expect(initial.logoVersion).toBe("hunter");
 
       vi.spyOn(Date, "now").mockReturnValue(Date.now());
@@ -277,7 +281,11 @@ describe("Settings HTTP API", () => {
       const saveText = await saveRes.text();
       expect(saveText).not.toContain(key);
       const saved = ConnectionSecretsResponseSchema.parse(JSON.parse(saveText));
-      expect(saved.connectionSecrets).toEqual({ logo_dev: true, gmail_app_password: false });
+      expect(saved.connectionSecrets).toEqual({
+        logo_dev: true,
+        linq_api_key: false,
+        gmail_app_password: false,
+      });
       expect(saved.logoVersion).not.toBe(initial.logoVersion);
 
       const afterSave = await readSettings();
@@ -299,6 +307,7 @@ describe("Settings HTTP API", () => {
       expect(patchRes.status).toBe(200);
       expect((await readSettings()).settings.connectionSecrets).toEqual({
         logo_dev: true,
+        linq_api_key: false,
         gmail_app_password: false,
       });
 
@@ -308,6 +317,7 @@ describe("Settings HTTP API", () => {
       expect((await putSecret({ value: key }, "unknown_secret")).status).toBe(404);
       expect((await readSettings()).settings.connectionSecrets).toEqual({
         logo_dev: true,
+        linq_api_key: false,
         gmail_app_password: false,
       });
 

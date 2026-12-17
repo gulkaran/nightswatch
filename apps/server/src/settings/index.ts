@@ -9,6 +9,7 @@ import {
   type GmailConnectionConfig,
   type KnowledgeDoc,
   KnowledgeDocSchema,
+  type LinqConnectionConfig,
   type RoutableStage,
   RoutableStageSchema,
   ScheduleWindowSchema,
@@ -29,6 +30,7 @@ import {
   appSettings,
   candidateProfiles,
   knowledgeDocs,
+  linqPairingCodes,
   stageModelRoutes,
   stagePrompts,
 } from "../db/schema.js";
@@ -48,6 +50,13 @@ export interface StagePromptMetadata {
 }
 
 export const STAGE_PROMPT_METADATA: readonly StagePromptMetadata[] = [
+  {
+    stage: "assistant",
+    label: "Raven",
+    description: "Answers job search questions using read-only Nightswatch data.",
+    getDefaultPrompt: () =>
+      "You are Raven, the Nightswatch job-search assistant. Give concise, helpful answers in plain text for iMessage. Number lists, include posting links when helpful, and avoid Markdown tables.",
+  },
   {
     stage: "extract_keywords",
     label: "Keyword Extraction",
@@ -84,6 +93,7 @@ export const STAGE_PROMPT_METADATA: readonly StagePromptMetadata[] = [
 export const DEFAULT_STAGE_MODEL_ROUTES: Readonly<
   Record<RoutableStage, { provider: CliProvider; model: string; thinkingLevel: ThinkingLevel }>
 > = {
+  assistant: { provider: "codex", model: "gpt-6.2-sol", thinkingLevel: "low" },
   extract_keywords: {
     provider: "agy",
     model: "gemini-4-hydrogen",
@@ -125,7 +135,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
       pollingIntervalMinutes: row.pollingIntervalMinutes,
       dailySubmissionCap: row.dailySubmissionCap,
       deleteClosedPostingsAfterDays: row.deleteClosedPostingsAfterDays,
-      notificationsLinqNeedsInput: row.notificationsLinqNeedsInput,
+      notifications: JSON.parse(row.notificationsJson),
       autoPrepare: row.autoPrepare,
       autoSubmit: row.autoSubmit,
       schedulesEnabled: row.schedulesEnabled,
@@ -151,7 +161,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
     pollingIntervalMinutes: 15,
     dailySubmissionCap: null,
     deleteClosedPostingsAfterDays: 7,
-    notificationsLinqNeedsInput: true,
+    notifications: {},
     autoPrepare: false,
     autoSubmit: false,
     schedulesEnabled: false,
@@ -171,7 +181,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
       pollingIntervalMinutes: defaults.pollingIntervalMinutes,
       dailySubmissionCap: defaults.dailySubmissionCap,
       deleteClosedPostingsAfterDays: defaults.deleteClosedPostingsAfterDays,
-      notificationsLinqNeedsInput: defaults.notificationsLinqNeedsInput,
+      notificationsJson: JSON.stringify(defaults.notifications),
       autoPrepare: defaults.autoPrepare,
       autoSubmit: defaults.autoSubmit,
       schedulesEnabled: defaults.schedulesEnabled,
@@ -184,7 +194,39 @@ export function getAppSettings(db: AppDatabase): AppSettings {
   return defaults;
 }
 
-export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsRequest): AppSettings {
+/** The configured destination at enqueue time. A new pairing cannot inherit unsent mail. */
+export function notificationRoute(settings: AppSettings) {
+  const { linq } = settings.connections;
+  return { channel: "linq", pairedAt: linq.enabled && linq.chatId ? linq.pairedAt : null };
+}
+
+/** Only the pairing flow may bind a chat. Settings edits may revoke that binding. */
+export function patchAppSettings(db: AppDatabase, input: UpdateAppSettingsRequest) {
+  const patch = input.connections?.linq;
+  if (!patch) return updateAppSettings(db, input);
+  const current = getAppSettings(db).connections.linq;
+  const reset =
+    patch.enabled === false ||
+    (patch.recipientHandle !== undefined && patch.recipientHandle !== current.recipientHandle);
+  if (!reset) return updateAppSettings(db, input);
+  return db.transaction((tx) => {
+    tx.delete(linqPairingCodes).run();
+    return updateAppSettings(tx, {
+      ...input,
+      connections: {
+        ...input.connections,
+        linq: { ...patch, chatId: null, pairedAt: null, status: "disconnected", error: null },
+      },
+    });
+  });
+}
+
+export function updateAppSettings(
+  db: AppDatabase,
+  input: Omit<UpdateAppSettingsRequest, "connections"> & {
+    connections?: { gmail?: GmailConnectionConfig; linq?: Partial<LinqConnectionConfig> };
+  },
+): AppSettings {
   const current = getAppSettings(db);
   const now = new Date().toISOString();
   const secrets = getConnectionSecretsStatus(db).connectionSecrets;
@@ -201,14 +243,13 @@ export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsReque
         : current.dailySubmissionCap,
     deleteClosedPostingsAfterDays:
       input.deleteClosedPostingsAfterDays ?? current.deleteClosedPostingsAfterDays,
-    notificationsLinqNeedsInput:
-      input.notificationsLinqNeedsInput ?? current.notificationsLinqNeedsInput,
+    notifications: { ...current.notifications, ...input.notifications },
     autoPrepare: input.autoPrepare ?? current.autoPrepare,
     autoSubmit: input.autoSubmit ?? current.autoSubmit,
     schedulesEnabled: input.schedulesEnabled ?? current.schedulesEnabled,
     schedules: input.schedules ?? current.schedules,
     connections: {
-      ...(input.connections ?? current.connections),
+      linq: { ...current.connections.linq, ...input.connections?.linq },
       gmail: {
         ...(input.connections?.gmail ?? current.connections.gmail),
         hasAppPassword: secrets.gmail_app_password,
@@ -227,7 +268,7 @@ export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsReque
       pollingIntervalMinutes: next.pollingIntervalMinutes,
       dailySubmissionCap: next.dailySubmissionCap,
       deleteClosedPostingsAfterDays: next.deleteClosedPostingsAfterDays,
-      notificationsLinqNeedsInput: next.notificationsLinqNeedsInput,
+      notificationsJson: JSON.stringify(next.notifications),
       autoPrepare: next.autoPrepare,
       autoSubmit: next.autoSubmit,
       schedulesEnabled: next.schedulesEnabled,

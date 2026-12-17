@@ -338,6 +338,7 @@ describe("SseEventSchema", () => {
   it("parses each discriminated event variant", () => {
     const events = [
       { type: "gmail.updated" },
+      { type: "linq.updated" },
       {
         type: "connected",
         timestamp: NOW,

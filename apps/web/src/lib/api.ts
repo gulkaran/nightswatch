@@ -1117,6 +1117,7 @@ const SSE_EVENT_NAMES = [
   "connected",
   "heartbeat",
   "application.updated",
+  "linq.updated",
   "gmail.updated",
   "postings.dismissal_changed",
   "postings.updated",
@@ -1196,6 +1197,10 @@ export function useNightswatchEvents(): SseConnectionStatus {
         case "daemon.state_changed":
           setStatus("connected");
           void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          break;
+        case "linq.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
           break;
         case "gmail.updated":
           setStatus("connected");

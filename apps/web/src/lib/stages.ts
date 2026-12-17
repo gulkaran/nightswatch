@@ -1,6 +1,7 @@
 import type { RoutableStage } from "@nightswatch/shared";
 
 export const STAGE_META: Readonly<Record<RoutableStage, { label: string; description: string }>> = {
+  assistant: { label: "Raven", description: "Answers questions about your job search." },
   extract_keywords: {
     label: "Keyword Extraction",
     description: "Fast model to highlight matched and missing skills on each posting.",

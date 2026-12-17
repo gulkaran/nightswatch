@@ -631,20 +631,6 @@ export function ConnectionsSettingsPage({
 
         <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
           <div className="space-y-1">
-            <label htmlFor="conn-linq-endpoint" className="text-xs font-medium text-foreground">
-              Linq webhook / API URL
-            </label>
-            <Input
-              id="conn-linq-endpoint"
-              size="sm"
-              value={linq.endpointUrl}
-              onChange={(event) =>
-                setLinq((prev) => ({ ...prev, endpointUrl: event.target.value }))
-              }
-              placeholder="https://api.linqapp.com/..."
-            />
-          </div>
-          <div className="space-y-1">
             <label htmlFor="conn-linq-recipient" className="text-xs font-medium text-foreground">
               Recipient phone or handle
             </label>

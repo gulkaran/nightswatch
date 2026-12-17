@@ -243,6 +243,12 @@ export function SettingsModal({
           settings: {
             ...prev.settings,
             ...patch,
+            notifications: { ...prev.settings.notifications, ...patch.notifications },
+            connections: {
+              ...prev.settings.connections,
+              ...patch.connections,
+              linq: { ...prev.settings.connections.linq, ...patch.connections?.linq },
+            },
           },
         };
       });
