@@ -106,7 +106,9 @@ function createTestHarness(
     extensionId: null,
     submitUrlRewrites: [],
   };
+  const shutdown = new AbortController();
   const app = createApp({
+    shutdownSignal: shutdown.signal,
     db: handle.db,
     sqlite: handle.sqlite,
     config,
@@ -122,7 +124,7 @@ function createTestHarness(
     harvestOptions: { probeIntervalMs: 0, crawl: { retryDelaysMs: [] }, log: () => {} },
   });
 
-  return { app, handle, eventBus, config };
+  return { app, handle, eventBus, config, shutdown };
 }
 
 function parseSseDataLines(chunk: string): unknown[] {
@@ -244,6 +246,19 @@ describe("HTTP API & SSE", () => {
       expect(activeControl.findings.length).toBeGreaterThanOrEqual(1);
     } finally {
       await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("ends open event streams when the server shuts down", async () => {
+    const { app, handle, eventBus, shutdown } = createTestHarness({ scenario: "manual-review" });
+    try {
+      const reader = (await app.request("/api/events")).body?.getReader();
+      expect((await reader?.read())?.done).toBe(false);
+      shutdown.abort();
+      expect((await reader?.read())?.done).toBe(true);
+      expect(eventBus.listenerCount()).toBe(0);
+    } finally {
       handle.close();
     }
   });
