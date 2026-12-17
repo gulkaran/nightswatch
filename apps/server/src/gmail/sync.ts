@@ -39,8 +39,7 @@ async function syncInbox(db: AppDatabase, bus: EventBus) {
         const raw = await client.fetchBody(header.uid);
         if (!raw) continue;
         const { messageId, threadId, receivedAt } = header;
-        const eligible = apps.filter((a) => Date.parse(a.submittedAt) <= receivedAt.getTime());
-        const result = analyze(raw, eligible, tracked.get(threadId) ?? null);
+        const result = analyze(receivedAt, raw, apps, tracked.get(threadId) ?? null);
         if (!result) continue;
         incoming.push({ ...result, messageId, threadId, receivedAt });
         if (result.applicationId && !tracked.has(threadId))
