@@ -5,5 +5,12 @@ directories:
 files:
   - dist/**
   - "!dist/*.test.js"
+  - "!node_modules/**"
 mac:
   target: dmg
+  identity: null
+extraResources:
+  - from: release/runtime
+    to: runtime
+  - from: ../web/dist
+    to: web/dist

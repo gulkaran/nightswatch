@@ -206,12 +206,22 @@ importers:
       electron-builder:
         specifier: 26.18.0
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@7.2.0)
+      playwright-core:
+        specifier: ^1.66.0
+        version: 1.66.0
       typescript:
         specifier: ^5.8.2
         version: 5.9.3
       vitest:
         specifier: ^3.1.1
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.19.5)(jiti@2.7.0)(jsdom@26.1.0(supports-color@7.2.0))(lightningcss@1.33.0)(supports-color@7.2.0)(tsx@4.23.15)
+    optionalDependencies:
+      node-bin-darwin-arm64:
+        specifier: 24.22.3
+        version: 24.22.3
+      node-darwin-x64:
+        specifier: 24.22.3
+        version: 24.22.3
 
   apps/extension:
     dependencies:
@@ -3107,6 +3117,14 @@ packages:
 
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
+
+  node-bin-darwin-arm64@24.22.3:
+    resolution: {integrity: sha512-tjsyoDGM6Y6egt+h/tWxm53rQpAjCqiIDce/3YxdEgAQXlZDiO3uqVAT7G8f4k6lMVrso5+bh5PQ1phZFzuPZA==}
+    hasBin: true
+
+  node-darwin-x64@24.22.3:
+    resolution: {integrity: sha512-nJFvm006dr8PGP/UuwG5wE0BLfbE+MapoxoKCVHIW2varV4N1SJ9S8lbxjaqwjQFUx0DJM5itZUxKjRUgO9lVA==}
+    hasBin: true
 
   node-gyp@12.4.0:
     resolution: {integrity: sha512-OMcPNvqTCFUnNaBlmdgq+lfNqY7gTiSmNRDjY3uAXRyudeKZEZxu3CLtjMQrx4zZxCX2b/mpNqTtwuCJgXhHkw==}
@@ -6290,6 +6308,12 @@ snapshots:
   node-api-version@0.2.1:
     dependencies:
       semver: 7.7.4
+
+  node-bin-darwin-arm64@24.22.3:
+    optional: true
+
+  node-darwin-x64@24.22.3:
+    optional: true
 
   node-gyp@12.4.0:
     dependencies:

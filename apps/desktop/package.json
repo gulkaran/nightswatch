@@ -6,12 +6,17 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc && cp src/connect.html dist/",
-    "start": "pnpm run build && electron .",
-    "package": "pnpm run build && electron-builder --mac",
+    "start": "electron .",
+    "package": "node scripts/stage-server.mjs && electron-builder --mac",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src"
   },
+  "optionalDependencies": {
+    "node-bin-darwin-arm64": "24.22.3",
+    "node-darwin-x64": "24.22.3"
+  },
   "devDependencies": {
+    "playwright-core": "^1.66.0",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "@types/node": "^24",

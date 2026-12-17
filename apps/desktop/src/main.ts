@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, Menu, app, ipcMain, shell } from "electron";
-import { connection, readConnection, saveConnection, webUrl } from "./connection";
+import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
+import { type RunningServer, startLocalServer } from "./local-server";
 import { navigation, partition } from "./window";
 
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
@@ -11,7 +12,7 @@ let current: BrowserWindow | undefined;
 function show(origin: string | null, error = false) {
   const win = new BrowserWindow({
     width: origin ? 1280 : 520,
-    height: origin ? 840 : 400,
+    height: origin ? 840 : 480,
     minWidth: 440,
     minHeight: 360,
     title: "Nightswatch",
@@ -47,8 +48,59 @@ function show(origin: string | null, error = false) {
     if (current === win) current = undefined;
   });
   void win.loadURL(origin ?? (error ? `${setup}#error` : setup)).catch(() => {
-    if (current === win && origin) show(null, true);
+    if (current === win && origin) void changeServer(true);
   });
+}
+
+let owned: { controller: AbortController; server: Promise<RunningServer> } | undefined;
+let stopping: Promise<void> | undefined;
+
+function stopLocal() {
+  if (!owned) return stopping;
+  const active = owned;
+  owned = undefined;
+  active.controller.abort();
+  stopping = active.server
+    .then(
+      (server) => server.stop(),
+      () => {},
+    )
+    .finally(() => {
+      stopping = undefined;
+    });
+  return stopping;
+}
+
+async function changeServer(error = false) {
+  await stopLocal();
+  show(null, error);
+}
+
+async function openConnection(next: Connection) {
+  if (next.mode === "remote") {
+    show(next.origin);
+    return;
+  }
+  const controller = new AbortController();
+  const runtime = app.isPackaged
+    ? join(process.resourcesPath, "runtime")
+    : join(app.getAppPath(), "..");
+  const server = startLocalServer({
+    runtime,
+    userData: app.getPath("userData"),
+    node: app.isPackaged ? join(runtime, "node") : (process.env.npm_node_execpath ?? "node"),
+    signal: controller.signal,
+    onExit: () => {
+      if (!controller.signal.aborted) void changeServer(true);
+    },
+  });
+  owned = { controller, server };
+  try {
+    const { origin } = await server;
+    if (!controller.signal.aborted) show(origin);
+  } catch {
+    if (!controller.signal.aborted) await changeServer(true);
+  }
 }
 
 ipcMain.handle("connect", (event, input: unknown) => {
@@ -60,6 +112,7 @@ ipcMain.handle("connect", (event, input: unknown) => {
     frame.url.split("#")[0] !== setup
   )
     return "Unauthorized";
+  if (owned || stopping) return "Starting local server…";
   const next = connection(input);
   if (!next)
     return "Enter an HTTP or HTTPS address without credentials, paths, or query parameters.";
@@ -68,7 +121,8 @@ ipcMain.handle("connect", (event, input: unknown) => {
   } catch {
     return "Could not save the server address.";
   }
-  show(next.origin);
+  void openConnection(next);
+  if (next.mode === "local") return "Starting local server…";
 });
 
 app.whenReady().then(() => {
@@ -79,7 +133,7 @@ app.whenReady().then(() => {
         submenu: [
           { role: "about" },
           { type: "separator" },
-          { label: "Change Server", accelerator: "Cmd+,", click: () => show(null) },
+          { label: "Change Server", accelerator: "Cmd+,", click: () => void changeServer() },
           { type: "separator" },
           { role: "quit" },
         ],
@@ -89,6 +143,14 @@ app.whenReady().then(() => {
       { role: "windowMenu" },
     ]),
   );
-  show(readConnection(file)?.origin ?? null);
+  const saved = readConnection(file);
+  if (saved) void openConnection(saved);
+  else show(null);
 });
 app.on("window-all-closed", () => app.quit());
+app.on("before-quit", (event) => {
+  const pending = stopLocal();
+  if (!pending) return;
+  event.preventDefault();
+  void pending.then(() => app.quit());
+});

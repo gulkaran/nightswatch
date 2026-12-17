@@ -14,6 +14,8 @@
     input, button { box-sizing: border-box; width: 100%; height: 36px; border-radius: 8px; }
     input { font: inherit; margin: 7px 0 12px; padding: 0 10px; border: 1px solid #8886; }
     button { color: Canvas; background: CanvasText; border: 0; cursor: pointer; }
+    .divider { text-align: center; margin: 16px 0; }
+    button[type=submit] { background: transparent; border: 1px solid #8886; color: CanvasText; }
     [role=alert] { margin: 10px 0 0; font-size: 13px; color: light-dark(#b32026, #ff9292); }
   </style>
   <script defer src="connect.js"></script>
@@ -21,10 +23,12 @@
 <body>
   <form>
     <h1>Connect to Nightswatch</h1>
-    <p>Enter your server address. You’ll sign in on the next screen.</p>
+    <p>Run Nightswatch on this Mac or connect to an existing server.</p>
+    <button type="button" id="local">Run locally</button>
+    <p class="divider">or connect remotely</p>
     <label for="address">Server URL</label>
     <input id="address" name="address" type="url" required autofocus placeholder="https://nightswatch.example.com">
-    <button>Connect</button>
+    <button type="submit">Connect</button>
     <p role="alert"></p>
   </form>
 </body>
