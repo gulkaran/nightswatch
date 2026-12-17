@@ -79,6 +79,17 @@ gallery.addEventListener("click", (event) => {
   viewer.showModal();
   image.parentElement.scrollTo(0, 0);
 });
+viewer.addEventListener("click", (event) => {
+  if (event.target !== viewer) return;
+  const rect = viewer.getBoundingClientRect();
+  if (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  )
+    viewer.close();
+});
 
 const providers = document.querySelectorAll(".providers button");
 const wires = document.querySelectorAll(".wires path");
@@ -92,17 +103,3 @@ function connect(provider) {
 }
 connect(document.querySelector('.providers [aria-pressed="true"]'));
 for (const provider of providers) provider.addEventListener("click", () => connect(provider));
-
-for (const dialog of document.querySelectorAll("dialog")) {
-  dialog.addEventListener("click", (event) => {
-    if (event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    if (
-      event.clientX < rect.left ||
-      event.clientX > rect.right ||
-      event.clientY < rect.top ||
-      event.clientY > rect.bottom
-    )
-      dialog.close();
-  });
-}

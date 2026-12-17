@@ -594,8 +594,7 @@ details {
   margin: 8px 0 24px;
   font-size: 15px;
 }
-.contact a,
-#start a {
+.contact a {
   font-size: 14px;
 }
 details + details {
@@ -1023,9 +1022,6 @@ dialog .round {
   }
   .end {
     padding-block: 26px;
-  }
-  #start {
-    padding: 26px 22px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
