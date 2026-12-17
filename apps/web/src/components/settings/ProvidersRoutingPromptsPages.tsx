@@ -216,15 +216,11 @@ export function PromptsSettingsPage({
   );
 
   const flushPendingSave = useCallback(() => {
+    // Blur, stage changes and unmount can all flush the same edit.
+    if (debounceTimerRef.current === null) return;
     clearDebounce();
     const { stage, prompt } = latestDraftRef.current;
-    if (
-      prompt.trim().length > 0 &&
-      (lastPersistedRef.current.stage !== stage ||
-        lastPersistedRef.current.prompt.trim() !== prompt.trim())
-    ) {
-      void persistPrompt(stage, prompt);
-    }
+    void persistPrompt(stage, prompt);
   }, [clearDebounce, persistPrompt]);
 
   useEffect(() => {

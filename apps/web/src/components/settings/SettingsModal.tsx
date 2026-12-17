@@ -45,7 +45,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppearanceSettingsPage, GeneralSettingsPage } from "./GeneralAppearancePages";
 import { NotificationsSettingsPage } from "./NotificationsSettingsPage";
 import { JobDiscoverySettingsPage, ProfileSettingsPage } from "./ProfileDiscoveryPages";
@@ -356,7 +356,7 @@ export function SettingsModal({
     },
   });
 
-  const savePromptMutation = useMutation({
+  const { mutateAsync: savePrompt } = useMutation({
     mutationFn: (input: { stage: RoutableStage; prompt: string }) =>
       updateStagePrompt(input.stage, { prompt: input.prompt }),
     onSuccess: ({ entry }) => {
@@ -370,6 +370,12 @@ export function SettingsModal({
       );
     },
   });
+
+  // The prompt editor flushes pending edits when its save callback changes.
+  const handleSavePrompt = useCallback(
+    async (stage: RoutableStage, prompt: string) => (await savePrompt({ stage, prompt })).entry,
+    [savePrompt],
+  );
 
   const resetPromptMutation = useMutation({
     mutationFn: (stage: RoutableStage) => resetStagePrompt(stage),
@@ -761,10 +767,7 @@ export function SettingsModal({
                   <PromptsSettingsPage
                     prompts={data.prompts}
                     isResetting={resetPromptMutation.isPending}
-                    onSavePrompt={async (stage, prompt) => {
-                      const result = await savePromptMutation.mutateAsync({ stage, prompt });
-                      return result.entry;
-                    }}
+                    onSavePrompt={handleSavePrompt}
                     onResetPrompt={async (stage) => {
                       const result = await resetPromptMutation.mutateAsync(stage);
                       return result.entry;
