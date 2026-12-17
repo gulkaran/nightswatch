@@ -11,7 +11,7 @@ The workspace uses `pnpm` workspaces, TypeScript 5.8, and Biome 1.9.
 - `apps/server` (`@nightswatch/server`) runs as a single Node 24 process built with Hono, `better-sqlite3`, Drizzle ORM, `playwright-core`, and Tectonic. In production and Docker, it serves the built static `apps/web/dist` bundle on the same port as `/api/*`.
 - `apps/web` (`@nightswatch/web`) is a Vite single-page app built with React 19, TanStack Router, TanStack Query, Tailwind CSS v4, and shadcn/ui. Biome blocks imports from `@nightswatch/server` or `apps/server` via `noRestrictedImports`.
 - `apps/extension` (`@nightswatch/extension`) is a Manifest V3 Chrome extension built with esbuild into `apps/extension/dist`. It has a service worker, a content script in every frame, a side panel, and an options page. It holds no AI and no database, and it calls the server only under `/api/extension/*`.
-- `apps/desktop` (planned in Phase 7) wraps `apps/web` in a thin macOS Electron shell without duplicating application logic.
+- `apps/desktop` loads a remote server’s `apps/web` in a sandboxed macOS Electron window. Run `pnpm run desktop` and enter the server origin. **Change Server** reopens setup. Electron stores the origin in `userData/connection.json` and uses a separate persistent session per origin. Remote mode never starts or stops a server.
 
 ## SQLite schema and FTS5 sync
 
@@ -291,7 +291,7 @@ The server resolves company logos, so the browser never contacts a logo provider
 
 Authentication is controlled by `NIGHTSWATCH_AUTH_MODE` in `apps/server/src/config.ts`.
 
-- In `token` mode (default in Docker), the server requires a single instance token provided by `NIGHTSWATCH_TOKEN` or auto-generated once into `<dataDir>/instance.token` with `0600` permissions. Browsers authenticate via an `HttpOnly` cookie, and Electron or API clients pass an `Authorization: Bearer` header.
+- In `token` mode (default in Docker), the server requires a single instance token provided by `NIGHTSWATCH_TOKEN` or auto-generated once into `<dataDir>/instance.token` with `0600` permissions. Browsers and Electron use the same token sign-in form and `HttpOnly` session cookie for HTTP and EventSource. API clients pass an `Authorization: Bearer` header.
 - In `local` mode (default for loopback development), the server binds to `127.0.0.1` without requiring a token.
 - In both modes, `/api/extension/*` skips the instance token and requires a paired extension token instead, as the [engine API](#browser-extension-and-engine-api) section describes. `NIGHTSWATCH_EXTENSION_ID` pins those routes to one Chrome extension.
 

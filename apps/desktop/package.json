@@ -1,0 +1,21 @@
+{
+  "name": "@nightswatch/desktop",
+  "productName": "Nightswatch",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc && cp src/connect.html dist/",
+    "start": "pnpm run build && electron .",
+    "package": "pnpm run build && electron-builder --mac",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run src"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "@types/node": "^24",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

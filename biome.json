@@ -3,6 +3,7 @@
   "files": {
     "ignore": [
       "**/dist/**",
+      "apps/desktop/release/**",
       "**/node_modules/**",
       "**/coverage/**",
       "data/**",
@@ -114,7 +115,7 @@
       }
     },
     {
-      "include": ["apps/extension/**"],
+      "include": ["apps/extension/**", "apps/desktop/**"],
       "linter": {
         "rules": {
           "nursery": {
@@ -122,17 +123,17 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@nightswatch/server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../../server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../apps/server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../../apps/server": "The extension is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "better-sqlite3": "The extension keeps no database: the engine owns every stored record.",
-                  "drizzle-orm": "The extension keeps no database: the engine owns every stored record.",
-                  "drizzle-orm/better-sqlite3": "The extension keeps no database: the engine owns every stored record.",
-                  "@anthropic-ai/sdk": "The extension runs no AI: the engine drafts answers through the draft endpoint.",
-                  "openai": "The extension runs no AI: the engine drafts answers through the draft endpoint."
+                  "@nightswatch/server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../../server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../apps/server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../../apps/server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "better-sqlite3": "The client keeps no database: the engine owns every stored record.",
+                  "drizzle-orm": "The client keeps no database: the engine owns every stored record.",
+                  "drizzle-orm/better-sqlite3": "The client keeps no database: the engine owns every stored record.",
+                  "@anthropic-ai/sdk": "The client runs no AI: the engine drafts answers through the draft endpoint.",
+                  "openai": "The client runs no AI: the engine drafts answers through the draft endpoint."
                 }
               }
             }
