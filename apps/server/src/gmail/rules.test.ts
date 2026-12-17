@@ -19,6 +19,14 @@ function email(body: string, subject = "Acme application update", from = "Acme <
 }
 
 describe("recruiting headers", () => {
+  it("keeps explicit application receipts even when the sender offers unsubscribe", () => {
+    const mail = (subject: string) =>
+      `List-Unsubscribe: <mailto:remove@example.test>\r\nSubject: ${subject}`;
+    expect(shouldFetch(mail("Thank you for applying to Acme"), roles, false)).toBe(true);
+    expect(shouldFetch(mail("Thank you for your application to Acme"), roles, false)).toBe(true);
+    expect(shouldFetch(mail("Improve your application today"), roles, false)).toBe(false);
+  });
+
   it("fetches tracked threads, companies, ATS domains and recruiting subjects", () => {
     expect(shouldFetch("From: Someone <x@personal.test>", roles, true)).toBe(true);
     expect(shouldFetch("From: x@hire.acme.com", roles, false)).toBe(true);
@@ -36,6 +44,7 @@ describe("recruiting headers", () => {
 describe("recruiting mail", () => {
   it.each([
     ["We have received your application.", "confirmation"],
+    ["Thank you for your application", "confirmation"],
     ["Please complete the following coding assessment.", "assessment"],
     ["We would like to schedule an interview.", "interview"],
     ["Thank you for applying. We will not be moving forward with your application.", "rejection"],
