@@ -11,7 +11,7 @@ The workspace uses `pnpm` workspaces, TypeScript 5.8, and Biome 1.9.
 - `apps/server` (`@nightswatch/server`) runs as a single Node 24 process built with Hono, `better-sqlite3`, Drizzle ORM, `playwright-core`, and Tectonic. In production and Docker, it serves the built static `apps/web/dist` bundle on the same port as `/api/*`.
 - `apps/web` (`@nightswatch/web`) is a Vite single-page app built with React 19, TanStack Router, TanStack Query, Tailwind CSS v4, and shadcn/ui. Biome blocks imports from `@nightswatch/server` or `apps/server` via `noRestrictedImports`.
 - `apps/extension` (`@nightswatch/extension`) is a Manifest V3 Chrome extension built with esbuild into `apps/extension/dist`. It has a service worker, a content script in every frame, a side panel, and an options page. It holds no AI and no database, and it calls the server only under `/api/extension/*`.
-- `apps/desktop` loads a remote server’s `apps/web` in a sandboxed macOS Electron window. Run `pnpm run desktop` and enter the server origin. **Change Server** reopens setup. Electron stores the origin in `userData/connection.json` and uses a separate persistent session per origin. Remote mode never starts or stops a server.
+- `apps/desktop` loads the local or remote server’s `apps/web` in a sandboxed macOS Electron window. Run `pnpm run desktop` and choose **Run locally** or enter a remote server origin. **Change Server** reopens setup. Electron stores the mode and any remote origin in `userData/connection.json` and uses a separate persistent session per origin. Remote mode never starts or stops a server.
 
 ## SQLite schema and FTS5 sync
 
@@ -308,7 +308,8 @@ Development and automated tests avoid binary database fixtures in git.
 One codebase supports both homelab and local desktop operation.
 
 - **Remote deployment (homelab Docker Compose).** The container built from `Dockerfile` runs `node apps/server/dist/index.js` on `0.0.0.0:3000`, serves `apps/web/dist` from `NIGHTSWATCH_WEB_DIST`, and persists all state under `./data:/data`. Users connect over LAN or Tailscale from any browser, an installed PWA, or the macOS Electron app in Remote mode.
-- **Local deployment (macOS Electron or direct checkout).** The host runs `apps/server` bound to `127.0.0.1` and discovers CLI binaries already on the host `PATH`. On wake, it catches up on missed postings.
+- **Local deployment (macOS Electron or direct checkout).** The host runs `apps/server` bound to `127.0.0.1` and discovers CLI binaries already on the host `PATH`. Electron reads the login shell PATH once and starts a child in local auth mode with its own SQLite database in `userData/data`. It reuses `userData/server-port` when available and requests an OS-assigned port otherwise. The server publishes the bound port before handling extension pairing. Electron waits for `server.started` and a successful health check before opening the window. Changing servers or quitting stops only that child.
+- **macOS packaging.** On a Mac with Node 24 and pnpm, `pnpm run desktop:pack` builds an unsigned app and DMG for the host architecture under `apps/desktop/release`. Electron loads its shell from ASAR. The web bundle, production server deployment and standalone Node 24 executable live under `Contents/Resources` outside ASAR. Native modules and the edit MCP subprocess use the same Node runtime. Run `node apps/desktop/scripts/smoke-package.mjs` to exercise a temporary copy and profile with host provider CLIs and Tectonic. Screenshots go to `artifacts/desktop-local`.
 
 ## Persistent `/data/bin` CLI strategy in Docker
 

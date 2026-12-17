@@ -2,6 +2,7 @@
   "name": "@nightswatch/server",
   "version": "0.1.0",
   "private": true,
+  "files": ["dist", "drizzle", "assets/raven.png", "boards-snapshot.json"],
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
