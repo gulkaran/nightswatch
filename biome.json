@@ -123,12 +123,12 @@
               "level": "error",
               "options": {
                 "paths": {
-                  "@nightswatch/server": "The client is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../server": "The client is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../server": "The client is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../../server": "The client is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../apps/server": "The client is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
-                  "../../../apps/server": "The client is a thin client: reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "@nightswatch/server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../../server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../apps/server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
+                  "../../../apps/server": "Reach the engine over HTTP and share types through @nightswatch/shared.",
                   "better-sqlite3": "The client keeps no database: the engine owns every stored record.",
                   "drizzle-orm": "The client keeps no database: the engine owns every stored record.",
                   "drizzle-orm/better-sqlite3": "The client keeps no database: the engine owns every stored record.",
