@@ -396,36 +396,3 @@ export function AppearanceSettingsPage({
     </div>
   );
 }
-
-export function NotificationsSettingsPage({
-  settings,
-  isSaving,
-  onUpdateSettings,
-}: {
-  settings: AppSettings;
-  isSaving: boolean;
-  onUpdateSettings: (patch: UpdateAppSettingsRequest) => void;
-}) {
-  return (
-    <div className="space-y-6">
-      <SettingsSection
-        title="Alert rules"
-        description="Minimal alerts only. Email alerts and daily/weekly recaps are intentionally disabled."
-      >
-        <SettingsRow
-          label="Needs Your Input blockers (Linq)"
-          description="Send an iMessage alert via Linq when an application pauses for approval or hits a blocker."
-        >
-          <SettingsToggle
-            checked={settings.notifications.applicationNeedsInput}
-            disabled={isSaving}
-            ariaLabel="Send Linq alerts for Needs Your Input blockers"
-            onChange={(applicationNeedsInput) =>
-              onUpdateSettings({ notifications: { applicationNeedsInput } })
-            }
-          />
-        </SettingsRow>
-      </SettingsSection>
-    </div>
-  );
-}

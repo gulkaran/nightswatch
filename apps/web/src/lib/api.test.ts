@@ -5,11 +5,13 @@ import {
   completeOnboarding,
   createBoard,
   createExtensionPairingCode,
+  createLinqPairingCode,
   dismissPosting,
   fetchApplicationDetail,
   fetchBoards,
   fetchGmail,
   fetchMissionControl,
+  fetchNotifications,
   fetchPairedExtensions,
   ingestJobUrl,
   loginWithToken,
@@ -19,10 +21,12 @@ import {
   restorePostings,
   reviewGmail,
   revokePairedExtension,
+  sendLinqTestMessage,
   submitApplication,
   submitVerificationCode,
   syncGmail,
   testGmailConnection,
+  testLinqConnection,
   updateApplicationField,
   updateDaemonState,
   updateProfileSettings,
@@ -848,5 +852,55 @@ describe("Gmail feed", () => {
       { url: "/api/gmail/a%2Fb/review", method: "POST", body: { action: "dismiss" } },
     ]);
     expect(parseSseEvent('{"type":"gmail.updated"}')).toEqual({ type: "gmail.updated" });
+  });
+});
+
+describe("Linq and Raven", () => {
+  it("validates line tests, one-time codes, and test sends", async () => {
+    const senderPhoneNumber = "+15550102030";
+    const line = createRecordedFetch(200, {
+      ok: true,
+      linq: { enabled: true, senderPhoneNumber, status: "connected" },
+    });
+    expect((await testLinqConnection(line.fetchImpl)).linq.senderPhoneNumber).toBe(
+      senderPhoneNumber,
+    );
+    const pairing = { code: "ABCD-1234", expiresAt: "2026-12-16T15:20:00Z", senderPhoneNumber };
+    const code = createRecordedFetch(201, pairing);
+    expect(await createLinqPairingCode(code.fetchImpl)).toEqual(pairing);
+    const send = createRecordedFetch(200, { ok: true });
+    expect(await sendLinqTestMessage(send.fetchImpl)).toEqual({ ok: true });
+    expect([...line.requests, ...code.requests, ...send.requests]).toEqual(
+      ["test", "pairing-code", "send-test"].map((path) => ({
+        method: "POST",
+        url: `/api/connections/linq/${path}`,
+        body: undefined,
+      })),
+    );
+    expect(parseSseEvent('{"type":"linq.updated"}')).toEqual({ type: "linq.updated" });
+  });
+
+  it("reports pairing failures and rejects malformed codes", async () => {
+    await expectApiError(
+      createLinqPairingCode(createRecordedFetch(409, { error: "Enable Linq first." }).fetchImpl),
+      { status: 409, code: "HTTP_ERROR", message: "Enable Linq first." },
+    );
+    await expect(
+      createLinqPairingCode(
+        createRecordedFetch(201, {
+          code: "bad",
+          expiresAt: "2026-12-16T15:20:00Z",
+          senderPhoneNumber: "+15550102030",
+        }).fetchImpl,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("loads notification history", async () => {
+    const recent = createRecordedFetch(200, { notifications: [] });
+    expect(await fetchNotifications(recent.fetchImpl)).toEqual({ notifications: [] });
+    expect(recent.requests).toEqual([
+      { method: "GET", url: "/api/notifications", body: undefined },
+    ]);
   });
 });

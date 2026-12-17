@@ -306,7 +306,7 @@ export function PromptsSettingsPage({
                   : "border-border bg-card/50 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
               )}
             >
-              <span>{item.label}</span>
+              <span>{STAGE_META[item.stage].label}</span>
               {item.isCustom ? (
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-label="Customized" />
               ) : null}
@@ -315,11 +315,12 @@ export function PromptsSettingsPage({
         })}
       </div>
 
+      <p className="text-xs text-muted-foreground">{STAGE_META[active.stage].description}</p>
       <div className="overflow-hidden rounded-xl border border-border bg-card/60">
         <PromptMarkdownEditor
           resetKey={active.stage}
           value={draft}
-          ariaLabel={`${active.label} system prompt`}
+          ariaLabel={`${STAGE_META[active.stage].label} system prompt`}
           onChange={handleDraftChange}
           onBlur={flushPendingSave}
           toolbarRight={
