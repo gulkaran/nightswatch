@@ -2,12 +2,14 @@ import type { AnswerAsset, AnswerValue, FormField } from "@nightswatch/shared";
 
 import {
   collapse,
+  containsDeep,
   isRendered,
   labelText,
   parentDeep,
   queryAllDeep,
   queryDeep,
   sleep,
+  waitUntil,
 } from "./dom.js";
 import type { Widget } from "./extract.js";
 import { answersMatch } from "./values.js";
@@ -24,6 +26,8 @@ const ZONE =
 export interface Dropzone {
   container: HTMLElement;
   target: HTMLElement;
+  native?: boolean;
+  menuButton?: HTMLElement;
 }
 
 /** Stop before a neighbouring field. A drop target and its eventual file chip can be siblings. */
@@ -38,7 +42,7 @@ export function dropzoneOf(input: HTMLInputElement, root: Element): Dropzone | n
   for (let node = parentDeep(input); node && node !== root; node = parentDeep(node)) {
     if (
       queryAllDeep(node, 'input:not([type="hidden"]), textarea, select, [role="combobox"]').some(
-        (el) => el !== input,
+        (el) => el !== input && (el.matches(FILE) || isRendered(el)),
       )
     )
       break;
@@ -50,6 +54,14 @@ export function dropzoneOf(input: HTMLInputElement, root: Element): Dropzone | n
       ) ||
       node.matches('[data-dropzone], [role="button"], [ondrop]') ||
       /\b(?:drop|drag|browse)\b/i.test(text);
+    if (hidden && !marked && !target && !isRendered(parentDeep(input) ?? input)) {
+      const trigger = queryAllDeep<HTMLElement>(node, 'a, button, [role="button"]').find(
+        (el) =>
+          isRendered(el) &&
+          /^(?:attach|upload|select|choose|browse)\b/i.test(collapse(el.textContent)),
+      );
+      if (trigger) return { target: trigger, container: node, native: true };
+    }
     if (marked || (hidden && (text || node.querySelector("button")))) {
       target ??= node;
     }
@@ -107,7 +119,9 @@ function busy(widget: FileWidget) {
 }
 
 function rejected(text: string) {
-  return /\b(?:failed|rejected|invalid|too large|unsupported|upload error)\b/i.test(text);
+  return /\b(?:failed|rejected|invalid|too large|unsupported|upload error|error uploading|(?:could not|unable to) upload)\b/i.test(
+    text,
+  );
 }
 
 export function uploadedField(container: HTMLElement) {
@@ -115,7 +129,7 @@ export function uploadedField(container: HTMLElement) {
   const attempt = attempts.get(container);
   return field &&
     attempt &&
-    !attempt.input.isConnected &&
+    !containsDeep(container, attempt.input) &&
     container.isConnected &&
     !queryDeep(container, FILE) &&
     indicator(container, attempt.name)
@@ -129,7 +143,7 @@ function indicator(container: HTMLElement, name: string): Element | null {
   const stem = name.replace(/\.[^.]+$/, "");
   const text = visibleText(container);
   if (!text && !isRendered(container)) return null;
-  if (rejected(text) && text !== attempt?.before) return null;
+  if (rejected(text)) return null;
   const match = [name, stem].find(
     (part) =>
       part &&
@@ -168,7 +182,7 @@ export function fileInput(widget: FileWidget): HTMLInputElement | null {
 export function heldFile(widget: FileWidget, name: string): File | Element | null {
   if (widget.uploader) return queryDeep(widget.uploader.container, widget.uploader.layout.filename);
   const file = fileInput(widget)?.files?.[0];
-  if (!widget.zone) return file ?? null;
+  if (!widget.zone || widget.zone.native) return file ?? null;
   const { container } = widget.zone;
   if (file && file !== attempts.get(container)?.assigned) return file;
   return indicator(container, name) ?? removal(container);
@@ -178,15 +192,25 @@ export function fileAdapter(widget: FileWidget, env: AdapterEnv): Adapter {
   const { zone, uploader } = widget;
   const read = (): AnswerValue | null => {
     if (busy(widget)) return null;
+    const container = uploader?.container ?? zone?.container;
+    if (container && rejected(visibleText(container))) return null;
     for (const asset of Object.keys(env.files) as AnswerAsset[]) {
       const name = env.files[asset]?.name;
       if (!name) continue;
+      // A page can show the failed filename in a separate toast while the card still looks accepted.
+      if (
+        container?.ownerDocument.body?.innerText
+          ?.split("\n")
+          .some((line) => line.includes(name) && rejected(line))
+      )
+        continue;
       const shown = uploader && queryDeep(uploader.container, uploader.layout.filename);
-      const accepted = zone
-        ? indicator(zone.container, name)
-        : uploader
-          ? shown && labelText(shown) === name
-          : fileInput(widget)?.files?.[0]?.name === name;
+      const accepted =
+        zone && !zone.native
+          ? indicator(zone.container, name)
+          : uploader
+            ? shown && labelText(shown) === name
+            : fileInput(widget)?.files?.[0]?.name === name;
       if (accepted) return { kind: "file", asset };
     }
     return null;
@@ -202,7 +226,18 @@ export function fileAdapter(widget: FileWidget, env: AdapterEnv): Adapter {
       if (busy(widget)) return { ok: false, reason: "The field is still uploading another file" };
       if (heldFile(widget, file.name))
         return { ok: false, reason: "The field already holds a file" };
-      const target = fileInput(widget);
+      let target = fileInput(widget);
+      if (!target && zone?.menuButton) {
+        // Match only the picker revealed by this menu, never an unrelated attachment.
+        const doc = zone.menuButton.ownerDocument;
+        const visible = () => queryAllDeep<HTMLInputElement>(doc, FILE).filter(isRendered);
+        const before = new Set(visible());
+        await actuator.click(zone.menuButton);
+        const opened = () => visible().filter((el) => !before.has(el) && !el.disabled);
+        await waitUntil(() => opened().length > 0, env.timing);
+        const inputs = opened();
+        if (inputs.length === 1) target = inputs[0] ?? null;
+      }
       if (!target) return { ok: false, reason: "The uploader shows no file input" };
       const attempt: Attempt = {
         name: file.name,
@@ -223,7 +258,7 @@ export function fileAdapter(widget: FileWidget, env: AdapterEnv): Adapter {
       if (zone) attempts.set(zone.container, attempt);
       const beforeMarkup = zone?.container.innerHTML;
       await actuator.setFiles(target, file);
-      if (!zone && !uploader) return { ok: true };
+      if (zone?.native || (!zone && !uploader)) return { ok: true };
       attempt.assigned = target.files?.[0];
       const { pollMs, quietMs, timeoutMs } = env.timing;
       const start = Date.now();

@@ -11,12 +11,21 @@ export function isSelect(el: Element): el is HTMLSelectElement {
   return el.tagName === "SELECT";
 }
 
+export function placeholderOption(option: HTMLOptionElement): boolean {
+  return (
+    !option.value ||
+    /^(?:(?:please )?(?:select|choose)(?: one| an option)?|no answer|none selected|[-–—]+)(?:\.{1,3}|…)?$/i.test(
+      collapse(option.label),
+    )
+  );
+}
+
 export function nonPlaceholderOptionElements(select: HTMLSelectElement): HTMLOptionElement[] {
   const options = select.options;
   const result: HTMLOptionElement[] = [];
   for (let i = 0, len = options.length; i < len; i += 1) {
     const option = options[i];
-    if (option && option.value !== "") {
+    if (option && !placeholderOption(option)) {
       result.push(option);
     }
   }
@@ -86,7 +95,7 @@ export function referenced(el: Element, attribute: string): Element[] {
   });
 }
 
-/** True unless the element or an ancestor is `hidden`, `display: none`, or `visibility: hidden`. */
+/** A selected combobox may hide only its editor with opacity while the selected label remains visible. */
 export function isRendered(el: Element): boolean {
   const view = el.ownerDocument.defaultView;
   for (let node: Element | null = el; node; node = parentDeep(node)) {
@@ -97,7 +106,8 @@ export function isRendered(el: Element): boolean {
     if (
       style?.display === "none" ||
       (node === el && style?.visibility === "hidden") ||
-      style?.opacity === "0"
+      (style?.opacity === "0" &&
+        !(node === el && isInput(el) && el.getAttribute("role") === "combobox"))
     ) {
       return false;
     }

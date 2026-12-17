@@ -20,8 +20,10 @@ import {
   isRendered,
   nonPlaceholderOptionElements,
   optionLabelText,
+  placeholderOption,
   queryAllDeep,
   queryDeep,
+  referenced,
   sleep,
   waitUntil,
 } from "./dom.js";
@@ -216,7 +218,7 @@ function dateAdapter(input: HTMLInputElement): Adapter {
 }
 
 function selectAdapter(select: HTMLSelectElement, field: FormField): Adapter {
-  const labelOf = (option: HTMLOptionElement) => collapse(option.text);
+  const labelOf = (option: HTMLOptionElement) => collapse(option.label);
   return {
     async write(value, actuator) {
       const options = nonPlaceholderOptionElements(select);
@@ -232,7 +234,9 @@ function selectAdapter(select: HTMLSelectElement, field: FormField): Adapter {
     },
     read() {
       const option = select.selectedOptions[0];
-      return option && option.value !== "" ? valueFromLabels(field, [labelOf(option)]) : null;
+      return option && !placeholderOption(option)
+        ? valueFromLabels(field, [labelOf(option)])
+        : null;
     },
   };
 }
@@ -370,18 +374,28 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
   const read = () => valueFromLabels(field, shownLabels(input));
   const shows = (label: string) => shownLabels(input).some((shown) => placeScore(label, shown) > 0);
 
+  const editor = () => {
+    if (isInput(input) && !input.readOnly) return input;
+    for (const popup of referenced(input, "aria-controls")) {
+      const search = queryDeep<HTMLInputElement>(
+        popup,
+        'input[aria-autocomplete="list"]:not([readonly],:disabled)',
+      );
+      if (search && isRendered(search)) return search;
+    }
+    return null;
+  };
   const open = async (actuator: Actuator) => {
     if (!isOpen(input)) {
       watchPopup(input);
       await actuator.click(input);
       if (!isInput(input) || input.readOnly)
-        await waitUntil(() => optionsOf(input).length > 0, timing);
+        await waitUntil(() => !!editor() || optionsOf(input).length > 0, timing);
     }
   };
   const clearQuery = async (actuator: Actuator) => {
-    if (isInput(input) && !input.readOnly && input.value) {
-      await actuator.setValue(input, "");
-    }
+    const search = editor();
+    if (search?.value) await actuator.setValue(search, "");
   };
   const dismiss = async (actuator: Actuator) => {
     await clearQuery(actuator);
@@ -395,11 +409,12 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
   /** Types a query, waits for the list to settle, and finds the first wanted option in it. */
   const query = async (text: string, wanted: string[], actuator: Actuator) => {
     await open(actuator);
-    if (!isInput(input) || input.readOnly) return firstWanted(optionsOf(input), wanted);
+    const search = editor();
+    if (!search) return firstWanted(optionsOf(input), wanted);
     await clearQuery(actuator);
-    const before = listboxSignature(input);
-    await actuator.type(input, text);
-    return firstWanted(await settle(input, before, wanted, timing), wanted);
+    const before = listboxSignature(search);
+    await actuator.type(search, text);
+    return firstWanted(await settle(search, before, wanted, timing), wanted);
   };
 
   return {
@@ -422,7 +437,7 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
         let option: HTMLElement | null = null;
         for (const term of locationQueries(search.query)) {
           option = await query(term, accept, actuator);
-          if (option || optionsOf(input).length || !isInput(input) || input.readOnly) break;
+          if (option || optionsOf(input).length || !editor()) break;
         }
         if (!option && fallback) {
           option = await query(fallback, [fallback], actuator);

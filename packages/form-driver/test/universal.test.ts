@@ -262,6 +262,7 @@ describe("file acceptance", () => {
     const assigned: HTMLInputElement[] = [];
     config.actuator.setFiles = async (input, ref) => {
       assigned.push(input);
+      button.hidden = true;
       required(button.parentElement).append(ref.name);
       required(picker.parentElement).hidden = true;
     };
@@ -301,6 +302,18 @@ describe("file acceptance", () => {
       observed: null,
     });
   });
+  it("does not accept a filename when a separate notification reports its failure", async () => {
+    const { input, zone, doc, config } = upload();
+    input.onchange = () => {
+      zone.append(file.name);
+      // jsdom does not implement the rendered innerText getter.
+      Object.defineProperty(doc.body, "innerText", {
+        value: `${file.name}\n${file.name} failed to upload`,
+      });
+    };
+    expect(reported(await fill(config), "cv").status).toBe("mismatch");
+  });
+
   it("never verifies an ignored assignment or a hidden file indicator", async () => {
     const { input, zone, config } = upload();
     zone.insertAdjacentHTML("beforeend", "<span hidden>Ada-Resume.pdf</span>");
@@ -487,7 +500,9 @@ describe("portals and location searches", () => {
 
 it("uses the visible question above a placeholder aria-label", () => {
   const doc = page(
-    '<div><span>Authorized to work? *</span><div><input role="combobox" name="work" aria-label="Select"></div></div>',
+    `<div><span>Authorized to work? *</span>${"<div>".repeat(7)}
+      <div role="combobox" id="work" aria-label="Select">Select</div>
+    ${"</div>".repeat(7)}</div>`,
   );
   expect(extract(doc, layout)?.fields.at(-1)?.field).toMatchObject({
     label: "Authorized to work?",
@@ -539,3 +554,33 @@ it.each(["USA", "U.S.A."])(
     expect(input.value).toBe(picked);
   },
 );
+
+it("searches an editable list opened by a combobox button", async () => {
+  const doc = page(
+    '<button type="button" role="combobox" id="city" aria-label="Location" aria-controls="popover">Select</button>',
+  );
+  const button = required(doc.querySelector("button"));
+  button.onclick = () => {
+    const popup = doc.createElement("div");
+    popup.id = "popover";
+    popup.innerHTML =
+      '<input aria-autocomplete="list" aria-controls="results"><div id="results" role="listbox"></div>';
+    doc.body.append(popup);
+    const search = required(popup.querySelector("input"));
+    search.oninput = () => {
+      if (search.value !== location.query) return;
+      const option = doc.createElement("div");
+      option.setAttribute("role", "option");
+      option.textContent = "Toronto, ON";
+      option.onclick = () => {
+        button.textContent = option.textContent;
+        popup.remove();
+      };
+      popup.lastElementChild?.append(option);
+    };
+  };
+  expect(reported(await fill(plan(doc, { city: location })), "city")).toMatchObject({
+    status: "verified",
+    observed: { accept: ["Toronto, ON"] },
+  });
+});

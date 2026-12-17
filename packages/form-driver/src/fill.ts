@@ -10,6 +10,7 @@ import {
 } from "@nightswatch/shared";
 import type { Actuator, FileRef } from "./actuator.js";
 import type { BoardLayout } from "./boards.js";
+import { sleep, waitUntil } from "./dom.js";
 import { type PageField, type PageForm, extract, widgetAnchor } from "./extract.js";
 import { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";
 import { answersMatch } from "./values.js";
@@ -241,6 +242,24 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     return { ...page, fields };
   };
 
+  const fillEntry = async (entry: ReconciledField) => {
+    const key = entry.field.key;
+    if (plan.shouldFill && !plan.shouldFill(entry)) {
+      outcomes.set(key, { kind: "skipped" });
+      return;
+    }
+    const anchor = widgetAnchor(entry.page.widget);
+    await step({ phase: "start", field: entry.field, anchor });
+    const outcome = await write(entry, answers.get(key), env, plan.actuator);
+    outcomes.set(key, outcome);
+    await step({
+      phase: "done",
+      field: entry.field,
+      anchor,
+      report: report(entry, answers.get(key), outcome, env, notes.get(key) ?? null),
+    });
+  };
+
   let form: PageForm | null = await read();
   if (!form) {
     return null;
@@ -257,23 +276,26 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
     passes += 1;
     await draftGaps(pending);
-    for (const entry of pending) {
-      const key = entry.field.key;
-      if (plan.shouldFill && !plan.shouldFill(entry)) {
-        outcomes.set(key, { kind: "skipped" });
-        continue;
-      }
-      const anchor = widgetAnchor(entry.page.widget);
-      await step({ phase: "start", field: entry.field, anchor });
-      const outcome = await write(entry, answers.get(key), env, plan.actuator);
-      outcomes.set(key, outcome);
-      await step({
-        phase: "done",
-        field: entry.field,
-        anchor,
-        report: report(entry, answers.get(key), outcome, env, notes.get(key) ?? null),
-      });
+    const files = pending.filter((entry) => entry.page.widget.kind === "file");
+    for (const entry of files) await fillEntry(entry);
+    let others = pending.filter((entry) => entry.page.widget.kind !== "file");
+    if (others.length && files.some((entry) => outcomes.get(entry.field.key)?.kind === "written")) {
+      // Resume parsers can disable, clear or replace the controls we just enumerated.
+      await sleep(env.timing.quietMs);
+      await waitUntil(
+        () =>
+          others.every(
+            ({ page }) => !widgetAnchor(page.widget).matches(':disabled,[aria-disabled="true"]'),
+          ),
+        env.timing,
+      );
+      const refreshed = await read();
+      others = reconcile(schema, refreshed?.fields ?? [], reconcileOptions).fields.filter(
+        (entry) => entry.page.widget.kind !== "file" && !outcomes.has(entry.field.key),
+      );
+      await draftGaps(others);
     }
+    for (const entry of others) await fillEntry(entry);
     form = (await read()) ?? { frameUrl, fields: [] };
   }
 

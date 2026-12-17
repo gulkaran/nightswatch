@@ -291,6 +291,12 @@ function ownLabel(el: Control): QuestionLabel | null {
     return fromLabelElement(labelled);
   }
   const aria = collapse(el.getAttribute("aria-label"));
+  if (
+    /^(?:select(?: one| an option)?|choose(?: one)?|text ?box|(?:text )?input|combobox|dropdown|search|enter text)$/.test(
+      normalizeLabel(aria),
+    )
+  )
+    return null;
   return aria ? { text: aria, required: false } : null;
 }
 
@@ -314,7 +320,7 @@ function ancestorSiblingLabel(
     branch = parentDeep(branch) as Element;
   }
 
-  for (let depth = 0; depth < 6 && branch !== root; depth++) {
+  while (branch !== root) {
     const parent = parentDeep(branch);
     if (!parent) {
       break;
@@ -456,7 +462,7 @@ function choiceOptions(controls: HTMLInputElement[]): FieldOption[] {
 function selectOptions(select: HTMLSelectElement): FieldOption[] {
   const result: FieldOption[] = [];
   for (const option of nonPlaceholderOptionElements(select)) {
-    const parsed = optionFor(option.value, option.text);
+    const parsed = optionFor(option.value, option.label);
     if (parsed) {
       result.push(parsed);
     }
@@ -756,6 +762,40 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
     }
   }
   if (generic) {
+    // A labelled attachment menu can render its file picker in a portal outside the form.
+    for (const button of queryAllDeep<HTMLButtonElement>(
+      root,
+      'button[type="button"]:is([aria-haspopup="true"],[aria-haspopup="menu"])',
+    )) {
+      const label = ownLabel(button);
+      if (
+        !label ||
+        !/^(?:add |attach |upload )?(?:resume|cv)$/i.test(normalizeLabel(label.text)) ||
+        !usable(button, root, true)
+      )
+        continue;
+      const heading = firstReferenced(button, "aria-labelledby");
+      const container = heading?.parentElement ?? parentDeep(button);
+      if (
+        !container ||
+        container === root ||
+        !containsDeep(container, button) ||
+        queryDeep(container, 'input[type="file"]') ||
+        uploadedField(container)
+      )
+        continue;
+      add(
+        null,
+        {
+          kind: "file",
+          input: null,
+          uploader: null,
+          zone: { container, target: button, menuButton: button },
+        },
+        [button],
+        { ...label, text: "Resume" },
+      );
+    }
     for (const { container: group, buttons, yes, no, question } of buttonGroups(root)) {
       for (const button of buttons) {
         claimed.add(button);

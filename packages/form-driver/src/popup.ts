@@ -6,12 +6,13 @@ import {
   isRendered,
   parentDeep,
   queryAllDeep,
+  queryDeep,
   referenced,
   textWithout,
 } from "./dom.js";
 
 const MENU =
-  '[role="listbox"], [role="menu"], .pac-container, [popover], ul, ol, [class*="dropdown" i], [class*="popover" i], [class*="suggest" i], [class*="menu" i], [class*="listbox" i], [class*="options" i], [style*="absolute"], [style*="fixed"]';
+  '[role="listbox"], [role="menu"], .pac-container, [popover], ul, ol, [class*="dropdown" i], [class*="autocomplete" i], [class*="results" i], [class*="typeahead" i], [class*="popover" i], [class*="suggest" i], [class*="menu" i], [class*="listbox" i], [class*="options" i], [style*="absolute"], [style*="fixed"]';
 const OPTION = '[role="option"], [role="menuitem"], [role="menuitemradio"], .pac-item';
 const popups = new WeakMap<Element, { before: Set<Element>; current?: Element }>();
 
@@ -52,15 +53,25 @@ export function listboxOf(input: Element): Element | null {
     const horizontal = Math.max(0, box.left - rect.right, rect.left - box.right);
     if (measured && (gap > 100 || horizontal > 60)) continue;
     const existing = watch.before.has(menu);
+    const field = parentDeep(input);
+    const local =
+      field &&
+      !field.matches("form,body,main") &&
+      (containsDeep(field, menu) ||
+        field.nextElementSibling === menu ||
+        field.nextElementSibling?.contains(menu)) &&
+      !queryDeep(menu, "input,textarea,select") &&
+      menu.childElementCount > 0;
     if (
       existing &&
+      !local &&
       (!measured || !menu.matches('[role="listbox"],[role="menu"],.pac-container,[popover]'))
     )
       continue;
     const score =
       gap +
       horizontal +
-      (existing ? 200 : 0) +
+      (existing && !local ? 200 : 0) +
       (menu.matches('[role="listbox"],[role="menu"],.pac-container') ? 0 : 20);
     if (score < distance) {
       best = menu;
@@ -80,14 +91,20 @@ export function optionsOf(input: Element): HTMLElement[] {
       list,
       'li,button,[role="button"],[data-value],[tabindex]',
     ).filter((el) => !el.querySelector('button,[role="button"]'));
-  if (!options.length)
-    options = Array.from(list.children).filter(
+  if (!options.length) {
+    // A single results wrapper may sit between the popup and its clickable rows.
+    const rows = Array.from(list.children).filter(
+      (el) => isRendered(el) && el.matches(MENU) && el.childElementCount,
+    );
+    const container = rows.length === 1 ? (rows[0] ?? list) : list;
+    options = Array.from(container.children).filter(
       (el): el is HTMLElement =>
         el.tagName === "DIV" &&
         !/^(loading|no (options|results|matches|suggestions)|nothing found|type to search)\b/i.test(
           optionText(el),
         ),
     );
+  }
   return options.filter(
     (el) =>
       !el.matches(
