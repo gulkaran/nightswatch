@@ -16,7 +16,9 @@ function renderUsage(
   client.setQueryData(queryKeys.usage("7d"), {
     totals,
     stages,
-    series: [{ date: "2026-12-01", ...totals }],
+    series: [
+      { date: "2026-12-01", ...totals, providers: stages.flatMap((stage) => stage.providers) },
+    ],
   });
   client.setQueryData(
     queryKeys.usagePlans,

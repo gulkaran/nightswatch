@@ -73,6 +73,18 @@ it("splits stage totals by provider across days in the selected range", () => {
         { provider: "claude", runs: 1, tokens: 0, costUsd: 0, unpricedRuns: 0, unmeteredRuns: 1 },
       ],
     });
+    expect(report.series.at(-1)?.providers).toMatchObject([
+      { provider: "codex", runs: 2, tokens: 250, costUsd: 0.5, unpricedRuns: 0 },
+      { provider: "claude", runs: 1, tokens: 0, costUsd: 0, unmeteredRuns: 1 },
+    ]);
+    expect(report.series.at(-2)?.providers).toMatchObject([
+      { provider: "codex", runs: 1, unpricedRuns: 1 },
+    ]);
+    expect(report.series[0]?.providers).toEqual([]);
+    expect(usageReport(handle.db, "all", now).series.at(-1)?.providers).toMatchObject([
+      { provider: "codex", runs: 4, tokens: 500, costUsd: 0.75, unpricedRuns: 1 },
+      { provider: "claude", runs: 1 },
+    ]);
     expect(report.totals.runs).toBe(4);
   } finally {
     handle.close();

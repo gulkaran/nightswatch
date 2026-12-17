@@ -97,7 +97,7 @@ The collapsible sidebar holds the single list of application agents. Nightswatch
 
 ## Usage
 
-Select **Tokens**, **Est. cost**, or **Runs** to chart the last seven days, the last 30 days, or all recorded months. **By stage** uses the same six tasks as Model Routing. Stacked bars compare estimated costs on a common scale. Each stage lists tokens, estimated cost and runs for each provider used in the selected period. Each provider attempt counts as one run, including retries. History starts when tracking is installed.
+Select **Tokens**, **Est. cost**, or **Runs** to chart the last seven days, the last 30 days, or all recorded months. Each bar stacks the selected metric by provider. Hover, focus or tap a bar to see the period totals and provider breakdown. **By stage** uses the same six tasks as Model Routing. Stacked bars compare estimated costs on a common scale. Each stage lists tokens, estimated cost and runs for each provider used in the selected period. Each provider attempt counts as one run, including retries. History starts when tracking is installed.
 
 Costs use the provider's reported amount or an estimate at standard API rates. A plus sign marks a partial total. A dash means no run supplied that metric. **Remaining by plan** shows account-wide limits for enabled providers, independent of the selected dates.
 

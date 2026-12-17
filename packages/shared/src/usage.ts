@@ -14,15 +14,15 @@ const UsageTotalsSchema = z.object({
 });
 export type UsageTotals = z.infer<typeof UsageTotalsSchema>;
 
+const UsageBreakdownSchema = UsageTotalsSchema.extend({
+  providers: z.array(UsageTotalsSchema.extend({ provider: CliProviderSchema })),
+});
+export type UsageBreakdown = z.infer<typeof UsageBreakdownSchema>;
+
 export const UsageResponseSchema = z.object({
   totals: UsageTotalsSchema,
-  series: z.array(UsageTotalsSchema.extend({ date: z.string().date() })),
-  stages: z.array(
-    UsageTotalsSchema.extend({
-      stage: RoutableStageSchema,
-      providers: z.array(UsageTotalsSchema.extend({ provider: CliProviderSchema })),
-    }),
-  ),
+  series: z.array(UsageBreakdownSchema.extend({ date: z.string().date() })),
+  stages: z.array(UsageBreakdownSchema.extend({ stage: RoutableStageSchema })),
 });
 export type UsageResponse = z.infer<typeof UsageResponseSchema>;
 

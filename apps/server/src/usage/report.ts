@@ -2,6 +2,7 @@ import {
   CliProviderSchema,
   type ProviderUsageMetric,
   RoutableStageSchema,
+  type UsageBreakdown,
   type UsageRange,
   type UsageResponse,
   type UsageTotals,
@@ -45,6 +46,17 @@ function add(target: UsageTotals, row: UsageTotals) {
   target.unmeteredRuns += row.unmeteredRuns;
 }
 
+function emptyBreakdown(): UsageBreakdown {
+  return {
+    ...emptyTotals(),
+    providers: CliProviderSchema.options.map((provider) => ({ provider, ...emptyTotals() })),
+  };
+}
+
+function activeProviders<T extends UsageBreakdown>(bucket: T) {
+  return { ...bucket, providers: bucket.providers.filter((item) => item.runs > 0) };
+}
+
 function dateKey(date: Date) {
   return [
     date.getFullYear(),
@@ -82,41 +94,29 @@ export function usageReport(db: AppDatabase, range: UsageRange, now = new Date()
 
   const totals = emptyTotals();
   const stages = new Map(
-    RoutableStageSchema.options.map((stage) => [
-      stage,
-      {
-        stage,
-        ...emptyTotals(),
-        providers: CliProviderSchema.options.map((provider) => ({ provider, ...emptyTotals() })),
-      },
-    ]),
+    RoutableStageSchema.options.map((stage) => [stage, { stage, ...emptyBreakdown() }]),
   );
-  const series = new Map<string, UsageTotals & { date: string }>();
+  const series = new Map<string, UsageBreakdown & { date: string }>();
   const cursor = monthly ? new Date(`${rows[0]?.date ?? dateKey(now)}T00:00:00`) : start;
   if (monthly) cursor.setDate(1);
   while (cursor <= now) {
     const date = dateKey(cursor);
-    series.set(date, { date, ...emptyTotals() });
+    series.set(date, { date, ...emptyBreakdown() });
     if (monthly) cursor.setMonth(cursor.getMonth() + 1);
     else cursor.setDate(cursor.getDate() + 1);
   }
   for (const row of rows) {
     add(totals, row);
-    const stage = stages.get(row.stage);
-    const point = series.get(row.date);
-    if (stage) {
-      add(stage, row);
-      const provider = stage.providers.find((item) => item.provider === row.provider);
+    for (const bucket of [stages.get(row.stage), series.get(row.date)]) {
+      if (!bucket) continue;
+      add(bucket, row);
+      const provider = bucket.providers.find((item) => item.provider === row.provider);
       if (provider) add(provider, row);
     }
-    if (point) add(point, row);
   }
   return {
     totals,
-    stages: [...stages.values()].map((stage) => ({
-      ...stage,
-      providers: stage.providers.filter((item) => item.runs > 0),
-    })),
-    series: [...series.values()],
+    stages: [...stages.values()].map(activeProviders),
+    series: [...series.values()].map(activeProviders),
   };
 }
