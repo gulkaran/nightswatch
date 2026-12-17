@@ -57,6 +57,11 @@ export function MissionControlPage() {
   const missionQuery = useQuery({
     queryKey: queryKeys.missionControl,
     queryFn: () => fetchMissionControl(),
+    refetchIntervalInBackground: true,
+    refetchInterval: ({ state }) => {
+      const nextDay = state.data?.activity.nextDayAt;
+      return nextDay ? Math.max(30_000, Date.parse(nextDay) - Date.now()) : false;
+    },
   });
 
   const ingestUrlMutation = useMutation({

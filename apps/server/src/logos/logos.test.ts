@@ -97,7 +97,7 @@ function createHarness(fetchImpl: typeof fetch) {
 async function expectImage(res: Response, bytes: Buffer, contentType: string) {
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toBe(contentType);
-  expect(res.headers.get("cache-control")).toBe("private, max-age=86400");
+  expect(res.headers.get("cache-control")).toBe("private, max-age=2592000");
   expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes);
 }
 
@@ -248,6 +248,8 @@ describe("GET /api/logos/:domain", () => {
     await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
     await saveLogoDevKey("pk_live_key");
     await expectImage(await getLogo("stripe.com"), LOGO_DEV_PNG, "image/png");
+    const stale = await getLogo("stripe.com?v=hunter");
+    expect(stale.headers.get("cache-control")).toBe("no-store");
     await saveLogoDevKey(null);
     await expectImage(await getLogo("stripe.com"), HUNTER_AVIF, "image/avif");
 

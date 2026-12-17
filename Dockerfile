@@ -87,6 +87,7 @@ COPY --from=builder --chown=node:node /app/packages/form-driver/node_modules ./p
 COPY --from=builder --chown=node:node /app/apps/server/package.json ./apps/server/package.json
 COPY --from=builder --chown=node:node /app/apps/server/dist ./apps/server/dist
 COPY --from=builder --chown=node:node /app/apps/server/node_modules ./apps/server/node_modules
+COPY --from=builder --chown=node:node /app/apps/server/assets ./apps/server/assets
 COPY --from=builder --chown=node:node /app/apps/server/drizzle ./apps/server/drizzle
 COPY --from=builder --chown=node:node /app/apps/server/boards-snapshot.json ./apps/server/boards-snapshot.json
 COPY --from=builder --chown=node:node /app/apps/web/dist ./apps/web/dist

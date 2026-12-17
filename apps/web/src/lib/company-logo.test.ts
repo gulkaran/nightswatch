@@ -21,19 +21,36 @@ describe("company-logo", () => {
     expect(
       buildCompanyLogoCandidates({
         company: "Stripe",
+        logoVersion: "2026-12-16T01:02:03Z",
         logoUrl: " https://cdn.example.com/stripe.png ",
         postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
       }),
-    ).toEqual(["https://cdn.example.com/stripe.png", "/api/logos/stripe.com"]);
+    ).toEqual([
+      "https://cdn.example.com/stripe.png",
+      "/api/logos/stripe.com?v=2026-12-16T01%3A02%3A03Z",
+    ]);
   });
 
-  it("uses only the server logo route when the posting has no logo", () => {
-    expect(buildCompanyLogoCandidates({ company: "Linear", logoUrl: null })).toEqual([
-      "/api/logos/linear.app",
+  it("changes the provider URL when the key changes", () => {
+    const company = "Linear";
+    expect(buildCompanyLogoCandidates({ company, logoVersion: "first" })).toEqual([
+      "/api/logos/linear.app?v=first",
+    ]);
+    expect(buildCompanyLogoCandidates({ company, logoVersion: "second" })).toEqual([
+      "/api/logos/linear.app?v=second",
+    ]);
+  });
+
+  it("waits for settings before requesting provider logos", () => {
+    const company = "Linear";
+    const logoUrl = "https://cdn.example.com/linear.png";
+    expect(buildCompanyLogoCandidates({ company, logoVersion: undefined })).toEqual([]);
+    expect(buildCompanyLogoCandidates({ company, logoVersion: undefined, logoUrl })).toEqual([
+      logoUrl,
     ]);
   });
 
   it("offers no image when no domain can be derived", () => {
-    expect(buildCompanyLogoCandidates({ company: "  " })).toEqual([]);
+    expect(buildCompanyLogoCandidates({ company: "  ", logoVersion: "first" })).toEqual([]);
   });
 });

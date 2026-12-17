@@ -67,6 +67,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb.
 
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
+- Use the time zone in **Settings > General** for the **Activity** heatmap and monthly totals. Start each day at local midnight and leave future cells empty.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
 - Use equal vertical gaps below the cards and between **Needs Your Action**, **Submitted**, and **Recent Findings**.
 - **Needs Your Action** starts open. **Submitted** starts closed. Each heading shows a count and a right-aligned chevron. Animate the chevron and list height when the user toggles the heading. Omit the empty action message.

@@ -7,12 +7,14 @@ export function SidebarDock({
   collapsed,
   onOpenSettings,
   onOpenGmail,
+  gmailActive,
   onOpenUsage,
   usageActive,
 }: {
   collapsed: boolean;
   onOpenSettings?: () => void;
-  onOpenGmail?: () => void;
+  onOpenGmail: () => void;
+  gmailActive: boolean;
   onOpenUsage: () => void;
   usageActive: boolean;
 }) {
@@ -24,7 +26,14 @@ export function SidebarDock({
       <Button variant="ghost" size="icon" aria-label="Settings" onClick={onOpenSettings}>
         <Settings className="h-4 w-4" aria-hidden="true" />
       </Button>
-      <Button variant="ghost" size="icon" aria-label="Gmail" onClick={onOpenGmail}>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Gmail"
+        title="Gmail"
+        aria-current={gmailActive ? "page" : undefined}
+        onClick={onOpenGmail}
+      >
         <Mail className="h-4 w-4" aria-hidden="true" />
       </Button>
       <Button

@@ -1,6 +1,11 @@
 import { OnboardingFlow } from "@/components/OnboardingFlow";
+import { LogoVersionContext } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
-import { SettingsModal, type SettingsTabId } from "@/components/settings/SettingsModal";
+import {
+  OpenSettingsContext,
+  SettingsModal,
+  type SettingsTabId,
+} from "@/components/settings/SettingsModal";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -95,16 +100,16 @@ function AuthenticatedShell() {
   // Keeps the SSE stream open so live events invalidate cached queries app-wide.
   useNightswatchEvents();
   const queryClient = useQueryClient();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId | null>(null);
 
-  // Prefetch Settings (fast SQLite read) and Providers (cached) so opening Settings is instant.
+  const { data: logoVersion } = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => fetchSettings(),
+    staleTime: 30_000,
+    select: (settings) => settings.logoVersion,
+  });
+
   useEffect(() => {
-    void queryClient.prefetchQuery({
-      queryKey: queryKeys.settings,
-      queryFn: () => fetchSettings(),
-      staleTime: 30_000,
-    });
     void queryClient.prefetchQuery({
       queryKey: queryKeys.providers,
       queryFn: () => fetchProvidersHealth(),
@@ -116,8 +121,7 @@ function AuthenticatedShell() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
-        setSettingsTab("general");
-        setSettingsOpen((prev) => !prev);
+        setSettingsTab((prev) => (prev ? null : "general"));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -125,26 +129,21 @@ function AuthenticatedShell() {
   }, []);
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <AppSidebar
-        onOpenSettings={() => {
-          setSettingsTab("general");
-          setSettingsOpen(true);
-        }}
-        onOpenGmail={() => {
-          setSettingsTab("connections");
-          setSettingsOpen(true);
-        }}
-      />
-      <main className="min-w-0 flex-1 overflow-x-hidden">
-        <Outlet />
-      </main>
-      <SettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        onClose={() => setSettingsOpen(false)}
-      />
-    </div>
+    <LogoVersionContext.Provider value={logoVersion}>
+      <div className="flex min-h-screen bg-background text-foreground">
+        <AppSidebar onOpenSettings={() => setSettingsTab("general")} />
+        <main className="min-w-0 flex-1 overflow-x-hidden">
+          <OpenSettingsContext.Provider value={setSettingsTab}>
+            <Outlet />
+          </OpenSettingsContext.Provider>
+        </main>
+        <SettingsModal
+          open={settingsTab !== null}
+          initialTab={settingsTab ?? "general"}
+          onClose={() => setSettingsTab(null)}
+        />
+      </div>
+    </LogoVersionContext.Provider>
   );
 }
 
