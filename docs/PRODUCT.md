@@ -119,7 +119,7 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 
 Each application opens in a single center canvas with three sections.
 
-- **Job Posting** displays the company logo, title, salary range, location, full description, AI-highlighted matched keywords, missing and stretch skills, and the deterministic filter verdict.
+- **Job Posting** displays the company logo, title, full description, AI-highlighted matched keywords, and missing and stretch skills. The header shows the location and salary range as text with icons when available.
 - **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. It becomes read-only once submitted.
 - **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready`, `needs_review`, or `unresolved`, and comes from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
 
