@@ -6,12 +6,15 @@ import {
   DraftPageFieldsResponseSchema,
   ExtensionPairingCodeSchema,
   ExtensionStatusResponseSchema,
+  FieldChatResponseSchema,
   type FillReport,
   type FormField,
   MarkSubmittedResponseSchema,
   MatchTabResponseSchema,
   PairExtensionResponseSchema,
   PairedExtensionsResponseSchema,
+  ResolveProfileResponseSchema,
+  ReviseFieldResponseSchema,
   type SseEvent,
   fieldKeyForShape,
 } from "@nightswatch/shared";
@@ -41,7 +44,13 @@ afterEach(async () => {
   }
 });
 
-function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: string } = {}) {
+function createHarness(
+  options: {
+    auth?: ServerConfig["auth"];
+    extensionId?: string;
+    onRevision?: () => Promise<void>;
+  } = {},
+) {
   const handle = openTestDatabase();
   seedTestScenario(handle.db, handle.sqlite, "manual-review");
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nightswatch-extension-test-"));
@@ -50,9 +59,24 @@ function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: str
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
   const draftPrompts: string[] = [];
+  const researchPrompts: string[] = [];
+  const revisionPrompts: string[] = [];
   const structuredRunner: StructuredProviderRunner = {
     async runStructured<T>(request: ProviderRunRequest<T>) {
+      if (request.userPrompt.includes("## Revision")) {
+        revisionPrompts.push(request.userPrompt);
+        await options.onRevision?.();
+        return {
+          data: request.schema.parse({ text: "I built fleet tools." }),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 1,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
       if (!request.userPrompt.includes("## Application form")) {
+        researchPrompts.push(request.userPrompt);
         return {
           data: request.schema.parse({ brief: "- Builds robotics software." }),
           provider: request.provider,
@@ -164,6 +188,8 @@ function createHarness(options: { auth?: ServerConfig["auth"]; extensionId?: str
     handle,
     events,
     draftPrompts,
+    researchPrompts,
+    revisionPrompts,
     pair,
     extensionRequest,
     match,
@@ -394,7 +420,7 @@ describe("extension engine API", () => {
     if (before.match !== "prepared") {
       throw new Error("expected a prepared match");
     }
-    expect(before.application.fields.map((entry) => entry.field.label)).toContain("Resume/CV");
+    expect(before.application.fields).toEqual([]);
 
     writeResumePdf("app-acme-senior-swe");
     const after = await match(token, WORKDAY_APPLY_TAB);
@@ -507,8 +533,213 @@ describe("extension engine API", () => {
     expect((await extensionRequest(route)).status).toBe(401);
   });
 
+  it("resolves page fields without any provider calls and returns only unanswered draft keys", async () => {
+    const { app, pair, extensionRequest, events, researchPrompts, draftPrompts, revisionPrompts } =
+      createHarness();
+    const { token } = await pair();
+    const id = "app-acme-senior-swe";
+    const route = `/api/extension/applications/${id}/resolve-profile`;
+    const first = textField("First name", true);
+    const salary = textField("Salary expectations", true);
+    const why = textField("Why this role?", true);
+    const secret = textField("Social Security Number", true);
+    const fields = [why, first, secret, salary];
+    const res = await extensionRequest(route, { token, body: { fields } });
+    expect(res.status).toBe(200);
+    const result = ResolveProfileResponseSchema.parse(await res.json());
+    expect(result.fields.map((entry) => entry.field)).toEqual(fields);
+    expect(result.pendingAiKeys).toEqual([why.key]);
+    expect(result.fields.map((entry) => entry.answer)).toMatchObject([
+      { status: "unresolved" },
+      { status: "ready", origin: "profile", value: { text: "Alex" } },
+      { status: "unresolved" },
+      { status: "ready", origin: "profile", value: { text: "250000" } },
+    ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "application.updated", applicationId: id }),
+    );
+    const detail = ApplicationDetailSchema.parse(
+      await (await app.request(`/api/applications/${id}`)).json(),
+    );
+    expect(detail.application.needsInputReason).toBe("unresolved_fields");
+    expect(detail.fields).toEqual(result.fields);
+    const edit = await app.request(`/api/applications/${id}/fields/${first.key}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value: { kind: "text", text: "Lex" } }),
+    });
+    expect(edit.status).toBe(200);
+    const again = await extensionRequest(route, { token, body: { fields: [first, why] } });
+    expect(ResolveProfileResponseSchema.parse(await again.json())).toMatchObject({
+      fields: [
+        { answer: { origin: "user", value: { text: "Lex" } } },
+        { answer: { status: "unresolved" } },
+      ],
+      pendingAiKeys: [why.key],
+    });
+    expect([...researchPrompts, ...draftPrompts, ...revisionPrompts]).toEqual([]);
+    expect(
+      (await extensionRequest(route, { token, body: { fields: [first, first] } })).status,
+    ).toBe(400);
+    expect(
+      (await extensionRequest(route, { token, body: { fields: [{ ...first, source: "api" }] } }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await extensionRequest(route.replace(id, "app-vercel-design-eng"), {
+          token,
+          body: { fields },
+        })
+      ).status,
+    ).toBe(409);
+  });
+
+  it("revises the live text with prior turns, scoped to one question, and persists both turns and the answer", async () => {
+    const { pair, app, extensionRequest, researchPrompts, revisionPrompts, events } =
+      createHarness();
+    const { token } = await pair();
+    const id = "app-acme-senior-swe";
+    const base = `/api/extension/applications/${id}`;
+    const why = { ...textField("Why Acme?", true), kind: "textarea", key: "cards[why][0]" };
+    const other = textField("First name", true);
+    await extensionRequest(`${base}/resolve-profile`, { token, body: { fields: [why, other] } });
+    const path = `${base}/fields/${encodeURIComponent(why.key)}`;
+    const chat = async (route: string) =>
+      FieldChatResponseSchema.parse(
+        await (await extensionRequest(`${route}/chat`, { token })).json(),
+      ).messages;
+    expect(await chat(path)).toEqual([]);
+    const body = {
+      instruction: "Make this shorter",
+      currentText: "My live draft about fleet tools.",
+      fieldLabel: "What interests you about Acme?",
+    };
+    const eventCount = events.length;
+    const res = await extensionRequest(`${path}/revise`, { token, body });
+    expect(res.status).toBe(200);
+    const result = ReviseFieldResponseSchema.parse(await res.json());
+    expect(result).toMatchObject({
+      text: "I built fleet tools.",
+      answer: {
+        status: "ready",
+        origin: "ai",
+        value: { kind: "text", text: "I built fleet tools." },
+      },
+      messages: [
+        { role: "user", fieldKey: why.key, section: "answers", content: body.instruction },
+        {
+          role: "assistant",
+          fieldKey: why.key,
+          section: "answers",
+          content: "I built fleet tools.",
+        },
+      ],
+    });
+    expect(events.slice(eventCount)).toContainEqual(
+      expect.objectContaining({ type: "application.updated", applicationId: id }),
+    );
+    expect(await chat(path)).toEqual(result.messages);
+    expect(await chat(`${base}/fields/${other.key}`)).toEqual([]);
+    const detail = ApplicationDetailSchema.parse(
+      await (await app.request(`/api/applications/${id}`)).json(),
+    );
+    expect(detail.fields[0]?.answer).toEqual(result.answer);
+    expect(detail.application.needsInputReason).toBe("extension_required");
+    for (const part of [
+      body.currentText,
+      body.instruction,
+      body.fieldLabel,
+      "Builds robotics software.",
+      "Acme Robotics",
+      "## Resume",
+      "## Candidate evidence",
+      "First name",
+      "Alex",
+    ]) {
+      expect(revisionPrompts[0]).toContain(part);
+    }
+    const second = await extensionRequest(`${path}/revise`, {
+      token,
+      body: { instruction: "Use my own wording", currentText: "I wrote this myself." },
+    });
+    expect(second.status).toBe(200);
+    expect(revisionPrompts[1]).toContain(body.instruction);
+    expect(revisionPrompts[1]).toContain("I wrote this myself.");
+    expect(researchPrompts).toHaveLength(1);
+    expect(await chat(path)).toHaveLength(4);
+    const cached = await extensionRequest(`${base}/resolve-profile`, {
+      token,
+      body: { fields: [why] },
+    });
+    expect(await cached.json()).toMatchObject({
+      fields: [{ answer: result.answer }],
+      pendingAiKeys: [],
+    });
+  });
+
+  it("does not overwrite a manual edit during a revision or save partial turns", async () => {
+    const route = "/api/extension/applications/app-ramp-senior-fe/fields/ramp-senior-fe-why";
+    const { app, pair, extensionRequest } = createHarness({
+      onRevision: async () => {
+        const edit = await app.request(route.replace("/extension", ""), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ value: { kind: "text", text: "Manual edit" } }),
+        });
+        expect(edit.status).toBe(200);
+      },
+    });
+    const { token } = await pair();
+    const revision = await extensionRequest(`${route}/revise`, {
+      token,
+      body: { instruction: "Shorten", currentText: "Original" },
+    });
+    expect(revision.status).toBe(409);
+    expect(await (await extensionRequest(`${route}/chat`, { token })).json()).toEqual({
+      messages: [],
+    });
+    const detail = ApplicationDetailSchema.parse(
+      await (await app.request("/api/applications/app-ramp-senior-fe")).json(),
+    );
+    expect(
+      detail.fields.find((row) => row.field.key === "ramp-senior-fe-why")?.answer,
+    ).toMatchObject({ origin: "user", value: { text: "Manual edit" } });
+  });
+
+  it("rejects invalid revision targets before invoking a provider", async () => {
+    const { pair, extensionRequest, revisionPrompts, researchPrompts } = createHarness();
+    const { token } = await pair();
+    const base = "/api/extension/applications/app-acme-senior-swe";
+    const secret = textField("Passport Number", true);
+    const agreement = { ...textField("Privacy policy", true), kind: "boolean" };
+    await extensionRequest(`${base}/resolve-profile`, {
+      token,
+      body: { fields: [secret, agreement] },
+    });
+    const body = { instruction: "Rewrite", currentText: "" };
+    for (const field of [secret, agreement]) {
+      expect(
+        (await extensionRequest(`${base}/fields/${field.key}/revise`, { token, body })).status,
+      ).toBe(400);
+    }
+    expect((await extensionRequest(`${base}/fields/missing/revise`, { token, body })).status).toBe(
+      404,
+    );
+    expect((await extensionRequest(`${base}/fields/missing/chat`)).status).toBe(401);
+    expect(
+      (
+        await extensionRequest(
+          "/api/extension/applications/app-vercel-design-eng/fields/why/revise",
+          { token, body },
+        )
+      ).status,
+    ).toBe(409);
+    expect([...revisionPrompts, ...researchPrompts]).toEqual([]);
+  });
+
   it("stores page fields, drafts the unanswered ones once, and keeps existing answers", async () => {
-    const { pair, extensionRequest, draftPrompts, events, app } = createHarness();
+    const { pair, extensionRequest, draftPrompts, researchPrompts, events, app } = createHarness();
     const { token } = await pair();
     const preferred = textField("Preferred first name", true);
     const heard = textField("How did you hear about Acme Robotics?", true);
@@ -536,6 +767,8 @@ describe("extension engine API", () => {
     // Only the custom question reached the model; the profile answered the name.
     expect(draftPrompts).toHaveLength(1);
     expect(draftPrompts[0]).toContain("How did you hear about Acme Robotics?");
+    expect(draftPrompts[0]).toContain("Builds robotics software.");
+    expect(researchPrompts).toHaveLength(1);
     expect(events).toContainEqual(
       expect.objectContaining({
         type: "application.updated",
@@ -563,13 +796,15 @@ describe("extension engine API", () => {
   it("marks a prepared application submitted from its fill reports, once", async () => {
     const { pair, extensionRequest, events, app } = createHarness();
     const { token } = await pair();
-    const detail = ApplicationDetailSchema.parse(
-      await (await app.request("/api/applications/app-acme-senior-swe")).json(),
+    const resolved = await extensionRequest(
+      "/api/extension/applications/app-acme-senior-swe/resolve-profile",
+      {
+        token,
+        body: { fields: [textField("First name", true)] },
+      },
     );
-    const first = detail.fields.find((entry) => entry.field.label === "First name");
-    if (!first) {
-      throw new Error("seeded First name field missing");
-    }
+    const [first] = DraftPageFieldsResponseSchema.parse(await resolved.json()).fields;
+    if (!first) throw new Error("First name was not resolved");
     const unseen = textField("Pronouns", false);
     const reports: FillReport[] = [
       {

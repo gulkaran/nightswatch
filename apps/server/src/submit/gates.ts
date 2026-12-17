@@ -73,16 +73,6 @@ export function checkFilledForm(
       detail: `${unanswered.length} ${unanswered.length === 1 ? "field has" : "fields have"} no answer: ${listSome(unanswered.map(quoted))}`,
     };
   }
-  const unreviewed = rendered.filter(
-    (entry) => answers.get(entry.field.key)?.status === "needs_review",
-  );
-  if (unreviewed.length > 0) {
-    return {
-      gate: "answers_ready",
-      reason: "review_before_submit",
-      detail: `${unreviewed.length} ${unreviewed.length === 1 ? "answer needs" : "answers need"} your review: ${listSome(unreviewed.map(quoted))}`,
-    };
-  }
   const unverified = rendered.filter((entry) => entry.status !== "verified");
   if (unverified.length > 0) {
     return {

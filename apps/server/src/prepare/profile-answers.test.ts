@@ -658,3 +658,121 @@ describe("planProfileAnswer for EEO / demographics", () => {
     });
   });
 });
+
+describe("consent and contact preferences", () => {
+  const profile = profileWith({});
+  const checkbox: FormField = {
+    key: "consent",
+    label: "Consent",
+    kind: "boolean",
+    source: "page",
+    options: null,
+    required: false,
+  };
+  const choice = (label: string) =>
+    staticChoiceField("question", label, [
+      ["y", "Yes"],
+      ["n", "No"],
+    ]);
+  it.each([
+    "I have read the privacy policy",
+    "I acknowledge the candidate privacy notice",
+    "I consent to GDPR data processing",
+    "Do you agree to the processing of your personal data?",
+    "I agree to the terms of service",
+    "I certify that the information provided is true and accurate",
+    "I acknowledge the use of AI in hiring",
+    "I understand the automated screening notice",
+    "I agree to receive SMS recruiting updates",
+    "I consent to recruitment communications",
+    "I authorize a background check",
+  ])("accepts %s", (label) => {
+    expect(planProfileAnswer({ ...checkbox, label }, profile)).toMatchObject({
+      answer: { origin: "profile", status: "ready", value: { kind: "boolean", value: true } },
+    });
+    expect(planProfileAnswer(choice(label), profile)).toMatchObject({
+      answer: { value: { kind: "choice", optionIds: ["y"] } },
+    });
+  });
+  it.each([
+    "marketing SMS",
+    "promotional emails",
+    "newsletters",
+    "talent community",
+    "talent network",
+    "future job alerts",
+    "sharing with third parties",
+  ])("rejects %s even alongside privacy consent", (optIn) => {
+    const label = `I agree to the privacy policy and ${optIn}`;
+    expect(planProfileAnswer({ ...checkbox, label }, profile)).toMatchObject({
+      answer: { value: { kind: "boolean", value: false } },
+    });
+    expect(planProfileAnswer(choice(label), profile)).toMatchObject({
+      answer: { value: { kind: "choice", optionIds: ["n"] } },
+    });
+  });
+  it("leaves work experience and background history questions to drafting", () => {
+    expect(planProfileAnswer(choice("Have you worked in marketing?"), profile)).toEqual({
+      kind: "draft",
+    });
+    expect(planProfileAnswer(choice("Have you failed a background check?"), profile)).toEqual({
+      kind: "draft",
+    });
+  });
+});
+
+describe("salary and private identifiers", () => {
+  const salary: FormField = {
+    key: "q",
+    label: "Desired salary",
+    kind: "text",
+    source: "page",
+    options: null,
+    required: true,
+  };
+  it.each([
+    ["$150,000 - $190,000", "Salary $100k–$120k", "170000"],
+    ["$160k–$200k", "", "180000"],
+    ["150,000 to 180,000", "", "165000"],
+    [null, "Serving 80,000 to 120,000 users. Annual base pay $150k to $180k.", "165000"],
+    [null, "3-5 years. Annual compensation USD 150000 to 190000 plus stock.", "170000"],
+    ["Competitive", "Range: $150,000.00 – $190,001.00 per year", "170001"],
+    [null, "2025-2026, $50–$65/hour", "Negotiable"],
+  ])("uses %s then %s", (salaryRange, description, text) => {
+    expect(planProfileAnswer(salary, profileWith({}), { salaryRange, description })).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text } },
+    });
+  });
+  it("uses a profile minimum and leaves numeric or unmatched choices to the model without a number", () => {
+    const minimum = profileWith({
+      discoveryRules: { minSalaryUsd: 145000 } as CandidateProfile["discoveryRules"],
+    });
+    expect(planProfileAnswer(salary, minimum)).toMatchObject({
+      answer: { value: { text: "145000" } },
+    });
+    expect(
+      planProfileAnswer({ ...salary, label: "Salary (numbers only)" }, profileWith({})),
+    ).toEqual({ kind: "draft" });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("salary", "Expected salary", [["a", "100k-200k"]]),
+        profileWith({}),
+      ),
+    ).toEqual({ kind: "draft" });
+  });
+  it.each([
+    "SSN",
+    "SIN",
+    "Tax ID",
+    "Driver’s license number",
+    "Passport number",
+    "DOB",
+    "Date of birth",
+  ])("keeps %s private", (label) => {
+    expect(planProfileAnswer({ ...salary, label }, profileWith({}))).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", origin: null, value: null },
+    });
+  });
+});

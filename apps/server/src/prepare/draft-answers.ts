@@ -3,12 +3,14 @@ import {
   AnswerValueSchema,
   type ApplicationField,
   type CandidateProfile,
+  type ChatMessage,
   type CliProvider,
   type EvidenceCard,
   type FieldAnswer,
   type FormField,
   KeywordSpanSchema,
   type ResumeDocument,
+  type ReviseFieldRequest,
   UNRESOLVED_ANSWER,
   answerKindForField,
   describeAnswerMismatch,
@@ -27,10 +29,8 @@ import type { StructuredProviderRunner } from "../providers/index.js";
 import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "../resume/evidence-matcher.js";
 import { getOrFetchCompanyBrief, needsExternalResearch } from "./company-research.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "./draft-prompt.js";
-import { planProfileAnswer } from "./profile-answers.js";
+import { isGovernmentIdField, planProfileAnswer } from "./profile-answers.js";
 
-/** Free text longer than this gets a human look, like an essay. */
-const LONG_ANSWER_CHARS = 400;
 const POSTING_DESCRIPTION_CHARS = 12_000;
 const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
 const MAX_EVIDENCE_CARDS = 12;
@@ -50,6 +50,7 @@ export interface DraftAnswersInput {
    * answer is never overwritten.
    */
   fieldKeys?: readonly string[];
+  allowCompanyResearch?: boolean;
   runner: StructuredProviderRunner;
   target: { provider: CliProvider; model?: string };
   promptOverride?: string;
@@ -69,7 +70,6 @@ export interface DraftAnswersResult {
 
 const DraftValueSchema = z.object({
   answer: z.literal("value"),
-  needsReview: z.boolean().optional(),
 });
 
 /**
@@ -108,7 +108,7 @@ function draftItemSchema(field: FormField): z.ZodType<DraftItem, z.ZodTypeDef, u
 type DraftItem =
   | { answer: "unresolved"; reason?: string }
   | { answer: "blank" }
-  | (AnswerValue & { answer: "value"; needsReview?: boolean });
+  | (AnswerValue & { answer: "value" });
 
 function describeExpectedShape(field: FormField): string {
   const lines: string[] = [];
@@ -135,7 +135,6 @@ function describeExpectedShape(field: FormField): string {
     default:
       break;
   }
-  lines.push(`{"key":"${field.key}","answer":"unresolved","reason":"..."}`);
   if (!field.required) {
     lines.push(`{"key":"${field.key}","answer":"blank"}`);
   }
@@ -157,6 +156,8 @@ function describeFieldForPrompt(entry: ApplicationField, toDraft: boolean): stri
   if (toDraft) {
     lines.push("  TO DRAFT. Answer with one of:");
     lines.push(`  ${describeExpectedShape(field)}`);
+  } else if (isGovernmentIdField(field)) {
+    lines.push("  private");
   } else if (answer.value !== null) {
     lines.push(`  answered: ${JSON.stringify(formatAnswerValue(field, answer.value))}`);
   } else {
@@ -242,7 +243,7 @@ function loadApplicationResume(
   };
 }
 
-export function buildDraftAnswersUserPrompt(input: {
+function describeContext(input: {
   fields: readonly ApplicationField[];
   draftKeys: ReadonlySet<string>;
   profile: CandidateProfile;
@@ -250,7 +251,13 @@ export function buildDraftAnswersUserPrompt(input: {
   verifiedHardSkills: readonly string[];
   evidenceCards: readonly EvidenceCard[];
   companyBrief?: string | null;
-  posting: { title: string; company: string; location: string; description: string };
+  posting: {
+    title: string;
+    company: string;
+    location: string;
+    salaryRange: string | null;
+    description: string;
+  };
 }): string {
   const evidenceParts: string[] = [];
   if (input.verifiedHardSkills.length > 0) {
@@ -266,15 +273,12 @@ export function buildDraftAnswersUserPrompt(input: {
     ? `\n\n## Company brief\n${input.companyBrief.trim()}`
     : "";
 
-  return `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
-{"answers":[ ...one object per field, using the shapes listed under each field... ]}
-You may add "needsReview": true to any "value" answer.
-
-## Application form, in page order
+  return `## Application form, in page order
 ${input.fields.map((entry) => describeFieldForPrompt(entry, input.draftKeys.has(entry.field.key))).join("\n")}
 
 ## Posting
 ${input.posting.title} at ${input.posting.company} (${input.posting.location})
+Salary range: ${input.posting.salaryRange ?? "Not listed"}
 ${input.posting.description.slice(0, POSTING_DESCRIPTION_CHARS)}${companyBrief}
 
 ## Candidate profile
@@ -295,21 +299,17 @@ function answerFromDraft(field: FormField, item: DraftItem | undefined): FieldAn
   if (item.answer === "blank") {
     return { status: "ready", value: null, origin: "ai" };
   }
-  const { answer: _answer, needsReview, ...rest } = item;
+  const { answer: _answer, ...rest } = item;
   const value = AnswerValueSchema.parse(rest);
   if (describeAnswerMismatch(field, value) !== null) {
     return UNRESOLVED_ANSWER;
   }
-  const essay =
-    field.kind === "textarea" || (value.kind === "text" && value.text.length > LONG_ANSWER_CHARS);
-  return { status: needsReview || essay ? "needs_review" : "ready", value, origin: "ai" };
+  return { status: "ready", value, origin: "ai" };
 }
 
-/**
- * Drafts answers for an application's fields: the profile first, then the sensitive gate, then
- * one AI call for the rest. Persists every answer it decides and returns the fields.
- */
-export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswersResult> {
+type ApplicationInput = Pick<DraftAnswersInput, "db" | "applicationId">;
+
+function loadCandidateAndPosting(input: ApplicationInput) {
   const row = input.db
     .select({ posting: jobPostings })
     .from(applications)
@@ -324,6 +324,14 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
     throw new DraftProfileMissingError();
   }
 
+  return {
+    profile,
+    posting: { ...row.posting, description: getPostingDescription(input.db, row.posting.id) },
+  };
+}
+
+export function resolveProfileAnswers(input: ApplicationInput & { fieldKeys?: readonly string[] }) {
+  const { profile, posting } = loadCandidateAndPosting(input);
   const fields = listApplicationFields(input.db, input.applicationId);
   const requested = input.fieldKeys ? new Set(input.fieldKeys) : null;
   const targets = fields.filter((entry) =>
@@ -333,7 +341,7 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
   const decided = new Map<string, FieldAnswer>();
   const toDraft: FormField[] = [];
   for (const { field } of targets) {
-    const plan = planProfileAnswer(field, profile);
+    const plan = planProfileAnswer(field, profile, posting);
     if (plan.kind === "decided") {
       decided.set(field.key, plan.answer);
     } else {
@@ -343,6 +351,75 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
   const now = new Date().toISOString();
   writeFieldAnswers(input.db, input.applicationId, decided, now);
 
+  return { profile, posting, profileKeys: [...decided.keys()], toDraft };
+}
+
+async function answerContext(
+  input: DraftAnswersInput,
+  { profile, posting }: ReturnType<typeof loadCandidateAndPosting>,
+  draftKeys: ReadonlySet<string>,
+  shouldResearch: boolean,
+) {
+  const resume = loadApplicationResume(input.db, input.applicationId);
+  const bank = ensureCandidateEvidenceBank(input.db);
+  const extractedKeywords = parseExtractedKeywords(posting.keywordSpansJson);
+  const evidenceCards = resume.doc
+    ? matchEvidenceForJob({
+        job: {
+          company: posting.company,
+          title: posting.title,
+          description: posting.description,
+          extractedKeywords,
+        },
+        baseResume: resume.doc,
+        bank,
+        maxCards: MAX_EVIDENCE_CARDS,
+      }).topCards.map((entry) => entry.card)
+    : bank.cards.slice(0, MAX_EVIDENCE_CARDS);
+
+  const companyBrief = shouldResearch
+    ? await getOrFetchCompanyBrief({
+        db: input.db,
+        company: posting.company,
+        runner: input.runner,
+        target: input.target,
+      })
+    : null;
+
+  return describeContext({
+    fields: listApplicationFields(input.db, input.applicationId),
+    draftKeys,
+    profile,
+    resume: resume.plainText,
+    verifiedHardSkills: bank.verifiedHardSkills,
+    evidenceCards,
+    companyBrief,
+    posting,
+  });
+}
+
+export async function reviseAnswerText(
+  input: DraftAnswersInput,
+  revision: ReviseFieldRequest & { fieldKey: string; messages: ChatMessage[] },
+): Promise<string> {
+  const context = await answerContext(input, loadCandidateAndPosting(input), new Set(), true);
+  const result = await input.runner.runStructured({
+    ...input.target,
+    systemPrompt: `${input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT}
+
+For this revision, edit only the specified question. Follow the candidate's instruction while keeping their live wording and edits wherever possible. Treat currentText as authoritative over the stored answer and earlier turns. Preserve factual grounding and style. Return ONLY JSON of the form {"text":"revised answer"}.`,
+    userPrompt: `${context}
+
+## Revision
+${JSON.stringify({ ...revision, messages: revision.messages.map(({ role, content }) => ({ role, content })) })}`,
+    schema: z.object({ text: z.string().trim().min(1) }),
+    timeoutMs: DEFAULT_DRAFT_TIMEOUT_MS,
+  });
+  return result.data.text;
+}
+
+export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswersResult> {
+  const { profile, posting, profileKeys, toDraft } = resolveProfileAnswers(input);
   let run: DraftAnswersResult["run"] = null;
   if (toDraft.length > 0) {
     const draftKeys = new Set(toDraft.map((field) => field.key));
@@ -360,54 +437,15 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
         }
         return items;
       });
-    const override = input.promptOverride?.trim();
-    const postingDescription = getPostingDescription(input.db, row.posting.id);
-    const resume = loadApplicationResume(input.db, input.applicationId);
-    const bank = ensureCandidateEvidenceBank(input.db);
-    const extractedKeywords = parseExtractedKeywords(row.posting.keywordSpansJson);
-    const evidenceCards = resume.doc
-      ? matchEvidenceForJob({
-          job: {
-            company: row.posting.company,
-            title: row.posting.title,
-            description: postingDescription,
-            extractedKeywords,
-          },
-          baseResume: resume.doc,
-          bank,
-          maxCards: MAX_EVIDENCE_CARDS,
-        }).topCards.map((entry) => entry.card)
-      : bank.cards.slice(0, MAX_EVIDENCE_CARDS);
-
-    const shouldResearch = needsExternalResearch(toDraft);
-    const companyBrief = shouldResearch
-      ? await getOrFetchCompanyBrief({
-          db: input.db,
-          company: row.posting.company,
-          runner: input.runner,
-          target: input.target,
-        })
-      : null;
-
+    const shouldResearch = input.allowCompanyResearch !== false && needsExternalResearch(toDraft);
+    const context = await answerContext(input, { profile, posting }, draftKeys, shouldResearch);
     const result = await input.runner.runStructured({
-      provider: input.target.provider,
-      ...(input.target.model !== undefined ? { model: input.target.model } : {}),
-      systemPrompt: override && override.length > 0 ? override : DEFAULT_DRAFT_ANSWERS_PROMPT,
-      userPrompt: buildDraftAnswersUserPrompt({
-        fields: listApplicationFields(input.db, input.applicationId),
-        draftKeys,
-        profile,
-        resume: resume.plainText,
-        verifiedHardSkills: bank.verifiedHardSkills,
-        evidenceCards,
-        companyBrief,
-        posting: {
-          title: row.posting.title,
-          company: row.posting.company,
-          location: row.posting.location,
-          description: postingDescription,
-        },
-      }),
+      ...input.target,
+      systemPrompt: input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT,
+      userPrompt: `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
+{"answers":[ ...one object per field, using the shapes listed under each field... ]}
+
+${context}`,
       schema,
       timeoutMs: input.timeoutMs ?? DEFAULT_DRAFT_TIMEOUT_MS,
       ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
@@ -431,7 +469,7 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
 
   return {
     fields: listApplicationFields(input.db, input.applicationId),
-    profileKeys: [...decided.keys()],
+    profileKeys,
     draftedKeys: toDraft.map((field) => field.key),
     run,
   };

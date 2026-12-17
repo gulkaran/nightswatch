@@ -316,7 +316,7 @@ const SALARY_PATTERN =
   /\b(salary|compensation|pay expectations?|expected pay|desired pay|pay range|rate expectations?|hourly rate)\b/;
 
 const GOVERNMENT_ID_PATTERN =
-  /\b(social security|ssn|social insurance|national insurance|(?<!country of )passport(?! (issuing )?(country|nationality))|driver s licen[cs]e|government (issued )?id|tax (id|number)|date of birth|birth ?date|dob)\b/;
+  /\b(social security|ssn|social insurance|sin|national insurance|(?<!country of )passport(?! (issuing )?(country|nationality))|driver(?: s|s)? licen[cs]e|government (issued )?id|tax (identification|id|number)|tin|date of birth|birth ?date|dob)\b/;
 
 const WORK_AUTHORIZATION_PATTERN =
   /\b(authori[sz]ed to work|work authori[sz]ation|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|permitted to work|work permit|citizen|citizenship)\b/;
@@ -334,7 +334,6 @@ const RESIDENCE_PATTERN =
 
 const SENSITIVE_PATTERNS = [
   EEO_PATTERN,
-  SALARY_PATTERN,
   GOVERNMENT_ID_PATTERN,
   WORK_AUTHORIZATION_PATTERN,
   SPONSORSHIP_PATTERN,
@@ -346,9 +345,11 @@ const SENSITIVE_PATTERNS = [
  * labels a compliance question "VeteranStatus"), and the field key (`veteran_status`).
  */
 function sensitivityTexts(field: FormField): string[] {
-  return [field.label, field.label.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"), field.key].map(
-    normalizeLabel,
-  );
+  return [
+    field.label,
+    field.label.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"),
+    field.key.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"),
+  ].map(normalizeLabel);
 }
 
 function mentions(field: FormField, pattern: RegExp): boolean {
@@ -752,6 +753,99 @@ function schoolAnswer(field: FormField, profile: CandidateProfile): ProfilePlan 
   return textAnswer(field, school);
 }
 
+export function isGovernmentIdField(field: FormField): boolean {
+  return mentions(field, GOVERNMENT_ID_PATTERN);
+}
+
+const EXCLUDED_CONSENT =
+  /\b(marketing|promo(?:s|tional|tions)?|newsletters?|talent (community|network|pool)|(?:future|other) (?:job |career |employment )?(?:opportunities|openings|roles|positions|alerts)|(?:job|career) alerts?|third part(?:y|ies))\b/;
+const CONSENT_TOPICS = [
+  /\b(privacy (policy|notice|statement|agreement|consent)|gdpr|data processing)\b/,
+  /\bprocess(ing)? (of )?((my|your|personal|candidate) )+(data|information)\b/,
+  /\bterms (of (service|use)|(and )?conditions)\b/,
+  /\b(ai|artificial intelligence|automated) (processing|screening|decision making|notice|tools?|assessment|consent)\b/,
+  /\b(use of|using|use)\b.*\b(ai|artificial intelligence)\b/,
+  /\b(sms|text messages?|recruit(er|ing|ment) (contact|updates?|communications?))\b/,
+  /\bcontact(ed)? (me )?(about|regarding) (my|this|your) application\b/,
+  /\bbackground (check|screening)s?\b/,
+];
+const ACKNOWLEDGEMENT =
+  /\b(consent|agree(?:ment)?|accept|acknowledg\w*|certif(?:y|ication)|confirm|understand|authorize|read|permission|opt in|receive)\b/;
+
+function consentAnswer(field: FormField, label: string): ProfilePlan | null {
+  if (field.kind !== "boolean" && !(field.kind === "single_choice" && isYesNoChoice(field)))
+    return null;
+  if (mentions(field, EXCLUDED_CONSENT)) {
+    if (
+      /\b(experience (in|with)|worked (in|with)|years of)\b/.test(label) &&
+      !ACKNOWLEDGEMENT.test(label)
+    )
+      return null;
+    return yesNoAnswer(field, false) ?? UNRESOLVED;
+  }
+  const accuracy =
+    /\b(information|answers|statements|application|details)\b/.test(label) &&
+    /\b(accurate|accuracy|correct|true|truthful|complete)\b/.test(label);
+  const topic = accuracy || CONSENT_TOPICS.some((pattern) => pattern.test(label));
+  if (!topic || /\b(opt out|do not|don t|decline|disagree)\b/.test(label)) return null;
+  if (
+    ACKNOWLEDGEMENT.test(label) ||
+    /^(?:candidate )?(?:privacy (?:policy|notice)|gdpr|terms of service|terms and conditions)$/.test(
+      label,
+    )
+  ) {
+    return yesNoAnswer(field, true);
+  }
+  return null;
+}
+
+interface SalaryContext {
+  salaryRange?: string | null;
+  description?: string;
+}
+
+function salaryMidpoint(input: string | null | undefined): number | null {
+  if (!input) return null;
+  const ranges =
+    /(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:USD|CAD)?\s*(?:[-–—]|to)\s*(?:(?:US|CA)?\$|USD|CAD)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k)?\b/gi;
+  for (const match of input.matchAll(ranges)) {
+    // A description can contain other large ranges before the compensation section.
+    const after = input.slice(match.index + match[0].length);
+    if (
+      /^\s*(?:users|customers|employees|requests|transactions|people|units|visitors)\b/i.test(after)
+    )
+      continue;
+    const lower = Number(match[1]?.replaceAll(",", ""));
+    const upper = Number(match[3]?.replaceAll(",", ""));
+    const low = lower * (match[2] || (match[4] && lower < 1000) ? 1000 : 1);
+    const high = upper * (match[4] ? 1000 : 1);
+    if (low >= 10_000 && high >= low && high <= 10_000_000) return Math.round((low + high) / 2);
+  }
+  return null;
+}
+
+function salaryAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: SalaryContext,
+): ProfilePlan {
+  const amount =
+    salaryMidpoint(posting?.salaryRange) ??
+    salaryMidpoint(posting?.description) ??
+    profile.discoveryRules?.minSalaryUsd;
+  if (amount != null) return textAnswer(field, String(amount));
+  if (
+    (field.kind === "text" || field.kind === "textarea") &&
+    !mentions(
+      field,
+      /\b(numeric|numbers? only|digits? only|whole number|integer|amount only|enter a number|in numbers)\b/,
+    )
+  ) {
+    return textAnswer(field, "Negotiable");
+  }
+  return DRAFT;
+}
+
 type Rule = (field: FormField, label: string, profile: CandidateProfile) => ProfilePlan | null;
 
 /** Profile rules in order. The first that recognizes a field decides it. */
@@ -827,8 +921,6 @@ const RULES: readonly Rule[] = [
       : null,
   (field, label, profile) =>
     RESIDENCE_PATTERN.test(label) ? residenceAnswer(field, label, profile) : null,
-  (field, label) =>
-    SALARY_PATTERN.test(label) || GOVERNMENT_ID_PATTERN.test(label) ? UNRESOLVED : null,
   (field, label, profile) => {
     if (!/\b(relocat\w*)\b/.test(label)) return null;
     const willing = yesNoKnown(profile.willingToRelocate);
@@ -844,8 +936,16 @@ const RULES: readonly Rule[] = [
  * Decides a field from the profile alone, with no AI. Sensitive fields the profile can't
  * answer come back unresolved; every other unrecognized field is handed to the AI draft.
  */
-export function planProfileAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
+export function planProfileAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: SalaryContext,
+): ProfilePlan {
+  if (isGovernmentIdField(field)) return UNRESOLVED;
   const label = normalizeLabel(field.label);
+  const consent = consentAnswer(field, label);
+  if (consent) return consent;
+  if (mentions(field, SALARY_PATTERN)) return salaryAnswer(field, profile, posting);
   for (const rule of RULES) {
     const plan = rule(field, label, profile);
     if (plan) {

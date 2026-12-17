@@ -1,6 +1,6 @@
 # Extension pairing and the engine API
 
-The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension can do five things. It checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
+The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
 
 ## Sub-features
 
@@ -19,6 +19,8 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
   - `unknown` is returned for anything else.
   - A careers page carrying only `?gh_jid=<id>` matches a Greenhouse posting with that job id on any board. So does the `.../embed/job_app?for=<board>&token=<id>` iframe.
   - A Workday apply URL matches its posting on the same host and site by the last path segment (`<Title>_<JRid>`). It can have any locale, any location segment, and a trailing `/apply/...`.
+- `ext-resolve` uses the same page fields as draft. POST them to `/api/extension/applications/<id>/resolve-profile` and confirm that `pendingAiKeys` contains the essay, the name is ready, and the provider probe logs no calls.
+- `ext-revise` sends `instruction` and `currentText` to `POST /api/extension/applications/<id>/fields/<fieldKey>/revise`. Verify the saved answer and both turns through the application detail and the same field's `GET .../chat`. Another field must have its own history.
 - `ext-draft`: `POST /api/extension/applications/<id>/draft` with `{"fields": FormField[]}` upserts the fields as `source: "page"`. It then runs `draftAnswers` only on the requested fields that have no answer yet, records a `draft_answers` trace step, emits `application.updated`, and returns those fields in request order.
   - Profile labels such as `Preferred first name` are answered from the profile with no model call.
   - Sending the same fields again makes no provider call.
@@ -50,7 +52,7 @@ Preconditions:
 The `manual-review` seed holds these applications:
 
 - `app-ramp-senior-fe` is Greenhouse posting `6210` on board `ramp`, with reason `unresolved_fields`.
-- `app-acme-senior-swe` is the Workday posting `https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041`, with reason `extension_required` (**Finish in your browser**). Its fields are the standard profile fields.
+- `app-acme-senior-swe` is the Workday posting `https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041`, with reason `extension_required` (**Finish in your browser**). It has no fields until the extension captures them.
 - Notion Ashby posting `8822` has no application.
 - `db:seed` writes a one-page PDF for every seeded tailored resume.
 
@@ -68,7 +70,7 @@ Steps:
   - `https://jobs.ashbyhq.com/notion/8822/application` returns `not_prepared` with `applicationId: null`.
   - `https://boards.greenhouse.io/ramp/jobs/9999999` returns `unknown`.
 - **Draft gap fields.** Under `sse-probe --timeout-ms 300000 --max-events 4 --trigger-cmd "<curl>"`, POST `{"fields":[{"key":"wd-preferred-first-name","label":"Preferred first name","kind":"text","required":false,"source":"page","options":null},{"key":"wd-why-acme","label":"Why do you want to build fleet software at Acme Robotics?","kind":"textarea","required":true,"source":"page","options":null}]}` to `/api/extension/applications/app-acme-senior-swe/draft`.
-  - The first field comes back `ready` with `origin: "profile"`. The second comes back `needs_review` with `origin: "ai"`.
+  - The first field comes back `ready` with `origin: "profile"`. The second comes back `ready` with `origin: "ai"`.
   - The probe captures `application.updated` for `app-acme-senior-swe`.
   - `GET /api/applications/app-acme-senior-swe` shows both fields with `source: "page"` and a new `draft_answers` trace step that names the routed provider.
   - Sending the same request again returns in milliseconds, and the trace step count stays the same.

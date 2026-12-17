@@ -1,9 +1,9 @@
 # Prepare
 
-Prepare gets one posting ready to submit. It captures the application form, extracts keywords, tailors the resume, and drafts a typed answer for every field. Jobs come from the **Prepare** buttons and, while Auto Prepare is on, from every new filter-passing posting a poll finds. A durable `prepare_jobs` queue runs at most two jobs at once and survives restarts. A prepared application moves to **Needs Your Action** with one of these reasons:
+Prepare gets one posting ready to submit. It extracts keywords and tailors the resume. On boards with a form API, it also captures the form and drafts typed answers. Jobs come from the **Prepare** buttons and, while Auto Prepare is on, from every new filter-passing posting a poll finds. A durable `prepare_jobs` queue runs at most two jobs at once and survives restarts. A prepared application moves to **Needs Your Action** with one of these reasons:
 
-- `review_before_submit` for automatic boards.
-- `extension_required` for assisted boards.
+- `review_before_submit` for boards with a form API.
+- `extension_required` for boards without a form API when Auto Submit does not take over.
 - `unresolved_fields` when a required field has no answer.
 
 Prepare never submits anything.
@@ -19,20 +19,20 @@ Prepare never submits anything.
   - A job that was `running` at shutdown goes back to `queued` on startup.
   - A `failed` job queues again on the next Prepare.
 - `prepare-stages` writes one trace step for each stage:
-  - `capture_form`.
+  - `capture_form` on boards with form APIs.
   - `extract_keywords`, `skipped` when the posting already has keyword spans.
   - `tailor_resume`, `skipped` when a tailored PDF exists.
-  - `draft_answers`.
+  - `draft_answers` on boards with form APIs, without company research.
 - `prepare-capture-form` decides where the form comes from:
   - Greenhouse is read with `?questions=true` plus the shared degree and discipline lists.
   - Ashby is read through its public GraphQL `ApiJobPosting`.
   - Workable is read through `/api/v1/jobs/<shortcode>/form`.
   - All three give fields `source: "api"` with the platform's option ids.
-  - Lever (no public questions) and assisted boards get the standard profile fields with `source: "profile"`.
+  - Lever and assisted boards skip capture and drafting. Expect no fields until the page is read.
 - `prepare-draft-answers` runs three passes, profile rules first:
   1. Profile rules answer contact, links, location, education, EEO (the decline option), work authorization, and sponsorship.
-  2. A sensitive gate stops EEO, salary, government ID, authorization, sponsorship, and residence questions from ever reaching the model. The profile answers them, or they stay `unresolved`.
-  3. One model call drafts the rest. It is limited to each choice field's option ids and may reply `unresolved`. Essays, and answers the model flags, become `needs_review`.
+  2. A sensitive gate stops EEO, government ID, authorization, sponsorship, and residence questions from ever reaching the model. The profile answers them, or they stay `unresolved`.
+  3. One model call drafts the rest. It is limited to each choice field's option ids and may reply `unresolved`. Every valid answer, including an essay, is ready.
 - `prepare-auto`: a poll after first sync queues each new passing posting while Auto Prepare is on and reports them in `queuedPrepareIds`. With Auto Prepare off, nothing is queued.
 - `prepare-ui` shows the job state in three places:
   - Each **Recent Findings** row has button `Prepare <title>` and a **Queued**, **Preparing**, or **Prepare failed** badge.

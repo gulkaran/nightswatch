@@ -7,7 +7,7 @@
 - `auto-settings-api` reads `settings.autoPrepare` and `settings.autoSubmit` from `GET /api/settings` and updates either one through `PATCH /api/settings`.
 - `auto-prepare-warning` opens the **Turn on Auto Prepare?** alert dialog when the **Auto Prepare** switch turns on. **Turn on Auto Prepare** saves it. **Cancel**, `Escape`, and a backdrop click leave it off and keep Settings open. Turning it off shows no dialog.
 - `auto-submit-toggle` turns **Auto Submit** on or off with no dialog, independent of **Auto Prepare**.
-- `auto-submit-handoff` queues a Submit Runner run with trigger `auto` when Prepare ends on an automatic board with Auto Submit on and no answer that needs review. With Auto Submit off, or with an answer to review, the application waits in Needs Your Input with reason `review_before_submit`. See [Submit Runner](./submit-runner.md).
+- `auto-submit-handoff` queues a Submit Runner run with trigger `auto` when Prepare ends on an automatic board with Auto Submit on. With Auto Submit off, the application waits in Needs Your Input with reason `review_before_submit`. See [Submit Runner](./submit-runner.md).
 - `auto-prepare-gate` makes a poll after first sync create applications and queue them for Prepare only while Auto Prepare is on. `POST /api/scan` reports them in `queuedPrepareIds`. With it off, new postings wait in **Recent Findings**, `queuedPrepareIds` is empty, and no model runs.
 
 ## How to get to it (user POV)

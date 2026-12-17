@@ -61,7 +61,7 @@ try {
     await page.reload();
     await salary.waitFor();
     if ((await salary.inputValue()) !== "$240k base") throw new Error("Lost the latest edit");
-    await button("Mark reviewed").waitFor();
+    if (await button("Mark reviewed").count()) throw new Error("Unexpected review button");
   } else if (action === "settings") {
     await button("Settings").click();
     await role("navigation", "Settings sections")
