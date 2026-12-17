@@ -25,6 +25,9 @@ describe("job page launcher", () => {
     ["careers.ibm.com/en_US/careers/JobDetail?jobId=120", "120"],
     ["jobs.uber.com/en/jobs/121", "121"],
     ["www.metacareers.com/profile/job_details/122", "122"],
+    ["www.metacareers.com/profile/create_application/122/", "122"],
+    ["atoz.amazon/en-us/jobs/job/117", "117"],
+    ["atoz.amazon/jobs/job/117", "117"],
   ])("recognizes %s", (path, expectedId) => {
     expect(launcherJob(new URL(`https://${path}`))).toBe(expectedId);
   });

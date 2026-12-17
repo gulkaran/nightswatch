@@ -206,6 +206,7 @@ describe("meta adapter", () => {
     const urls = [
       "https://www.metacareers.com/profile/job_details/1831885231359058/",
       "https://www.metacareers.com/profile/job_details/1831885231359058",
+      "https://www.metacareers.com/profile/create_application/1831885231359058/",
       "https://www.metacareers.com/jobs/1831885231359058/",
       "https://www.metacareers.com/v2/jobs/1831885231359058/",
       "https://metacareers.com/jobs/1831885231359058/",

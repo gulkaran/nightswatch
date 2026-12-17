@@ -308,6 +308,27 @@ it("verifies a tailored upload it attached, then rejects a same-name replacement
       ],
     };
 
+    const resume = input("resume");
+    resume.addEventListener(
+      "change",
+      () => {
+        currentFiles = [new File(["rejected"], "rejected.pdf")] as unknown as FileList;
+      },
+      { once: true },
+    );
+    const failed = await fillFrame(
+      document,
+      job,
+      {
+        tailored_resume: { name: "Ada-Resume.pdf", type: "application/pdf", base64: "YWJj" },
+      },
+      {},
+    );
+    const rejected = failed.reply.report?.fields.find((entry) => entry.field.key === "resume");
+    expect(rejected?.status).toBe("mismatch");
+    expect(rejected?.unverifiedFile).toBeUndefined();
+    currentFiles = [] as unknown as FileList;
+
     const { reply } = await fillFrame(
       document,
       job,

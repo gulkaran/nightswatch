@@ -130,12 +130,12 @@ describe("open trees and application fields", () => {
 });
 
 describe("file acceptance", () => {
-  function upload() {
-    const doc = page(
-      '<div class="dropzone"><div style="display:none"><input id="cv" type="file" accept=".pdf"></div><span>Drop a document</span><label for="cv">Resume *</label></div>',
-    );
+  function upload(
+    markup = '<div class="dropzone"><div style="display:none"><input id="cv" type="file" accept=".pdf"></div><span>Drop a document</span><label for="cv">Resume *</label></div>',
+  ) {
+    const doc = page(markup);
     const input = required(doc.querySelector<HTMLInputElement>("#cv"));
-    const zone = required(doc.querySelector<HTMLElement>(".dropzone"));
+    const zone = required(doc.querySelector<HTMLElement>(".dropzone, .field"));
     const config = plan(doc, { cv: resume });
     // jsdom has no DataTransfer. Exercise the browser path with a native setter and drag events.
     const win = required(doc.defaultView);
@@ -232,13 +232,70 @@ describe("file acceptance", () => {
     zone.querySelector("button")?.remove();
     expect(reported(check(config), "cv").status).toBe("mismatch");
   });
-  it("does not mistake a rejected filename for a successful upload", async () => {
+  it("attaches through a collapsed file input without invoking its picker", async () => {
+    const { input, zone, config } = upload(`<div class="field"><div><a>Attach resume</a></div>
+      <div style="display:none"><div><input type="file" id="cv"></div></div>
+      <div hidden><textarea></textarea></div></div>`);
+    const events: string[] = [];
+    for (const type of ["input", "change", "click"])
+      zone.addEventListener(type, () => events.push(type));
+    expect(reported(await fill(config), "cv").status).toBe("verified");
+    expect(events).toEqual(["input", "change"]);
+    expect(input.files?.[0]?.name).toBe(file.name);
+    expect(reported(check(config), "cv").status).toBe("verified");
+  });
+
+  it("uses only the file menu opened by the resume button", async () => {
+    const doc = page(`<section><h3 id="heading">Add Resume*</h3><div>
+      <button type="button" aria-haspopup="true" aria-labelledby="heading">Select</button>
+      </div></section>`);
+    doc.body.insertAdjacentHTML(
+      "beforeend",
+      '<div hidden><input type="file"></div><div hidden><input type="file"></div>',
+    );
+    const button = required(doc.querySelector("button"));
+    const picker = required(doc.querySelector<HTMLInputElement>('input[type="file"]'));
+    button.onclick = () => {
+      required(picker.parentElement).hidden = false;
+    };
+    const config = plan(doc, { "generic:resume": resume });
+    const assigned: HTMLInputElement[] = [];
+    config.actuator.setFiles = async (input, ref) => {
+      assigned.push(input);
+      required(button.parentElement).append(ref.name);
+      required(picker.parentElement).hidden = true;
+    };
+    expect(reported(await fill(config), "generic:resume").status).toBe("verified");
+    expect(assigned).toEqual([picker]);
+    expect(reported(check(config), "generic:resume").status).toBe("verified");
+  });
+
+  it("waits for a resume parser to clear and re-enable earlier controls", async () => {
+    const { input, doc } = upload('<div class="field"><input type="file" id="cv"></div>');
+    const first = required(doc.querySelector<HTMLInputElement>("[name=first]"));
+    input.onchange = () => {
+      first.disabled = true;
+      setTimeout(() => {
+        first.value = "";
+        first.disabled = false;
+      }, 45);
+    };
+    const config = plan(doc, { cv: resume, first: { kind: "text", text: "Ada" } });
+    expect(reported(await fill(config), "first").status).toBe("verified");
+    expect(first.value).toBe("Ada");
+  });
+
+  it.each([
+    "failed to upload",
+    "upload failed",
+    "error uploading",
+    "could not upload",
+    "unable to upload",
+    "upload error",
+  ])("rejects a filename accompanied by %s", async (message) => {
     const { input, zone, config } = upload();
     input.onchange = () =>
-      zone.insertAdjacentHTML(
-        "beforeend",
-        '<div role="alert">Upload failed for Ada-Resume.pdf</div>',
-      );
+      zone.insertAdjacentHTML("beforeend", `<div role="alert">Ada-Resume.pdf ${message}</div>`);
     expect(reported(await fill(config), "cv")).toMatchObject({
       status: "mismatch",
       observed: null,
@@ -427,3 +484,58 @@ describe("portals and location searches", () => {
     });
   });
 });
+
+it("uses the visible question above a placeholder aria-label", () => {
+  const doc = page(
+    '<div><span>Authorized to work? *</span><div><input role="combobox" name="work" aria-label="Select"></div></div>',
+  );
+  expect(extract(doc, layout)?.fields.at(-1)?.field).toMatchObject({
+    label: "Authorized to work?",
+    required: true,
+  });
+});
+
+it("reads a selected combobox with a transparent editor only while its container shows", () => {
+  const doc = page('<div><input role="combobox" name="city" aria-label="Location"></div>');
+  const config = plan(doc, { city: location });
+  const input = required(doc.querySelector<HTMLInputElement>("[name=city]"));
+  input.style.opacity = "0";
+  input.insertAdjacentHTML("beforebegin", '<span class="select__single-value">Toronto, ON</span>');
+  expect(reported(check(config), "city").status).toBe("verified");
+  required(input.parentElement).hidden = true;
+  expect(reported(check(config), "city").status).toBe("missing");
+});
+
+it("excludes sentinel options from available choices and from readback", () => {
+  const doc =
+    page(`<select name="choice" aria-label="Eligibility"><option value="resumator_no_selection">No answer</option>
+    <option value="-1">Please select...</option><option value="0">---</option><option value="1">Yes</option></select>`);
+  const config = plan(doc, { choice: { kind: "choice", optionIds: ["1"] } });
+  expect(reported(check(config), "choice")).toMatchObject({
+    field: { options: { mode: "static", options: [{ id: "1", label: "Yes" }] } },
+    observed: null,
+    status: "mismatch",
+  });
+});
+
+it.each(["USA", "U.S.A."])(
+  "picks the exact city inside an existing nested suggestion list (%s)",
+  async (country) => {
+    const doc = page(
+      '<div><div><input name="city" aria-label="Current location"></div><div class="dropdown-container"><div class="dropdown-results"></div></div></div>',
+    );
+    const input = required(doc.querySelector<HTMLInputElement>("[name=city]"));
+    const list = required(doc.querySelector<HTMLElement>(".dropdown-results"));
+    const picked = `San Francisco, CA, ${country}`;
+    input.oninput = () => {
+      list.innerHTML = `<div class="dropdown-location">South San Francisco, CA, USA</div><div class="dropdown-location">${picked}</div>`;
+      list.lastElementChild?.addEventListener("click", () => {
+        input.value = picked;
+        list.parentElement?.remove();
+      });
+    };
+    const config = plan(doc, { city: { kind: "text", text: "San Francisco, CA" } });
+    expect(reported(await fill(config), "city").status).toBe("verified");
+    expect(input.value).toBe(picked);
+  },
+);
