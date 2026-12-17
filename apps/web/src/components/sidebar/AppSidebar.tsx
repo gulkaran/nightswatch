@@ -43,17 +43,16 @@ function matchesSidebarCriteria(
 
 export function AppSidebar({
   onOpenSettings,
-  onOpenGmail,
 }: {
   onOpenSettings?: () => void;
-  onOpenGmail?: () => void;
 } = {}) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const navigate = useNavigate();
+  const gmailActive = pathname === "/gmail";
   const usageActive = pathname === "/usage";
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
-    if (!usageActive) return;
+    if (!usageActive && !gmailActive) return;
     const narrow = window.matchMedia("(max-width: 640px)");
     const collapseIfNarrow = () => {
       if (narrow.matches) setCollapsed(true);
@@ -61,7 +60,7 @@ export function AppSidebar({
     collapseIfNarrow();
     narrow.addEventListener("change", collapseIfNarrow);
     return () => narrow.removeEventListener("change", collapseIfNarrow);
-  }, [usageActive]);
+  }, [usageActive, gmailActive]);
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
   const [searchTerm, setSearchTerm] = useState("");
@@ -184,7 +183,8 @@ export function AppSidebar({
       <SidebarDock
         collapsed={collapsed}
         onOpenSettings={onOpenSettings}
-        onOpenGmail={onOpenGmail}
+        gmailActive={gmailActive}
+        onOpenGmail={() => void navigate({ to: "/gmail" })}
         usageActive={usageActive}
         onOpenUsage={() => void navigate({ to: "/usage" })}
       />

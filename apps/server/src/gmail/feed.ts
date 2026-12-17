@@ -11,6 +11,8 @@ import { asc, desc, eq, isNotNull } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { applications, gmailEvents, gmailMessages, jobPostings } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
+import { gmailAlert } from "../notifications/format.js";
+import { enqueue } from "../notifications/service.js";
 import { getAppSettings } from "../settings/index.js";
 import { type analyze, canMatchSubmission } from "./rules.js";
 
@@ -79,6 +81,14 @@ export function gmailFeed(db: AppDatabase) {
     }))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
   return GmailFeedSchema.parse({ messages, applications: candidates(db) });
+}
+
+export function getGmailUpdates(db: AppDatabase, limit: number) {
+  const { messages, applications } = gmailFeed(db);
+  const byId = new Map(applications.map((a) => [a.id, a]));
+  return messages
+    .slice(0, limit)
+    .map((m) => ({ ...m, application: m.applicationId ? byId.get(m.applicationId) : null }));
 }
 
 export function threadLinks(db: AppDatabase, account: string) {
@@ -209,6 +219,8 @@ export function ingest(db: AppDatabase, bus: EventBus, account: string, incoming
       const app = apps.find(
         (a) => a.id === applicationId && canMatchSubmission(a.submittedAt, receivedAt, category),
       );
+      const draft = gmailAlert({ messageId, sender, subject, snippet, category }, app);
+      if (draft) enqueue(tx, draft);
       const review =
         !app || category === "unknown" || category === "rejection" || category === "offer";
       tx.insert(gmailEvents)
