@@ -46,6 +46,7 @@ afterEach(async () => {
 
 function createHarness(
   options: {
+    host?: string;
     auth?: ServerConfig["auth"];
     extensionId?: string;
     onRevision?: () => Promise<void>;
@@ -110,7 +111,7 @@ function createHarness(
   };
   const eventBus = new EventBus();
   const config: ServerConfig = {
-    host: "127.0.0.1",
+    host: options.host ?? "127.0.0.1",
     port: 3000,
     dataDir,
     dbPath: ":memory:",
@@ -385,6 +386,106 @@ describe("extension pairing and origin guard", () => {
 });
 
 describe("extension engine API", () => {
+  it("suggests a direct engine only for a proxy on a different loopback port", async () => {
+    const { app } = createHarness();
+    const headers = { Host: "localhost:5173", "Content-Type": "application/json" };
+    const issued = ExtensionPairingCodeSchema.parse(
+      await (
+        await app.request("/api/connections/extensions/pairing-code", { method: "POST", headers })
+      ).json(),
+    );
+    expect(issued.engineUrl).toBe("http://127.0.0.1:3000");
+    const paired = PairExtensionResponseSchema.parse(
+      await (
+        await app.request("/api/extension/pair", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ code: issued.code, deviceName: "test" }),
+        })
+      ).json(),
+    );
+    expect(paired.engineUrl).toBe(issued.engineUrl);
+    const status = async (host: string, forwarded?: string) => {
+      const response = await app.request("/api/extension/status", {
+        headers: {
+          Host: host,
+          Authorization: `Bearer ${paired.token}`,
+          ...(forwarded && { "X-Forwarded-Host": forwarded }),
+        },
+      });
+      return ExtensionStatusResponseSchema.parse(await response.json()).engineUrl;
+    };
+    expect(await status("[::1]:5173")).toBe(issued.engineUrl);
+    expect(await status("127.0.0.1:3000", "localhost:5173")).toBe(issued.engineUrl);
+    expect(await status("localhost:3000")).toBeUndefined();
+    expect(await status("localhost:5173", "machine.ts.net")).toBeUndefined();
+    expect(await status("nightswatch:5173")).toBeUndefined();
+    expect(await status("100.68.1.2:5173")).toBeUndefined();
+    const docker = createHarness({ host: "0.0.0.0" });
+    expect(
+      await (
+        await docker.app.request("/api/connections/extensions/pairing-code", {
+          method: "POST",
+          headers,
+        })
+      ).json(),
+    ).not.toHaveProperty("engineUrl");
+  });
+
+  it("recovers a prepared tab by origin and a submitted tab by its indexed receipt URL", async () => {
+    const { pair, extensionRequest, match, handle, events } = createHarness();
+    const { token } = await pair();
+    const applicationId = "app-acme-senior-swe";
+    const expected = { match: "prepared", application: { id: applicationId } };
+    const hinted = async (tabUrl: string, id = applicationId) =>
+      (
+        await extensionRequest("/api/extension/match", {
+          token,
+          body: { tabUrl, applicationId: id },
+        })
+      ).json();
+    const receipt = "https://acme.wd5.myworkdayjobs.com/External_Careers/thank-you";
+    expect(await hinted(receipt)).toMatchObject(expected);
+    expect(await hinted(receipt, "not-an-application")).toEqual({ match: "unknown" });
+    expect(await hinted("https://unrelated.example/thank-you")).toEqual({ match: "unknown" });
+    expect(await hinted(WORKDAY_APPLY_TAB.replace("JR2041", "JR9999"))).toEqual({
+      match: "unknown",
+    });
+    expect(
+      await match(
+        token,
+        "https://job-boards.greenhouse.io/ramp/jobs/6210/apply/confirmation/?src=site",
+      ),
+    ).toMatchObject({ application: { id: "app-ramp-senior-fe" } });
+    const submit = async (confirmationUrl?: string) => {
+      const res = await extensionRequest(`/api/extension/applications/${applicationId}/submitted`, {
+        token,
+        body: { reports: [], confirmationUrl },
+      });
+      expect(res.status).toBe(200);
+      return MarkSubmittedResponseSchema.parse(await res.json()).application;
+    };
+    const submitted = await submit();
+    expect(submitted.status).toBe("submitted");
+    const url = "https://careers.example.com/receipt";
+    expect(await submit(`${url}/?tracking=private#top`)).toEqual(submitted);
+    expect(await submit("https://another.example/success")).toEqual(submitted);
+    expect(
+      handle.sqlite
+        .prepare("SELECT confirmation_url FROM applications WHERE id = ?")
+        .get(applicationId),
+    ).toEqual({ confirmation_url: url });
+    expect(handle.sqlite.pragma("index_list(applications)")).toContainEqual(
+      expect.objectContaining({ name: "idx_applications_confirmation_url" }),
+    );
+    expect(await match(token, `${url}?via=reload`)).toMatchObject({
+      ...expected,
+      application: submitted,
+    });
+    expect(await hinted(receipt)).toMatchObject({ ...expected, application: submitted });
+    expect(events.filter((event) => event.type === "application.updated")).toHaveLength(1);
+  });
+
   it("matches a careers page embedding Greenhouse by gh_jid, and its job_app iframe", async () => {
     const { pair, match } = createHarness();
     const { token } = await pair();

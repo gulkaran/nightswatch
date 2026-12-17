@@ -91,7 +91,7 @@ async function loadPlaywright(spec) {
 }
 
 /** Captures the instance's SSE frames until `stop()`, for the live update a step causes. */
-function openSse(baseUrl) {
+export function openSse(baseUrl) {
   const frames = [];
   const controller = new AbortController();
   const done = (async () => {
@@ -539,4 +539,4 @@ async function main() {
   }
 }
 
-await main();
+if (import.meta.main) await main();

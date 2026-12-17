@@ -45,16 +45,18 @@ These daemon rules also apply.
 
 The Nightswatch Chrome extension (`apps/extension`) fills prepared applications in your own browser. It holds no AI and no database. It reads and writes only through the Nightswatch server.
 
-1. In Nightswatch, open **Settings > Connections > Browser extension** and press **Pair extension**. Nightswatch shows a one-time code that expires after 10 minutes.
+1. In Nightswatch, open **Settings > Connections > Browser extension** and press **Pair extension**. Nightswatch shows the engine address and a one-time code that expires after 10 minutes.
 2. In the extension's options page, enter the Nightswatch address, the code, and a name for this browser, then press **Pair**.
-3. Open a prepared posting and click the toolbar button. A side panel opens for that tab.
+3. Open a prepared posting. The panel opens automatically on recognized job pages. Click the toolbar button to reopen it.
 
 The side panel matches the tab, and every frame in it, to a posting Nightswatch stored. For a prepared application, it lists the step's required fields and has four buttons.
 
 - **Autofill** fills the form with the stored answers. Each field scrolls into view and is outlined as it fills. A field with no answer is outlined in amber and never guessed.
 - **Draft missing answers** asks Nightswatch to draft the fields on the page that Prepare never saw, then fills them.
 - **Attach resume** sets the tailored resume PDF on the page's upload field.
-- **Mark as Submitted** records the application as submitted, with what each field held. Press it after you press the employer's submit button.
+- **Mark as Submitted** records an application you already sent if the extension missed the employer’s confirmation. It also works after a reload when no fill reports remain.
+
+After you press Submit, the extension watches for a confirmation page or a visible receipt replacing the form. It records the submission and shows a green **Submitted** check when you reopen the posting or receipt. During a temporary connection loss, the panel keeps your current view and shows **Reconnecting to Nightswatch…** after two missed checks.
 
 The extension never presses the employer's submit button. **Settings > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
 

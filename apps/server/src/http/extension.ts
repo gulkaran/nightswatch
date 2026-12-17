@@ -51,6 +51,22 @@ export interface ExtensionApiDependencies {
   prepareDeps: PrepareDependencies;
 }
 
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/** Vite preserves Host. A reverse proxy may instead forward the original authority. */
+export function directEngineUrl(c: Context, config: ServerConfig): string | undefined {
+  if (!LOOPBACK.has(config.host)) return;
+  const host = c.req.header("Host") ?? new URL(c.req.url).host;
+  const forwarded = c.req.header("X-Forwarded-Host");
+  const addresses = [host, ...(forwarded?.split(",") ?? [])].map((value) =>
+    URL.parse(`http://${value.trim()}`),
+  );
+  if (addresses.some((url) => !url || !LOOPBACK.has(url.hostname))) return;
+  const port = addresses.at(-1)?.port;
+  if (!port || Number(port) === config.port) return;
+  return `http://${config.host === "::1" ? "[::1]" : config.host}:${config.port}`;
+}
+
 function isAllowedOrigin(origin: string, extensionId: string | null): boolean {
   return extensionId === null
     ? ANY_EXTENSION_ORIGIN.test(origin)
@@ -175,7 +191,10 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (!paired) {
       return c.json({ error: "This pairing code is wrong, used, or expired" }, 401);
     }
-    return c.json(PairExtensionResponseSchema.parse(paired), 201);
+    return c.json(
+      PairExtensionResponseSchema.parse({ ...paired, engineUrl: directEngineUrl(c, config) }),
+      201,
+    );
   });
 
   // The extension polls this to show a live connection: the guard has already checked the token.
@@ -184,7 +203,10 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (!extension) {
       return c.json({ error: "This extension token isn't paired" }, 401);
     }
-    return c.json(ExtensionStatusResponseSchema.parse({ extension }), 200);
+    return c.json(
+      ExtensionStatusResponseSchema.parse({ extension, engineUrl: directEngineUrl(c, config) }),
+      200,
+    );
   });
 
   app.post(`${EXTENSION_API_PREFIX}match`, async (c) => {
@@ -192,7 +214,15 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (!body.ok) {
       return body.response;
     }
-    return c.json(matchTab(db, config.dataDir, [body.data.tabUrl, ...body.data.frameUrls]), 200);
+    return c.json(
+      matchTab(
+        db,
+        config.dataDir,
+        [body.data.tabUrl, ...body.data.frameUrls],
+        body.data.applicationId,
+      ),
+      200,
+    );
   });
 
   for (const action of ["resolve-profile", "draft"] as const) {
@@ -249,7 +279,13 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (!body.ok) {
       return body.response;
     }
-    const error = markSubmitted(c, prepareDeps, applicationId, body.data.reports);
+    const error = markSubmitted(
+      c,
+      prepareDeps,
+      applicationId,
+      body.data.reports,
+      body.data.confirmationUrl,
+    );
     if (error) return error;
     return c.json(
       MarkSubmittedResponseSchema.parse({

@@ -8,8 +8,12 @@ export function markSubmitted(
   deps: PrepareDependencies,
   applicationId: string,
   reports: readonly FillReport[],
+  confirmationUrl?: string,
 ) {
-  const result = recordSubmission(deps.db, applicationId, reports, { from: "needs_input" });
+  const result = recordSubmission(deps.db, applicationId, reports, {
+    from: "needs_input",
+    confirmationUrl,
+  });
   switch (result.kind) {
     case "not_found":
       return c.json({ error: "Application not found" }, 404);

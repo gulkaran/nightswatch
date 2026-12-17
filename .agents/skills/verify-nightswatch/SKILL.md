@@ -122,7 +122,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - The **Settings** button in the sidebar dock opens Settings. **Connections** holds the **Job boards** section with searchbox `Search boards`, field `Add a board`, button `Harvest boards`, and row buttons named `<Action> <Company>`.
 - **General** holds the **Applications** section with switches `Auto Prepare` and `Auto Submit`. Turning `Auto Prepare` on opens alertdialog `Turn on Auto Prepare?` with buttons `Cancel` and `Turn on Auto Prepare`.
 - **Connections** also holds the **Company logos** section with field `logo.dev publishable key`, buttons `Save` and `Clear`, and a **Using logo.dev** or **Using Hunter (free)** badge.
-- **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
+- **Connections** also holds the **Browser extension** section with button `Pair extension`, then output `Nightswatch address` with button `Copy Nightswatch address`, output `Pairing code` with buttons `Copy pairing code` and `New code`, and a row button `Revoke <deviceName>` for each paired browser.
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, each row has buttons `Prepare <title>` and `Dismiss <title>`, and each company header has button `Dismiss company <company>`. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
@@ -134,6 +134,12 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 
 - The options page (`chrome-extension://<id>/options.html`) has fields `Nightswatch address`, `Pairing code`, and `This browser's name`, buttons `Pair` and `Forget this pairing`, and status `#connection-status`.
 - The embedded Nightswatch frame shows **Prepare Application** or **Autofill**. Verify **Autofilling…** with its inline spinner, automatic drafting, DOM values, missing fields, the PDF preview, and **Mark as Submitted**.
+
+For [proxy pairing, reconnects and receipt reloads](features/extension.md#connection-and-confirmation-fixtures), use a fresh isolated `manual-review` seed. Set `CHROMIUM` to the Chrome for Testing executable. This driver only submits local fixtures.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR" "$EVIDENCE_DIR/receipts" "$CHROMIUM"
+```
 
 ### HTTP API and SSE stream
 

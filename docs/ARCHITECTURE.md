@@ -199,19 +199,21 @@ Pairing trades a one-time code for a long-lived token.
 3. Every other extension route needs `Authorization: Bearer <token>`, whatever `NIGHTSWATCH_AUTH_MODE` is. A revoked or unknown token gets HTTP `401`. Each use stamps `last_used_at`.
 4. `GET /api/connections/extensions` lists paired browsers, and `DELETE /api/connections/extensions/:id` revokes one at once.
 
+When the web app proxies requests from another loopback port, the pairing code, pair and status responses include the direct `engineUrl`. The extension checks its token there before saving the new address. Remote origins keep the address entered by the user.
+
 A request that carries an `Origin` header must come from a `chrome-extension://` origin, or HTTP `403` refuses it before any handler runs. With `NIGHTSWATCH_EXTENSION_ID` set to a 32-letter Chrome extension id, only that extension's origin passes. The guard answers CORS preflight for the extension origin.
 
 The engine API has these routes.
 
 - `GET /api/extension/status` returns the paired browser for the token (`ExtensionStatusResponseSchema`).
-- `POST /api/extension/match` takes the tab URL and every frame URL (`MatchTabRequestSchema`) and parses each with its board's URL parser. It answers `prepared` with the application, its fields, the resume path, and the contact profile, `not_prepared` with the Prepare job status, or `unknown`. `prepared` covers an application in `needs_input` and one already submitted.
+- `POST /api/extension/match` takes the tab URL and every frame URL (`MatchTabRequestSchema`) and parses each with its board's URL parser after trimming application and confirmation suffixes. If no posting matches, it checks the indexed `applications.confirmation_url`, then an optional `applicationId` for a prepared or submitted posting on the same origin. It answers `prepared` with the application, its fields, the resume path, and the contact profile, `not_prepared` with the Prepare job status, or `unknown`. `prepared` covers an application in `needs_input` and one already submitted.
 - `POST /api/extension/applications/:id/resolve-profile` stores page fields, resolves unanswered questions without model calls, and returns the requested fields plus `pendingAiKeys`.
 - `POST /api/extension/applications/:id/fields/:fieldKey/revise` revises the live `currentText` per the user's `instruction`. It saves both turns with the ready text answer and returns `{text, answer, messages}`. `GET /api/extension/applications/:id/fields/:fieldKey/chat` returns that question's messages.
 - `POST /api/extension/applications/:id/draft` stores the page fields it is sent and drafts the ones nobody has answered (`DraftPageFieldsRequestSchema`). It returns HTTP `409` for a read-only application.
 - `GET /api/extension/applications/:id/resume.pdf` serves the tailored resume PDF.
-- `POST /api/extension/applications/:id/submitted` records the submission from the fill report of every frame and form step (`MarkSubmittedRequestSchema`). It accepts only an application in `needs_input`, and recording it again changes nothing.
+- `POST /api/extension/applications/:id/submitted` records the submission from the fill report of every frame and form step (`MarkSubmittedRequestSchema`). It accepts an empty report list for manual confirmation after a reload. The first call moves a `needs_input` application to `submitted`. A retry can supply a missing `confirmationUrl` without changing the original timestamp or field values.
 
-In the extension, the service worker owns each tab's frames and runs one task per tab at a time, so a read never races a fill. The content script in each frame runs the Form Driver with a DOM `Actuator` and announces when a frame's number of form controls changes. The service worker keeps each form step's fill report in `chrome.storage.session`. The side panel binds to one tab and sends that tab's reports with **Mark as Submitted**. When a page ignores a resume set through a `DataTransfer`, the service worker sets the file through `chrome.debugger` with `DOM.setFileInputFiles`.
+In the extension, the service worker owns each tab's frames and runs one task per tab at a time, so a read never races a fill. The content script in each frame runs the Form Driver with a DOM `Actuator` and announces when a frame's number of form controls changes. The service worker keeps each step’s reports and the tab’s application binding in `chrome.storage.session`. A submit intent starts a 60-second window for navigation events, DOM changes and alarm checks to detect a confirmation. Both automatic and manual submission send the reports and confirmation URL to the engine. The launcher checks up to 200 recent posting and receipt URLs in `chrome.storage.local` so it can reopen the panel after a restart. When a page ignores a resume set through a `DataTransfer`, the service worker sets the file through `chrome.debugger` with `DOM.setFileInputFiles`.
 
 ## Findings and match scores
 

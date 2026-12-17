@@ -192,7 +192,7 @@ import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { readPlans } from "../usage/plans.js";
 import { getProviderUsageMetrics, usageReport } from "../usage/report.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
-import { mountExtensionApi } from "./extension.js";
+import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
 import { markSubmitted } from "./submitted.js";
@@ -1579,7 +1579,13 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   });
 
   app.post("/api/connections/extensions/pairing-code", (c) => {
-    return c.json(ExtensionPairingCodeSchema.parse(createPairingCode(db)), 201);
+    return c.json(
+      ExtensionPairingCodeSchema.parse({
+        ...createPairingCode(db),
+        engineUrl: directEngineUrl(c, config),
+      }),
+      201,
+    );
   });
 
   app.delete("/api/connections/extensions/:id", (c) => {

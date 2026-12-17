@@ -49,6 +49,7 @@ export interface TabForms {
 
 /** A tab's address and the address of every frame in it, for matching to a posting. */
 export interface TabUrls {
+  applicationId?: string;
   tabUrl: string;
   frameUrls: string[];
 }
@@ -83,12 +84,23 @@ export type FrameAttach =
 /** Requests the side panel sends the service worker, which owns every tab's frames. */
 export type PanelRequest =
   | { kind: "tab.urls"; tabId: number }
+  | {
+      kind: "tab.bind";
+      tabId: number;
+      tabUrl: string;
+      applicationId: string;
+      source: SourceId;
+      submitted: boolean;
+    }
+  | { kind: "tab.submit"; tabId: number; applicationId: string; confirmationUrl: string }
   | { kind: "tab.read"; tabId: number; job: FrameJob }
   | { kind: "tab.fill"; tabId: number; job: FrameJob; files: WireFiles; draft: boolean }
   | { kind: "tab.attach"; tabId: number; job: FrameJob; file: WireFile };
 
 export interface PanelResponses {
   "tab.urls": TabUrls;
+  "tab.bind": null;
+  "tab.submit": null;
   "tab.read": TabForms;
   "tab.fill": TabForms;
   "tab.attach": AttachResult;
@@ -120,15 +132,19 @@ export interface FrameResponses {
 /** What a content script tells the extension on its own. */
 export type FrameEvent =
   | { kind: "frame.tab" }
+  | { kind: "frame.lookup"; url: string }
+  | { kind: "frame.confirmed" }
   /** The number of form controls changed: a step or a conditional question appeared. */
   | { kind: "frame.controls_changed" }
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
   /** The person pressed the employer's submit: the form as it was sent. */
-  | { kind: "frame.submitting"; applicationId: string; source: SourceId; report: FillReport }
+  | { kind: "frame.submitting"; applicationId?: string; report: FillReport | null }
   | { kind: "frame.draft"; applicationId: string; fields: FormField[] };
 
 export interface FrameEventResponses {
   "frame.tab": number;
+  "frame.lookup": string | null;
+  "frame.confirmed": null;
   "frame.controls_changed": null;
   "frame.step": null;
   "frame.submitting": null;

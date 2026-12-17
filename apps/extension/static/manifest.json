@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Fills the job applications Nightswatch prepared, in your own browser.",
   "minimum_chrome_version": "125",
-  "permissions": ["debugger", "downloads", "storage", "webNavigation"],
+  "permissions": ["alarms", "debugger", "downloads", "storage", "webNavigation"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_title": "Open Nightswatch" },

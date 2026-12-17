@@ -31,8 +31,10 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
 - `ext-submitted`: `POST /api/extension/applications/<id>/submitted` with `{"reports": FillReport[]}` stores each field's `observed` value as its `submittedValue`. A field that appears in several reports keeps the value of the last report that renders it. A `missing` entry, a stored field that report's page doesn't render, never overwrites a value an earlier step sent. A reported field the application doesn't store is added with `source: "page"` and no answer.
   - The application moves to `submitted`, which locks its fields and resume, and `application.updated` is emitted.
   - A dismissed posting is restored, and `postings.dismissal_changed` is emitted with `dismissedAt: null`.
-  - Repeating the call on a submitted application returns HTTP `200` and changes nothing.
-  - Any status other than `needs_input` returns HTTP `409`. An unknown id returns `404`.
+  - Repeating the call on a submitted application returns HTTP `200`. A retry can fill a missing confirmation URL while preserving the submitted values and timestamp.
+  - Any status other than `needs_input` or `submitted` returns HTTP `409`. An unknown id returns `404`.
+- `ext-direct`: through a loopback proxy, the code, pair and status responses include the direct `engineUrl`. See the [connection and confirmation fixtures](./extension.md#connection-and-confirmation-fixtures) for the browser check.
+- `ext-receipt`: a submitted request accepts `reports: []` and an optional `confirmationUrl`. SQLite stores its normalized URL without tracking parameters or fragments. A tab without a posting ID can match the stored receipt.
 - `ext-settings`: the **Browser extension** section in **Settings > Connections** shows the code, polls the list every 2 seconds while the code is showing, and hides the code once a new browser pairs or the code expires. Each paired browser gets a row reading `Paired <when>. Last used <when>.` with a **Revoke** button.
 
 ## How to get to it (user POV)
