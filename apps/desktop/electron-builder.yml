@@ -1,0 +1,9 @@
+appId: com.nightswatch.desktop
+productName: Nightswatch
+directories:
+  output: release
+files:
+  - dist/**
+  - "!dist/*.test.js"
+mac:
+  target: dmg
