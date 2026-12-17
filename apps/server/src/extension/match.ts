@@ -11,7 +11,8 @@ import {
   deriveCompanyDomain,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
-import { and, eq, or, sql } from "drizzle-orm";
+import { submissionUrl } from "@nightswatch/shared/submission-url";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import { TENANTS } from "../ats/tenants/index.js";
 import { type PostingRef, parsePostingRef, workdayJobKey } from "../ats/url-parser.js";
 import type { AppDatabase } from "../db/client.js";
@@ -40,16 +41,8 @@ function extensionLogoUrl(company: string, logoUrl: string | null): string | nul
   return domain.success ? `/api/extension/logos/${domain.data}` : null;
 }
 
-/** The stored posting a URL's ref names, checked against the board when the URL names one. */
-function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
-  // A Workday tab may carry any location segment, so only the job's last segment must agree.
-  const suffix = ref.source === "workday" ? `/${workdayJobKey(ref.externalId)}` : null;
-  // Multi-tenant adapters in TENANTS qualify externalId as `${boardToken.toLowerCase()}:${id}`.
-  const qualifiedExternalId =
-    ref.boardToken !== null && ref.source in TENANTS
-      ? `${ref.boardToken.toLowerCase()}:${ref.externalId}`
-      : null;
-  const rows = db
+function postingQuery(db: AppDatabase) {
+  return db
     .select({
       id: jobPostings.id,
       source: jobPostings.source,
@@ -64,7 +57,19 @@ function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
       boardToken: boards.boardToken,
     })
     .from(jobPostings)
-    .leftJoin(boards, eq(jobPostings.boardId, boards.id))
+    .leftJoin(boards, eq(jobPostings.boardId, boards.id));
+}
+
+/** The stored posting a URL's ref names, checked against the board when the URL names one. */
+function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
+  // A Workday tab may carry any location segment, so only the job's last segment must agree.
+  const suffix = ref.source === "workday" ? `/${workdayJobKey(ref.externalId)}` : null;
+  // Multi-tenant adapters in TENANTS qualify externalId as `${boardToken.toLowerCase()}:${id}`.
+  const qualifiedExternalId =
+    ref.boardToken !== null && ref.source in TENANTS
+      ? `${ref.boardToken.toLowerCase()}:${ref.externalId}`
+      : null;
+  const rows = postingQuery(db)
     .where(
       and(
         eq(jobPostings.source, ref.source),
@@ -87,7 +92,10 @@ function findPosting(db: AppDatabase, ref: PostingRef): MatchedPosting | null {
       token.toLowerCase() === ref.boardToken.toLowerCase()
     );
   });
-  if (!match) return null;
+  return match ? matchedPosting(match) : null;
+}
+
+function matchedPosting(match: { company: string; companyLogoUrl: string | null }): MatchedPosting {
   return MatchedPostingSchema.parse({
     ...match,
     companyLogoUrl: extensionLogoUrl(match.company, match.companyLogoUrl),
@@ -121,43 +129,73 @@ export function loadExtensionApplication(
   });
 }
 
-/**
- * Finds the posting a browser tab shows. The tab URL is tried first, then each frame, through
- * the board's own URL parser, so a careers page embedding Greenhouse and a Workday apply step
- * both resolve to the posting Nightswatch stored.
- */
+function resolvePosting(
+  db: AppDatabase,
+  urls: readonly string[],
+  applicationId?: string,
+): MatchedPosting | null {
+  for (const url of urls) {
+    const ref = parsePostingRef(url);
+    const posting = ref ? findPosting(db, ref) : null;
+    if (posting) return posting;
+  }
+
+  // A generic receipt URL can be reused by many jobs. Prefer this tab's binding on a tie.
+  for (const url of urls) {
+    const key = submissionUrl(url);
+    if (!key) continue;
+    const row = postingQuery(db)
+      .innerJoin(applications, eq(applications.jobPostingId, jobPostings.id))
+      .where(and(eq(applications.confirmationUrl, key), eq(applications.status, "submitted")))
+      .orderBy(desc(eq(applications.id, applicationId ?? "")), desc(applications.submittedAt))
+      .get();
+    if (row) return matchedPosting(row);
+  }
+
+  const tab = URL.parse(urls[0] ?? "");
+  if (applicationId && tab && /^https?:$/.test(tab.protocol) && !parsePostingRef(tab.href)) {
+    const bound = postingQuery(db)
+      .innerJoin(applications, eq(applications.jobPostingId, jobPostings.id))
+      .where(
+        and(
+          eq(applications.id, applicationId),
+          or(eq(applications.status, "needs_input"), eq(applications.status, "submitted")),
+        ),
+      )
+      .get();
+    if (bound && URL.parse(bound.url)?.origin === tab.origin) return matchedPosting(bound);
+  }
+
+  return null;
+}
+
 export function matchTab(
   db: AppDatabase,
   dataDir: string,
   urls: readonly string[],
+  applicationId?: string,
 ): MatchTabResponse {
-  for (const url of urls) {
-    const ref = parsePostingRef(url);
-    const posting = ref ? findPosting(db, ref) : null;
-    if (!posting) {
-      continue;
-    }
-    const app = db
-      .select({ id: applications.id, status: applications.status, prepare: prepareJobs.status })
-      .from(applications)
-      .leftJoin(prepareJobs, eq(prepareJobs.applicationId, applications.id))
-      .where(eq(applications.jobPostingId, posting.id))
-      .get();
-    if (app && isPrepared(ApplicationStatusSchema.parse(app.status))) {
-      const profile = getCandidateProfile(db);
-      return MatchTabResponseSchema.parse({
-        match: "prepared",
-        posting,
-        application: loadExtensionApplication(db, dataDir, app.id),
-        profile: profile ? ExtensionProfileSchema.parse(profile) : null,
-      });
-    }
+  const posting = resolvePosting(db, urls, applicationId);
+  if (!posting) return { match: "unknown" };
+  const app = db
+    .select({ id: applications.id, status: applications.status, prepare: prepareJobs.status })
+    .from(applications)
+    .leftJoin(prepareJobs, eq(prepareJobs.applicationId, applications.id))
+    .where(eq(applications.jobPostingId, posting.id))
+    .get();
+  if (app && isPrepared(ApplicationStatusSchema.parse(app.status))) {
+    const profile = getCandidateProfile(db);
     return MatchTabResponseSchema.parse({
-      match: "not_prepared",
+      match: "prepared",
       posting,
-      applicationId: app?.id ?? null,
-      prepareStatus: app?.prepare ?? null,
+      application: loadExtensionApplication(db, dataDir, app.id),
+      profile: profile ? ExtensionProfileSchema.parse(profile) : null,
     });
   }
-  return { match: "unknown" };
+  return MatchTabResponseSchema.parse({
+    match: "not_prepared",
+    posting,
+    applicationId: app?.id ?? null,
+    prepareStatus: app?.prepare ?? null,
+  });
 }

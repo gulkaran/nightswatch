@@ -22,8 +22,8 @@ import {
 import { h } from "./lib/dom.js";
 import {
   type Connection,
+  EngineError,
   companyLogo,
-  markSubmitted,
   matchTab,
   preparePosting,
   resumePdf,
@@ -41,7 +41,6 @@ import {
   errorText,
   tellExtension,
 } from "./lib/messages.js";
-import { reportsKey, storedReports } from "./lib/report-store.js";
 import { missingFields, resumeAttached } from "./lib/reports.js";
 
 const CONNECTION_POLL_MS = 5_000;
@@ -61,7 +60,6 @@ interface PreparedView {
   profile: ExtensionProfile | null;
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
-  reports: FillReport[];
   attempted: Set<string>;
   busy: { action: Action; label: string | null; done: number } | null;
   notice: Notice | null;
@@ -192,20 +190,51 @@ async function filesFor(current: PreparedView, job: FrameJob): Promise<WireFiles
 // Reading the tab and the engine
 // ---------------------------------------------------------------------------------------------
 
+const reconnecting = h(
+  "p",
+  { class: "notice notice--info", role: "status", hidden: true },
+  "Reconnecting to Nightswatch…",
+);
+let failures = 0;
+let poll: ReturnType<typeof setTimeout>;
+let generation = 0;
+let matchGeneration = 0;
+let retryMatch = false;
+
 async function refreshConnection(): Promise<void> {
-  stored = await loadConnection();
-  const connectionState = await probeConnection(stored);
-  if (connectionState.kind !== "connected") {
-    setView({ kind: "connection", state: connectionState });
-    return;
+  clearTimeout(poll);
+  const current = ++generation;
+  const saved = await loadConnection();
+  const state = await probeConnection(saved);
+  if (generation !== current) return;
+  stored = { ...saved, engineUrl: state.engineUrl };
+  failures = state.kind === "unreachable" ? failures + 1 : 0;
+  reconnecting.hidden = failures < 2;
+  if (state.kind === "connected") {
+    if (
+      retryMatch ||
+      view.kind === "connection" ||
+      view.kind === "loading" ||
+      view.kind === "error"
+    ) {
+      await rematch();
+    }
+  } else if (!failures || view.kind === "loading" || view.kind === "connection") {
+    reconnecting.hidden = true;
+    matchGeneration++;
+    setView({ kind: "connection", state });
   }
-  if (view.kind === "connection" || view.kind === "loading" || view.kind === "error") {
-    await rematch();
+  if (generation === current) {
+    poll = setTimeout(
+      () => void refreshConnection(),
+      Math.min(CONNECTION_POLL_MS * 2 ** Math.max(0, failures - 1), 30_000),
+    );
   }
 }
 
 /** Matches the tab to a posting, keeping the panel's state when it is the same application. */
 async function rematch(): Promise<void> {
+  const request = ++matchGeneration;
   if (preparePoll) {
     clearTimeout(preparePoll);
     preparePoll = null;
@@ -223,17 +252,29 @@ async function rematch(): Promise<void> {
   }
   let result: Awaited<ReturnType<typeof matchTab>>;
   try {
-    const page = new URL(urls.tabUrl);
-    if (/^jobs(?:\.eu)?\.lever\.co$/.test(page.hostname)) {
-      page.pathname = page.pathname.replace(/\/thanks\/?$/, "");
-    } else if (/^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/.test(page.hostname)) {
-      page.pathname = page.pathname.replace(/\/confirmation\/?$/, "");
+    result = await matchTab(connection(), urls);
+    if (request !== matchGeneration) return;
+    retryMatch = false;
+    if (result.match === "prepared") {
+      await askWorker({
+        kind: "tab.bind",
+        tabId,
+        tabUrl: urls.tabUrl,
+        applicationId: result.application.id,
+        source: result.posting.source,
+        submitted: isApplicationReadOnly(result.application.status),
+      });
     }
-    result = await matchTab(connection(), { ...urls, tabUrl: page.href });
   } catch (error) {
+    if (request !== matchGeneration) return;
+    if ((view.kind === "prepared" || view.kind === "submitted") && error instanceof EngineError) {
+      retryMatch = true;
+      return;
+    }
     setView({ kind: "error", text: errorText(error) });
     return;
   }
+  if (request !== matchGeneration) return;
   switch (result.match) {
     case "unknown":
       setView({ kind: "unknown", tabUrl: urls.tabUrl });
@@ -261,7 +302,6 @@ async function rematch(): Promise<void> {
         profile: result.profile,
         tab: same?.tab ?? null,
         attempted: same?.attempted ?? new Set(),
-        reports: same?.reports ?? (await storedReports(result.application.id)),
         busy: same?.busy ?? null,
         notice: same?.notice ?? null,
         confirmingSubmit: false,
@@ -401,8 +441,8 @@ async function markAsSubmitted(): Promise<void> {
     notice: null,
   });
   try {
-    const reports = await storedReports(applicationId);
-    await markSubmitted(connection(), applicationId, reports);
+    const { tabUrl } = await askWorker({ kind: "tab.urls", tabId });
+    await askWorker({ kind: "tab.submit", tabId, applicationId, confirmationUrl: tabUrl });
     if (prepared()?.application.id === applicationId)
       setView({ kind: "submitted", posting: current.posting });
   } catch (error) {
@@ -709,7 +749,7 @@ function renderPrepared(current: PreparedView): HTMLElement {
         ),
       )
     : button("Mark as Submitted", () => patch(application.id, { confirmingSubmit: true }), {
-        disabled: busy || current.reports.length === 0,
+        disabled: busy,
         title: "Press after you submit on the employer's page",
       });
 
@@ -781,7 +821,7 @@ function render(): void {
       }
     }
   })();
-  root.replaceChildren(header(), h("main", { class: "main" }, body));
+  root.replaceChildren(header(), h("main", { class: "main" }, reconnecting, body));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -824,16 +864,6 @@ async function mount() {
     return false;
   });
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    const current = prepared();
-    const change = current ? changes[reportsKey(current.application.id)] : undefined;
-    if (area === "session" && current && change) {
-      patch(current.application.id, {
-        reports: Array.isArray(change.newValue) ? (change.newValue as FillReport[]) : [],
-      });
-    }
-  });
-
   chrome.tabs.onUpdated.addListener((updatedTabId, change) => {
     if (updatedTabId !== tabId) {
       return;
@@ -845,8 +875,8 @@ async function mount() {
     }
   });
 
-  onConnectionChanged(() => {
-    setView({ kind: "loading" });
+  onConnectionChanged((next) => {
+    if (next.pairing?.token !== stored.pairing?.token) setView({ kind: "loading" });
     void refreshConnection();
   });
 
@@ -855,12 +885,6 @@ async function mount() {
       void readForms();
     }
   });
-
-  setInterval(() => {
-    if (document.visibilityState === "visible") {
-      void refreshConnection();
-    }
-  }, CONNECTION_POLL_MS);
 
   render();
   await refreshConnection();

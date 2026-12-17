@@ -55,7 +55,7 @@ export function normalizeEngineUrl(input: string): string | null {
 async function call(
   engineUrl: string,
   path: string,
-  init: { token?: string; body?: unknown; method?: string } = {},
+  init: { token?: string; body?: unknown; method?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.token) {
@@ -72,6 +72,7 @@ async function call(
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       credentials: "omit",
       cache: "no-store",
+      signal: init.signal,
     });
   } catch {
     throw new EngineError(null, `Can't reach Nightswatch at ${engineUrl}`);
@@ -109,7 +110,10 @@ export function pair(
 
 export function status(connection: Connection): Promise<ExtensionStatusResponse> {
   return json(
-    call(connection.engineUrl, "/api/extension/status", { token: connection.token }),
+    call(connection.engineUrl, "/api/extension/status", {
+      token: connection.token,
+      signal: AbortSignal.timeout(5000),
+    }),
     ExtensionStatusResponseSchema,
   );
 }
@@ -168,12 +172,13 @@ export async function markSubmitted(
   connection: Connection,
   applicationId: string,
   reports: FillReport[],
+  confirmationUrl: string,
 ): Promise<ExtensionApplication> {
   const reply = await json(
     call(
       connection.engineUrl,
       `/api/extension/applications/${encodeURIComponent(applicationId)}/submitted`,
-      { token: connection.token, body: { reports } },
+      { token: connection.token, body: { reports, confirmationUrl } },
     ),
     MarkSubmittedResponseSchema,
   );

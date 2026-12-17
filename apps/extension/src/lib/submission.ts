@@ -1,66 +1,57 @@
 import type { SourceId } from "@nightswatch/shared";
+import { CONFIRMATION_PATH, postingPath } from "@nightswatch/shared/submission-url";
+import { launcherJob } from "./launcher.js";
 
 export type ConfirmationState = "waiting" | "confirmed" | "unrelated";
 
-/** Match the posting path even when the success URL no longer parses as a job. */
+const ACTION = /\b(?:submit|apply|send\s+(?:my\s+|your\s+)?application|complete|finish)\b/i;
+const STEP = /\b(?:back|previous|cancel|save(?:\s+as)?\s+draft|next|continue)\b/i;
+
+export function isSubmitIntent(
+  event: Pick<Event, "type" | "target" | "isTrusted"> & { submitter?: HTMLElement | null },
+  selector?: string,
+): boolean {
+  const submit = event.type === "submit";
+  if (!submit && (event.type !== "click" || !event.isTrusted)) return false;
+  const target = submit ? event.submitter : event.target instanceof Element ? event.target : null;
+  const button = target?.closest(
+    'button, input[type="submit"], input[type="button"], input[type="image"], [role="button"]',
+  );
+  if (!button) return submit;
+  const label = [
+    button.textContent,
+    button.getAttribute("aria-label"),
+    button.getAttribute("value"),
+    button.getAttribute("alt"),
+  ].join(" ");
+  if (STEP.test(label) && !/\bsubmit\b/i.test(label)) return false;
+  return submit || ACTION.test(label) || Boolean(selector && button.matches(selector));
+}
+
+/** Called only for the submitting frame (or a top-level redirect) during a live intent. */
 export function confirmationState(
   source: SourceId,
   form: URL,
   page: URL,
   marker: boolean,
 ): ConfirmationState {
-  if (page.origin !== form.origin) {
+  if (!/^https?:$/.test(page.protocol)) return "unrelated";
+  const before = launcherJob(form);
+  const after = launcherJob(page);
+  if (before && after && before !== after) return "unrelated";
+  if (source === "greenhouse" && form.pathname === "/embed/job_app") {
+    for (const key of ["for", "token"]) {
+      if (page.searchParams.has(key) && page.searchParams.get(key) !== form.searchParams.get(key))
+        return "unrelated";
+    }
+  }
+  if (
+    form.origin === page.origin &&
+    postingPath(form.pathname) !== postingPath(page.pathname) &&
+    (after || /\/(?:apply|application)\/?$/i.test(page.pathname)) &&
+    source !== "workday"
+  )
     return "unrelated";
-  }
-  const start = form.pathname.replace(/\/$/, "");
-  const path = page.pathname.replace(/\/$/, "");
-  switch (source) {
-    case "greenhouse": {
-      // A gh_jid alone can match an arbitrary careers page. Only trust the board's redirect.
-      if (!/^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/.test(form.hostname)) {
-        return "unrelated";
-      }
-      if (start === "/embed/job_app") {
-        for (const key of ["for", "token"]) {
-          if (
-            page.searchParams.has(key) &&
-            page.searchParams.get(key) !== form.searchParams.get(key)
-          ) {
-            return "unrelated";
-          }
-        }
-      }
-      if (path === start) {
-        return "waiting";
-      }
-      return path === `${start}/confirmation` && marker ? "confirmed" : "unrelated";
-    }
-    case "lever": {
-      const job = start.replace(/\/apply$/, "");
-      if (path !== start && path !== job && path !== `${job}/thanks`) {
-        return "unrelated";
-      }
-      break;
-    }
-    case "ashby":
-    case "workable":
-      if (path !== start) {
-        return "unrelated";
-      }
-      break;
-    case "workday":
-      return "unrelated";
-    default: {
-      const base = start.replace(/\/apply$/, "");
-      const samePosting =
-        path === start ||
-        path === base ||
-        /\/(?:confirmation|thanks|thank-you|submitted)\/?$/i.test(path);
-      if (!samePosting) {
-        return "unrelated";
-      }
-      break;
-    }
-  }
+  if (CONFIRMATION_PATH.test(page.pathname) && page.pathname !== form.pathname) return "confirmed";
   return marker ? "confirmed" : "waiting";
 }

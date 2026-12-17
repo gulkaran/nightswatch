@@ -1,16 +1,19 @@
+// @vitest-environment jsdom
+import { layoutForSource, submissionConfirmed } from "@nightswatch/form-driver";
+import { SourceIdSchema } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { confirmationState } from "../src/lib/submission.js";
+import { confirmationState, isSubmitIntent } from "../src/lib/submission.js";
 
 describe("the submitting frame after a user click", () => {
   const form = new URL("https://job-boards.greenhouse.io/discord/jobs/123?source=site");
 
-  it("accepts only the original board and job's confirmation redirect", () => {
-    const check = (url: string) => confirmationState("greenhouse", form, new URL(url, form), true);
+  it("checks the original posting identity before accepting a confirmation redirect", () => {
+    const check = (url: string) => confirmationState("greenhouse", form, new URL(url, form), false);
     expect(check("/discord/jobs/123/confirmation")).toBe("confirmed");
     expect(check("?next=/discord/jobs/123/confirmation")).toBe("waiting");
     expect(check("/discord/jobs/456/confirmation")).toBe("unrelated");
     expect(check("/other/jobs/123/confirmation")).toBe("unrelated");
-    expect(check("https://example.com/discord/jobs/123/confirmation")).toBe("unrelated");
+    expect(check("https://careers.discord.com/thank-you")).toBe("confirmed");
   });
 
   it("keeps the Greenhouse embed identity when a redirect omits its query", () => {
@@ -49,7 +52,8 @@ describe("the submitting frame after a user click", () => {
     const stepTwo = new URL(
       "https://acme.wd5.myworkdayjobs.com/en-US/External/job/R-123/apply/myInformation",
     );
-    expect(confirmationState("workday", stepOne, stepTwo, true)).toBe("unrelated");
+    expect(confirmationState("workday", stepOne, stepTwo, false)).toBe("waiting");
+    expect(confirmationState("workday", stepTwo, stepTwo, true)).toBe("confirmed");
   });
 
   it("follows confirmation on generic boards like Gem on the same posting or confirmation URL", () => {
@@ -64,3 +68,65 @@ describe("the submitting frame after a user click", () => {
     );
   });
 });
+
+describe("submit intent", () => {
+  it.each([
+    "<button><span>Submit my application</span></button>",
+    '<input type="submit" value="Apply now">',
+    '<div role="button" aria-label="Send application"></div>',
+    "<button>Complete application</button>",
+    "<button>Finish</button>",
+    "<button>Continue and submit</button>",
+  ])("accepts trusted activation of %s", (html) => {
+    document.body.innerHTML = html;
+    const target = document.querySelector("span") ?? document.body.firstElementChild;
+    expect(isSubmitIntent({ type: "click", target, isTrusted: true })).toBe(true);
+    expect(isSubmitIntent({ type: "click", target, isTrusted: false })).toBe(false);
+  });
+
+  it("captures implicit form submission but excludes navigation and drafts", () => {
+    expect(isSubmitIntent(new SubmitEvent("submit"))).toBe(true);
+    for (const label of ["Back", "Previous", "Cancel", "Save draft", "Next", "Save and Continue"]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      expect(isSubmitIntent(new SubmitEvent("submit", { submitter: button }))).toBe(false);
+      expect(isSubmitIntent({ type: "click", target: button, isTrusted: true }, "button")).toBe(
+        false,
+      );
+    }
+  });
+});
+
+it.each(SourceIdSchema.options)(
+  "recognizes %s redirects and visible DOM transitions without mistaking a survey for the application",
+  (source) => {
+    const form = new URL("https://jobs.acme.example/job/123/apply");
+    for (const path of [
+      "confirm",
+      "thank",
+      "thanks",
+      "submitted",
+      "success",
+      "complete",
+      "received",
+    ]) {
+      expect(
+        confirmationState(source, form, new URL(`https://careers.acme.example/${path}`), false),
+      ).toBe("confirmed");
+    }
+    expect(
+      confirmationState(source, form, new URL("https://employer.example/processing"), false),
+    ).toBe("waiting");
+    const layout = layoutForSource(source);
+    document.body.innerHTML =
+      '<form><input value="Ada"></form><p hidden>Thank you for applying!</p><input placeholder="Feedback">';
+    const controls = Array.from(document.querySelectorAll("form input"));
+    expect(submissionConfirmed(document, layout, controls)).toBe(false);
+    document.querySelector("p")?.removeAttribute("hidden");
+    expect(submissionConfirmed(document, layout, controls)).toBe(false);
+    controls[0]?.setAttribute("disabled", "");
+    expect(submissionConfirmed(document, layout, controls)).toBe(true);
+    document.querySelector("form")?.remove();
+    expect(submissionConfirmed(document, layout, controls)).toBe(true);
+  },
+);

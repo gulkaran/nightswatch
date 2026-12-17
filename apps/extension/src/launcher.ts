@@ -1,4 +1,5 @@
 import { launcherJob } from "./lib/launcher.js";
+import { tellExtension } from "./lib/messages.js";
 
 declare const navigation: EventTarget;
 
@@ -64,8 +65,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
 });
 
-function refresh() {
-  const next = launcherJob(new URL(location.href));
+async function refresh() {
+  const url = location.href;
+  const next = launcherJob(new URL(url)) ?? (await tellExtension({ kind: "frame.lookup", url }));
+  if (location.href !== url) return;
   if (job === next) return;
   job = next;
   hide();

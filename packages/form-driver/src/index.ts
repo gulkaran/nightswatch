@@ -19,6 +19,7 @@ export {
   detectVerificationCode,
   isConfirmed,
   layoutForSource,
+  submissionConfirmed,
 } from "./boards.js";
 export {
   type PageField,

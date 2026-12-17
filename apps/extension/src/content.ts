@@ -1,12 +1,7 @@
-// Runs in every frame of every page. It holds no state of its own beyond the latest job the
-// service worker gave this frame, and it acts only when asked: read the form, fill it, attach the
-// resume. Once a frame has a job, it also reports when its form grows or shrinks, and records
-// the form as it stands when the person presses the employer's submit button.
 import {
   detectVerificationCode,
-  extract,
-  isConfirmed,
   layoutForSource,
+  submissionConfirmed,
 } from "@nightswatch/form-driver";
 import { attachInFrame, awaitUpload, fillFrame, layoutFor, readFrame } from "./lib/frame.js";
 import {
@@ -18,6 +13,7 @@ import {
   respond,
   tellExtension,
 } from "./lib/messages.js";
+import { isSubmitIntent } from "./lib/submission.js";
 import { visibleWalk } from "./lib/walk.js";
 
 const CONTROLS = 'input, select, textarea, [role="combobox"]';
@@ -26,19 +22,41 @@ const WALK_PACE_MS = 160;
 /** Mutations arrive in bursts while a step renders; count controls once the burst settles. */
 const RECOUNT_DELAY_MS = 250;
 
-const GENERIC_SUBMIT_TEXT =
-  /^(?:submit(?:\s+application)?|apply(?:\s+now)?|send\s+application|complete\s+application)$/i;
+let controls: Element[] = [];
+let confirmationObserver: MutationObserver | undefined;
 
-function isSubmitClick(target: Element, layout: ReturnType<typeof layoutForSource>): boolean {
-  if (target.closest(layout.submitButton)) {
-    return true;
+function watchConfirmation(source: FrameJob["source"]): boolean {
+  const layout = layoutForSource(source);
+  const confirmed = () => submissionConfirmed(document, layout, controls);
+  if (confirmed()) return true;
+  if (!confirmationObserver) {
+    let timer: number | undefined;
+    const observer = new MutationObserver(() => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (confirmed()) {
+          observer.disconnect();
+          announce({ kind: "frame.confirmed" });
+        }
+      }, RECOUNT_DELAY_MS);
+    });
+    confirmationObserver = observer;
+    observer.observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden", "style", "class", "disabled", "aria-disabled"],
+    });
+    window.setTimeout(() => {
+      observer.disconnect();
+      if (confirmationObserver === observer) confirmationObserver = undefined;
+    }, 60_000);
   }
-  if (!layout.generic) {
-    return false;
-  }
-  const btn = target.closest('button, [role="button"]');
-  return btn !== null && GENERIC_SUBMIT_TEXT.test((btn.textContent ?? "").trim());
+  return false;
 }
+
 let currentJob: FrameJob | null = null;
 let watching = false;
 
@@ -78,39 +96,41 @@ function watch(): void {
       }
     }, RECOUNT_DELAY_MS);
   }).observe(document, { childList: true, subtree: true });
-
-  // Keyboard activation and implicit submit also click the default submit button.
-  document.addEventListener(
-    "click",
-    (event) => {
-      const job = currentJob;
-      if (!event.isTrusted || !job || !(event.target instanceof Element)) {
-        return;
-      }
-      const layout = layoutFor(job);
-      if (!isSubmitClick(event.target, layout) || detectVerificationCode(document, layout)) {
-        return;
-      }
-      const { report, confirmed } = readFrame(document, job);
-      if (report && !confirmed) {
-        announce({
-          kind: "frame.submitting",
-          applicationId: job.applicationId,
-          source: job.source,
-          report,
-        });
-      }
-    },
-    true,
-  );
 }
+
+// A page can submit before the panel has sent this frame its first job.
+function submitIntent(event: Event) {
+  const job = currentJob;
+  const layout = job ? layoutFor(job) : undefined;
+  if (
+    !isSubmitIntent(event, layout?.submitButton) ||
+    (layout && detectVerificationCode(document, layout))
+  )
+    return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const root =
+    target.closest("form") ??
+    (layout?.formRoot ? document.querySelector(layout.formRoot) : null) ??
+    document;
+  controls = [
+    ...root.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'),
+  ];
+  if (layout && submissionConfirmed(document, layout, controls)) return;
+  confirmationObserver?.disconnect();
+  confirmationObserver = undefined;
+  announce({
+    kind: "frame.submitting",
+    applicationId: job?.applicationId,
+    report: job ? readFrame(document, job).report : null,
+  });
+}
+document.addEventListener("click", submitIntent, true);
+document.addEventListener("submit", submitIntent, true);
 
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
   if (request.kind === "frame.confirmation") {
-    const layout = layoutForSource(request.source);
-    const marker =
-      (!layout.generic || extract(document, layout) === null) && isConfirmed(document, layout);
-    return { url: document.URL, marker };
+    return { url: document.URL, marker: watchConfirmation(request.source) };
   }
   currentJob = request.job;
   watch();

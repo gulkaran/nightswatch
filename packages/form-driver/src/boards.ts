@@ -1,4 +1,5 @@
 import type { SourceId } from "@nightswatch/shared";
+import { CONFIRMATION_PATH } from "@nightswatch/shared/submission-url";
 import { collapse, isInput, isRendered, selectorFor } from "./dom.js";
 
 /**
@@ -195,11 +196,11 @@ export const GENERIC_BOARD_LAYOUT: BoardLayout = Object.freeze<BoardLayout>({
   ],
   listButton: { button: 'button[aria-haspopup="listbox"]', placeholder: "" },
   confirmation: [
-    { kind: "url", pattern: /\/(?:confirmation|thanks|thank-you|submitted)\/?$/i },
+    { kind: "url", pattern: CONFIRMATION_PATH },
     {
       kind: "textPattern",
       pattern:
-        /\b(?:application\s+(?:has\s+been\s+)?submitted|thank(?:s|\s+you)\s+for\s+applying|we(?:'ve|\s+have)?\s+received\s+your\s+application|application\s+received|your\s+application\s+(?:was|is)\s+submitted)\b/i,
+        /\b(?:application\s+(?:(?:has\s+been|was|is)\s+)?(?:successfully\s+)?(?:submitted|received|sent)|thank(?:s|\s+you)\s+for\s+(?:applying|your\s+application)|we(?:[’']ve|\s+have)?\s+received\s+your\s+application|successfully\s+applied)\b/i,
     },
   ],
 });
@@ -223,14 +224,44 @@ export function isConfirmed(doc: Document, layout: BoardLayout): boolean {
         return Array.from(doc.body?.querySelectorAll("*") ?? []).some(
           (el) => collapse(el.textContent) === marker.text && isRendered(el),
         );
-      case "textPattern":
-        return doc.body !== null && marker.pattern.test(collapse(doc.body.textContent));
+      case "textPattern": {
+        if (!doc.body) return false;
+        if (typeof doc.body.innerText === "string")
+          return marker.pattern.test(collapse(doc.body.innerText));
+        // DOM implementations without innerText still need to exclude hidden receipt templates.
+        const walker = doc.createTreeWalker(doc.body, 4);
+        const visible: string[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement && isRendered(node.parentElement))
+            visible.push(node.textContent ?? "");
+        }
+        return marker.pattern.test(collapse(visible.join(" ")));
+      }
       default: {
         const _exhaustive: never = marker;
         return _exhaustive;
       }
     }
   });
+}
+
+/** Other controls can belong to a survey or account signup shown after the application. */
+export function submissionConfirmed(
+  doc: Document,
+  layout: BoardLayout,
+  controls: readonly Element[],
+): boolean {
+  if (CONFIRMATION_PATH.test(doc.location.pathname)) return true;
+  if (
+    controls.some(
+      (control) =>
+        control.isConnected &&
+        !control.matches(":disabled, [aria-disabled=true]") &&
+        isRendered(control),
+    )
+  )
+    return false;
+  return (!layout.generic && isConfirmed(doc, layout)) || isConfirmed(doc, GENERIC_BOARD_LAYOUT);
 }
 
 const GENERIC_VERIFICATION_CODE_SELECTOR =

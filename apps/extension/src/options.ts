@@ -4,6 +4,7 @@ import {
   type ConnectionState,
   type StoredConnection,
   describeConnection,
+  directConnection,
   loadConnection,
   onConnectionChanged,
   probeConnection,
@@ -62,10 +63,15 @@ async function submitPairing(form: HTMLFormElement): Promise<void> {
   render();
   try {
     const paired = await pair(engineUrl, code, deviceName);
-    await saveConnection({
-      engineUrl,
-      pairing: { token: paired.token, deviceName: paired.extension.deviceName },
-    });
+    await saveConnection(
+      await directConnection(
+        {
+          engineUrl,
+          pairing: { token: paired.token, deviceName: paired.extension.deviceName },
+        },
+        paired.engineUrl,
+      ),
+    );
     message = { tone: "success", text: `Paired as ${paired.extension.deviceName}.` };
   } catch (error) {
     message = { tone: "error", text: errorText(error) };

@@ -186,11 +186,13 @@ export const applications = sqliteTable(
     status: text("status").notNull(),
     needsInputReason: text("needs_input_reason"),
     submittedAt: text("submitted_at"),
+    confirmationUrl: text("confirmation_url"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     index("idx_applications_job_posting_id").on(table.jobPostingId),
+    index("idx_applications_confirmation_url").on(table.confirmationUrl),
     index("idx_applications_status").on(table.status),
     index("idx_applications_updated_at").on(table.updatedAt),
   ],

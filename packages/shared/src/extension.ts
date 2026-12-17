@@ -18,6 +18,7 @@ const TimestampSchema = z.string().datetime({ offset: true });
 
 /** A one-time code the web app shows. The extension trades it for its own token. */
 export const ExtensionPairingCodeSchema = z.object({
+  engineUrl: z.string().url().optional(),
   /** Shown as `XXXX-XXXX`. Case and separators don't matter when it is typed back. */
   code: z.string().min(1),
   expiresAt: TimestampSchema,
@@ -41,6 +42,7 @@ export const PairedExtensionSchema = z.object({
 export type PairedExtension = z.infer<typeof PairedExtensionSchema>;
 
 export const PairExtensionResponseSchema = z.object({
+  engineUrl: z.string().url().optional(),
   /** Sent as `Authorization: Bearer <token>` on every other extension request. */
   token: z.string().min(1),
   extension: PairedExtensionSchema,
@@ -54,12 +56,14 @@ export type PairedExtensionsResponse = z.infer<typeof PairedExtensionsResponseSc
 
 /** The browser a token pairs, for the extension to show while its connection stays live. */
 export const ExtensionStatusResponseSchema = z.object({
+  engineUrl: z.string().url().optional(),
   extension: PairedExtensionSchema,
 });
 export type ExtensionStatusResponse = z.infer<typeof ExtensionStatusResponseSchema>;
 
 /** The browser tab to match: its top URL and the URL of every frame inside it. */
 export const MatchTabRequestSchema = z.object({
+  applicationId: z.string().min(1).optional(),
   tabUrl: z.string().max(8192),
   frameUrls: z.array(z.string().max(8192)).max(100).default([]),
 });
@@ -179,7 +183,8 @@ export type ReviseFieldResponse = z.infer<typeof ReviseFieldResponseSchema>;
  * more than one report takes its value from the last one that renders it.
  */
 export const MarkSubmittedRequestSchema = z.object({
-  reports: z.array(FillReportSchema).min(1).max(50),
+  reports: z.array(FillReportSchema).max(50),
+  confirmationUrl: z.string().max(8192).optional(),
 });
 export type MarkSubmittedRequest = z.infer<typeof MarkSubmittedRequestSchema>;
 

@@ -348,3 +348,19 @@ it("verifies a tailored upload it attached, then rejects a same-name replacement
     globalThis.DataTransfer = originalDataTransfer;
   }
 });
+
+it("shows the manual confirmation prompt after reload without reporting or filling a survey", async () => {
+  const previous = location.href;
+  try {
+    history.replaceState(null, "", "/application/confirmation");
+    document.body.innerHTML =
+      '<form><label>Email<input name="email"></label><input name="feedback"></form>';
+    const job: FrameJob = { ...JOB, source: "gem" };
+    const receipt = { supported: true, confirmed: true, report: null };
+    expect(readFrame(document, job)).toEqual(receipt);
+    expect((await fillFrame(document, job, {}, {})).reply).toEqual(receipt);
+    expect(document.querySelector("input")?.value).toBe("");
+  } finally {
+    history.replaceState(null, "", previous);
+  }
+});

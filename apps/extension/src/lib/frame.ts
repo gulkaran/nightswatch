@@ -12,12 +12,13 @@ import {
   domActuator,
   extract,
   fill,
-  isConfirmed,
   layoutForSource,
   reconcile,
+  submissionConfirmed,
   widgetAnchor,
 } from "@nightswatch/form-driver";
 import type { AnswerAsset, AnswerValue, FillReport } from "@nightswatch/shared";
+import { CONFIRMATION_PATH } from "@nightswatch/shared/submission-url";
 import {
   ATTACH_MARKER,
   type FrameAttach,
@@ -89,12 +90,16 @@ export function flagReport(
 /** The frame's form against the plan, writing nothing. */
 export function readFrame(doc: Document, job: FrameJob): FrameReply {
   const layout = layoutFor(job);
+  // A receipt can have its own survey. Never treat its inputs as the application.
+  if (CONFIRMATION_PATH.test(doc.location.pathname)) {
+    return { supported: true, report: null, confirmed: true };
+  }
   const report = check({ doc, layout, fields: job.fields, files: filesFor(job) });
   if (report) verifyResume(doc, job, report);
   return {
     supported: true,
     report,
-    confirmed: (!layout.generic || report === null) && isConfirmed(doc, layout),
+    confirmed: report === null && submissionConfirmed(doc, layout, []),
   };
 }
 
@@ -116,8 +121,11 @@ export async function fillFrame(
   options: { draft?: DraftGaps; onStep?: (step: FillStep) => void | Promise<void> },
 ): Promise<FrameFill> {
   const layout = layoutFor(job);
-  if (!extract(doc, layout)) {
-    return { reply: { supported: true, report: null, confirmed: isConfirmed(doc, layout) }, job };
+  if (CONFIRMATION_PATH.test(doc.location.pathname) || !extract(doc, layout)) {
+    return {
+      reply: { supported: true, report: null, confirmed: submissionConfirmed(doc, layout, []) },
+      job,
+    };
   }
   clearFlags(doc);
   const drafted: PlannedField[] = [];
@@ -158,7 +166,7 @@ export async function fillFrame(
     reply: {
       supported: true,
       report,
-      confirmed: (!layout.generic || report === null) && isConfirmed(doc, layout),
+      confirmed: report === null && submissionConfirmed(doc, layout, []),
     },
     job: after,
   };
