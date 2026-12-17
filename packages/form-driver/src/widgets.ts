@@ -18,6 +18,7 @@ import {
   getElementByIdDeep,
   isInput,
   isRendered,
+  isSelect,
   nonPlaceholderOptionElements,
   optionLabelText,
   placeholderOption,
@@ -30,7 +31,7 @@ import {
 import { type Widget, type WidgetKind, buttonLabel } from "./extract.js";
 import { isOpen, listboxOf, optionText, optionsOf, shownLabels, watchPopup } from "./popup.js";
 import { fileAdapter } from "./uploads.js";
-import { answersMatch, labelsFor, valueFromLabels } from "./values.js";
+import { answersMatch, labelsFor, nationalPhoneDigits, valueFromLabels } from "./values.js";
 
 export interface Timing {
   /** How often a widget is re-read while waiting on it. */
@@ -146,17 +147,45 @@ function chooseOptions<T>(
   return chosen;
 }
 
+function adjacentPlusOne(input: HTMLInputElement): boolean {
+  // The picker and number can each have their own wrapper.
+  for (const node of [input, input.parentElement]) {
+    if (!node || node.matches("form")) break;
+    for (const sibling of [node.previousElementSibling, node.nextElementSibling]) {
+      if (!sibling || !isRendered(sibling)) continue;
+      const selector = 'select, [role="combobox"]';
+      const picker = sibling.matches(selector) ? sibling : sibling.querySelector(selector);
+      const text =
+        picker && isSelect(picker)
+          ? picker.selectedOptions[0]?.label
+          : picker && isInput(picker)
+            ? shownLabels(picker).join(" ")
+            : sibling.textContent;
+      if (text && /\+1\b/.test(text)) return true;
+    }
+  }
+  return false;
+}
+
 function textAdapter(
-  input: HTMLInputElement | HTMLTextAreaElement,
+  widget: Extract<Widget, { kind: "text" | "textarea" }>,
   field: FormField,
   timing: Timing,
 ): Adapter {
+  const { input } = widget;
   return {
     async write(value, actuator) {
       if (value.kind !== "text" && value.kind !== "search_choice") {
         return cannot(`A text box can't hold a ${value.kind} answer`);
       }
       const text = value.kind === "text" ? value.text : value.query;
+      if (value.kind === "text" && widget.kind === "text") {
+        const digits = nationalPhoneDigits(field, text);
+        if (digits && (widget.showsPlusOne || adjacentPlusOne(widget.input))) {
+          if (input.value !== digits) await actuator.setValue(input, digits);
+          return OK;
+        }
+      }
       const wanted = value.kind === "text" ? [text] : value.accept;
       if (input.value === text) return OK;
       if (
@@ -727,7 +756,7 @@ export function adapterFor(widget: Widget, field: FormField, env: AdapterEnv): A
   switch (widget.kind) {
     case "text":
     case "textarea":
-      return textAdapter(widget.input, field, env.timing);
+      return textAdapter(widget, field, env.timing);
     case "date":
       return dateAdapter(widget.input);
     case "select":

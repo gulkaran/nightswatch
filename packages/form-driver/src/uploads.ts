@@ -197,13 +197,6 @@ export function fileAdapter(widget: FileWidget, env: AdapterEnv): Adapter {
     for (const asset of Object.keys(env.files) as AnswerAsset[]) {
       const name = env.files[asset]?.name;
       if (!name) continue;
-      // A page can show the failed filename in a separate toast while the card still looks accepted.
-      if (
-        container?.ownerDocument.body?.innerText
-          ?.split("\n")
-          .some((line) => line.includes(name) && rejected(line))
-      )
-        continue;
       const shown = uploader && queryDeep(uploader.container, uploader.layout.filename);
       const accepted =
         zone && !zone.native
@@ -211,7 +204,19 @@ export function fileAdapter(widget: FileWidget, env: AdapterEnv): Adapter {
           : uploader
             ? shown && labelText(shown) === name
             : fileInput(widget)?.files?.[0]?.name === name;
-      if (accepted) return { kind: "file", asset };
+      if (!accepted) continue;
+      // A failed upload can leave an accepted-looking card and report the error in a toast.
+      const doc = container?.ownerDocument ?? widget.input?.ownerDocument;
+      const notices = doc ? queryAllDeep(doc, '[role="alert"], [role="status"], [aria-live]') : [];
+      if (container) notices.push(container);
+      if (
+        notices.some((el) => {
+          const text = el.textContent ?? "";
+          return text.includes(name) && rejected(text);
+        })
+      )
+        continue;
+      return { kind: "file", asset };
     }
     return null;
   };

@@ -302,16 +302,29 @@ describe("file acceptance", () => {
       observed: null,
     });
   });
-  it("does not accept a filename when a separate notification reports its failure", async () => {
+  it.each(['role="alert"', 'role="status"', 'aria-live="polite"'])(
+    "rejects an upload failure in a separate %s notification",
+    async (region) => {
+      const { input, zone, doc, config } = upload();
+      const toast = doc.body.appendChild(doc.createElement("aside")).attachShadow({ mode: "open" });
+      input.onchange = () => {
+        zone.append(file.name);
+        toast.innerHTML = `<div ${region}>${file.name} failed to upload</div>`;
+      };
+      expect(reported(await fill(config), "cv").status).toBe("mismatch");
+    },
+  );
+
+  it("ignores unrelated upload failures outside the card", async () => {
     const { input, zone, doc, config } = upload();
     input.onchange = () => {
       zone.append(file.name);
-      // jsdom does not implement the rendered innerText getter.
-      Object.defineProperty(doc.body, "innerText", {
-        value: `${file.name}\n${file.name} failed to upload`,
-      });
+      doc.body.insertAdjacentHTML(
+        "beforeend",
+        `<p>${file.name} upload failed</p><div role="alert">Other.pdf upload failed</div>`,
+      );
     };
-    expect(reported(await fill(config), "cv").status).toBe("mismatch");
+    expect(reported(await fill(config), "cv").status).toBe("verified");
   });
 
   it("never verifies an ignored assignment or a hidden file indicator", async () => {
@@ -325,6 +338,84 @@ describe("file acceptance", () => {
     expect(reported(check(config), "cv").status).toBe("mismatch");
   });
 });
+
+describe("plain phone inputs", () => {
+  it.each([
+    [
+      "Rippling",
+      '<div><input role="combobox" aria-label="Search" value="+1 US"></div>',
+      "14155550199",
+    ],
+    [
+      "Meta",
+      '<div><button type="button" role="combobox" aria-label="Code">+1</button></div>',
+      "4155550199",
+    ],
+    [
+      "native select",
+      "<select><option>+44</option><option selected>US (+1)</option></select>",
+      "(415) 555-0199",
+    ],
+  ])(
+    "writes national digits and verifies the reformatted number on %s",
+    async (_, picker, displayed) => {
+      const doc = page(
+        `<div>${picker}<div><input name="phone" aria-label="Phone number"></div></div>`,
+      );
+      const input = required(doc.querySelector<HTMLInputElement>("[name=phone]"));
+      const config = plan(doc, { phone: { kind: "text", text: "+14155550199" } });
+      expect(reported(await fill(config), "phone").status).toBe("verified");
+      expect(input.value).toBe("4155550199");
+      input.value = displayed;
+      expect(reported(check(config), "phone").status).toBe("verified");
+      input.value = "(415) 555-0198";
+      expect(reported(check(config), "phone").status).toBe("mismatch");
+    },
+  );
+
+  it.each(['type="tel" placeholder="+1 (000) 000-0000"', 'aria-label="Phone number (+1)"'])(
+    "recognizes a calling code in %s",
+    async (attrs) => {
+      const doc = page(`<input name="phone" ${attrs}>`);
+      const config = plan(doc, { phone: { kind: "text", text: "+14155550199" } });
+      expect(reported(await fill(config), "phone")).toMatchObject({
+        field: { label: "Phone number" },
+        status: "verified",
+        observed: { text: "4155550199" },
+      });
+    },
+  );
+
+  it("keeps the international prefix without a matching selector and only normalizes phone fields", async () => {
+    const doc = page(
+      '<select><option>+44</option><option>+1</option></select><input name="phone" aria-label="Phone"><input name="id" aria-label="Employee ID">',
+    );
+    const value = { kind: "text", text: "+14155550199" } as const;
+    const config = plan(doc, { phone: value, id: value });
+    await fill(config);
+    const phone = required(doc.querySelector<HTMLInputElement>("[name=phone]"));
+    expect(phone.value).toBe(value.text);
+    phone.value = "(415) 555-0199";
+    required(doc.querySelector<HTMLInputElement>("[name=id]")).value = phone.value;
+    expect(reported(check(config), "phone").status).toBe("verified");
+    expect(reported(check(config), "id").status).toBe("mismatch");
+  });
+});
+
+it.each(["-- No answer --", "--- Select ---", "- Choose one -"])(
+  "reads JazzHR's %s as unset",
+  (label) => {
+    const doc = page(
+      `<select name="shift" aria-label="Shift"><option value="resumator_no_selection">${label}</option><option value="night">Night</option></select>`,
+    );
+    const result = reported(check(plan(doc, {})), "shift");
+    expect(result.observed).toBeNull();
+    expect(result.field.options).toEqual({
+      mode: "static",
+      options: [{ id: "night", label: "Night" }],
+    });
+  },
+);
 
 describe("portals and location searches", () => {
   it.each([

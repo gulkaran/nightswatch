@@ -12,11 +12,11 @@ export function isSelect(el: Element): el is HTMLSelectElement {
 }
 
 export function placeholderOption(option: HTMLOptionElement): boolean {
+  const label = collapse(option.label).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
   return (
     !option.value ||
-    /^(?:(?:please )?(?:select|choose)(?: one| an option)?|no answer|none selected|[-–—]+)(?:\.{1,3}|…)?$/i.test(
-      collapse(option.label),
-    )
+    !label ||
+    /^(?:(?:please )?(?:select|choose)(?: one| an option)?|no answer|none selected)$/i.test(label)
   );
 }
 

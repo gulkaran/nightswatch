@@ -25,7 +25,7 @@ import { type Dropzone, dropzoneOf, uploadFields, uploadedField } from "./upload
 
 /** The controls one field's widget drives, by the kind of widget the page renders. */
 export type Widget =
-  | { kind: "text"; input: HTMLInputElement }
+  | { kind: "text"; input: HTMLInputElement; showsPlusOne?: boolean }
   | { kind: "textarea"; input: HTMLTextAreaElement }
   | { kind: "select"; select: HTMLSelectElement }
   | { kind: "radio_group"; radios: HTMLInputElement[] }
@@ -693,6 +693,18 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
           (key === null || keyOf(el, root, layout) !== key),
       );
     let label = knownLabel ?? questionLabel(controls, layout, root, holdsOthers);
+    if (generic && widget.kind === "text") {
+      const { input } = widget;
+      widget.showsPlusOne = /\+1\b/.test(`${label.text} ${input.placeholder}`);
+      const phone =
+        input.type === "tel" || input.autocomplete === "tel" || /phone/i.test(input.name);
+      if (
+        (phone && (!label.text || /^\+1\b/.test(label.text))) ||
+        /^(?:phone|mobile|cell|telephone)(?: number)?\s*\(?\+1\)?$/i.test(label.text)
+      ) {
+        label = { ...label, text: "Phone number" };
+      }
+    }
     if (generic && widget.kind === "file" && widget.input) {
       const input = widget.input;
       const card = widget.zone?.container;
