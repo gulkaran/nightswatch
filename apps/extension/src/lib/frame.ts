@@ -11,7 +11,9 @@ import {
   check,
   domActuator,
   extract,
+  fileInput,
   fill,
+  heldFile,
   layoutForSource,
   reconcile,
   submissionConfirmed,
@@ -191,9 +193,7 @@ function heldResume(doc: Document, job: FrameJob) {
   if (!job.fileNames.tailored_resume) return null;
   const widget = resumeField(doc, job)?.entry.page.widget;
   if (widget?.kind !== "file") return null;
-  return widget.uploader
-    ? widget.uploader.container.querySelector(widget.uploader.layout.filename)
-    : (widget.input?.files?.[0] ?? null);
+  return heldFile(widget, job.fileNames.tailored_resume);
 }
 
 function verifyResume(doc: Document, job: FrameJob, report: FillReport, uploaded = false) {
@@ -210,16 +210,6 @@ function verifyResume(doc: Document, job: FrameJob, report: FillReport, uploaded
     entry.unverifiedFile = true;
     entry.detail = "Remove the existing file to attach the tailored resume.";
   }
-}
-
-function fileInput(entry: ReconciledField): HTMLInputElement | null {
-  const { widget } = entry.page;
-  if (widget.kind !== "file") {
-    return null;
-  }
-  return widget.uploader
-    ? widget.uploader.container.querySelector<HTMLInputElement>('input[type="file"]')
-    : widget.input;
 }
 
 /**
@@ -271,7 +261,8 @@ export async function attachInFrame(
     return { kind: "verified" };
   }
   outline(target, "flagged");
-  const input = after ? fileInput(after.entry) : null;
+  const widget = after?.entry.page.widget;
+  const input = widget?.kind === "file" ? fileInput(widget) : null;
   if (!input) {
     return { kind: "rejected", reason, marker: null };
   }

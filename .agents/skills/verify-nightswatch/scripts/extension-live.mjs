@@ -221,8 +221,7 @@ function serveEmbed(iframeUrl) {
   });
 }
 
-async function main() {
-  const flags = parseFlags(process.argv.slice(2));
+export async function driveExtension(flags, inspectFixture) {
   if (!flags["run-dir"] || !flags.url || !flags["evidence-dir"]) {
     usage();
     process.exit(2);
@@ -388,10 +387,20 @@ async function main() {
       { rejectDomFiles: Boolean(flags["reject-dom-files"]) },
     );
 
+    const drafts = [];
     context.on("response", (response) => {
       const url = response.url();
       if (url.startsWith(`${baseUrl}/api/extension/applications/`) && url.endsWith("/draft")) {
         summary.draftResponses.push({ url, status: response.status() });
+        if (flags.fixture) {
+          const request = response.request().postDataJSON();
+          drafts.push(
+            response
+              .json()
+              .then((body) => ({ request, body }))
+              .catch(() => ({ request })),
+          );
+        }
       }
     });
     const page = await context.newPage();
@@ -526,6 +535,14 @@ async function main() {
       }
     }
 
+    if (flags.fixture) {
+      writeJson(path.join(evidence, "drafts.json"), await Promise.all(drafts));
+      if (inspectFixture) summary.fixture = await inspectFixture(page);
+      fs.writeFileSync(
+        path.join(evidence, "page.aria.yml"),
+        await page.locator("body").ariaSnapshot(),
+      );
+    }
     summary.submitEventsCancelled = await page.evaluate(() => window.__nightswatchSubmits);
     summary.sinkReceived = sink?.received ?? [];
     summary.finalPageUrl = page.url();
@@ -539,4 +556,4 @@ async function main() {
   }
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) await driveExtension(parseFlags(process.argv.slice(2)));

@@ -1,4 +1,4 @@
-import type { FillStep } from "@nightswatch/form-driver";
+import { type FillStep, closestDeep, parentDeep, queryAllDeep } from "@nightswatch/form-driver";
 import type { FillStatus } from "@nightswatch/shared";
 
 /** How a field is outlined: filling now, filled and read back, or left for the person. */
@@ -45,7 +45,7 @@ function fieldSized(el: HTMLElement): boolean {
  */
 export function visibleTarget(anchor: HTMLElement): HTMLElement {
   const group = anchor.matches('input[type="radio"], input[type="checkbox"]')
-    ? anchor.closest<HTMLElement>('fieldset, [role="radiogroup"], [role="group"]')
+    ? closestDeep<HTMLElement>(anchor, 'fieldset, [role="radiogroup"], [role="group"]')
     : null;
   const start = group ?? anchor;
   let candidate: HTMLElement | null = start;
@@ -53,7 +53,7 @@ export function visibleTarget(anchor: HTMLElement): HTMLElement {
     if (fieldSized(candidate)) {
       return candidate;
     }
-    candidate = candidate.parentElement;
+    candidate = parentDeep(candidate);
   }
   // Nothing near is the size of a field: outline the control itself, never a whole section.
   return start;
@@ -103,7 +103,7 @@ function restoreLater(el: HTMLElement): void {
 
 /** Gives every field the last walk left outlined its own style back. */
 export function clearFlags(doc: Document): void {
-  for (const el of doc.querySelectorAll<HTMLElement>(`[${FLAG_ATTRIBUTE}]`)) {
+  for (const el of queryAllDeep<HTMLElement>(doc, `[${FLAG_ATTRIBUTE}]`)) {
     restore(el);
   }
 }

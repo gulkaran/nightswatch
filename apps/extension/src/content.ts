@@ -1,6 +1,7 @@
 import {
   detectVerificationCode,
   layoutForSource,
+  queryAllDeep,
   submissionConfirmed,
 } from "@nightswatch/form-driver";
 import { attachInFrame, awaitUpload, fillFrame, layoutFor, readFrame } from "./lib/frame.js";
@@ -66,7 +67,7 @@ function announce(event: FrameEvent): void {
 }
 
 function countControls(): number {
-  return document.querySelectorAll(CONTROLS).length;
+  return queryAllDeep(document, CONTROLS).length;
 }
 
 function watch(): void {
@@ -83,19 +84,28 @@ function watch(): void {
   );
   let count = countControls();
   let timer: number | null = null;
-  new MutationObserver(() => {
+  const observer = new MutationObserver(() => {
     if (timer !== null) {
       return;
     }
     timer = window.setTimeout(() => {
       timer = null;
+      observeTrees();
       const next = countControls();
       if (next !== count) {
         count = next;
         announce({ kind: "frame.controls_changed" });
       }
     }, RECOUNT_DELAY_MS);
-  }).observe(document, { childList: true, subtree: true });
+  });
+  function observeTrees() {
+    const options = { childList: true, subtree: true };
+    observer.observe(document, options);
+    for (const host of queryAllDeep(document, "*")) {
+      if (host.shadowRoot) observer.observe(host.shadowRoot, options);
+    }
+  }
+  observeTrees();
 }
 
 // A page can submit before the panel has sent this frame its first job.
@@ -114,7 +124,7 @@ function submitIntent(event: Event) {
     (layout?.formRoot ? document.querySelector(layout.formRoot) : null) ??
     document;
   controls = [
-    ...root.querySelectorAll('input:not([type="hidden"]), textarea, select, [role="combobox"]'),
+    ...queryAllDeep(root, 'input:not([type="hidden"]), textarea, select, [role="combobox"]'),
   ];
   if (layout && submissionConfirmed(document, layout, controls)) return;
   confirmationObserver?.disconnect();

@@ -1982,6 +1982,43 @@ function buildScenarioDataset(
       };
     }
 
+    case "generic-apply": {
+      const updatedAt = "2026-04-15T18:50:00.000Z";
+      const gem = buildManualApprovalBundle({
+        idSuffix: "atlas-platform",
+        company: "Atlas",
+        source: "gem",
+        title: "Senior Platform Engineer",
+        url: "https://jobs.gem.com/atlas/Platform01",
+        externalId: "atlas:Platform01",
+        boardId: null,
+        description: "Atlas builds TypeScript tools for distributed teams.",
+        matchedTerm: "TypeScript",
+        stretchTerm: "distributed teams",
+        updatedAt,
+        form: [],
+      });
+      return {
+        runtime: {
+          onboarded: true,
+          firstSyncCompleted: true,
+          daemonState: "paused",
+          lastVisitedAt: updatedAt,
+          updatedAt,
+        },
+        settings: { autoPrepare: false, autoSubmit: false },
+        profiles: [{ ...createBaseProfile(), location: "Toronto, ON" }],
+        knowledgeDocs: createBaseKnowledgeDocs(),
+        boards: [],
+        jobPostings: [gem.posting],
+        applications: [gem.application],
+        tailoredResumes: [gem.resume],
+        fields: gem.fields,
+        traceSteps: gem.steps,
+        chatMessages: gem.chats,
+      };
+    }
+
     case "ready-to-submit": {
       const bundles = buildReadyToSubmitBundles();
       const createdAt = "2026-04-15T18:00:00.000Z";

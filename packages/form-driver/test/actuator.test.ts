@@ -76,6 +76,20 @@ describe("domActuator", () => {
     expect(events).toEqual(["mousedown", "mouseup", "click"]);
   });
 
+  it("sends Enter through the native event properties visible to page listeners", async () => {
+    const { window } = page("<input>");
+    const input = window.document.querySelector("input") as HTMLInputElement;
+    const codes: number[] = [];
+    input.addEventListener("keydown", (event) => {
+      // Page scripts see the native event, without an extension's own property overrides.
+      for (const key of ["keyCode", "which"]) {
+        codes.push(Reflect.get(window.KeyboardEvent.prototype, key, event));
+      }
+    });
+    await domActuator().press(input, "Enter");
+    expect(codes).toEqual([13, 13]);
+  });
+
   it("presses a key", async () => {
     const dom = page('<input id="search">');
     const input = dom.window.document.getElementById("search") as HTMLInputElement;

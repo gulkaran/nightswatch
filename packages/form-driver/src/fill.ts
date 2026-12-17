@@ -128,7 +128,7 @@ function report(
       ? { ...base, status: "verified", detail: null }
       : { ...base, status: "mismatch", detail: "The page holds a value nobody chose" };
   }
-  if (answersMatch(expected, observed)) {
+  if (answersMatch(expected, observed, entry.field)) {
     return { ...base, status: "verified", detail: null };
   }
   const detail =

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { AnswerValue, FieldAnswer, FormField } from "@nightswatch/shared";
 import { beforeEach, describe, expect, it } from "vitest";
-import { fillFrame, readFrame } from "../src/lib/frame.js";
-import type { FrameJob } from "../src/lib/messages.js";
+import { attachInFrame, awaitUpload, fillFrame, readFrame } from "../src/lib/frame.js";
+import { ATTACH_MARKER, type FrameJob } from "../src/lib/messages.js";
 import { missingFields, resumeAttached } from "../src/lib/reports.js";
 
 // A Greenhouse application form, reduced to the markup the board renders for these fields.
@@ -280,9 +280,10 @@ it("verifies a tailored upload it attached, then rejects a same-name replacement
       return this.list as unknown as FileList;
     }
   }
-  const resumeInput = input("resume");
+
   let currentFiles: FileList = [] as unknown as FileList;
-  Object.defineProperty(resumeInput, "files", {
+  const originalFiles = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files");
+  Object.defineProperty(HTMLInputElement.prototype, "files", {
     configurable: true,
     get: () => currentFiles,
     set: (value: FileList) => {
@@ -345,6 +346,7 @@ it("verifies a tailored upload it attached, then rejects a same-name replacement
     );
     expect(resumeAttached(afterReplace.report ? [afterReplace.report] : [])).toBe(false);
   } finally {
+    if (originalFiles) Object.defineProperty(HTMLInputElement.prototype, "files", originalFiles);
     globalThis.DataTransfer = originalDataTransfer;
   }
 });
@@ -362,5 +364,71 @@ it("shows the manual confirmation prompt after reload without reporting or filli
     expect(document.querySelector("input")?.value).toBe("");
   } finally {
     history.replaceState(null, "", previous);
+  }
+});
+
+it("hands an ignored shadow dropzone to the debugger and verifies its rendered filename", async () => {
+  const job: FrameJob = {
+    ...JOB,
+    source: "gem",
+    fileNames: { tailored_resume: "Ada-Resume.pdf" },
+    fields: [
+      {
+        field: { ...textField("resume", "Resume"), kind: "file", options: null },
+        answer: {
+          status: "ready",
+          origin: "profile",
+          value: { kind: "file", asset: "tailored_resume" },
+        },
+      },
+    ],
+  };
+  const file = { name: "Ada-Resume.pdf", type: "application/pdf", base64: "YWJj" };
+  const host = document.createElement("file-card");
+  document.querySelector("form")?.append(host);
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML =
+    '<div class="dropzone">Drop resume<input hidden type="file" name="resume"></div>';
+  const zone = shadow.querySelector("div");
+  const target = shadow.querySelector("input");
+  if (!zone || !target) throw new Error("Missing upload fixture");
+  host.scrollIntoView = () => {};
+  zone.scrollIntoView = () => {};
+  const originalFiles = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files");
+  const originalTransfer = globalThis.DataTransfer;
+  let files: File[] = [];
+  class Transfer {
+    files: File[] = [];
+    items = { add: (file: File) => this.files.push(file) };
+  }
+  globalThis.DataTransfer = Transfer as unknown as typeof DataTransfer;
+  Object.defineProperty(HTMLInputElement.prototype, "files", {
+    configurable: true,
+    get: () => files,
+    set: (value: File[]) => {
+      files = value;
+    },
+  });
+  try {
+    const { reply } = await fillFrame(document, job, { tailored_resume: file }, {});
+    const entry = reply.report?.fields.find(({ field }) => field.key === "resume");
+    expect(entry).toMatchObject({ status: "mismatch", observed: null });
+    expect(entry?.unverifiedFile).toBeFalsy();
+    expect(files[0]?.name).toBe(file.name);
+    const attempt = await attachInFrame(document, job, file);
+    expect(attempt).toMatchObject({ kind: "rejected", marker: expect.any(String) });
+    expect(target.getAttribute(ATTACH_MARKER)).toBe(
+      attempt.kind === "rejected" ? attempt.marker : null,
+    );
+    files = [];
+    zone.insertAdjacentHTML("beforeend", "<span>Ada-Resume.pdf</span>");
+    expect(await awaitUpload(document, job)).toBe(true);
+    expect(statuses(readFrame(document, job)).resume).toBe("verified");
+    expect(statuses(readFrame(document, { ...job, applicationId: "other" })).resume).toBe(
+      "mismatch",
+    );
+  } finally {
+    globalThis.DataTransfer = originalTransfer;
+    if (originalFiles) Object.defineProperty(HTMLInputElement.prototype, "files", originalFiles);
   }
 });

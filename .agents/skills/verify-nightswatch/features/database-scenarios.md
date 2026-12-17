@@ -1,10 +1,10 @@
 # Database scenarios and search
 
-Nightswatch stores all runtime state in SQLite managed through Drizzle migrations, exposes five deterministic seed scenarios, supports file checkpoints for save and restore, and indexes candidate knowledge documents with SQLite FTS5.
+Nightswatch stores all runtime state in SQLite managed through Drizzle migrations, exposes six deterministic seed scenarios, supports file checkpoints for save and restore, and indexes candidate knowledge documents with SQLite FTS5.
 
 ## Sub-features
 
-- `db-scenarios` resets SQLite through Drizzle migrations and loads `fresh`, `onboarded`, `active-autopilot`, `manual-review`, or `ready-to-submit`.
+- `db-scenarios` resets SQLite through Drizzle migrations and loads `fresh`, `onboarded`, `active-autopilot`, `manual-review`, `ready-to-submit`, or `generic-apply`.
 - `db-fts5` queries `knowledge_docs_fts` through `GET /api/knowledge/search?q=<query>&limit=<n>` with prefix matching and BM25 ranking.
 - `db-checkpoints` snapshots, lists, and restores an isolated SQLite database with `pnpm run db:checkpoint`.
 - `db-auth-token` protects all `/api/*` endpoints except `/api/health` and `/api/auth/login` when launched with `--auth-mode token`.
@@ -46,6 +46,7 @@ Preconditions:
 
 - Always pass `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data"` when running `db:seed` or `db:checkpoint` manually. Omitting it targets `<repo>/data/nightswatch.sqlite`.
 - `active-autopilot` seeds Auto Prepare and Auto Submit on, `manual-review` seeds only Auto Prepare on, and `fresh`, `onboarded`, and `ready-to-submit` leave both off.
+- `generic-apply` pauses the daemon with automation off and seeds the [Atlas application](./extension.md#generic-application-fixture).
 - `ready-to-submit` pauses the daemon and seeds four prepared applications at `review_before_submit` on saved real postings, one per automatic board: `app-discord-data-eng` (Greenhouse), `app-openai-research-eng` (Ashby), and `app-huggingface-oss-mle` (Workable) with a ready answer for every field, and `app-palantir-abp` (Lever) with no fields until page capture. Its profile has phone `+1 415 555 0134`. It pairs with `scripts/ats-fixture-server.mjs`. See `./submit-runner.md`.
 - Seeds hold typed `application_fields` rows and no `prepare_jobs` rows, so no scenario starts model work on launch. In `manual-review`, `app-ramp-senior-fe` has an unresolved required `ramp-senior-fe-salary` field and reason `unresolved_fields`, `app-notion-staff-pe` has reason `review_before_submit`, and the Workday application `app-acme-senior-swe` starts with no fields and has reason `extension_required`. `app-vercel-design-eng` holds submitted fields whose `submittedValue` equals the answer.
 - Seeded postings carry the external id their URL holds (Ramp `6210`, Notion `8821` to `8824`, and the Workday job path for Acme), so `POST /api/extension/match` finds them from a tab URL. `db:seed` writes a one-page PDF to every seeded tailored resume's `pdfPath` under the data directory and reports the count as `resumePdfs`.
