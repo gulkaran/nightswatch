@@ -4,6 +4,7 @@ import { deriveCompanyDomain } from "@nightswatch/shared";
 /** Image URLs to try in order: the posting's own logo, then the server's logo route. */
 export function buildCompanyLogoCandidates(options: {
   company: string;
+  logoVersion: string | undefined;
   logoUrl?: string | null;
   postingUrl?: string | null;
 }): string[] {
@@ -15,8 +16,8 @@ export function buildCompanyLogoCandidates(options: {
   }
 
   const domain = deriveCompanyDomain(options.company, options.postingUrl);
-  if (domain) {
-    candidates.push(API_ENDPOINTS.companyLogo(domain));
+  if (domain && options.logoVersion) {
+    candidates.push(API_ENDPOINTS.companyLogo(domain, options.logoVersion));
   }
 
   return candidates;

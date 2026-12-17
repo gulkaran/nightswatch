@@ -142,7 +142,8 @@ export const API_ENDPOINTS = {
   pairedExtensions: "/api/connections/extensions",
   pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
   extensionPairingCode: "/api/connections/extensions/pairing-code",
-  companyLogo: (domain: string) => `/api/logos/${encodeURIComponent(domain)}`,
+  companyLogo: (domain: string, version: string) =>
+    `/api/logos/${encodeURIComponent(domain)}?v=${encodeURIComponent(version)}`,
   boards: "/api/boards",
   board: (id: string) => `/api/boards/${encodeURIComponent(id)}`,
   boardsSummary: "/api/boards/summary",

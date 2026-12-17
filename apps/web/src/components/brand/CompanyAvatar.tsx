@@ -1,6 +1,24 @@
 import { cn } from "@/lib/cn";
 import { buildCompanyLogoCandidates } from "@/lib/company-logo";
-import { useMemo, useState } from "react";
+import { type ReactNode, createContext, useContext, useMemo, useState } from "react";
+
+export const LogoVersionContext = createContext<string | undefined>(undefined);
+
+function AvatarImage({ src, fallback }: { src: string; fallback: ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return fallback;
+
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="h-full w-full object-contain"
+    />
+  );
+}
 
 export function CompanyAvatar({
   company,
@@ -13,18 +31,11 @@ export function CompanyAvatar({
   postingUrl?: string | null;
   className?: string;
 }) {
+  const logoVersion = useContext(LogoVersionContext);
   const candidates = useMemo(
-    () => buildCompanyLogoCandidates({ company, logoUrl, postingUrl }),
-    [company, logoUrl, postingUrl],
+    () => buildCompanyLogoCandidates({ company, logoUrl, postingUrl, logoVersion }),
+    [company, logoUrl, postingUrl, logoVersion],
   );
-  const candidateKey = candidates.join("|");
-  const [failedState, setFailedState] = useState<{ key: string; index: number }>({
-    key: candidateKey,
-    index: 0,
-  });
-
-  const activeIndex = failedState.key === candidateKey ? failedState.index : 0;
-  const currentSrc = candidates[activeIndex] ?? null;
   const initial = company.trim().charAt(0).toUpperCase() || "?";
 
   return (
@@ -35,23 +46,11 @@ export function CompanyAvatar({
         className,
       )}
     >
-      {currentSrc ? (
-        <img
-          key={currentSrc}
-          src={currentSrc}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() =>
-            setFailedState({
-              key: candidateKey,
-              index: activeIndex + 1,
-            })
-          }
-          className="h-full w-full object-contain"
-        />
-      ) : (
-        initial
+      {candidates.reduceRight<ReactNode>(
+        (fallback, src) => (
+          <AvatarImage key={src} src={src} fallback={fallback} />
+        ),
+        initial,
       )}
     </span>
   );

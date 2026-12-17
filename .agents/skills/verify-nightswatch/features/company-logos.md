@@ -1,10 +1,10 @@
 # Company logos
 
-The server resolves every company avatar through `GET /api/logos/<domain>`. It tries logo.dev when a key is saved, then Hunter, then the site's favicon, and caches the result in `company_logos`. The logo.dev key is write-only. You set it in **Settings > Connections > Company logos**, and `GET /api/settings` reports only `connectionSecrets.logo_dev` as a boolean.
+The server resolves every company avatar through `GET /api/logos/<domain>`. It tries logo.dev when a key is saved, then Hunter, then the site's favicon, and caches the result in `company_logos`. The logo.dev key is write-only. You set it in **Settings > Connections > Company logos**, and `GET /api/settings` reports `connectionSecrets.logo_dev` as a boolean and a non-secret `logoVersion`.
 
 ## Sub-features
 
-- `logos-resolve` serves a logo from the first provider that returns a raster image, with `Cache-Control: private, max-age=86400`, or HTTP `404` when none does.
+- `logos-resolve` serves a logo from the first provider that returns a raster image, with `Cache-Control: private, max-age=2592000`, or HTTP `404` when none does.
 - `logos-validate` returns HTTP `400` for IP literals, `localhost`, ports, encoded paths, uppercase names, and LAN TLDs such as `.local`.
 - `logos-cache` stores found logos for 30 days and misses for 7 days, and stores nothing when no provider could be reached.
 - `logos-secret` saves or clears the key with `PUT /api/connections/secrets/logo_dev` and empties `company_logos`. No response contains the key.
@@ -39,4 +39,4 @@ Preconditions:
 - Hunter has a logo for most real sites, including small ones. Use `brutalist.report` for a favicon-only domain. It has no Hunter logo and serves its favicon over HTTPS.
 - `neverssl.com` serves no usable HTTPS to Node `fetch`, so its favicon request times out after 5 seconds and the domain is stored as a miss.
 - Some sites serve `favicon.ico` as `application/octet-stream`, for example `sqlite.org`. The server refuses that type.
-- Browsers keep a served logo for a day. After you change the key, request `/api/logos/<domain>` with `curl` to see the new provider order.
+- Browsers can reuse an image for 30 days. Keep the same page open and compare the provider image URL before and after saving or replacing the key. Its `v` parameter must change without a reload. Clearing the key restores `v=hunter`. Check the provider in `company_logos` because a rejected key can fall back to Hunter.

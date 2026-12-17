@@ -207,10 +207,10 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
   const [draft, setDraft] = useState("");
   const keyMutation = useMutation({
     mutationFn: (value: string | null) => setConnectionSecret("logo_dev", value),
-    onSuccess: ({ connectionSecrets }) => {
+    onSuccess: ({ connectionSecrets, logoVersion }) => {
       setDraft("");
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-        prev ? { ...prev, connectionSecrets } : prev,
+        prev ? { ...prev, connectionSecrets, logoVersion } : prev,
       );
     },
   });

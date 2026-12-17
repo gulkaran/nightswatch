@@ -255,12 +255,12 @@ On a database with 813 findings, one Mission Control load spends about 30 ms on 
 
 The server resolves company logos, so the browser never contacts a logo provider. The code lives in `apps/server/src/logos/`.
 
-- `CompanyAvatar` in `apps/web` tries the posting's `companyLogoUrl` first, then `GET /api/logos/<domain>`, then the company initial. `deriveCompanyDomain` in `apps/web/src/lib/company-logo.ts` takes the domain from the posting URL or the company name.
+- `CompanyAvatar` in `apps/web` tries the posting's `companyLogoUrl` first, then `GET /api/logos/<domain>?v=<logoVersion>`, then the company initial. `deriveCompanyDomain` in `apps/web/src/lib/company-logo.ts` takes the domain from the posting URL or the company name.
 - `LOGO_PROVIDERS` in `resolve.ts` lists the providers in order. logo.dev runs only when the `logo_dev` secret is saved. It requests `fallback=404`, so an unknown domain returns `404` instead of a generated monogram. Hunter (`logos.hunter.io`) needs no key and returns `404` for a domain it has no logo for. The last provider reads `https://<domain>/favicon.ico`.
 - A provider counts only when it answers `2xx` with a raster `image/*` type and a body of 1 byte to 512 KB within 5 seconds. SVG is refused because it can carry script.
 - `company_logos` keeps a found logo for 30 days and a miss for 7 days. A miss is stored only when at least one provider answered. When every request fails at the network level, nothing is stored and the next request tries again.
 - Concurrent requests for one domain share one resolution.
-- Saving or clearing the logo.dev key empties `company_logos` and drops resolutions already in flight, so the next request walks the new provider list. Browsers keep earlier responses for up to a day, because the route sends `Cache-Control: private, max-age=86400`.
+- Saving or clearing the logo.dev key empties `company_logos` and drops resolutions already in flight, so the next request walks the new provider list. Settings and secret updates return a non-secret `logoVersion` based on the key's update time, or `hunter` when no key is saved. The web app updates visible avatars on save, replacement, or removal. The extension receives versioned logo URLs when it matches a posting. Browsers can reuse successful responses for 30 days. Requests with a stale version receive `Cache-Control: no-store`.
 
 ## HTTP and SSE API
 

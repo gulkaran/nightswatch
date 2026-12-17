@@ -115,7 +115,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
   const row = db.select().from(appSettings).where(eq(appSettings.id, 1)).get();
   if (row) {
     const connections = ConnectionsConfigSchema.parse(JSON.parse(row.connectionsJson || "{}"));
-    const secrets = getConnectionSecretsStatus(db);
+    const secrets = getConnectionSecretsStatus(db).connectionSecrets;
     return AppSettingsSchema.parse({
       timezone: row.timezone,
       language: row.language,
@@ -187,7 +187,7 @@ export function getAppSettings(db: AppDatabase): AppSettings {
 export function updateAppSettings(db: AppDatabase, input: UpdateAppSettingsRequest): AppSettings {
   const current = getAppSettings(db);
   const now = new Date().toISOString();
-  const secrets = getConnectionSecretsStatus(db);
+  const secrets = getConnectionSecretsStatus(db).connectionSecrets;
   const next = AppSettingsSchema.parse({
     timezone: input.timezone ?? current.timezone,
     language: input.language ?? current.language,

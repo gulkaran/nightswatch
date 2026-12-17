@@ -1,4 +1,5 @@
 import { OnboardingFlow } from "@/components/OnboardingFlow";
+import { LogoVersionContext } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { SettingsModal, type SettingsTabId } from "@/components/settings/SettingsModal";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
@@ -98,13 +99,14 @@ function AuthenticatedShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("general");
 
-  // Prefetch Settings (fast SQLite read) and Providers (cached) so opening Settings is instant.
+  const { data: logoVersion } = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => fetchSettings(),
+    staleTime: 30_000,
+    select: (settings) => settings.logoVersion,
+  });
+
   useEffect(() => {
-    void queryClient.prefetchQuery({
-      queryKey: queryKeys.settings,
-      queryFn: () => fetchSettings(),
-      staleTime: 30_000,
-    });
     void queryClient.prefetchQuery({
       queryKey: queryKeys.providers,
       queryFn: () => fetchProvidersHealth(),
@@ -125,26 +127,28 @@ function AuthenticatedShell() {
   }, []);
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <AppSidebar
-        onOpenSettings={() => {
-          setSettingsTab("general");
-          setSettingsOpen(true);
-        }}
-        onOpenGmail={() => {
-          setSettingsTab("connections");
-          setSettingsOpen(true);
-        }}
-      />
-      <main className="min-w-0 flex-1 overflow-x-hidden">
-        <Outlet />
-      </main>
-      <SettingsModal
-        open={settingsOpen}
-        initialTab={settingsTab}
-        onClose={() => setSettingsOpen(false)}
-      />
-    </div>
+    <LogoVersionContext.Provider value={logoVersion}>
+      <div className="flex min-h-screen bg-background text-foreground">
+        <AppSidebar
+          onOpenSettings={() => {
+            setSettingsTab("general");
+            setSettingsOpen(true);
+          }}
+          onOpenGmail={() => {
+            setSettingsTab("connections");
+            setSettingsOpen(true);
+          }}
+        />
+        <main className="min-w-0 flex-1 overflow-x-hidden">
+          <Outlet />
+        </main>
+        <SettingsModal
+          open={settingsOpen}
+          initialTab={settingsTab}
+          onClose={() => setSettingsOpen(false)}
+        />
+      </div>
+    </LogoVersionContext.Provider>
   );
 }
 

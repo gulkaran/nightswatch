@@ -530,7 +530,13 @@ export const AuthLoginResponseSchema = z.object({
 });
 export type AuthLoginResponse = z.infer<typeof AuthLoginResponseSchema>;
 
-export const SettingsResponseSchema = z.object({
+export const ConnectionSecretsResponseSchema = z.object({
+  connectionSecrets: ConnectionSecretsStatusSchema,
+  logoVersion: z.string().min(1),
+});
+export type ConnectionSecretsResponse = z.infer<typeof ConnectionSecretsResponseSchema>;
+
+export const SettingsResponseSchema = ConnectionSecretsResponseSchema.extend({
   settings: AppSettingsSchema,
   daemonState: DaemonStateSchema,
   profile: CandidateProfileSchema.nullable(),
@@ -540,7 +546,6 @@ export const SettingsResponseSchema = z.object({
   providerUsage: z.array(ProviderUsageMetricSchema).default([]),
   modelRoutes: z.array(StageModelRouteSchema).default([]),
   prompts: z.array(StagePromptEntrySchema).default([]),
-  connectionSecrets: ConnectionSecretsStatusSchema,
 });
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
@@ -567,11 +572,6 @@ export const SetConnectionSecretRequestSchema = z.object({
   value: z.string().trim().min(1).max(512).nullable(),
 });
 export type SetConnectionSecretRequest = z.infer<typeof SetConnectionSecretRequestSchema>;
-
-export const ConnectionSecretsResponseSchema = z.object({
-  connectionSecrets: ConnectionSecretsStatusSchema,
-});
-export type ConnectionSecretsResponse = z.infer<typeof ConnectionSecretsResponseSchema>;
 
 export const UpdateProfileSettingsRequestSchema = z.object({
   fullName: z.string().trim().min(1),

@@ -1405,7 +1405,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         providerUsage,
         modelRoutes,
         prompts,
-        connectionSecrets: getConnectionSecretsStatus(db),
+        ...getConnectionSecretsStatus(db),
       }),
       200,
     );
@@ -1560,10 +1560,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         error: null,
       });
     }
-    return c.json(
-      ConnectionSecretsResponseSchema.parse({ connectionSecrets: getConnectionSecretsStatus(db) }),
-      200,
-    );
+    return c.json(ConnectionSecretsResponseSchema.parse(getConnectionSecretsStatus(db)), 200);
   });
 
   app.post("/api/connections/gmail/test", async (c) => {
@@ -1597,6 +1594,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!domain.success) {
       return c.json({ error: "Invalid logo domain" }, 400);
     }
+    const version = c.req.query("v");
+    const cacheable =
+      version === undefined || version === getConnectionSecretsStatus(db).logoVersion;
     const image = await logos.get(domain.data);
     if (!image) {
       return c.json({ error: "Logo not found" }, 404);
@@ -1605,7 +1605,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       status: 200,
       headers: {
         "Content-Type": image.contentType,
-        "Cache-Control": "private, max-age=86400",
+        "Cache-Control": cacheable ? "private, max-age=2592000" : "no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });
