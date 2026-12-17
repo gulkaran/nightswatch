@@ -14,6 +14,7 @@ const ats =
   /(?:^|\.)(?:greenhouse-mail\.io|greenhouse\.io|ashbyhq\.com|lever\.co|workablemail\.com|workable\.com|myworkday\.com|icims\.com|smartrecruiters\.com|jobvite\.com)$/i;
 const recruitingTools =
   /(?:^|\.)(?:hackerrank\.com|codesignal\.com|codility\.com|karat\.com|goodtime\.io|calendly\.com)$/i;
+const receipt = /^thank(?:s| you) for (?:applying|your application)\b/i;
 const recruiting =
   /\b(?:application|applying|interview|phone screen|assessment|coding challenge|recruit(?:er|ing)|candidate|job offer|employment offer|position|hiring|job opportunity)\b/i;
 
@@ -31,7 +32,7 @@ export function shouldFetch(rawHeaders: string, candidates: Candidate[], linked:
   if (linked) return true;
   const { from, subject } = parseRawEmail(rawHeaders);
   const domain = senderDomain(from);
-  if (ats.test(domain) || recruitingTools.test(domain)) return true;
+  if (ats.test(domain) || recruitingTools.test(domain) || receipt.test(subject)) return true;
   if (/^List-(?:Unsubscribe|Id):/im.test(rawHeaders)) return false;
   return recruiting.test(subject) || candidates.some((c) => employer(domain, c));
 }
@@ -73,7 +74,7 @@ function classify(text: string): GmailCategory {
     }
     return category;
   }
-  return /\b(?:thank(?:s| you) for applying|(?:we(?:['’]ve| have)?) received your application|application (?:received|submitted))\b/i.test(
+  return /\b(?:thank(?:s| you) for (?:applying|your application)|(?:we(?:['’]ve| have)?) received your application|application (?:received|submitted))\b/i.test(
     text,
   )
     ? "confirmation"
