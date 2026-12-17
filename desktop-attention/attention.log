@@ -1,0 +1,16 @@
+ready-to-submit
+{"dockBadge":"4","visible":true,"focused":true,"notifications":[]}
+Change Server
+{"dockBadge":"","visible":true,"focused":true,"notifications":[]}
+manual-review
+{"dockBadge":"3","visible":true,"focused":true,"notifications":[]}
+Sidebar search excludes all applications
+{"dockBadge":"3","visible":true,"focused":true,"notifications":[]}
+Window closed
+{"dockBadge":"3","visible":false,"focused":false,"notifications":[]}
+review_before_submit
+notification failed The operation couldn’t be completed. (UNErrorDomain error 1.)
+{"dockBadge":"3","visible":false,"focused":false,"notifications":["Application to Senior Frontend Engineer at Ramp is ready to submit"]}
+Emitting click on Electron notification
+/apps/app-ramp-senior-fe
+{"dockBadge":"3","visible":true,"focused":true,"notifications":["Application to Senior Frontend Engineer at Ramp is ready to submit"]}
