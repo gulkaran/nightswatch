@@ -13,6 +13,8 @@ export const FormFieldKindSchema = z.enum([
 ]);
 export type FormFieldKind = z.infer<typeof FormFieldKindSchema>;
 
+export const E164PhoneSchema = z.string().regex(/^\+[1-9]\d{6,14}$/);
+
 const ChoiceKindSchema = z.enum(["single_choice", "multi_choice"]);
 const PlainKindSchema = z.enum(["text", "textarea", "phone", "date", "boolean", "file"]);
 
@@ -66,7 +68,7 @@ export const AnswerValueSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("boolean"), value: z.boolean() }),
   z.object({
     kind: z.literal("phone"),
-    e164: z.string().regex(/^\+[1-9]\d{6,14}$/),
+    e164: E164PhoneSchema,
     region: z.string().regex(/^[A-Z]{2}$/),
   }),
   z.object({ kind: z.literal("file"), asset: AnswerAssetSchema }),

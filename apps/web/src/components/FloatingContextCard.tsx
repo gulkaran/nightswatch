@@ -21,6 +21,7 @@ import {
   hasStartedPreparing,
   nextApplicationAction,
 } from "@nightswatch/shared";
+import { Link } from "@tanstack/react-router";
 import {
   Activity,
   CheckCircle2,
@@ -32,6 +33,7 @@ import {
   FileText,
   ImageIcon,
   Lock,
+  Mail,
   MessageSquareText,
   Send,
   Sparkles,
@@ -41,6 +43,8 @@ import { type FormEvent, useState } from "react";
 
 function formatStageLabel(stage: PipelineStage): string {
   switch (stage) {
+    case "assistant":
+      return "Raven";
     case "discover":
       return "Discover";
     case "filter":
@@ -510,6 +514,16 @@ export function FloatingContextCard({
             <MarkSubmittedRow key={detail.application.id} applicationId={detail.application.id} />
           )}
 
+          {detail.application.submittedAt && (
+            <Link
+              to="/gmail"
+              search={{ applicationId: detail.application.id }}
+              className="flex items-center gap-3 px-4 py-2 text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground"
+            >
+              <Mail className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+              Linked emails
+            </Link>
+          )}
           <a
             href={detail.jobPosting.url}
             target="_blank"

@@ -144,6 +144,7 @@ function describeNeedsInput(reason: NeedsInputReason | null): ApplicationStatusL
 }
 
 const STAGE_COPY: Record<PipelineStage, { running: string; done: string }> = {
+  assistant: { running: "Asking Raven", done: "Raven replied" },
   discover: { running: "Discovering posting", done: "Posting discovered" },
   filter: { running: "Checking fit", done: "Fit confirmed" },
   extract_keywords: { running: "Extracting keywords", done: "Keywords extracted" },

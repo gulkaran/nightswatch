@@ -19,7 +19,11 @@ import {
   FontPreferenceSchema,
   JobPostingSchema,
   KnowledgeDocSchema,
+  LinqConnectionConfigSchema,
+  LinqPhoneSchema,
   NeedsInputReasonSchema,
+  NotificationKindSchema,
+  NotificationPreferencesSchema,
   OnboardingAgentKindSchema,
   OnboardingAgentsStateSchema,
   PipelineStageSchema,
@@ -127,6 +131,8 @@ export const ActivityDaySchema = z.object({
 export type ActivityDay = z.infer<typeof ActivityDaySchema>;
 
 export const MissionControlActivitySchema = z.object({
+  today: ActivityDaySchema.shape.date,
+  nextDayAt: z.string().datetime(),
   days: z.array(ActivityDaySchema),
   totalSubmitted: z.number().int().nonnegative(),
   totalMatched: z.number().int().nonnegative(),
@@ -550,7 +556,19 @@ export const SettingsResponseSchema = ConnectionSecretsResponseSchema.extend({
 export type SettingsResponse = z.infer<typeof SettingsResponseSchema>;
 
 export const UpdateAppSettingsRequestSchema = z.object({
-  timezone: z.string().trim().min(1).optional(),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((timeZone) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone });
+        return true;
+      } catch {
+        return false;
+      }
+    }, "Invalid time zone")
+    .optional(),
   language: z.string().trim().min(1).optional(),
   theme: ThemePreferenceSchema.optional(),
   font: FontPreferenceSchema.optional(),
@@ -558,12 +576,23 @@ export const UpdateAppSettingsRequestSchema = z.object({
   pollingIntervalMinutes: z.number().int().min(1).max(1440).optional(),
   dailySubmissionCap: z.number().int().min(1).max(500).nullable().optional(),
   deleteClosedPostingsAfterDays: z.number().int().min(1).max(365).optional(),
-  notificationsLinqNeedsInput: z.boolean().optional(),
+  notifications: NotificationPreferencesSchema.partial().optional(),
   autoPrepare: z.boolean().optional(),
   autoSubmit: z.boolean().optional(),
   schedulesEnabled: z.boolean().optional(),
   schedules: z.array(ScheduleWindowSchema).optional(),
-  connections: ConnectionsConfigSchema.optional(),
+  connections: z
+    .object({
+      gmail: ConnectionsConfigSchema.shape.gmail.removeDefault().optional(),
+      linq: LinqConnectionConfigSchema.pick({
+        enabled: true,
+        assistantEnabled: true,
+        recipientHandle: true,
+      })
+        .partial()
+        .optional(),
+    })
+    .optional(),
 });
 export type UpdateAppSettingsRequest = z.infer<typeof UpdateAppSettingsRequestSchema>;
 
@@ -645,3 +674,35 @@ export const CreateKnowledgeStoryRequestSchema = z.object({
 export type CreateKnowledgeStoryRequest = z.infer<typeof CreateKnowledgeStoryRequestSchema>;
 
 export const RoutableStageParamSchema = RoutableStageSchema;
+
+export const LinqTestResponseSchema = z.object({
+  ok: z.boolean(),
+  linq: LinqConnectionConfigSchema,
+});
+export type LinqTestResponse = z.infer<typeof LinqTestResponseSchema>;
+export const LinqPairingCodeResponseSchema = z.object({
+  code: z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+  expiresAt: z.string().datetime(),
+  senderPhoneNumber: LinqPhoneSchema,
+});
+export type LinqPairingCodeResponse = z.infer<typeof LinqPairingCodeResponseSchema>;
+export const LinqSendTestResponseSchema = z.object({ ok: z.literal(true) });
+export const NotificationsResponseSchema = z.object({
+  notifications: z.array(
+    z.object({
+      id: z.string(),
+      kind: NotificationKindSchema,
+      dedupeKey: z.string(),
+      title: z.string(),
+      body: z.string(),
+      applicationId: z.string().nullable(),
+      metadata: z.record(z.unknown()),
+      channel: z.string(),
+      status: z.enum(["pending", "sent", "failed", "skipped"]),
+      error: z.string().nullable(),
+      createdAt: z.string().datetime(),
+      sentAt: z.string().datetime().nullable(),
+    }),
+  ),
+});
+export type NotificationsResponse = z.infer<typeof NotificationsResponseSchema>;

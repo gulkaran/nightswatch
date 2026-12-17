@@ -5,6 +5,7 @@ export interface RawEmailMessage {
 
 export interface ParsedEmail {
   from: string;
+  authenticationResults: string;
   subject: string;
   date: Date | null;
   text: string;
@@ -27,7 +28,7 @@ export interface ExtractedVerificationCode {
 
 const CLOCK_SKEW_BUFFER_MS = 30_000;
 
-const VERIFICATION_KEYWORDS =
+export const VERIFICATION_KEYWORDS =
   /\b(?:security\s+code|verification\s+code|confirmation\s+code|one[- ]time\s+(?:code|passcode|password)|passcode|verify\s+your\s+(?:email|application))\b/i;
 
 const KNOWN_ATS_SENDERS =
@@ -181,6 +182,7 @@ function extractMultipartBodies(
     const trimmed = section.replace(/^\r?\n/, "");
     const { headerBlock, body: partBody } = splitHeaderAndBody(trimmed);
     const partHeaders = parseHeaders(headerBlock);
+    if (/^attachment/i.test(partHeaders.get("content-disposition") ?? "")) continue;
     const partType = (partHeaders.get("content-type") ?? "text/plain").toLowerCase();
     const partEncoding = partHeaders.get("content-transfer-encoding");
     if (partType.startsWith("multipart/")) {
@@ -205,7 +207,9 @@ export function stripHtmlToText(html: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&#(\d+);/g, (_m, dec: string) =>
+      Number(dec) <= 0x10ffff ? String.fromCodePoint(Number(dec)) : "�",
+    )
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n[ \t]+/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
@@ -222,6 +226,12 @@ export function parseRawEmail(raw: string, fallbackDate?: Date | null): ParsedEm
   const date =
     parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : (fallbackDate ?? null);
 
+  const envelope = {
+    from,
+    subject,
+    date,
+    authenticationResults: headers.get("authentication-results") ?? "",
+  };
   const contentType = headers.get("content-type") ?? "text/plain";
   const transferEncoding = headers.get("content-transfer-encoding");
 
@@ -229,9 +239,7 @@ export function parseRawEmail(raw: string, fallbackDate?: Date | null): ParsedEm
     const out = { textParts: [] as string[], htmlParts: [] as string[] };
     extractMultipartBodies(contentType, body, out);
     return {
-      from,
-      subject,
-      date,
+      ...envelope,
       text: out.textParts.join("\n").trim(),
       html: out.htmlParts.join("\n").trim(),
     };
@@ -239,9 +247,9 @@ export function parseRawEmail(raw: string, fallbackDate?: Date | null): ParsedEm
 
   const decoded = decodeBody(body, transferEncoding);
   if (contentType.toLowerCase().includes("text/html")) {
-    return { from, subject, date, text: "", html: decoded.trim() };
+    return { ...envelope, text: "", html: decoded.trim() };
   }
-  return { from, subject, date, text: decoded.trim(), html: "" };
+  return { ...envelope, text: decoded.trim(), html: "" };
 }
 
 function isPlausibleCode(candidate: string, requireDigit: boolean): boolean {
