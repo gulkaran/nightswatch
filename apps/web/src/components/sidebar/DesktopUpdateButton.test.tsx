@@ -1,3 +1,4 @@
+import type { UpdateState } from "@nightswatch/shared";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { DesktopUpdateButton, UpdateAction } from "./DesktopUpdateButton";
@@ -8,7 +9,7 @@ it("leaves the browser dock empty", () => {
 it.each([true, false])(
   "shows download progress then offers restart (collapsed %s)",
   (collapsed) => {
-    const render = (state: Parameters<typeof UpdateAction>[0]["state"]) =>
+    const render = (state: UpdateState) =>
       renderToStaticMarkup(<UpdateAction collapsed={collapsed} state={state} install={vi.fn()} />);
     const progress = render({ kind: "downloading", percent: 42 });
     expect(progress).toContain("Downloading update 42%");
