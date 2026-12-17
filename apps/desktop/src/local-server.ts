@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { shellPath } from "./shell-path";
 
 export type RunningServer = { origin: string; stop(): Promise<void> };
-let loginPath: ReturnType<typeof shellPath> | undefined;
+let loginPath: Promise<string | undefined> | undefined;
 
 type LaunchOptions = {
   runtime: string;
@@ -29,9 +29,7 @@ export async function startLocalServer({
   try {
     const saved = Number(readFileSync(portFile, "utf8"));
     if (Number.isInteger(saved) && saved > 0 && saved <= 65535) port = saved;
-  } catch {
-    // First launch.
-  }
+  } catch {}
   loginPath ??= shellPath();
   const env: NodeJS.ProcessEnv = {
     ...process.env,

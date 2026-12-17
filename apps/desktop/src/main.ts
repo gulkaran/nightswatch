@@ -1,8 +1,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, Menu, app, ipcMain, shell } from "electron";
-import { connection, readConnection, saveConnection, webUrl } from "./connection";
-import type { Connection } from "./connection";
+import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
 import { navigation, partition } from "./window";
 
