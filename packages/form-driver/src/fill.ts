@@ -44,8 +44,11 @@ export interface FillPlan {
   fields: readonly PlannedField[];
   actuator: Actuator;
   files?: Partial<Record<AnswerAsset, FileRef>>;
-  /** The draft endpoint (extension) or the server drafter (Submit Runner). */
+  /** Resolve new fields and, when requested, retry previously unresolved answers. */
   draft?: DraftGaps;
+  draftUnresolved?: boolean;
+  /** A second pass can leave earlier writes and manual edits alone, still reporting every field. */
+  shouldFill?: (entry: ReconciledField) => boolean;
   /** The most fill rounds to run while new fields keep appearing. Defaults to 5. */
   maxPasses?: number;
   timing?: Partial<Timing>;
@@ -164,10 +167,13 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
    * field can't take, such as a phone answer for the plain text box Ashby renders.
    */
   const needsDraft = (entry: ReconciledField) => {
-    if (!entry.gap || drafted.has(entry.field.key)) {
+    if (drafted.has(entry.field.key)) {
       return false;
     }
-    const value = answers.get(entry.field.key)?.value;
+    const answer = answers.get(entry.field.key);
+    if (plan.draftUnresolved && answer?.status === "unresolved") return true;
+    if (!entry.gap) return false;
+    const value = answer?.value;
     return (
       value === undefined || (value !== null && describeAnswerMismatch(entry.field, value) !== null)
     );
@@ -253,6 +259,10 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     await draftGaps(pending);
     for (const entry of pending) {
       const key = entry.field.key;
+      if (plan.shouldFill && !plan.shouldFill(entry)) {
+        outcomes.set(key, { kind: "skipped" });
+        continue;
+      }
       const anchor = widgetAnchor(entry.page.widget);
       await step({ phase: "start", field: entry.field, anchor });
       const outcome = await write(entry, answers.get(key), env, plan.actuator);

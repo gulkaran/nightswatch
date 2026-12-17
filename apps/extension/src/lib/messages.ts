@@ -58,12 +58,6 @@ export interface TabUrls {
   frameUrls: string[];
 }
 
-/** How attaching the resume ended. `download` hands the file to the person to attach. */
-export type AttachResult =
-  | { kind: "verified"; via: "data_transfer" | "debugger" }
-  | { kind: "download"; reason: string }
-  | { kind: "absent" };
-
 /** One field of the visible walk, as the panel shows its progress. */
 export interface WalkProgress {
   key: string;
@@ -98,25 +92,22 @@ export type PanelRequest =
     }
   | { kind: "tab.submit"; tabId: number; applicationId: string; confirmationUrl: string }
   | { kind: "tab.read"; tabId: number; job: FrameJob }
-  | { kind: "tab.fill"; tabId: number; job: FrameJob; files: WireFiles; draft: boolean }
-  | { kind: "tab.attach"; tabId: number; job: FrameJob; file: WireFile };
+  | { kind: "tab.fill"; tabId: number; job: FrameJob; files: WireFiles };
 
 export interface PanelResponses {
   "tab.urls": TabUrls;
   "tab.bind": null;
   "tab.submit": null;
   "tab.read": TabForms;
-  "tab.fill": TabForms;
-  "tab.attach": AttachResult;
+  "tab.fill": TabForms & { uploadFailed: boolean; draftError?: string };
 }
 
 /** Requests the service worker sends one frame's content script. */
 export type FrameRequest =
   | { kind: "frame.confirmation"; source: SourceId }
   | { kind: "frame.read"; job: FrameJob }
-  | { kind: "frame.fill"; job: FrameJob; files: WireFiles; draft: boolean }
-  | { kind: "frame.attach"; job: FrameJob; file: WireFile }
-  | { kind: "frame.await_upload"; job: FrameJob };
+  | { kind: "frame.fill"; job: FrameJob; files: WireFiles }
+  | { kind: "frame.fill_drafts"; applicationId: string; files: WireFiles };
 
 /** A frame's reply. `report` is null when the frame doesn't render the board's form. */
 export interface FrameReply {
@@ -125,12 +116,17 @@ export interface FrameReply {
   confirmed: boolean;
 }
 
+export interface FillReply extends FrameReply {
+  pending: number;
+  uploadFailed: boolean;
+  draftError?: string;
+}
+
 export interface FrameResponses {
   "frame.confirmation": { url: string; marker: boolean };
   "frame.read": FrameReply;
-  "frame.fill": FrameReply;
-  "frame.attach": FrameAttach;
-  "frame.await_upload": boolean;
+  "frame.fill": FillReply;
+  "frame.fill_drafts": FillReply;
 }
 
 /** What a content script tells the extension on its own. */
@@ -143,6 +139,7 @@ export type FrameEvent =
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
   /** The person pressed the employer's submit: the form as it was sent. */
   | { kind: "frame.submitting"; applicationId?: string; report: FillReport | null }
+  | { kind: "frame.debugger_attach"; applicationId: string; file: WireFile; marker: string }
   | { kind: "frame.resolve_profile"; applicationId: string; fields: FormField[] }
   | { kind: "frame.field_chat"; applicationId: string; fieldKey: string }
   | {
@@ -160,6 +157,7 @@ export interface FrameEventResponses {
   "frame.controls_changed": null;
   "frame.step": null;
   "frame.submitting": null;
+  "frame.debugger_attach": null;
   "frame.resolve_profile": ResolveProfileResponse;
   "frame.field_chat": FieldChatResponse;
   "frame.revise_field": ReviseFieldResponse;
@@ -168,6 +166,7 @@ export interface FrameEventResponses {
 
 /** What the service worker tells the panel. */
 export type WorkerEvent =
+  | { kind: "tab.drafting"; tabId: number; applicationId: string; count: number; tab: TabForms }
   | { kind: "tab.changed"; tabId: number }
   | { kind: "tab.submitted"; tabId: number };
 

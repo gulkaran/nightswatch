@@ -16,7 +16,7 @@ import {
 import { launcherJob } from "./lib/launcher.js";
 import {
   ATTACH_MARKER,
-  type AttachResult,
+  type FillReply,
   type FrameEvent,
   type FrameEventResponses,
   type FrameJob,
@@ -27,7 +27,6 @@ import {
   type PanelResponses,
   type Reply,
   type TabForms,
-  type WireFile,
   type WireFiles,
   type WorkerEvent,
   respond,
@@ -158,51 +157,37 @@ async function readTab(tabId: number, job: FrameJob): Promise<TabForms> {
   return record(job, tabForms(replies));
 }
 
-/** Fills frame by frame, so the walk the person watches moves through one form at a time. */
-async function fillTab(
-  tabId: number,
-  job: FrameJob,
-  files: WireFiles,
-  draft: boolean,
-): Promise<TabForms> {
-  const replies: { frameId: number; reply: FrameReply | null }[] = [];
-  for (const frame of await jobFramesOf(tabId, job)) {
-    replies.push({
-      frameId: frame.frameId,
-      reply: await askFrame(tabId, frame.frameId, { kind: "frame.fill", job, files, draft }),
-    });
+/** Finish profile and upload work in every frame before any frame waits on a model. */
+async function fillTab(tabId: number, job: FrameJob, files: WireFiles) {
+  const replies: { frameId: number; reply: FillReply | null }[] = [];
+  let uploadFailed = false;
+  for (const { frameId } of await jobFramesOf(tabId, job)) {
+    const reply = await askFrame(tabId, frameId, { kind: "frame.fill", job, files });
+    replies.push({ frameId, reply });
+    if (reply?.uploadFailed) uploadFailed = true;
   }
-  return record(job, tabForms(replies));
-}
-
-/**
- * The resume through the DOM first, then through the debugger when the page ignores that, and
- * otherwise handed to the person to attach.
- */
-async function attachTab(tabId: number, job: FrameJob, file: WireFile): Promise<AttachResult> {
-  for (const frame of await jobFramesOf(tabId, job)) {
-    const attempt = await askFrame(tabId, frame.frameId, { kind: "frame.attach", job, file });
-    if (!attempt || attempt.kind === "absent") {
-      continue;
-    }
-    if (attempt.kind === "verified") {
-      return { kind: "verified", via: "data_transfer" };
-    }
-    if (attempt.marker === null) {
-      return { kind: "download", reason: attempt.reason };
-    }
-    try {
-      const path = await saveToDisk(file, job.applicationId);
-      await setFilesWithDebugger(tabId, { attribute: ATTACH_MARKER, value: attempt.marker }, path);
-    } catch (error) {
-      return { kind: "download", reason: error instanceof Error ? error.message : String(error) };
-    }
-    const landed = await askFrame(tabId, frame.frameId, { kind: "frame.await_upload", job });
-    return landed
-      ? { kind: "verified", via: "debugger" }
-      : { kind: "download", reason: "The page didn't take the file from the debugger either" };
+  const { applicationId } = job;
+  // A drafted choice can reveal another conditional question.
+  for (;;) {
+    const count = replies.reduce((total, { reply }) => total + (reply?.pending ?? 0), 0);
+    if (!count) break;
+    const tab = await record(job, tabForms(replies));
+    const event: WorkerEvent = { kind: "tab.drafting", tabId, applicationId, count, tab };
+    chrome.runtime.sendMessage(event).catch(() => {});
+    await Promise.all(
+      replies.map(async (entry) => {
+        if (!entry.reply?.pending) return;
+        entry.reply = await askFrame(tabId, entry.frameId, {
+          kind: "frame.fill_drafts",
+          applicationId,
+          files,
+        });
+        if (entry.reply?.uploadFailed) uploadFailed = true;
+      }),
+    );
   }
-  return { kind: "absent" };
+  const draftError = replies.find(({ reply }) => reply?.draftError)?.reply?.draftError;
+  return { ...(await record(job, tabForms(replies))), uploadFailed, draftError };
 }
 
 async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelRequest["kind"]]> {
@@ -228,11 +213,7 @@ async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelR
     case "tab.read":
       return queueFor(request.tabId).read(() => readTab(request.tabId, request.job));
     case "tab.fill":
-      return queueFor(request.tabId).run(() =>
-        fillTab(request.tabId, request.job, request.files, request.draft),
-      );
-    case "tab.attach":
-      return queueFor(request.tabId).run(() => attachTab(request.tabId, request.job, request.file));
+      return queueFor(request.tabId).run(() => fillTab(request.tabId, request.job, request.files));
     default: {
       const _exhaustive: never = request;
       return _exhaustive;
@@ -500,6 +481,21 @@ chrome.runtime.onMessage.addListener(
           queueFor(tabId).run(() =>
             startSubmission(tabId, sender.frameId ?? 0, sender.url ?? "", event),
           ),
+          sendResponse,
+        );
+      case "frame.debugger_attach":
+        return respond(
+          (async () => {
+            if ((await tabState(tabId))?.applicationId !== event.applicationId)
+              throw new Error("The application changed");
+            const path = await saveToDisk(event.file, event.applicationId);
+            await setFilesWithDebugger(
+              tabId,
+              { attribute: ATTACH_MARKER, value: event.marker },
+              path,
+            );
+            return null;
+          })(),
           sendResponse,
         );
       case "frame.resolve_profile":

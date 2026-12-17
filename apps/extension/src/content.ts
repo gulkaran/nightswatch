@@ -4,13 +4,23 @@ import {
   queryAllDeep,
   submissionConfirmed,
 } from "@nightswatch/form-driver";
-import { attachInFrame, awaitUpload, fillFrame, layoutFor, readFrame } from "./lib/frame.js";
 import {
+  fillFrame,
+  flagReport,
+  layoutFor,
+  readFrame,
+  reconciled,
+  retryResume,
+} from "./lib/frame.js";
+import {
+  type FillReply,
   type FrameEvent,
   type FrameJob,
   type FrameRequest,
   type FrameResponses,
   type Reply,
+  type WireFiles,
+  errorText,
   respond,
   tellExtension,
 } from "./lib/messages.js";
@@ -18,8 +28,6 @@ import { isSubmitIntent } from "./lib/submission.js";
 import { visibleWalk } from "./lib/walk.js";
 
 const CONTROLS = 'input, select, textarea, [role="combobox"]';
-/** How long each field stays in view during Autofill, so the walk reads as a review. */
-const WALK_PACE_MS = 160;
 /** Mutations arrive in bursts while a step renders; count controls once the burst settles. */
 const RECOUNT_DELAY_MS = 250;
 
@@ -138,40 +146,111 @@ function submitIntent(event: Event) {
 document.addEventListener("click", submitIntent, true);
 document.addEventListener("submit", submitIntent, true);
 
+// Remember the text as drafting starts so an answer typed while waiting wins.
+let pending = new Map<string, string | undefined>();
+
+async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Promise<FillReply> {
+  const { applicationId } = job;
+  const previous = pending;
+  pending = new Map();
+  if (drafting) {
+    const fields = job.fields
+      .filter(({ field }) => previous.has(field.key))
+      .map(({ field }) => ({ ...field, source: "page" as const }));
+    const drafts = await tellExtension({ kind: "frame.draft", applicationId, fields });
+    const answers = new Map(drafts.map(({ key, answer }) => [key, answer]));
+    for (const entry of job.fields) {
+      const answer = answers.get(entry.field.key);
+      if (answer) entry.answer = answer;
+    }
+  }
+  const waiting = new Set<string>();
+  let wroteResume = false;
+  const filled = await fillFrame(document, job, files, {
+    draftUnresolved: !drafting,
+    pending: waiting,
+    draft: async (gaps) => {
+      const fields = gaps.map((field) => ({ ...field, source: "page" as const }));
+      const resolved = await tellExtension({
+        kind: "frame.resolve_profile",
+        applicationId,
+        fields,
+      });
+      for (const key of resolved.pendingAiKeys) waiting.add(key);
+      return resolved.fields.map(({ field, answer }) => ({ key: field.key, answer }));
+    },
+    shouldFill: ({ field, page, gap }) => {
+      if (waiting.has(field.key)) return false;
+      if (!drafting || gap) {
+        if (field.kind === "file") wroteResume = true;
+        return true;
+      }
+      if (!previous.has(field.key)) return false;
+      const { widget } = page;
+      return (
+        (widget.kind !== "text" && widget.kind !== "textarea") ||
+        widget.input.value === previous.get(field.key)
+      );
+    },
+    onStep: visibleWalk({
+      onProgress: (progress) => announce({ kind: "frame.step", applicationId, progress }),
+    }),
+  });
+  currentJob = filled.job;
+  let { reply } = filled;
+  for (const {
+    field,
+    page: { widget },
+  } of reconciled(document, layoutFor(currentJob), currentJob) ?? []) {
+    if (waiting.has(field.key)) {
+      pending.set(
+        field.key,
+        widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
+      );
+    }
+  }
+  let uploadFailed = false;
+  const file = files.tailored_resume;
+  if (
+    file &&
+    wroteResume &&
+    reply.report?.fields.some(
+      ({ expected, status, unverifiedFile }) =>
+        expected?.kind === "file" &&
+        expected.asset === "tailored_resume" &&
+        status === "mismatch" &&
+        !unverifiedFile,
+    )
+  ) {
+    uploadFailed = !(await retryResume(document, currentJob, file));
+    reply = readFrame(document, currentJob);
+  }
+  return { ...reply, pending: pending.size, uploadFailed };
+}
+
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
   if (request.kind === "frame.confirmation") {
     return { url: document.URL, marker: watchConfirmation(request.source) };
+  }
+  if (request.kind === "frame.fill_drafts") {
+    if (!currentJob || currentJob.applicationId !== request.applicationId || !pending.size)
+      throw new Error("The form changed");
+    try {
+      return await fillPass(currentJob, request.files, true);
+    } catch (error) {
+      pending.clear();
+      const reply = readFrame(document, currentJob);
+      if (reply.report) flagReport(document, layoutFor(currentJob), currentJob, reply.report);
+      return { ...reply, pending: 0, uploadFailed: false, draftError: errorText(error) };
+    }
   }
   currentJob = request.job;
   watch();
   switch (request.kind) {
     case "frame.read":
       return readFrame(document, request.job);
-    case "frame.fill": {
-      const { applicationId } = request.job;
-      const filled = await fillFrame(document, request.job, request.files, {
-        draft: request.draft
-          ? (fields) => tellExtension({ kind: "frame.draft", applicationId, fields })
-          : undefined,
-        onStep: visibleWalk({
-          paceMs: WALK_PACE_MS,
-          onProgress: (progress) => announce({ kind: "frame.step", applicationId, progress }),
-        }),
-      });
-      // A later read, such as the one Save and Continue records, checks the drafted answers too.
-      if (currentJob === request.job) {
-        currentJob = filled.job;
-      }
-      return filled.reply;
-    }
-    case "frame.attach":
-      return attachInFrame(document, request.job, request.file);
-    case "frame.await_upload":
-      return awaitUpload(document, request.job);
-    default: {
-      const _exhaustive: never = request;
-      return _exhaustive;
-    }
+    case "frame.fill":
+      return fillPass(request.job, request.files, false);
   }
 }
 

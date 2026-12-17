@@ -1,9 +1,8 @@
 import {
   type BoardLayout,
   DEFAULT_TIMING,
-  type DraftGaps,
   type FileRef,
-  type FillStep,
+  type FillPlan,
   type PlannedField,
   type ReconciledField,
   adapterFor,
@@ -29,6 +28,7 @@ import {
   type WireFile,
   type WireFiles,
   bytesFromBase64,
+  tellExtension,
 } from "./messages.js";
 import { clearFlags, needsAttention, outline, visibleTarget } from "./walk.js";
 
@@ -60,7 +60,11 @@ function filesFor(job: FrameJob, wire: WireFiles = {}): Partial<Record<AnswerAss
 }
 
 /** The page's fields paired with the stored ones, or null when this frame renders no form. */
-function reconciled(doc: Document, layout: BoardLayout, job: FrameJob): ReconciledField[] | null {
+export function reconciled(
+  doc: Document,
+  layout: BoardLayout,
+  job: FrameJob,
+): ReconciledField[] | null {
   const form = extract(doc, layout);
   return form
     ? reconcile(
@@ -77,13 +81,14 @@ export function flagReport(
   layout: BoardLayout,
   job: FrameJob,
   report: FillReport,
+  pending?: ReadonlySet<string>,
 ): void {
   clearFlags(doc);
   const attention = new Set(
     report.fields.filter((entry) => needsAttention(entry.status)).map((entry) => entry.field.key),
   );
   for (const entry of reconciled(doc, layout, job) ?? []) {
-    if (attention.has(entry.field.key)) {
+    if (attention.has(entry.field.key) && !pending?.has(entry.field.key)) {
       outline(visibleTarget(widgetAnchor(entry.page.widget)), "flagged");
     }
   }
@@ -120,7 +125,9 @@ export async function fillFrame(
   doc: Document,
   job: FrameJob,
   files: WireFiles,
-  options: { draft?: DraftGaps; onStep?: (step: FillStep) => void | Promise<void> },
+  options: Pick<FillPlan, "draft" | "draftUnresolved" | "shouldFill" | "onStep"> & {
+    pending?: ReadonlySet<string>;
+  },
 ): Promise<FrameFill> {
   const layout = layoutFor(job);
   if (CONFIRMATION_PATH.test(doc.location.pathname) || !extract(doc, layout)) {
@@ -151,6 +158,8 @@ export async function fillFrame(
           return answers;
         }
       : undefined,
+    draftUnresolved: options.draftUnresolved,
+    shouldFill: options.shouldFill,
     onStep: options.onStep,
   });
   const after: FrameJob = {
@@ -162,7 +171,7 @@ export async function fillFrame(
   };
   if (report) {
     verifyResume(doc, after, report, !prior && !!files.tailored_resume);
-    flagReport(doc, layout, after, report);
+    flagReport(doc, layout, after, report, options.pending);
   }
   return {
     reply: {
@@ -297,5 +306,23 @@ export async function awaitUpload(doc: Document, job: FrameJob): Promise<boolean
       return false;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** Finish the upload in the frame that rejected DataTransfer, before AI drafting begins. */
+export async function retryResume(doc: Document, job: FrameJob, file: WireFile) {
+  const attempt = await attachInFrame(doc, job, file);
+  if (attempt.kind !== "rejected") return attempt.kind === "verified";
+  if (!attempt.marker) return false;
+  try {
+    await tellExtension({
+      kind: "frame.debugger_attach",
+      applicationId: job.applicationId,
+      file,
+      marker: attempt.marker,
+    });
+    return await awaitUpload(doc, job);
+  } catch {
+    return false;
   }
 }

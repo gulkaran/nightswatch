@@ -1,6 +1,7 @@
 import type { FillReport } from "@nightswatch/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FrameEvent, PanelRequest, Reply } from "../src/lib/messages.js";
+import { deferred } from "./deferred.js";
 
 const frameUrl = "https://job-boards.greenhouse.io/discord/jobs/123";
 const report: FillReport = {
@@ -283,4 +284,54 @@ it("relays only the bound application's field requests with encoded keys and liv
     ["fields/why%2Fnow%3F/revise", "POST", "Bearer token", JSON.stringify(edit)],
     ["fields/why%2Fnow%3F/chat", "GET", "Bearer token", undefined],
   ]);
+});
+
+it("finishes every frame before drafting and reports progress with the first pass", async () => {
+  chrome.webNavigation.getAllFrames = vi.fn().mockResolvedValue([
+    { frameId: 0, url: frameUrl },
+    { frameId: 4, url: frameUrl },
+  ]);
+  const job = {
+    applicationId: application.id,
+    source: "greenhouse" as const,
+    fields: [],
+    fileNames: {},
+  };
+  const calls: string[] = [];
+  const draft = deferred<void>();
+  const started = deferred<void>();
+  probe.mockImplementation(async (_, { kind }, { frameId }) => {
+    calls.push(`${kind}:${frameId}`);
+    if (kind === "frame.fill_drafts") {
+      started.resolve();
+      await draft.promise;
+    }
+    return {
+      ok: true,
+      value: {
+        report,
+        supported: true,
+        confirmed: false,
+        pending: kind === "frame.fill" && frameId === 0 ? 2 : 0,
+        uploadFailed: false,
+      },
+    };
+  });
+  const result = send({ kind: "tab.fill", tabId: 17, job, files: {} });
+  await started.promise;
+  expect(calls).toEqual(["frame.fill:0", "frame.fill:4", "frame.fill_drafts:0"]);
+  expect(broadcast).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "tab.drafting",
+      count: 2,
+      tab: expect.objectContaining({
+        forms: [
+          { frameId: 0, report },
+          { frameId: 4, report },
+        ],
+      }),
+    }),
+  );
+  draft.resolve();
+  expect(await result).toMatchObject({ ok: true, value: { uploadFailed: false } });
 });
