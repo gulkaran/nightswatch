@@ -5,13 +5,20 @@
 import { BOARD_LAYOUTS } from "@nightswatch/form-driver";
 import { loadConnection, pairedConnection } from "./lib/connection.js";
 import { saveToDisk, setFilesWithDebugger } from "./lib/debugger-attach.js";
-import { draftFields, markSubmitted, matchTab } from "./lib/engine.js";
+import {
+  draftFields,
+  getFieldChat,
+  markSubmitted,
+  matchTab,
+  resolveProfileFields,
+  reviseField,
+} from "./lib/engine.js";
 import { launcherJob } from "./lib/launcher.js";
 import {
   ATTACH_MARKER,
   type AttachResult,
-  type DraftedAnswer,
   type FrameEvent,
+  type FrameEventResponses,
   type FrameJob,
   type FrameReply,
   type FrameRequest,
@@ -246,16 +253,32 @@ function announceChange(tabId: number): void {
   );
 }
 
-async function draftForFrame(
-  applicationId: string,
-  fields: Extract<FrameEvent, { kind: "frame.draft" }>["fields"],
-): Promise<DraftedAnswer[]> {
+type FieldRequest = Extract<
+  FrameEvent,
+  { kind: "frame.resolve_profile" | "frame.draft" | "frame.field_chat" | "frame.revise_field" }
+>;
+
+async function handleField(
+  tabId: number,
+  event: FieldRequest,
+): Promise<FrameEventResponses[FieldRequest["kind"]]> {
+  const { applicationId } = event;
+  if ((await tabState(tabId))?.applicationId !== applicationId)
+    throw new Error("The application changed");
   const connection = pairedConnection(await loadConnection());
-  if (!connection) {
-    throw new Error("Pair the extension first");
+  if (!connection) throw new Error("Pair the extension first");
+  switch (event.kind) {
+    case "frame.resolve_profile":
+      return resolveProfileFields(connection, applicationId, event.fields);
+    case "frame.draft": {
+      const drafted = await draftFields(connection, applicationId, event.fields);
+      return drafted.map(({ field, answer }) => ({ key: field.key, answer }));
+    }
+    case "frame.revise_field":
+      return reviseField(connection, applicationId, event.fieldKey, event.edit);
+    case "frame.field_chat":
+      return getFieldChat(connection, applicationId, event.fieldKey);
   }
-  const drafted = await draftFields(connection, applicationId, fields);
-  return drafted.map((entry) => ({ key: entry.field.key, answer: entry.answer }));
 }
 
 type Bind = Extract<PanelRequest, { kind: "tab.bind" }>;
@@ -479,8 +502,11 @@ chrome.runtime.onMessage.addListener(
           ),
           sendResponse,
         );
+      case "frame.resolve_profile":
+      case "frame.revise_field":
+      case "frame.field_chat":
       case "frame.draft":
-        return respond(draftForFrame(event.applicationId, event.fields), sendResponse);
+        return respond(handleField(tabId, event), sendResponse);
       case "frame.step":
         // For the panel, which shows the walk's progress.
         return false;

@@ -223,3 +223,64 @@ it("keeps the newest 200 normalized URLs when tabs finish together", async () =>
   expect(keys).not.toContain(`${origin}/0`);
   expect(keys).toContain(`${origin}/100/success`);
 });
+
+it("relays only the bound application's field requests with encoded keys and live text", async () => {
+  const applicationId = application.id;
+  const fieldKey = "why/now?";
+  const fields = [
+    {
+      kind: "textarea" as const,
+      label: "Why now?",
+      required: true,
+      options: null,
+      source: "page" as const,
+      key: fieldKey,
+    },
+  ];
+  const edit = { instruction: "Shorter", currentText: "My edit", fieldLabel: "Why now?" };
+  const revised = {
+    text: "Done",
+    answer: { status: "ready", origin: "ai", value: { kind: "text", text: "Done" } },
+    messages: [],
+  };
+  const resolved = { fields: [], pendingAiKeys: [fieldKey] };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(resolved))
+    .mockResolvedValueOnce(Response.json({ fields: [] }))
+    .mockResolvedValueOnce(Response.json(revised))
+    .mockResolvedValueOnce(Response.json({ messages: [] }));
+  vi.stubGlobal("fetch", request);
+  expect(await send({ kind: "frame.resolve_profile", applicationId, fields })).toEqual({
+    ok: true,
+    value: resolved,
+  });
+  expect(await send({ kind: "frame.draft", applicationId, fields })).toEqual({
+    ok: true,
+    value: [],
+  });
+  expect(await send({ kind: "frame.revise_field", applicationId, fieldKey, edit })).toEqual({
+    ok: true,
+    value: revised,
+  });
+  expect(await send({ kind: "frame.field_chat", applicationId, fieldKey })).toEqual({
+    ok: true,
+    value: { messages: [] },
+  });
+  expect(await send({ kind: "frame.field_chat", applicationId: "other", fieldKey })).toMatchObject({
+    ok: false,
+  });
+  expect(
+    request.mock.calls.map(([url, init]) => [
+      url.split("/api/extension/applications/app-1/")[1],
+      init.method,
+      init.headers.Authorization,
+      init.body,
+    ]),
+  ).toEqual([
+    ["resolve-profile", "POST", "Bearer token", JSON.stringify({ fields })],
+    ["draft", "POST", "Bearer token", JSON.stringify({ fields })],
+    ["fields/why%2Fnow%3F/revise", "POST", "Bearer token", JSON.stringify(edit)],
+    ["fields/why%2Fnow%3F/chat", "GET", "Bearer token", undefined],
+  ]);
+});

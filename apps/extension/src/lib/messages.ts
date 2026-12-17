@@ -2,9 +2,13 @@ import type { PlannedField } from "@nightswatch/form-driver";
 import type {
   AnswerAsset,
   FieldAnswer,
+  FieldChatResponse,
   FillReport,
   FillStatus,
   FormField,
+  ResolveProfileResponse,
+  ReviseFieldRequest,
+  ReviseFieldResponse,
   SourceId,
 } from "@nightswatch/shared";
 
@@ -139,6 +143,14 @@ export type FrameEvent =
   | { kind: "frame.step"; applicationId: string; progress: WalkProgress }
   /** The person pressed the employer's submit: the form as it was sent. */
   | { kind: "frame.submitting"; applicationId?: string; report: FillReport | null }
+  | { kind: "frame.resolve_profile"; applicationId: string; fields: FormField[] }
+  | { kind: "frame.field_chat"; applicationId: string; fieldKey: string }
+  | {
+      kind: "frame.revise_field";
+      applicationId: string;
+      fieldKey: string;
+      edit: ReviseFieldRequest;
+    }
   | { kind: "frame.draft"; applicationId: string; fields: FormField[] };
 
 export interface FrameEventResponses {
@@ -148,6 +160,9 @@ export interface FrameEventResponses {
   "frame.controls_changed": null;
   "frame.step": null;
   "frame.submitting": null;
+  "frame.resolve_profile": ResolveProfileResponse;
+  "frame.field_chat": FieldChatResponse;
+  "frame.revise_field": ReviseFieldResponse;
   "frame.draft": DraftedAnswer[];
 }
 
