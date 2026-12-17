@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { type Candidate, analyze, shouldFetch } from "./rules.js";
+
+const role: Candidate = {
+  id: "backend",
+  company: "Acme",
+  domain: "acme.com",
+  title: "Backend Engineer",
+  url: "https://jobs.lever.co/acme/42",
+  submittedAt: "2026-09-01T00:00:00Z",
+};
+const roles = [
+  role,
+  { ...role, id: "design", title: "Designer", url: "https://jobs.lever.co/acme/43" },
+];
+const auth = "Authentication-Results: mx.google.com;\r\n dmarc=pass (p=NONE) header.from=lever.co";
+function email(body: string, subject = "Acme application update", from = "Acme <jobs@lever.co>") {
+  return [auth, `From: ${from}`, `Subject: ${subject}`, "", body].join("\r\n");
+}
+
+describe("recruiting headers", () => {
+  it("fetches tracked threads, companies, ATS domains and recruiting subjects", () => {
+    expect(shouldFetch("From: Someone <x@personal.test>", roles, true)).toBe(true);
+    expect(shouldFetch("From: x@hire.acme.com", roles, false)).toBe(true);
+    expect(shouldFetch("From: x@us.greenhouse-mail.io", roles, false)).toBe(true);
+    expect(shouldFetch("From: team@codesignal.com", roles, false)).toBe(true);
+    expect(
+      shouldFetch("Subject: Interview tips\r\nList-Unsubscribe: <https://news.test>", roles, false),
+    ).toBe(false);
+    expect(shouldFetch("Subject: =?UTF-8?Q?Interview_invitation?=", roles, false)).toBe(true);
+    expect(shouldFetch("From: jobs@lever.co <x@fakeacme.com>", roles, false)).toBe(false);
+    expect(shouldFetch("From: x@lever.co.fake.test", roles, false)).toBe(false);
+  });
+});
+
+describe("recruiting mail", () => {
+  it.each([
+    ["We have received your application.", "confirmation"],
+    ["Please complete the following coding assessment.", "assessment"],
+    ["We would like to schedule an interview.", "interview"],
+    ["Thank you for applying. We will not be moving forward with your application.", "rejection"],
+    ["We are pleased to extend an offer of employment.", "offer"],
+    ["If selected, we will contact you to schedule an interview.", "unknown"],
+    ["We are unable to schedule an interview.", "unknown"],
+    ["We cannot invite you to an interview.", "unknown"],
+    ["We're catching up!\nOn Mon, Dana wrote:\nPlease schedule an interview.", "unknown"],
+    ["No change.\n> We have decided to pursue other candidates.", "unknown"],
+  ])("classifies the current message: %s", (body, category) => {
+    expect(analyze(email(body, "Acme - Backend Engineer"), roles, null)).toMatchObject({
+      category,
+      applicationId: role.id,
+    });
+  });
+
+  it("reads HTML without quoted content or link tracking in the snippet", () => {
+    const raw = email(
+      '<p>Please schedule an interview.</p><a href="https://jobs.lever.co/acme/42">Role</a><blockquote>We will not be moving forward.</blockquote>',
+      "Acme application update\r\nContent-Type: text/html",
+    );
+    expect(analyze(raw, roles, null)).toMatchObject({
+      snippet: "Please schedule an interview. Role",
+      category: "interview",
+      applicationId: role.id,
+    });
+  });
+
+  it("ignores text attachments and malformed entities do not block sync", () => {
+    const raw = email(
+      [
+        "--parts",
+        "Content-Type: text/html",
+        "",
+        "<p>We received your application. &#1114112;</p>",
+        "--parts",
+        "Content-Type: text/plain",
+        "Content-Disposition: attachment",
+        "",
+        "Please schedule an interview.",
+        "--parts--",
+      ].join("\r\n"),
+      "Acme application update\r\nContent-Type: multipart/mixed; boundary=parts",
+    );
+    expect(analyze(raw, roles, null)).toMatchObject({
+      category: "confirmation",
+      snippet: "We received your application. �",
+    });
+  });
+
+  it("leaves a generic rejection unresolved unless the thread identifies the role", () => {
+    const raw = email("We have decided to pursue other candidates.");
+    expect(analyze(raw, roles, null)).toMatchObject({ category: "rejection", applicationId: null });
+    expect(analyze(raw, roles, "design")?.applicationId).toBe("design");
+    expect(
+      analyze(email("Please schedule an interview for Backend Engineer"), roles, "design")
+        ?.applicationId,
+    ).toBeNull();
+  });
+
+  it("trusts only a matching authenticated employer or ATS domain", () => {
+    const raw = email("Please schedule an interview for Backend Engineer");
+    expect(
+      analyze(
+        raw.replace(
+          auth,
+          `Authentication-Results: mx.google.com; dmarc=fail header.from=lever.co\r\n${auth}`,
+        ),
+        roles,
+        null,
+      )?.applicationId,
+    ).toBeNull();
+    expect(
+      analyze(raw.replace("jobs@lever.co", "x@other.test"), roles, role.id)?.applicationId,
+    ).toBeNull();
+    expect(analyze(raw.replaceAll("lever.co", "acme.com"), roles, null)?.applicationId).toBe(
+      role.id,
+    );
+    expect(
+      analyze(raw.replaceAll("lever.co", "fakeacme.com"), roles, null)?.applicationId,
+    ).toBeNull();
+  });
+
+  it("keeps verification codes and unrelated mail out of the feed", () => {
+    expect(analyze(email("Your verification code is 234567"), roles, role.id)).toBeNull();
+    expect(
+      analyze(
+        email("Your receipt is attached.", "Payment received", "sales@acme.com"),
+        roles,
+        null,
+      ),
+    ).toBeNull();
+  });
+});

@@ -72,6 +72,7 @@ export const SseOnboardingAgentUpdatedEventSchema = z.object({
 export type SseOnboardingAgentUpdatedEvent = z.infer<typeof SseOnboardingAgentUpdatedEventSchema>;
 
 export const SseEventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("gmail.updated") }),
   SseConnectedEventSchema,
   SseHeartbeatEventSchema,
   SseApplicationUpdatedEventSchema,

@@ -19,6 +19,7 @@ import {
   DeleteKnowledgeDocResponseSchema,
   DismissCompanyRequestSchema,
   ExtensionPairingCodeSchema,
+  GmailReviewSchema,
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
@@ -116,7 +117,9 @@ import {
 } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
 import { createPairingCode, listPairedExtensions, revokeExtension } from "../extension/pairing.js";
+import { gmailFeed, reviewMessage } from "../gmail/feed.js";
 import { type pollGmailVerificationCode, testGmailConnection } from "../gmail/service.js";
+import { createGmailSync } from "../gmail/sync.js";
 import { type JobQueue, createJobQueue } from "../jobs/queue.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
@@ -376,6 +379,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   prepareQueue.kick();
   submitQueue.kick();
 
+  const gmail = createGmailSync(db, eventBus);
   const rawScheduler = createPollScheduler({
     db,
     sqlite,
@@ -391,6 +395,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       baselinedRefilterAbort = null;
       await Promise.allSettled([
         rawScheduler.stop(),
+        gmail.stop(),
         baselinedRefilterPromise ?? Promise.resolve(),
       ]);
       baselinedRefilterPromise = null;
@@ -398,6 +403,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   };
   if (deps.startScheduler) {
     scheduler.start();
+    gmail.start();
   }
   const PROVIDER_CACHE_TTL_MS = 60_000;
   let cachedProviders: {
@@ -1561,6 +1567,23 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       });
     }
     return c.json(ConnectionSecretsResponseSchema.parse(getConnectionSecretsStatus(db)), 200);
+  });
+
+  app.get("/api/gmail", (c) => c.json(gmailFeed(db)));
+
+  app.post("/api/gmail/sync", async (c) => {
+    const error = await gmail.sync();
+    if (error) return c.json({ error }, 409);
+    return c.json(gmailFeed(db));
+  });
+
+  app.post("/api/gmail/:id/review", async (c) => {
+    const body = await readJsonBody(c);
+    const review = GmailReviewSchema.safeParse(body.ok ? body.data : null);
+    if (!review.success) return c.json({ error: "Invalid Gmail review" }, 400);
+    if (!reviewMessage(db, eventBus, c.req.param("id"), review.data))
+      return c.json({ error: "Message or application not found" }, 404);
+    return c.json(gmailFeed(db));
   });
 
   app.post("/api/connections/gmail/test", async (c) => {

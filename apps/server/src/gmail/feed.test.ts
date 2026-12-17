@@ -1,0 +1,87 @@
+import { type GmailCategory, GmailMessageSchema, type SseEvent } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
+import { expect, it, onTestFinished } from "vitest";
+import { applications, gmailEvents } from "../db/schema.js";
+import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
+import { EventBus } from "../events/bus.js";
+import { accountKey, gmailFeed, ingest, reviewMessage } from "./feed.js";
+
+const appId = "app-vercel-design-eng";
+function setup() {
+  const handle = openTestDatabase();
+  onTestFinished(handle.close);
+  const { db, sqlite } = handle;
+  seedTestScenario(db, sqlite, "manual-review");
+  const bus = new EventBus();
+  const updates: SseEvent[] = [];
+  bus.subscribe((e) => updates.push(e));
+  return {
+    db,
+    bus,
+    updates,
+    feed: () => gmailFeed(db),
+    status: () => db.select().from(applications).where(eq(applications.id, appId)).get()?.status,
+    receive: (messageId: string, category: GmailCategory, when = "2026-12-01") =>
+      ingest(db, bus, accountKey(db), [
+        {
+          messageId,
+          threadId: "777",
+          receivedAt: new Date(when),
+          sender: "jobs@greenhouse-mail.io",
+          subject: "Vercel Design Engineer",
+          snippet: "Application update",
+          applicationId: appId,
+          category,
+        },
+      ]),
+  };
+}
+
+it("replays corrections in mail order without duplicating an imported message", () => {
+  const { db, bus, receive, status, feed, updates } = setup();
+  receive("2", "interview");
+  receive("2", "interview");
+  expect(status()).toBe("interviewing");
+  expect(feed().messages).toHaveLength(1);
+  expect(updates.filter((e) => e.type === "application.updated")).toHaveLength(1);
+  const interview = GmailMessageSchema.parse(feed().messages[0]);
+  receive("1", "assessment", "2026-11-01");
+  expect(status()).toBe("interviewing");
+  expect(reviewMessage(db, bus, interview.id, { action: "dismiss" })).toBe(true);
+  expect(status()).toBe("screening");
+  expect(feed().messages).toHaveLength(1);
+  expect(db.select().from(gmailEvents).all()).toHaveLength(3);
+});
+
+it("requires confirmation for a rejection and keeps an independent stage change", () => {
+  const { db, bus, receive, status, feed } = setup();
+  receive("3", "rejection");
+  const rejection = GmailMessageSchema.parse(feed().messages[0]);
+  expect(rejection.needsReview).toBe(true);
+  expect(status()).toBe("submitted");
+  expect(
+    reviewMessage(db, bus, rejection.id, {
+      action: "link",
+      applicationId: "missing",
+      category: "rejection",
+    }),
+  ).toBe(false);
+  reviewMessage(db, bus, rejection.id, {
+    action: "link",
+    applicationId: appId,
+    category: "rejection",
+  });
+  expect(status()).toBe("rejected");
+  db.update(applications).set({ status: "withdrawn" }).where(eq(applications.id, appId)).run();
+  reviewMessage(db, bus, rejection.id, { action: "dismiss" });
+  expect(status()).toBe("withdrawn");
+});
+
+it("keeps mail from before submission unlinked and omits internal IDs", () => {
+  const { receive, status, feed } = setup();
+  receive("4", "interview", "2026-01-01");
+  expect(feed().messages[0]).toMatchObject({ applicationId: null, needsReview: true });
+  expect(feed().messages[0]).not.toHaveProperty("account");
+  expect(feed().messages[0]).not.toHaveProperty("messageId");
+  expect(status()).toBe("submitted");
+});
