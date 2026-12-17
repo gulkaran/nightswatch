@@ -13,6 +13,7 @@ Run all commands from the repository root using `pnpm` 12.26.0 on Node 24.
 - `pnpm run lint:fix` applies automatic Biome lint and format fixes.
 - `pnpm run test` builds `@nightswatch/shared` and `@nightswatch/form-driver`, then runs Vitest suites across all workspace packages.
 - `pnpm run build` compiles `@nightswatch/shared`, `@nightswatch/form-driver` (with its browser bundle), `@nightswatch/web`, `@nightswatch/server`, and `@nightswatch/extension` in dependency order. The unpacked Chrome extension lands in `apps/extension/dist`.
+- `pnpm run release -- <X.Y.Z|patch|minor|major> [--dry-run] [--allow-branch]` verifies a clean main checkout and pushes an annotated tag to publish the macOS release. Bumps use the highest stable local or origin tag, starting at 0.0.0. A dry run defaults to patch and prints the commands without running them. Use `--allow-branch` to override the main branch check.
 - `pnpm run dev` starts the Hono backend and Vite frontend in parallel for local development.
 - `pnpm run boards:harvest -- [greenhouse|ashby|lever ...] [--apply] [--limit <n>]` discovers boards on Common Crawl and probes each new one. Without `--apply` it is a dry run that writes no boards.
 - `pnpm run submit:dry-run -- <applicationId>` runs the Submit Runner on one application in headless Chrome up to the submit click, with every write refused, and prints the gate result and any CAPTCHA or sign-in it saw.
