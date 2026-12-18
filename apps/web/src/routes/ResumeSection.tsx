@@ -1,13 +1,15 @@
 import { ResumeDiffSheet } from "@/components/ResumeDiffSheet";
 import { ResumePdfPreview } from "@/components/ResumePdfPreview";
 import { TailorTraceWaterfall } from "@/components/TailorTraceWaterfall";
+import { ResumeComposer } from "@/components/resume-composer/ResumeComposer";
+import { resumeChatMutationKey } from "@/components/resume-composer/use-resume-composer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { API_ENDPOINTS, fetchTailorTrace, queryKeys, tailorApplicationResume } from "@/lib/api";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
-import type { TailorTraceSnapshot } from "@nightswatch/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ResumeChatTurn, TailorTraceSnapshot } from "@nightswatch/shared";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertCircle,
@@ -27,19 +29,38 @@ const resumeTabs = [
 ] as const;
 type ResumeViewTab = (typeof resumeTabs)[number]["id"];
 
+const EDIT_HIGHLIGHT_MS = 1500;
+const NO_TARGETS: ReadonlySet<string> = new Set();
+
 export function ResumeSection() {
-  const { application, tailoredResume, readOnly } = useApplicationDetail();
+  const { application, tailoredResume, readOnly, resumeChatTurns } = useApplicationDetail();
+  const composerRunning = useIsMutating({ mutationKey: resumeChatMutationKey(application.id) }) > 0;
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<ResumeViewTab>("diff");
   const [optimisticStartedAt, setOptimisticStartedAt] = useState<string | null>(null);
   const [tailorError, setTailorError] = useState<string | null>(null);
+  const [highlightTargetIds, setHighlightTargetIds] = useState(NO_TARGETS);
   const prevAppIdRef = useRef(application.id);
   if (prevAppIdRef.current !== application.id) {
     prevAppIdRef.current = application.id;
     setActiveTab("diff");
     setOptimisticStartedAt(null);
     setTailorError(null);
+    setHighlightTargetIds(NO_TARGETS);
   }
+
+  // A committed composer turn flashes the targets it changed, once.
+  useEffect(() => {
+    if (highlightTargetIds.size === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => setHighlightTargetIds(NO_TARGETS), EDIT_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightTargetIds]);
+  const highlightTurn = (turn: ResumeChatTurn) =>
+    setHighlightTargetIds(
+      new Set(turn.changes.flatMap((hunk) => (hunk.targetId ? [hunk.targetId] : []))),
+    );
 
   const traceQuery = useQuery({
     queryKey: queryKeys.tailorTrace(application.id),
@@ -125,7 +146,7 @@ export function ResumeSection() {
   const TailorIcon = tailoredResume ? Redo2 : Sparkles;
 
   return (
-    <div className="space-y-5 py-2">
+    <div className="flex flex-1 flex-col gap-5 py-2">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
           Tailored Resume
@@ -139,7 +160,7 @@ export function ResumeSection() {
           <Button
             variant={tailoredResume === null ? "default" : "outline"}
             size="sm"
-            disabled={isTailoringRunning}
+            disabled={isTailoringRunning || composerRunning}
             onClick={() => tailorMutation.mutate()}
           >
             {isTailoringRunning ? (
@@ -212,6 +233,7 @@ export function ResumeSection() {
                   baseResume={tailoredResume.baseResumeJson}
                   tailoredResume={tailoredResume.resumeJson}
                   diffHunks={tailoredResume.diffHunks}
+                  highlightTargetIds={highlightTargetIds}
                 />
               ) : (
                 <div className="rounded-lg border border-border bg-muted/40 px-4 py-6 text-[13px] text-muted-foreground">
@@ -236,6 +258,25 @@ export function ResumeSection() {
           )}
         </div>
       )}
+
+      {tailoredResume ? (
+        <div className="sticky bottom-4 z-10 mt-auto pt-3">
+          <ResumeComposer
+            key={application.id}
+            applicationId={application.id}
+            expectedUpdatedAt={tailoredResume.updatedAt}
+            turns={resumeChatTurns}
+            disabledReason={
+              readOnly
+                ? "This application is read-only"
+                : isTailoringRunning
+                  ? "Tailoring in progress"
+                  : null
+            }
+            onCommitted={highlightTurn}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
