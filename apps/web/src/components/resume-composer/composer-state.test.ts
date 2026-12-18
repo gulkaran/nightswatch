@@ -55,8 +55,11 @@ describe("composerReducer", () => {
     );
   });
 
-  it("returns to idle when the turn commits", () => {
-    expect(composerReducer(running(), { type: "succeeded" }).turn).toEqual({ kind: "idle" });
+  it("returns to idle and opens the panel on the reply when the turn commits", () => {
+    const collapsed = composerReducer(running(), { type: "collapse" });
+    const committed = composerReducer(collapsed, { type: "succeeded" });
+    expect(committed.turn).toEqual({ kind: "idle" });
+    expect(committed.panel).toBe("expanded");
   });
 
   it("shows a failure and gives the instruction and its files back to retry", () => {

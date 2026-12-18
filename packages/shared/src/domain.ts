@@ -455,6 +455,8 @@ export const TailoredResumeSchema = z.object({
 });
 export type TailoredResume = z.infer<typeof TailoredResumeSchema>;
 
+/** The longest instruction one Resume Composer turn accepts. */
+export const RESUME_CHAT_INSTRUCTION_MAX_CHARS = 4000;
 export const RESUME_CHAT_MAX_ATTACHMENTS = 3;
 export const RESUME_CHAT_ATTACHMENT_MAX_CHARS = 20_000;
 

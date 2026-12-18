@@ -103,7 +103,10 @@ export function composerReducer(state: ComposerState, action: ComposerAction): C
         ? { ...state, turn: { ...state.turn, trace: action.trace } }
         : state;
     case "succeeded":
-      return state.turn.kind === "running" ? { ...state, turn: { kind: "idle" } } : state;
+      // Open the panel on the reply: the user may have collapsed it, or left the page, mid-turn.
+      return state.turn.kind === "running"
+        ? { ...state, turn: { kind: "idle" }, panel: "expanded" }
+        : state;
     case "failed":
       if (state.turn.kind !== "running") {
         return state;

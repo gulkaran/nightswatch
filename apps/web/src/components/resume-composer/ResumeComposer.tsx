@@ -16,6 +16,7 @@ import { cn } from "@/lib/cn";
 import { formatAgentElapsed } from "@/lib/format-elapsed";
 import { countOf } from "@/lib/plural";
 import {
+  RESUME_CHAT_INSTRUCTION_MAX_CHARS,
   RESUME_CHAT_MAX_ATTACHMENTS,
   type ResumeChatAttachment,
   type ResumeChatTurn,
@@ -249,6 +250,7 @@ function ComposerPill({
       <textarea
         ref={textareaRef}
         rows={1}
+        maxLength={RESUME_CHAT_INSTRUCTION_MAX_CHARS}
         value={state.draft}
         disabled={disabled}
         aria-label="Ask for a resume edit"

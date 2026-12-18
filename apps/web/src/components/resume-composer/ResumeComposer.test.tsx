@@ -147,6 +147,7 @@ async function pressKey(key: string, options: KeyboardEventInit = {}) {
 async function settle(response: Response) {
   await act(async () => {
     respond(response);
+    await vi.waitFor(() => expect(client.isMutating()).toBe(0));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
