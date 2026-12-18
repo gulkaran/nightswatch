@@ -473,6 +473,20 @@
   animation: thinking-step-reveal 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+@keyframes resume-edit-flash {
+  from {
+    background-color: color-mix(in srgb, var(--info) 22%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.resume-edit-flash {
+  border-radius: 6px;
+  animation: resume-edit-flash 1500ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .thinking-shimmer {
     animation: none;
@@ -480,6 +494,11 @@
     -webkit-background-clip: border-box;
     background-clip: border-box;
     color: var(--foreground);
+  }
+
+  .resume-edit-flash {
+    animation: none;
+    background-color: color-mix(in srgb, var(--info) 14%, transparent);
   }
 
   .thinking-grid-cell,
