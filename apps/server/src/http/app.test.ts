@@ -1989,16 +1989,15 @@ describe("Resume Composer turns", () => {
   });
 
   it("discards a turn with 409 stale when the resume changes while the agent runs", async () => {
-    let raced: (() => void) | undefined;
     const { runner } = fakeAgent({
       edit: setBullet("b4", b4After),
-      duringRun: () => raced?.(),
+      // A concurrent commit lands while the agent runs.
+      duringRun: () =>
+        h.handle.sqlite
+          .prepare("UPDATE tailored_resumes SET updated_at = ? WHERE application_id = ?")
+          .run("2026-04-15T19:30:00.000Z", appId),
     });
     const h = composerHarness(runner);
-    raced = () =>
-      h.handle.sqlite
-        .prepare("UPDATE tailored_resumes SET updated_at = ? WHERE application_id = ?")
-        .run("2026-04-15T19:30:00.000Z", appId);
     try {
       const before = await h.detail();
       const res = await h.send({
