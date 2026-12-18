@@ -150,7 +150,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - **Gmail** opens `/gmail`. Use **Connect Gmail** or **Sync now**, **Needs review**, **Review** and **Edit**. Submitted applications have a **Linked emails** link. See [Gmail](features/gmail.md).
 - `/` opens Mission Control. Use button `Toggle sidebar`, searchbox `Search applications`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, open a row for **Prepare Application** or use `Dismiss <title>` on the row. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
-- `/apps/<id>/resume` opens the Tailored Resume diff and LaTeX source view.
+- `/apps/<id>/resume` opens Tailored Resume with **Diff**, **PDF** and the [Resume Composer](features/resume-composer.md).
 - `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`.
 
 ### Browser extension
@@ -194,6 +194,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `GET $BASE_URL/api/applications/<id>` returns the full application detail, keyword spans, tailored resume, typed form `fields`, the `prepare` job, the latest `submitRun` with its outcome and fill report, trace steps, and `readOnly` flag.
 - `POST $BASE_URL/api/applications/<id>/submit` queues a Submit Runner run (HTTP `202`), returns the live run with `200` while one is queued or running, and returns `409` for an assisted board or an application whose next action isn't Submit. `GET $BASE_URL/api/applications/<id>/submit-runs/<runId>/screenshot.png` serves the run's screenshot. `GET $BASE_URL/api/submit/outcomes` counts each board's finished runs by outcome. See `./features/submit-runner.md`.
 - `POST $BASE_URL/api/applications/<id>/tailor` runs agentic Tectonic resume tailoring, persists `tailored_resumes` and `trace_steps`, emits `application.updated`, and returns HTTP `409` on read-only applications.
+- `POST $BASE_URL/api/applications/<id>/resume/chat` takes `expectedUpdatedAt` from `tailoredResume.updatedAt` and returns the committed turn and resume. See [Resume Composer](features/resume-composer.md).
 - `GET $BASE_URL/api/applications/<id>/resume.pdf` serves the persisted tailored PDF (`application/pdf`) or HTTP `404` when absent.
 - `PATCH $BASE_URL/api/applications/<id>/fields/<fieldKey>` saves `{"value": <AnswerValue> | null}` as the user's answer, recomputes `needsInputReason`, emits an `application.updated` SSE event, and returns HTTP `400` for a value the field can't hold and `409` on read-only applications.
 - `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
@@ -210,7 +211,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
-- `GET $BASE_URL/api/events` streams `connected`, `gmail.updated`, `linq.updated`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `onboarding.agent_updated`, and `heartbeat` events.
+- `GET $BASE_URL/api/events` streams `connected`, `gmail.updated`, `linq.updated`, `daemon.state_changed`, `application.updated`, `postings.dismissal_changed`, `tailor.trace_updated`, `resume_chat.progress`, `onboarding.agent_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
 

@@ -25,6 +25,8 @@ import {
   type KnowledgeDoc,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
+  type ResumeChatTurn,
+  ResumeChatTurnSchema,
   type ResumeDocument,
   ResumeDocumentSchema,
   type ResumeEditOp,
@@ -38,6 +40,7 @@ import {
   TraceStepSchema,
   UNRESOLVED_ANSWER,
   applyResumeOps,
+  carryResumeDiffReasons,
   diffResumeDocuments,
   preparedNeedsInputReason,
 } from "@nightswatch/shared";
@@ -50,6 +53,7 @@ import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
 import { insertPostingWithDescription } from "../posting-storage.js";
+import { insertResumeChatTurn } from "../resume-chat-repo.js";
 import {
   aiUsage,
   appSettings,
@@ -69,6 +73,7 @@ import {
   onboardingAgentRuns,
   onboardingResumeSources,
   prepareJobs,
+  resumeChatTurns,
   runtimeState,
   stageModelRoutes,
   stagePrompts,
@@ -147,6 +152,7 @@ interface ScenarioDataset {
   jobPostings: JobPosting[];
   applications: ApplicationSeed[];
   tailoredResumes: TailoredResume[];
+  resumeChatTurns: ResumeChatTurn[];
   fields: ApplicationField[];
   traceSteps: TraceStep[];
   chatMessages: ChatMessage[];
@@ -399,6 +405,50 @@ function buildSeedTailoredResume(input: {
     diffHunks: diffResumeDocuments(SEED_BASE_RESUME_DOC, tailored, input.notes),
     updatedAt: input.updatedAt,
   });
+}
+
+/** Replays committed Resume Composer turns on a seeded tailored resume. */
+function buildSeedChatThread(
+  initial: TailoredResume,
+  turns: readonly {
+    id: string;
+    instruction: string;
+    reply: string;
+    ops: ResumeEditOp[];
+    createdAt: string;
+  }[],
+): { resume: TailoredResume; turns: ResumeChatTurn[] } {
+  const startDoc = initial.resumeJson ?? SEED_BASE_RESUME_DOC;
+  let current = startDoc;
+  const committed = turns.map((turn) => {
+    const before = current;
+    current = applyResumeOps(before, turn.ops);
+    return ResumeChatTurnSchema.parse({
+      id: turn.id,
+      applicationId: initial.applicationId,
+      instruction: turn.instruction,
+      attachments: [],
+      reply: turn.reply,
+      changes: diffResumeDocuments(before, current),
+      beforeResumeJson: before,
+      provider: "claude",
+      model: "claude-sonnet-5-5",
+      createdAt: turn.createdAt,
+    });
+  });
+  return {
+    resume: TailoredResumeSchema.parse({
+      ...initial,
+      latexSource: renderResumeTex(current),
+      resumeJson: current,
+      diffHunks: carryResumeDiffReasons(
+        initial.diffHunks,
+        diffResumeDocuments(SEED_BASE_RESUME_DOC, current),
+      ),
+      updatedAt: turns.at(-1)?.createdAt ?? initial.updatedAt,
+    }),
+    turns: committed,
+  };
 }
 
 function createBaseKnowledgeDocs(): KnowledgeDoc[] {
@@ -1732,6 +1782,7 @@ function buildScenarioDataset(
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
+        resumeChatTurns: [],
         fields: [],
         traceSteps: [],
         chatMessages: [],
@@ -1753,6 +1804,7 @@ function buildScenarioDataset(
         jobPostings: [],
         applications: [],
         tailoredResumes: [],
+        resumeChatTurns: [],
         fields: [],
         traceSteps: [],
         chatMessages: [],
@@ -1894,6 +1946,7 @@ function buildScenarioDataset(
           figma.application,
         ],
         tailoredResumes: [stripe.resume, linear.resume, vercel.resume, anthropic.resume],
+        resumeChatTurns: [],
         fields: [...stripe.fields, ...linear.fields, ...vercel.fields, ...anthropic.fields],
         traceSteps: [
           ...stripe.steps,
@@ -1953,6 +2006,35 @@ function buildScenarioDataset(
         updatedAt: "2026-04-15T18:40:00.000Z",
         form: [],
       });
+      // Two committed Resume Composer turns, so the composer opens on a thread with history.
+      const notionThread = buildSeedChatThread(notion.resume, [
+        {
+          id: "turn-notion-staff-pe-1",
+          instruction: "Tie the design system bullet to collaborative editing.",
+          reply: "Tied the design system bullet to collaborative editing surfaces.",
+          ops: [
+            {
+              op: "update_bullet",
+              bulletId: "b2",
+              text: "Built an accessible TypeScript and React design system for collaborative editing surfaces, adopted across **18 product squads** and cutting UI regressions by **62%**.",
+            },
+          ],
+          createdAt: "2026-04-15T18:48:00.000Z",
+        },
+        {
+          id: "turn-notion-staff-pe-2",
+          instruction: "Lead the latency bullet with the result and mention offline caching.",
+          reply: "Led the latency bullet with the 840ms to 190ms result and offline caching.",
+          ops: [
+            {
+              op: "update_bullet",
+              bulletId: "b3",
+              text: "Cut p95 checkout and dashboard latency from **840ms to 190ms** with streaming SSR, incremental hydration, and offline-capable SQLite caching.",
+            },
+          ],
+          createdAt: "2026-04-15T18:51:00.000Z",
+        },
+      ]);
       const vercel = buildVercelBundle();
       // Notion findings beside its prepared application, one of them already dismissed, so
       // Dismiss and Dismiss company have rows to act on.
@@ -2002,7 +2084,8 @@ function buildScenarioDataset(
           ...notionFindings,
         ],
         applications: [notion.application, ramp.application, acme.application, vercel.application],
-        tailoredResumes: [notion.resume, ramp.resume, acme.resume, vercel.resume],
+        tailoredResumes: [notionThread.resume, ramp.resume, acme.resume, vercel.resume],
+        resumeChatTurns: notionThread.turns,
         fields: [...notion.fields, ...ramp.fields, ...acme.fields, ...vercel.fields],
         traceSteps: [...notion.steps, ...ramp.steps, ...acme.steps, ...vercel.steps],
         chatMessages: [...notion.chats, ...ramp.chats, ...acme.chats, ...vercel.chats],
@@ -2040,6 +2123,7 @@ function buildScenarioDataset(
         jobPostings: [gem.posting],
         applications: [gem.application],
         tailoredResumes: [gem.resume],
+        resumeChatTurns: [],
         fields: gem.fields,
         traceSteps: gem.steps,
         chatMessages: gem.chats,
@@ -2096,6 +2180,7 @@ function buildScenarioDataset(
         jobPostings: bundles.map((bundle) => bundle.posting),
         applications: bundles.map((bundle) => bundle.application),
         tailoredResumes: bundles.map((bundle) => bundle.resume),
+        resumeChatTurns: [],
         fields: bundles.flatMap((bundle) => bundle.fields),
         traceSteps: bundles.flatMap((bundle) => bundle.steps),
         chatMessages: bundles.flatMap((bundle) => bundle.chats),
@@ -2194,6 +2279,7 @@ export function seedScenario(
     db.delete(applicationFields).run();
     db.delete(submitRuns).run();
     db.delete(prepareJobs).run();
+    db.delete(resumeChatTurns).run();
     db.delete(tailoredResumes).run();
     db.delete(candidateEvidenceBank).run();
     db.delete(applications).run();
@@ -2351,6 +2437,10 @@ export function seedScenario(
           updatedAt: resume.updatedAt,
         })
         .run();
+    }
+
+    for (const turn of dataset.resumeChatTurns) {
+      insertResumeChatTurn(db, turn);
     }
 
     dataset.fields.forEach((row, position) => {

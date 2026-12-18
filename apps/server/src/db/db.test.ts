@@ -196,7 +196,7 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
       const dir = resolveMigrationsFolder();
       for (const file of fs
         .readdirSync(dir)
-        .filter((name) => name.endsWith(".sql") && name < "0032")
+        .filter((name) => name.endsWith(".sql") && name < "0034")
         .sort()) {
         sqlite.exec(fs.readFileSync(path.join(dir, file), "utf8"));
       }
@@ -218,7 +218,7 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
       insert.run("senior", rules, details(8));
       insert.run("veteran", rules, details(10));
 
-      sqlite.exec(fs.readFileSync(path.join(dir, "0032_experience_requirement.sql"), "utf8"));
+      sqlite.exec(fs.readFileSync(path.join(dir, "0034_experience_requirement.sql"), "utf8"));
 
       const rows = sqlite
         .prepare<[], { id: string; discovery_rules_json: string; details_json: string }>(

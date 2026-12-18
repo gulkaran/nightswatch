@@ -320,16 +320,24 @@ export function getStageModelRoute(db: AppDatabase, stage: RoutableStage): Stage
   });
 }
 
-/** The configured provider for a stage and the model id that provider's CLI expects. */
+/**
+ * The configured provider for a stage and the model id that provider's CLI expects. A request
+ * may override the provider, model, or thinking level for one run.
+ */
 export function resolveStageTarget(
   db: AppDatabase,
   stage: RoutableStage,
+  overrides: { provider?: CliProvider; model?: string; thinkingLevel?: ThinkingLevel } = {},
 ): { provider: CliProvider; model: string } {
   const route = getStageModelRoute(db, stage);
+  const provider = overrides.provider ?? route.provider;
+  const model = overrides.model ?? route.model;
   return {
-    provider: route.provider,
+    provider,
     model:
-      route.provider === "agy" ? resolveAgyModelId(route.model, route.thinkingLevel) : route.model,
+      provider === "agy"
+        ? resolveAgyModelId(model, overrides.thinkingLevel ?? route.thinkingLevel)
+        : model,
   };
 }
 

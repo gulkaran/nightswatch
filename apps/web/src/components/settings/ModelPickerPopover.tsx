@@ -94,6 +94,7 @@ export function ModelPickerPopover({
   value,
   providers,
   disabled = false,
+  placement = "below",
   ariaLabel,
   onChange,
   onToggleFavorite,
@@ -101,6 +102,8 @@ export function ModelPickerPopover({
   value: ModelPickerValue;
   providers: readonly ProviderHealth[];
   disabled?: boolean;
+  /** Which side of the trigger the popover opens on. */
+  placement?: "above" | "below";
   ariaLabel: string;
   onChange: (next: ModelPickerValue) => void;
   onToggleFavorite?: (provider: CliProvider, modelId: string) => void;
@@ -255,7 +258,10 @@ export function ModelPickerPopover({
       {open ? (
         <div
           aria-label="Choose model and thinking level"
-          className="absolute top-full right-0 z-50 mt-1.5 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+          className={cn(
+            "absolute right-0 z-50 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl",
+            placement === "above" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
         >
           {/* Leftmost provider icon rail */}
           <div className="relative flex w-11 shrink-0 flex-col items-center border-r border-border bg-card/70 py-2">

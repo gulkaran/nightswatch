@@ -474,6 +474,21 @@ function formatProjectSummary(project: ResumeProject): string {
 }
 
 /**
+ * Rediffs keep the reasons of hunks that did not change: a hunk in `next` with the same target
+ * and after text as one in `previous` takes its reason.
+ */
+export function carryResumeDiffReasons(
+  previous: ResumeDiffHunk[],
+  next: ResumeDiffHunk[],
+): ResumeDiffHunk[] {
+  const reasons = new Map(previous.map((hunk) => [`${hunk.targetId}\n${hunk.after}`, hunk.reason]));
+  return next.map((hunk) => ({
+    ...hunk,
+    reason: reasons.get(`${hunk.targetId}\n${hunk.after}`) ?? hunk.reason,
+  }));
+}
+
+/**
  * Deterministic semantic diff between two `ResumeDocument` instances.
  * Produces `ResumeDiffHunk[]` keyed by stable section/item/bullet/skill IDs
  * with zero phantom header diffs.

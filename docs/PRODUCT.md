@@ -113,7 +113,7 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
 - **Needs Your Action** lists applications waiting on you. It starts open. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
 - **Submitted** starts collapsed. Expand it and select a role to open its application.
-- **Recent Findings** stays open and lists undismissed postings that passed your filters, newest first. Each finding shows a match score from 0 to 100.
+- **Recent Findings** stays open and lists undismissed postings that passed your filters. Sort by time posted or match score in either direction. The default is newest first. Each finding shows a match score from 0 to 100.
 - The score comes from your profile skills, base resume, stories, and target roles. It makes no AI call, so an edit to your profile re-scores every finding on the next load.
 - Opening a finding creates its application. Hovering a finding shows **Prepare** and **Dismiss**, and hovering a company shows **Dismiss company**.
 
@@ -124,7 +124,7 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 Each application opens in a single center canvas with three sections.
 
 - **Job Posting** displays the company logo, title, full description, AI-highlighted matched keywords, and missing and stretch skills. The header shows the location and salary range as text with icons when available.
-- **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. It becomes read-only once submitted.
+- **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. Its floating composer makes one small, validated edit per message, such as tightening a bullet, and keeps the page to one full page. Each turn is saved, so you undo an edit by asking for it. A full re-tailor starts the conversation over. It becomes read-only once submitted.
 - **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready` or `unresolved`. Answers can come from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
 
 Each section has its own conversation thread in the bottom composer. **Tailored Resume** and **Application Answers** chats reuse the agentic tool-calling editing loop while the application is editable. After submission, **Tailored Resume** and **Application Answers** lock while **Job Posting** chat stays open for interview preparation.

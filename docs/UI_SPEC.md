@@ -65,7 +65,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 
 ## Mission Control layout
 
-Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb. Recent Findings keeps the search query and active filters while you navigate between pages. Clearing filters, reloading the app, or ending the signed-in session resets them.
+Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb. Recent Findings keeps the search query, filters, and sort order while you navigate between pages. Clearing filters, reloading the app, or ending the signed-in session resets them.
 
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
 - Use the time zone in **Settings > General** for the **Activity** heatmap and monthly totals. Start each day at local midnight and leave future cells empty.
@@ -73,7 +73,7 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 - Use equal vertical gaps below the cards and between **Needs Your Action**, **Submitted**, and **Recent Findings**.
 - **Needs Your Action** starts open. **Submitted** starts closed. Each heading shows a count and a right-aligned chevron. Animate the chevron and list height when the user toggles the heading. Omit the empty action message.
 - The whole **Submitted** row links to the application. Its arrow moves up and right on hover or keyboard focus. Respect reduced motion for both animations.
-- **Recent Findings** stays open. List the newest postings first, with the higher match score first for ties.
+- **Recent Findings** stays open. Place **Sort by** beside **Filters**. Let users choose time posted or match score and reverse the order with the adjacent sort icon. Pair a clock with time posted and a star with score. Default to newest first, with higher scores first for ties. Show a removable chip for any other order. Removing it restores newest first and leaves the search and filters intact.
 - Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
 - Hovering or focusing a finding row reveals a **Dismiss** button at its right, and a company row reveals **Dismiss company** in the same column. Findings with a submitted application have none. A dismissal removes its rows at once and shows a toast at the bottom center with **Undo** for 8 seconds.
@@ -131,7 +131,20 @@ Position the chat composer at the bottom center of the Application View canvas.
 - Include an agent and model selector, per-turn file attachments, voice dictation, and a send button. Voice dictation supports the browser Web Speech API and user-installed local transcription models such as Parakeet. Do not add an extra scope pill.
 - Keep three independent persisted chat threads per application keyed by section (`job_posting`, `resume`, and `answers`).
 - Update the composer placeholder text to match the active section and route each message to that section's agent.
-- Render replies below the active section's content as a standard conversation thread. Collapse intermediate thinking and tool calls by default so only the final response displays.
+- Outside **Tailored Resume**, render replies below the active section's content as a standard conversation thread. Collapse intermediate thinking and tool calls by default so only the final response displays.
+
+### Tailored Resume composer
+
+On **Tailored Resume** the composer makes one surgical, validated edit per message. There is no Undo button. You undo by asking, because every committed turn is saved and replayed to the next one.
+
+- Float the composer at the bottom center of the main column, at most 640px wide. The page reserves room below its content so nothing hides under it. The Diff, PDF, and Trace views stay where they are, and no thread renders below the PDF.
+- The compact pill holds a paperclip on the left, then the textarea, then the model picker with its provider icon and the round send arrow on the right. There is no voice control. The model defaults to the `tailor_resume` route and applies per turn.
+- The textarea grows from one line to about six. Once the text wraps, the pill stacks the text above its controls until the draft is cleared. Enter sends, Shift+Enter adds a line, and Escape collapses the panel.
+- The paperclip attaches up to 3 `.txt`, `.md`, `.tex`, or `.json` files of at most 20,000 characters each, shown as chips above the text.
+- Focusing the composer expands a panel upward with only the current turn: your instruction, then the live thinking state (the thinking grid, a `Working for 12s` shimmer, and the latest trace steps revealed one by one), then the reply and an `N changes` chip that opens the Diff in `vs last edit` mode and collapses the panel. Earlier turns fold under an `N earlier edits` row that expands in place. Clicking anywhere outside the composer collapses it to the pill.
+- While a turn runs, the Diff and PDF stay visible and interactive. On success they update in place on the same tab, the PDF reloads, and the changed bullets and skill rows flash for about 1.5 seconds (a static tint with reduced motion). **Re-tailor** is disabled while a turn runs.
+- The Diff tab has a small `vs base` / `vs last edit` toggle. `vs base` is the default. `vs last edit` diffs the current resume against the resume before the latest turn, with that turn's changes as the hunks. It is disabled with a tooltip until there is a turn, and the Diff returns to `vs base` on another application or after a re-tailor.
+- A read-only application disables the composer with the reason as its placeholder, and so does a running full tailor (`Tailoring in progress`). Without a tailored resume the composer is hidden. A failed turn shows a one-line error in the panel and puts the instruction and its files back in the composer. A stale resume also reloads the application first.
 
 ## Read-only rules after submission
 

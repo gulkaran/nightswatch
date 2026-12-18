@@ -230,7 +230,21 @@
       "idx": 32,
       "version": "6",
       "when": 1740000032000,
-      "tag": "0032_experience_requirement",
+      "tag": "0032_resume_chat_turns",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1740000033000,
+      "tag": "0033_resume_chat_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1740000034000,
+      "tag": "0034_experience_requirement",
       "breakpoints": true
     }
   ]

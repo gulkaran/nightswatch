@@ -19,9 +19,11 @@ import {
   parseSseEvent,
   preparePosting,
   restorePostings,
+  resumeChatConflictCode,
   reviewGmail,
   revokePairedExtension,
   sendLinqTestMessage,
+  sendResumeChat,
   submitApplication,
   submitVerificationCode,
   syncGmail,
@@ -341,6 +343,7 @@ describe("API boundary validation", () => {
         dismissedAt: null,
       },
       tailoredResume: null,
+      resumeChatTurns: [],
       fields: [],
       prepare: {
         applicationId: "app/1",
@@ -363,6 +366,25 @@ describe("API boundary validation", () => {
       { url: "/api/applications/app%2F1", method: "GET", body: undefined },
     ]);
     expect(result.application.company).toBe("Linear");
+  });
+
+  it("posts a Resume Composer turn and reads the code of a refused one", async () => {
+    const { fetchImpl, requests } = createRecordedFetch(409, { error: "changed", code: "stale" });
+    const request = {
+      instruction: "Tighten the second bullet.",
+      expectedUpdatedAt: "2026-12-04T20:00:00Z",
+      attachments: [{ name: "notes.md", text: "Offline sync." }],
+    };
+    const error = await sendResumeChat("app/1", request, fetchImpl).catch((err: unknown) => err);
+    expect(requests).toEqual([
+      { url: "/api/applications/app%2F1/resume/chat", method: "POST", body: request },
+    ]);
+    expect(resumeChatConflictCode(error)).toBe("stale");
+
+    const failed = createRecordedFetch(502, { error: "Claude exited" });
+    const other = await sendResumeChat("app/1", request, failed.fetchImpl).catch((err) => err);
+    expect(other).toBeInstanceOf(ApiError);
+    expect(resumeChatConflictCode(other)).toBeNull();
   });
 
   it("sends PATCH /api/runtime for daemon state updates and validates MissionControlResponse", async () => {
