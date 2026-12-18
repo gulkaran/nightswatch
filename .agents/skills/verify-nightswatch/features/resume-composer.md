@@ -20,7 +20,13 @@ Preconditions: Launch and doctor a fresh local `manual-review` instance as in [t
 
 - **Compare saved edits.** Open `$BASE_URL/apps/app-notion-staff-pe/resume`. **vs base** starts selected. Focus the textbox to see the latency edit, expand **1 earlier edit** for the design system change, then click **1 change**. The panel collapses and **vs last edit** isolates the latency change. The design system wording should be unchanged in that comparison.
 - **Check a fresh draft.** Open `$BASE_URL/apps/app-ramp-senior-fe/resume`. **vs last edit** and the empty **Send edit** are disabled. Type two lines using Shift+Enter. Attach a short `style.txt`, check the character count and click **Remove style.txt**. The picker accepts up to three .txt, .md, .tex or .json files of at most 20,000 characters each.
-- **Recover a draft.** Attach the file again, replace the draft with 4,001 copies of the letter x and press Enter. Check for an error, the original text and the file chip. Escape collapses the panel. Reload to discard this draft before the real turn.
+- **Check the length cap.** Paste 4,500 copies of the letter x into the draft. The textbox keeps exactly 4,000 characters, and no validation JSON appears. Clear the draft.
+- **Recover a draft.** Attach the file again and type a short instruction. Make the resume stale by bumping its timestamp, then press Enter. Check for the one-line stale error, the original text, and the file chip. Escape collapses the panel. Reload to discard this draft before the real turn.
+
+```bash
+sqlite3 -cmd '.timeout 15000' "$RUN_DIR/data/nightswatch.sqlite" \
+  "UPDATE tailored_resumes SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE application_id = 'app-ramp-senior-fe';"
+```
 - **Prepare a validated baseline.** Ramp starts with no turns and a fixture PDF. Run a full tailor first so a small wording change can pass the fit check. This resets Ramp's history. Keep Ramp open in the browser. Use one shell and export the variables below so the probe's child process can read them.
 
 ```bash
