@@ -59,6 +59,7 @@ import { getProviderUsageMetrics } from "../usage/report.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
 import { getPostingDescription } from "./posting-storage.js";
+import { listResumeChatTurns } from "./resume-chat-repo.js";
 import {
   applications,
   candidateEvidenceBank,
@@ -771,6 +772,7 @@ export function getApplicationDetail(
     readOnly: isApplicationReadOnly(summary.status),
     jobPosting,
     tailoredResume,
+    resumeChatTurns: listResumeChatTurns(db, applicationId),
     fields: listApplicationFields(db, applicationId),
     prepare,
     submitRun,

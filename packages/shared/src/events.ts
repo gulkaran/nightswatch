@@ -64,6 +64,14 @@ export const SseTailorTraceUpdatedEventSchema = z.object({
 });
 export type SseTailorTraceUpdatedEvent = z.infer<typeof SseTailorTraceUpdatedEventSchema>;
 
+/** Live progress of a Resume Composer turn. Never persisted, and never written to `tailor_traces`. */
+export const SseResumeChatProgressEventSchema = z.object({
+  type: z.literal("resume_chat.progress"),
+  applicationId: z.string().min(1),
+  trace: TailorTraceSnapshotSchema,
+});
+export type SseResumeChatProgressEvent = z.infer<typeof SseResumeChatProgressEventSchema>;
+
 export const SseOnboardingAgentUpdatedEventSchema = z.object({
   type: z.literal("onboarding.agent_updated"),
   kind: OnboardingAgentKindSchema,
@@ -81,6 +89,7 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SsePostingsUpdatedEventSchema,
   SseDaemonStateChangedEventSchema,
   SseTailorTraceUpdatedEventSchema,
+  SseResumeChatProgressEventSchema,
   SseOnboardingAgentUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

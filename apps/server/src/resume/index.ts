@@ -43,7 +43,15 @@ export {
   renderResumeTex,
 } from "./renderer.js";
 export {
+  ResumeChatConflictError,
+  type RunResumeChatTurnInput,
+  runResumeChatTurn,
+} from "./resume-chat.js";
+export {
+  type ResumeEditUserPromptInput,
   type TailorUserPromptInput,
+  buildResumeEditSystemPrompt,
+  buildResumeEditUserPrompt,
   buildTailorSystemPrompt,
   buildTailorUserPrompt,
 } from "./tailor-prompt.js";

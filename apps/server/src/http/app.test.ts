@@ -20,11 +20,13 @@ import {
   PrepareCompanyResponseSchema,
   ProvidersHealthResponseSchema,
   RestorePostingsResponseSchema,
+  ResumeChatResponseSchema,
   ScanNowResponseSchema,
   SourceIdSchema,
   type SseEvent,
   SseEventSchema,
   TailorResumeResponseSchema,
+  TailorTraceResponseSchema,
   UsageResponseSchema,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1740,6 +1742,396 @@ describe("HTTP API & SSE", () => {
     } finally {
       await app.drainQueues();
       handle.close();
+    }
+  });
+});
+
+describe("Resume Composer turns", () => {
+  const appId = "app-notion-staff-pe";
+  const chatUrl = `/api/applications/${appId}/resume/chat`;
+  const b4Before =
+    "Mentored **9 engineers** across frontend platform, WCAG AA accessibility, and GraphQL API boundaries.";
+  const b4After =
+    "Mentored **9 engineers** on collaborative editor architecture, WCAG AA accessibility, and GraphQL API boundaries.";
+  // Diff hunks show text without Markdown bold.
+  const plain = (text: string) => text.replaceAll("**", "");
+  const pdfBytes = buildTestPdf([
+    [
+      { x: 40, y: 740, text: "Alex Rivera - Composer Edit", fontSize: 12 },
+      { x: 40, y: 48, text: "Education", fontSize: 11 },
+    ],
+  ]);
+  const passingMetrics = {
+    ok: true,
+    pageCount: 1,
+    fillPct: 96.5,
+    remainingHeightPt: 25.2,
+    remainingLines: 1,
+    overflowLines: 0,
+    overfullBoxes: [],
+    marginIssues: [],
+    overlappingText: false,
+    errors: [],
+    hint: "PASS: 1 page, 96.5% filled.",
+  };
+
+  type ResumeJson = {
+    experience: Array<{ roles: Array<{ bullets: Array<{ id: string; text: string }> }> }>;
+  };
+
+  /** A fake agent that edits `resume.json` in its run dir and records every request. */
+  function fakeAgent(options: {
+    edit?: (doc: ResumeJson) => void;
+    reply?: string;
+    duringRun?: () => void;
+  }) {
+    const requests: Parameters<AgenticProviderRunner["runAgentic"]>[0][] = [];
+    const runner: AgenticProviderRunner = {
+      async runAgentic(req) {
+        requests.push(req);
+        if (req.traceContext) {
+          req.onTraceUpdate?.({
+            runId: req.traceContext.runId,
+            applicationId: req.traceContext.applicationId,
+            provider: req.provider,
+            model: req.model ?? null,
+            status: "running",
+            startedAt: req.traceContext.startedAt,
+            updatedAt: req.traceContext.startedAt,
+            finishedAt: null,
+            durationMs: 0,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            llmCalls: 1,
+            toolCalls: 0,
+            errors: 0,
+            spans: [],
+            error: null,
+          });
+        }
+        if (options.edit) {
+          const jsonPath = path.join(req.runDir, "resume.json");
+          const doc = JSON.parse(fs.readFileSync(jsonPath, "utf8")) as ResumeJson;
+          options.edit(doc);
+          fs.writeFileSync(jsonPath, JSON.stringify(doc, null, 2), "utf8");
+        }
+        options.duringRun?.();
+        return {
+          provider: req.provider,
+          model: req.model ?? "claude-sonnet-5-5",
+          finalText: options.reply ?? "Retargeted the mentoring bullet at collaborative editing.",
+          toolTrace: [],
+          rawStdout: "",
+          rawStderr: "",
+          durationMs: 50,
+          exitCode: 0,
+        };
+      },
+    };
+    return { runner, requests };
+  }
+
+  function setBullet(id: string, text: string) {
+    return (doc: ResumeJson) => {
+      for (const exp of doc.experience) {
+        for (const role of exp.roles) {
+          for (const bullet of role.bullets) {
+            if (bullet.id === id) bullet.text = text;
+          }
+        }
+      }
+    };
+  }
+
+  function composerHarness(runner: AgenticProviderRunner) {
+    const dataDir = createTempDir();
+    let compiles = 0;
+    const harness = createTestHarness({
+      scenario: "manual-review",
+      dataDir,
+      agenticRunner: runner,
+      tectonicBin: "/fake/tectonic",
+      validateFinalTex: async ({ runDir }) => {
+        compiles += 1;
+        fs.writeFileSync(path.join(runDir, "resume.pdf"), pdfBytes);
+        return {
+          metrics: passingMetrics,
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 40,
+            pageCount: 1,
+            fillPct: 96.5,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        };
+      },
+    });
+    const events: SseEvent[] = [];
+    const unsubscribe = harness.eventBus.subscribe((event) => events.push(event));
+    const detail = async () =>
+      ApplicationDetailSchema.parse(
+        await (await harness.app.request(`/api/applications/${appId}`)).json(),
+      );
+    const send = (body: Record<string, unknown>) =>
+      harness.app.request(chatUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const close = async () => {
+      unsubscribe();
+      await harness.app.drainQueues();
+      harness.handle.close();
+    };
+    return { ...harness, events, detail, send, close, compiles: () => compiles };
+  }
+
+  function bulletText(doc: ResumeJson | null | undefined, id: string): string | undefined {
+    return doc?.experience
+      .flatMap((exp) => exp.roles.flatMap((role) => role.bullets))
+      .find((bullet) => bullet.id === id)?.text;
+  }
+
+  it("commits a turn: saves the resume, the turn, and the PDF, and publishes application.updated", async () => {
+    const { runner } = fakeAgent({ edit: setBullet("b4", b4After) });
+    const h = composerHarness(runner);
+    try {
+      const before = await h.detail();
+      expect(before.resumeChatTurns).toHaveLength(2);
+      const expectedUpdatedAt = before.tailoredResume?.updatedAt;
+
+      const res = await h.send({
+        instruction: "Point the mentoring bullet at collaborative editing.",
+        expectedUpdatedAt,
+      });
+      expect(res.status).toBe(200);
+      const body = ResumeChatResponseSchema.parse(await res.json());
+      expect(body.turn.instruction).toBe("Point the mentoring bullet at collaborative editing.");
+      expect(body.turn.reply).toBe("Retargeted the mentoring bullet at collaborative editing.");
+      expect(body.turn.changes).toEqual([
+        expect.objectContaining({ targetId: "b4", before: plain(b4Before), after: plain(b4After) }),
+      ]);
+      expect(bulletText(body.turn.beforeResumeJson, "b4")).toBe(b4Before);
+      expect(bulletText(body.tailoredResume.resumeJson, "b4")).toBe(b4After);
+      expect(body.tailoredResume.updatedAt).not.toBe(expectedUpdatedAt);
+      expect(body.tailoredResume.diffHunks).toContainEqual(
+        expect.objectContaining({ targetId: "b4", after: plain(b4After) }),
+      );
+
+      const after = await h.detail();
+      expect(after.tailoredResume).toEqual(body.tailoredResume);
+      expect(after.resumeChatTurns.map((turn) => turn.id)).toEqual([
+        ...before.resumeChatTurns.map((turn) => turn.id),
+        body.turn.id,
+      ]);
+
+      const pdfRes = await h.app.request(`/api/applications/${appId}/resume.pdf`);
+      expect(pdfRes.status).toBe(200);
+      expect(Buffer.from(await pdfRes.arrayBuffer()).equals(pdfBytes)).toBe(true);
+
+      expect(h.events).toContainEqual(
+        expect.objectContaining({ type: "application.updated", applicationId: appId }),
+      );
+      expect(h.events).toContainEqual(
+        expect.objectContaining({ type: "resume_chat.progress", applicationId: appId }),
+      );
+      expect(h.events.some((event) => event.type === "tailor.trace_updated")).toBe(false);
+      const traceRes = await h.app.request(`/api/applications/${appId}/tailor/trace`);
+      expect(TailorTraceResponseSchema.parse(await traceRes.json()).trace).toBeNull();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("commits a no-op turn with no changes and leaves the resume and PDF untouched", async () => {
+    const { runner } = fakeAgent({ reply: "No change needed; the bullet already says that." });
+    const h = composerHarness(runner);
+    try {
+      const before = await h.detail();
+      const res = await h.send({
+        instruction: "Make sure TypeScript is mentioned.",
+        expectedUpdatedAt: before.tailoredResume?.updatedAt,
+      });
+      expect(res.status).toBe(200);
+      const body = ResumeChatResponseSchema.parse(await res.json());
+      expect(body.turn.changes).toEqual([]);
+      expect(body.tailoredResume).toEqual(before.tailoredResume);
+      expect(h.compiles()).toBe(0);
+
+      const after = await h.detail();
+      expect(after.tailoredResume).toEqual(before.tailoredResume);
+      expect(after.resumeChatTurns).toHaveLength(3);
+      expect((await h.app.request(`/api/applications/${appId}/resume.pdf`)).status).toBe(404);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("rejects a stale expectedUpdatedAt with 409 stale before running the agent", async () => {
+    const { runner, requests } = fakeAgent({ edit: setBullet("b4", b4After) });
+    const h = composerHarness(runner);
+    try {
+      const res = await h.send({
+        instruction: "Tighten the mentoring bullet.",
+        expectedUpdatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "stale" });
+      expect(requests).toHaveLength(0);
+      expect((await h.detail()).resumeChatTurns).toHaveLength(2);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("discards a turn with 409 stale when the resume changes while the agent runs", async () => {
+    const { runner } = fakeAgent({
+      edit: setBullet("b4", b4After),
+      // A concurrent commit lands while the agent runs.
+      duringRun: () =>
+        h.handle.sqlite
+          .prepare("UPDATE tailored_resumes SET updated_at = ? WHERE application_id = ?")
+          .run("2026-04-15T19:30:00.000Z", appId),
+    });
+    const h = composerHarness(runner);
+    try {
+      const before = await h.detail();
+      const res = await h.send({
+        instruction: "Tighten the mentoring bullet.",
+        expectedUpdatedAt: before.tailoredResume?.updatedAt,
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "stale" });
+
+      const after = await h.detail();
+      expect(after.resumeChatTurns).toHaveLength(2);
+      expect(after.tailoredResume?.resumeJson).toEqual(before.tailoredResume?.resumeJson);
+      expect((await h.app.request(`/api/applications/${appId}/resume.pdf`)).status).toBe(404);
+      expect(fs.readdirSync(h.config.dataDir, { recursive: true })).not.toContainEqual(
+        expect.stringMatching(/\.tmp$/),
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("rejects a turn with 409 tailor_running while a full tailor runs", async () => {
+    const { runner, requests } = fakeAgent({ edit: setBullet("b4", b4After) });
+    const h = composerHarness(runner);
+    try {
+      const before = await h.detail();
+      h.handle.sqlite
+        .prepare(
+          "INSERT INTO tailor_traces (application_id, run_id, status, snapshot_json, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(appId, "tailor-running", "running", "{}", "2026-04-15T19:00:00.000Z");
+      const res = await h.send({
+        instruction: "Tighten the mentoring bullet.",
+        expectedUpdatedAt: before.tailoredResume?.updatedAt,
+      });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "tailor_running" });
+      expect(requests).toHaveLength(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("rejects a turn with 409 on a read-only application", async () => {
+    const { runner, requests } = fakeAgent({ edit: setBullet("b4", b4After) });
+    const h = composerHarness(runner);
+    try {
+      const res = await h.app.request("/api/applications/app-vercel-design-eng/resume/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          instruction: "Tighten the mentoring bullet.",
+          expectedUpdatedAt: "2026-04-15T18:00:00.000Z",
+        }),
+      });
+      expect(res.status).toBe(409);
+      expect(requests).toHaveLength(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("clears the turns when the resume is tailored again", async () => {
+    const { runner } = fakeAgent({
+      edit: setBullet("b1", "Led Notion-ready editor architecture."),
+    });
+    const h = composerHarness(runner);
+    try {
+      expect((await h.detail()).resumeChatTurns).toHaveLength(2);
+      const res = await h.app.request(`/api/applications/${appId}/tailor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "claude", model: "claude-sonnet-5-5" }),
+      });
+      expect(res.status).toBe(200);
+      expect((await h.detail()).resumeChatTurns).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("orders the prompt stable sections first and replays prior turns' exact before and after", async () => {
+    const b2After =
+      "Built an accessible TypeScript and React design system adopted by **18 product squads**.";
+    let edit = setBullet("b4", b4After);
+    const { runner, requests } = fakeAgent({ edit: (doc) => edit(doc) });
+    const h = composerHarness(runner);
+    try {
+      const first = await h.send({
+        instruction: "Point the mentoring bullet at collaborative editing.",
+        expectedUpdatedAt: (await h.detail()).tailoredResume?.updatedAt,
+      });
+      const firstBody = ResumeChatResponseSchema.parse(await first.json());
+      edit = setBullet("b2", b2After);
+      const second = await h.send({
+        instruction: "Shorten the design system bullet.",
+        expectedUpdatedAt: firstBody.tailoredResume.updatedAt,
+      });
+      expect(second.status).toBe(200);
+
+      const [one, two] = requests.map((req) => req.userPrompt);
+      if (!one || !two) throw new Error("expected two agent runs");
+      const headings = [
+        "## Job Posting",
+        "## Skill Coverage Summary",
+        "## Base Resume (before tailoring)",
+        "## Initial Tailoring",
+        "## Current Tailored Resume",
+        "## Earlier Turns",
+        "## New Instruction",
+      ];
+      for (const prompt of [one, two]) {
+        const positions = headings.map((heading) => prompt.indexOf(heading));
+        expect(positions.every((position) => position >= 0)).toBe(true);
+        expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+      }
+
+      const stablePrefix = (prompt: string) =>
+        prompt.slice(0, prompt.indexOf("## Current Tailored Resume"));
+      expect(stablePrefix(two)).toBe(stablePrefix(one));
+      expect(requests[1]?.systemPrompt).toBe(requests[0]?.systemPrompt);
+
+      const earlierTurns = two.slice(
+        two.indexOf("## Earlier Turns"),
+        two.indexOf("## New Instruction"),
+      );
+      expect(earlierTurns).toContain(
+        "Instruction: Point the mentoring bullet at collaborative editing.",
+      );
+      expect(earlierTurns).toContain(`Before: ${b4Before}`);
+      expect(earlierTurns).toContain(`After: ${b4After}`);
+      expect(two.endsWith("## New Instruction\nShorten the design system bullet.")).toBe(true);
+    } finally {
+      await h.close();
     }
   });
 });

@@ -455,6 +455,24 @@ export const TailoredResumeSchema = z.object({
 });
 export type TailoredResume = z.infer<typeof TailoredResumeSchema>;
 
+/** One committed Resume Composer turn. Only validated, saved turns persist. */
+export const ResumeChatTurnSchema = z.object({
+  id: z.string().min(1),
+  applicationId: z.string().min(1),
+  /** The user's message, verbatim. */
+  instruction: z.string().min(1),
+  /** The agent's one-line summary of what it changed. */
+  reply: z.string(),
+  /** Exact before and after of this turn: `diffResumeDocuments(before, after)`. Empty on a no-op. */
+  changes: z.array(ResumeDiffHunkSchema),
+  /** The full resume before the turn, for "vs last edit" and exact undo. */
+  beforeResumeJson: ResumeDocumentSchema,
+  provider: CliProviderSchema,
+  model: z.string().nullable(),
+  createdAt: z.string().datetime({ offset: true }),
+});
+export type ResumeChatTurn = z.infer<typeof ResumeChatTurnSchema>;
+
 export const TraceStepSchema = z.object({
   id: z.string().min(1),
   applicationId: z.string().min(1),
