@@ -1,9 +1,11 @@
-import type {
-  ExtractedKeyword,
-  KeywordImportance,
-  ResumeChatTurn,
-  ResumeDiffHunk,
-  ResumeDocument,
+import {
+  type ExtractedKeyword,
+  type KeywordImportance,
+  type ResumeChatTurn,
+  type ResumeDiffHunk,
+  type ResumeDocument,
+  diffResumeDocuments,
+  resumeParents,
 } from "@nightswatch/shared";
 import type { RankedEvidenceCard } from "./evidence-matcher.js";
 
@@ -244,25 +246,45 @@ One line, under 20 words, saying what you changed, for example "Tightened 2 bull
 }
 
 export interface ResumeEditUserPromptInput extends TailorUserPromptInput {
-  /** What the full tailor changed from the base resume, before any Resume Composer turn. */
-  initialChanges: ResumeDiffHunk[];
+  /** The resume the full tailor produced, before any Resume Composer turn. */
+  initialTailoredResume: ResumeDocument;
   currentResume: ResumeDocument;
   /** Committed turns, oldest first. */
   priorTurns: ResumeChatTurn[];
   instruction: string;
 }
 
-function hunkLines(hunks: ResumeDiffHunk[]): string[] {
+function bulletText(doc: ResumeDocument, bulletId: string): string | undefined {
+  return resumeParents(doc)
+    .flatMap((parent) => parent.bullets)
+    .find((bullet) => bullet.id === bulletId)?.text;
+}
+
+/**
+ * Lists each change with its before and after text. Diff hunks drop `**bold**`, so bullet text
+ * comes from the documents themselves, which lets the agent restore a Before line exactly.
+ */
+function hunkLines(
+  hunks: ResumeDiffHunk[],
+  before: ResumeDocument,
+  after: ResumeDocument,
+): string[] {
   if (hunks.length === 0) {
     return ["(No changes.)"];
   }
   return hunks.flatMap((hunk) => {
+    const raw = (doc: ResumeDocument, fallback: string) =>
+      (hunk.targetKind === "bullet" && hunk.targetId
+        ? bulletText(doc, hunk.targetId)
+        : undefined) ?? fallback;
+    const beforeText = hunk.changeKind === "added" ? "" : raw(before, hunk.before);
+    const afterText = hunk.changeKind === "removed" ? "" : raw(after, hunk.after);
     const target = [hunk.targetKind, hunk.targetId].filter(Boolean).join(" ");
     const kind = hunk.changeKind ?? "modified";
     return [
       `- ${hunk.section}${target ? ` (${target}, ${kind})` : ` (${kind})`}`,
-      `  Before: ${hunk.before.length > 0 ? hunk.before : "(none)"}`,
-      `  After: ${hunk.after.length > 0 ? hunk.after : "(none)"}`,
+      `  Before: ${beforeText.length > 0 ? beforeText : "(none)"}`,
+      `  After: ${afterText.length > 0 ? afterText : "(none)"}`,
     ];
   });
 }
@@ -280,7 +302,11 @@ export function buildResumeEditUserPrompt(input: ResumeEditUserPromptInput): str
           `Instruction: ${turn.instruction}`,
           `Reply: ${turn.reply}`,
           "Changes:",
-          ...hunkLines(turn.changes),
+          ...hunkLines(
+            turn.changes,
+            turn.beforeResumeJson,
+            input.priorTurns[index + 1]?.beforeResumeJson ?? input.currentResume,
+          ),
           "",
         ])
       : ["(No earlier turns.)", ""];
@@ -296,7 +322,11 @@ export function buildResumeEditUserPrompt(input: ResumeEditUserPromptInput): str
     "```",
     "",
     "## Initial Tailoring (base resume to first tailored resume)",
-    ...hunkLines(input.initialChanges),
+    ...hunkLines(
+      diffResumeDocuments(input.baseResume, input.initialTailoredResume),
+      input.baseResume,
+      input.initialTailoredResume,
+    ),
     "",
     "## Current Tailored Resume (`resume.json`, header locked)",
     "```json",

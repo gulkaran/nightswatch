@@ -152,7 +152,7 @@ export async function runResumeChatTurn(
     missingSkills: evidenceMatch.missingSkills,
     presentSkills: evidenceMatch.presentSkills,
     matchedCards: evidenceMatch.topCards,
-    initialChanges: diffResumeDocuments(baseDoc, priorTurns[0]?.beforeResumeJson ?? currentDoc),
+    initialTailoredResume: priorTurns[0]?.beforeResumeJson ?? currentDoc,
     currentResume: currentDoc,
     priorTurns,
     instruction: input.instruction,
