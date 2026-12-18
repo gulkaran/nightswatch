@@ -27,6 +27,7 @@
     "boards:harvest": "pnpm --filter @nightswatch/server run boards:harvest",
     "boards:snapshot": "pnpm --filter @nightswatch/server run boards:snapshot",
     "submit:dry-run": "pnpm --filter @nightswatch/server run submit:dry-run",
+    "experience:audit": "pnpm --filter @nightswatch/server run experience:audit",
     "skills:import": "pnpm --filter @nightswatch/server run skills:import"
   },
   "devDependencies": {
