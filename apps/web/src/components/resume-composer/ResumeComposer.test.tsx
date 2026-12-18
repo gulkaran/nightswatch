@@ -57,6 +57,7 @@ let client: QueryClient;
 let respond: (response: Response) => void;
 let requests: unknown[];
 let onCommitted: ReturnType<typeof vi.fn>;
+let onShowLastEdit: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -90,6 +91,7 @@ beforeEach(() => {
     resumeChatTurns: [],
   } as unknown as ApplicationDetail);
   onCommitted = vi.fn();
+  onShowLastEdit = vi.fn();
 });
 
 afterEach(() => {
@@ -108,6 +110,7 @@ async function render(turns: ResumeChatTurn[] = [], disabledReason: string | nul
           turns={turns}
           disabledReason={disabledReason}
           onCommitted={onCommitted}
+          onShowLastEdit={onShowLastEdit}
         />
       </QueryClientProvider>,
     ),
@@ -278,6 +281,17 @@ it("folds earlier turns under a count and collapses on Escape or a click outside
   await act(async () => {
     document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   });
+  expect(panel()).toBeNull();
+});
+
+it("jumps to the last edit from its change count and collapses the panel", async () => {
+  await render([turn("turn-1", "First edit.", "Did the first edit.")]);
+  await act(async () => textarea().focus());
+  const chip = Array.from(panel()?.querySelectorAll("button") ?? []).find(
+    (button) => button.textContent === "1 change",
+  );
+  await act(async () => chip?.click());
+  expect(onShowLastEdit).toHaveBeenCalledOnce();
   expect(panel()).toBeNull();
 });
 

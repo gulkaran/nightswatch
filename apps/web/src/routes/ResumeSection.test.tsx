@@ -1,10 +1,18 @@
+// @vitest-environment jsdom
 import { queryKeys } from "@/lib/api";
 import { router } from "@/router";
-import type { ApplicationDetail, ResumeDocument, TailorTraceSnapshot } from "@nightswatch/shared";
+import type {
+  ApplicationDetail,
+  ResumeChatTurn,
+  ResumeDocument,
+  TailorTraceSnapshot,
+} from "@nightswatch/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const NOW = "2026-12-04T20:00:00.000Z";
 
@@ -18,10 +26,41 @@ function resume(text: string): ResumeDocument {
   };
 }
 
-function detail(options: { tailored: boolean; readOnly?: boolean }): ApplicationDetail {
+function lastEditTurn(): ResumeChatTurn {
+  return {
+    id: "turn-1",
+    applicationId: "app-1",
+    instruction: "Say collaborative.",
+    attachments: [],
+    reply: "Called the editor collaborative.",
+    changes: [
+      {
+        id: "diff-turn-1",
+        section: "Projects · Editor",
+        before: "Built the shared editor",
+        after: "Built the collaborative editor",
+        reason: "Edited on request.",
+        targetId: "b1",
+        targetKind: "bullet",
+        changeKind: "modified",
+      },
+    ],
+    beforeResumeJson: resume("Built the shared editor"),
+    provider: "claude",
+    model: "claude-sonnet-5-5",
+    createdAt: NOW,
+  };
+}
+
+function detail(options: {
+  tailored: boolean;
+  readOnly?: boolean;
+  id?: string;
+  turns?: ResumeChatTurn[];
+}): ApplicationDetail {
   return {
     application: {
-      id: "app-1",
+      id: options.id ?? "app-1",
       jobPostingId: "job-1",
       company: "Linear",
       companyLogoUrl: null,
@@ -73,7 +112,7 @@ function detail(options: { tailored: boolean; readOnly?: boolean }): Application
           updatedAt: NOW,
         }
       : null,
-    resumeChatTurns: [],
+    resumeChatTurns: options.turns ?? [],
     fields: [],
     prepare: null,
     submitRun: null,
@@ -82,10 +121,10 @@ function detail(options: { tailored: boolean; readOnly?: boolean }): Application
   };
 }
 
-async function renderResume(app: ApplicationDetail, trace: TailorTraceSnapshot | null = null) {
+async function setup(apps: ApplicationDetail[], trace: TailorTraceSnapshot | null = null) {
   const instance = createRouter({
     routeTree: router.routeTree,
-    history: createMemoryHistory({ initialEntries: ["/apps/app-1/resume"] }),
+    history: createMemoryHistory({ initialEntries: [`/apps/${apps[0]?.application.id}/resume`] }),
   });
   const client = new QueryClient();
   client.setQueryData(queryKeys.missionControl, {
@@ -108,9 +147,16 @@ async function renderResume(app: ApplicationDetail, trace: TailorTraceSnapshot |
     ],
   });
   client.setQueryData(queryKeys.providers, { providers: [] });
-  client.setQueryData(queryKeys.application("app-1"), app);
-  client.setQueryData(queryKeys.tailorTrace("app-1"), { trace });
+  for (const app of apps) {
+    client.setQueryData(queryKeys.application(app.application.id), app);
+    client.setQueryData(queryKeys.tailorTrace(app.application.id), { trace });
+  }
   await instance.load();
+  return { instance, client };
+}
+
+async function renderResume(app: ApplicationDetail, trace: TailorTraceSnapshot | null = null) {
+  const { instance, client } = await setup([app], trace);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <RouterProvider router={instance} />
@@ -170,4 +216,104 @@ it("disables the composer while a full tailor runs", async () => {
   const textarea = composerTextarea(await renderResume(detail({ tailored: true }), trace));
   expect(textarea).toMatch(/ disabled=""/);
   expect(textarea).toContain('placeholder="Tailoring in progress"');
+});
+
+async function mountResume(apps: ApplicationDetail[]) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("scrollTo", () => {});
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  Element.prototype.scrollTo ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>(() => {})),
+  );
+  const { instance, client } = await setup(apps);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={instance} />
+      </QueryClientProvider>,
+    ),
+  );
+  const button = (name: string) =>
+    Array.from(container.querySelectorAll("button")).find(
+      (element) => element.textContent?.trim() === name,
+    );
+  return {
+    instance,
+    container,
+    button,
+    click: (name: string) => act(async () => button(name)?.click()),
+    diffText: () =>
+      container.querySelector('section[aria-label="Inline resume diff"]')?.textContent,
+    unmount: () => {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    },
+  };
+}
+
+it("offers the diff against the last edit only once there is an edit", async () => {
+  const view = await mountResume([detail({ tailored: true })]);
+  try {
+    expect(view.button("vs base")?.getAttribute("aria-pressed")).toBe("true");
+    expect(view.button("vs last edit")?.disabled).toBe(true);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("switches the diff between the base and the last edit", async () => {
+  const view = await mountResume([detail({ tailored: true, turns: [lastEditTurn()] })]);
+  try {
+    expect(view.diffText()).not.toContain("shared");
+    await view.click("vs last edit");
+    expect(view.button("vs last edit")?.getAttribute("aria-pressed")).toBe("true");
+    expect(view.diffText()).toContain("shared");
+    await view.click("vs base");
+    expect(view.diffText()).not.toContain("shared");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("jumps from the composer's change count to the diff against the last edit", async () => {
+  const view = await mountResume([detail({ tailored: true, turns: [lastEditTurn()] })]);
+  try {
+    await view.click("PDF");
+    expect(view.diffText()).toBeUndefined();
+    const textarea = view.container.querySelector("textarea");
+    await act(async () => textarea?.focus());
+    await view.click("1 change");
+    expect(view.button("Diff")?.getAttribute("aria-selected")).toBe("true");
+    expect(view.button("vs last edit")?.getAttribute("aria-pressed")).toBe("true");
+    expect(view.diffText()).toContain("shared");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("compares against the base again on another application", async () => {
+  const view = await mountResume([
+    detail({ tailored: true, turns: [lastEditTurn()] }),
+    detail({ tailored: true, id: "app-2", turns: [lastEditTurn()] }),
+  ]);
+  try {
+    await view.click("vs last edit");
+    await act(async () => {
+      await view.instance.navigate({ to: "/apps/$id/resume", params: { id: "app-2" } });
+    });
+    expect(view.button("vs base")?.getAttribute("aria-pressed")).toBe("true");
+  } finally {
+    view.unmount();
+  }
 });

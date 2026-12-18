@@ -6,7 +6,9 @@ import { resumeChatMutationKey } from "@/components/resume-composer/use-resume-c
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { API_ENDPOINTS, fetchTailorTrace, queryKeys, tailorApplicationResume } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
 import type { ResumeChatTurn, TailorTraceSnapshot } from "@nightswatch/shared";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,6 +31,9 @@ const resumeTabs = [
 ] as const;
 type ResumeViewTab = (typeof resumeTabs)[number]["id"];
 
+/** What the Diff tab compares the current resume against. */
+type DiffAgainst = "base" | "last_edit";
+
 const EDIT_HIGHLIGHT_MS = 1500;
 const NO_TARGETS: ReadonlySet<string> = new Set();
 
@@ -40,6 +45,7 @@ export function ResumeSection() {
   const [optimisticStartedAt, setOptimisticStartedAt] = useState<string | null>(null);
   const [tailorError, setTailorError] = useState<string | null>(null);
   const [highlightTargetIds, setHighlightTargetIds] = useState(NO_TARGETS);
+  const [diffAgainst, setDiffAgainst] = useState<DiffAgainst>("base");
   const prevAppIdRef = useRef(application.id);
   if (prevAppIdRef.current !== application.id) {
     prevAppIdRef.current = application.id;
@@ -47,6 +53,7 @@ export function ResumeSection() {
     setOptimisticStartedAt(null);
     setTailorError(null);
     setHighlightTargetIds(NO_TARGETS);
+    setDiffAgainst("base");
   }
 
   // A committed composer turn flashes the targets it changed, once.
@@ -144,6 +151,14 @@ export function ResumeSection() {
     activeTrace?.status === "failed" &&
     Boolean(activeTrace.error);
   const TailorIcon = tailoredResume ? Redo2 : Sparkles;
+  const lastTurn = resumeChatTurns.at(-1);
+  // A re-tailor clears the turns, which falls the Diff back to the base on its own.
+  const diffSource =
+    diffAgainst === "last_edit" && lastTurn
+      ? { base: lastTurn.beforeResumeJson, hunks: lastTurn.changes }
+      : tailoredResume
+        ? { base: tailoredResume.baseResumeJson, hunks: tailoredResume.diffHunks }
+        : null;
 
   return (
     <div className="flex flex-1 flex-col gap-5 py-2">
@@ -217,22 +232,31 @@ export function ResumeSection() {
         </div>
       ) : (
         <div className="space-y-4">
-          <SegmentedTabs
-            label="Resume view mode"
-            tabs={resumeTabs.filter(({ id }) => id !== "trace" || activeTrace)}
-            value={view}
-            onChange={setActiveTab}
-          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <SegmentedTabs
+              label="Resume view mode"
+              tabs={resumeTabs.filter(({ id }) => id !== "trace" || activeTrace)}
+              value={view}
+              onChange={setActiveTab}
+            />
+            {view === "diff" ? (
+              <DiffAgainstToggle
+                value={lastTurn ? diffAgainst : "base"}
+                hasEdits={lastTurn !== undefined}
+                onChange={setDiffAgainst}
+              />
+            ) : null}
+          </div>
 
           {view === "trace" && activeTrace ? (
             <TailorTraceWaterfall trace={activeTrace} />
           ) : view === "diff" ? (
             <section aria-label="Inline resume diff">
-              {tailoredResume.baseResumeJson && tailoredResume.resumeJson ? (
+              {diffSource?.base && tailoredResume.resumeJson ? (
                 <ResumeDiffSheet
-                  baseResume={tailoredResume.baseResumeJson}
+                  baseResume={diffSource.base}
                   tailoredResume={tailoredResume.resumeJson}
-                  diffHunks={tailoredResume.diffHunks}
+                  diffHunks={diffSource.hunks}
                   highlightTargetIds={highlightTargetIds}
                 />
               ) : (
@@ -274,9 +298,68 @@ export function ResumeSection() {
                   : null
             }
             onCommitted={highlightTurn}
+            onShowLastEdit={() => {
+              setActiveTab("diff");
+              setDiffAgainst("last_edit");
+            }}
           />
         </div>
       ) : null}
     </div>
+  );
+}
+
+const diffAgainstOptions = [
+  { id: "base", label: "vs base" },
+  { id: "last_edit", label: "vs last edit" },
+] as const satisfies readonly { id: DiffAgainst; label: string }[];
+
+function DiffAgainstToggle({
+  value,
+  hasEdits,
+  onChange,
+}: {
+  value: DiffAgainst;
+  hasEdits: boolean;
+  onChange: (next: DiffAgainst) => void;
+}) {
+  return (
+    <TooltipProvider delayDuration={200}>
+      <fieldset
+        aria-label="Compare the diff against"
+        className="m-0 inline-flex min-w-0 items-center rounded-md border border-border bg-muted/50 p-0.5"
+      >
+        {diffAgainstOptions.map(({ id, label }) => {
+          const button = (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={value === id}
+              disabled={id === "last_edit" && !hasEdits}
+              onClick={() => onChange(id)}
+              className={cn(
+                "rounded-[5px] px-2 py-0.5 text-2xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+                value === id
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground enabled:hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          );
+          if (id === "base" || hasEdits) {
+            return button;
+          }
+          return (
+            <Tooltip key={id}>
+              <TooltipTrigger asChild>
+                <span className="inline-flex">{button}</span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Ask the composer for an edit first.</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </fieldset>
+    </TooltipProvider>
   );
 }
