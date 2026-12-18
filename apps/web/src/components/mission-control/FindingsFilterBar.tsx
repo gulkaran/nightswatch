@@ -28,7 +28,7 @@ import {
   ListFilter,
   MapPin,
   Search,
-  Sparkles,
+  Star,
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -74,7 +74,7 @@ const ATTRIBUTE_SPECS: readonly AttributeSpec[] = [
   {
     key: "minScore",
     label: "Match score",
-    icon: Sparkles,
+    icon: Star,
     searchable: false,
     searchPlaceholder: "",
   },
@@ -460,7 +460,7 @@ function triggerClass(active: boolean) {
 
 const sortOptions = {
   posted: { label: "Time posted", icon: Clock },
-  score: { label: "Score", icon: Sparkles },
+  score: { label: "Score", icon: Star },
 };
 
 function hasCustomSort(sort: FindingsSort) {
