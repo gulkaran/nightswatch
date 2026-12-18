@@ -40,6 +40,8 @@ import {
   ProvidersHealthResponseSchema,
   RestorePostingsRequestSchema,
   RestorePostingsResponseSchema,
+  ResumeChatRequestSchema,
+  ResumeChatResponseSchema,
   RoutableStageParamSchema,
   ScanNowResponseSchema,
   SetConnectionSecretRequestSchema,
@@ -163,26 +165,27 @@ import {
   inspectProvider,
   inspectProviders,
   logoutCliProvider,
-  resolveAgyModelId,
 } from "../providers/index.js";
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import {
   ApplicationNotFoundError,
   type FinalResumeValidator,
   MissingBaseResumeError,
+  ResumeChatConflictError,
   TailorValidationFailedError,
   TectonicUnavailableError,
+  runResumeChatTurn,
 } from "../resume/index.js";
 import {
   createKnowledgeStory,
   deleteKnowledgeStory,
   getAppSettings,
   getCustomStagePrompt,
-  getStageModelRoute,
   listStageModelRoutes,
   listStagePrompts,
   patchAppSettings,
   resetStagePrompt,
+  resolveStageTarget,
   updateCandidateProfileSettings,
   updateGmailConnectionStatus,
   upsertStageModelRoute,
@@ -319,6 +322,36 @@ function serveStaticOrSpa(webDistDir: string, requestPathname: string): Response
     status: 200,
     headers: { "Content-Type": "text/html; charset=utf-8" },
   });
+}
+
+/** Maps a failed tailor or Resume Composer run to its HTTP response, or rethrows. */
+function resumeRunErrorResponse(c: Context, error: unknown): Response {
+  if (error instanceof ApplicationNotFoundError) {
+    return c.json({ error: error.message }, 404);
+  }
+  if (error instanceof MissingBaseResumeError) {
+    return c.json({ error: error.message }, 400);
+  }
+  if (error instanceof TailorValidationFailedError) {
+    return c.json(
+      {
+        error: error.message,
+        metrics: error.metrics,
+        validationAttempts: error.validationAttempts,
+      },
+      422,
+    );
+  }
+  if (error instanceof ProviderNotInstalledError || error instanceof TectonicUnavailableError) {
+    return c.json({ error: error.message }, 503);
+  }
+  if (error instanceof ProviderTimeoutError) {
+    return c.json({ error: error.message }, 504);
+  }
+  if (error instanceof ProviderExecutionError) {
+    return c.json({ error: error.message }, 502);
+  }
+  throw error;
 }
 
 export function createApp(deps: CreateAppDependencies): NightswatchApp {
@@ -1144,21 +1177,15 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         });
       }
 
-      const configuredRoute = getStageModelRoute(db, "tailor_resume");
-      const resolvedProvider = parsed.data.provider ?? configuredRoute.provider;
-      const rawModel = parsed.data.model ?? configuredRoute.model;
-      const resolvedModel =
-        resolvedProvider === "agy"
-          ? resolveAgyModelId(rawModel, configuredRoute.thinkingLevel)
-          : rawModel;
+      const target = resolveStageTarget(db, "tailor_resume", parsed.data);
       const customPrompt = getCustomStagePrompt(db, "tailor_resume");
       const result = await runResumeTailoringForApplication({
         db,
         dataDir: config.dataDir,
         eventBus,
         applicationId,
-        provider: resolvedProvider,
-        model: resolvedModel,
+        provider: target.provider,
+        model: target.model,
         promptOverride: customPrompt,
         agenticRunner: deps.agenticRunner,
         tectonicBin: deps.tectonicBin,
@@ -1166,32 +1193,60 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       });
       return c.json(TailorResumeResponseSchema.parse(result), 200);
     } catch (error) {
-      if (error instanceof ApplicationNotFoundError) {
-        return c.json({ error: error.message }, 404);
+      return resumeRunErrorResponse(c, error);
+    }
+  });
+
+  // One Resume Composer turn: a stateless agent edit of the current tailored resume.
+  app.post("/api/applications/:id/resume/chat", async (c) => {
+    const applicationId = c.req.param("id");
+    const detail = getApplicationDetail(db, applicationId);
+    if (!detail) {
+      return c.json({ error: "Application not found" }, 404);
+    }
+    if (detail.readOnly) {
+      return c.json(
+        {
+          error: `Application in status "${detail.application.status}" is read-only`,
+          status: detail.application.status,
+        },
+        409,
+      );
+    }
+
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = ResumeChatRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid resume chat request payload", issues: parsed.error.issues },
+        400,
+      );
+    }
+
+    try {
+      const target = resolveStageTarget(db, "tailor_resume", parsed.data);
+      const result = await runResumeChatTurn({
+        db,
+        dataDir: config.dataDir,
+        eventBus,
+        applicationId,
+        instruction: parsed.data.instruction,
+        expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+        provider: target.provider,
+        model: target.model,
+        agenticRunner: deps.agenticRunner,
+        tectonicBin: deps.tectonicBin,
+        validateFinalTex: deps.validateFinalTex,
+      });
+      return c.json(ResumeChatResponseSchema.parse(result), 200);
+    } catch (error) {
+      if (error instanceof ResumeChatConflictError) {
+        return c.json({ error: error.message, code: error.code }, 409);
       }
-      if (error instanceof MissingBaseResumeError) {
-        return c.json({ error: error.message }, 400);
-      }
-      if (error instanceof TailorValidationFailedError) {
-        return c.json(
-          {
-            error: error.message,
-            metrics: error.metrics,
-            validationAttempts: error.validationAttempts,
-          },
-          422,
-        );
-      }
-      if (error instanceof ProviderNotInstalledError || error instanceof TectonicUnavailableError) {
-        return c.json({ error: error.message }, 503);
-      }
-      if (error instanceof ProviderTimeoutError) {
-        return c.json({ error: error.message }, 504);
-      }
-      if (error instanceof ProviderExecutionError) {
-        return c.json({ error: error.message }, 502);
-      }
-      throw error;
+      return resumeRunErrorResponse(c, error);
     }
   });
 
