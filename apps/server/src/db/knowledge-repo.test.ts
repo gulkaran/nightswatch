@@ -147,6 +147,7 @@ describe("knowledge-repo", () => {
         allowedRemotePolicies: [],
         targetLocations: [],
         minSalaryUsd: null,
+        maxRequiredExperienceYears: null,
       });
     } finally {
       handle.close();

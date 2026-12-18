@@ -44,6 +44,7 @@ import {
 import { z } from "zod";
 import { BOARD_INSERT_BATCH_SIZE, boardIdFor } from "../../boards/repo.js";
 import { CURATED_STARTER_BOARDS, getStarterBoards } from "../../boards/starter.js";
+import { postingExperience } from "../../pipeline/experience.js";
 import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
@@ -222,6 +223,7 @@ function createBaseProfile(): CandidateProfileSeed {
       allowedRemotePolicies: ["remote", "hybrid"],
       targetLocations: ["San Francisco", "New York", "United States", "US"],
       minSalaryUsd: 180_000,
+      maxRequiredExperienceYears: 9,
     },
     updatedAt: "2026-04-15T16:00:00.000Z",
   });
@@ -1177,8 +1179,7 @@ function buildFilteredDatadogBundle(): {
     url: "https://boards.greenhouse.io/datadog/jobs/99102",
     description,
     filterVerdict: "skipped",
-    filterReason:
-      "Requires 8+ years of bare-metal Rust and eBPF Linux kernel experience outside target frontend/full-stack profile.",
+    filterReason: 'Title matches excluded keyword "Embedded"',
     keywordSpans: [
       buildKeywordSpan(description, "kw-datadog-1", "Embedded Rust", "missing"),
       buildKeywordSpan(description, "kw-datadog-2", "eBPF Linux kernel", "missing"),
@@ -1832,6 +1833,29 @@ function buildScenarioDataset(
           closure: null,
           dismissedAt: null,
         }),
+        // Clears every rule but experience: 12 years is past the profile's limit of 9.
+        JobPostingSchema.parse({
+          id: "job-plaid-staff-fe",
+          source: "lever",
+          boardId: null,
+          externalId: "lever-plaid-7701",
+          company: "Plaid",
+          companyLogoUrl: null,
+          title: "Staff Frontend Engineer, Link",
+          location: "San Francisco, CA",
+          remotePolicy: "Hybrid",
+          salaryRange: "$250k - $320k",
+          url: "https://jobs.lever.co/plaid/7701",
+          description:
+            "Lead the React and TypeScript architecture behind Plaid Link.\n\nWhat you bring\n- 12+ years of professional software engineering experience\n- Deep expertise in web performance and accessibility",
+          filterVerdict: "skipped",
+          filterReason: "Requires 12+ years of experience; you allow up to 9",
+          keywordSpans: [],
+          discoveredAt: "2026-04-15T18:10:00.000Z",
+          missingSince: null,
+          closure: null,
+          dismissedAt: null,
+        }),
       ];
 
       return {
@@ -2275,6 +2299,7 @@ export function seedScenario(
           url: posting.url,
           filterVerdict: posting.filterVerdict,
           filterReason: posting.filterReason,
+          ...postingExperience(posting.description),
           keywordSpansJson: JSON.stringify(posting.keywordSpans),
           discoveredAt: posting.discoveredAt,
           missingSince: posting.missingSince,

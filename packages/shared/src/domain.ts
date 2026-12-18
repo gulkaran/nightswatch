@@ -525,8 +525,27 @@ export const DiscoveryFilterRulesSchema = z.object({
   allowedRemotePolicies: z.array(RemotePolicyKindSchema).default([]),
   targetLocations: z.array(z.string().min(1)).default([]),
   minSalaryUsd: z.number().int().positive().nullable().default(null),
+  /** Skip postings that require more years than this. Null accepts any requirement. */
+  maxRequiredExperienceYears: z.number().int().min(0).nullable().default(null),
 });
 export type DiscoveryFilterRules = z.infer<typeof DiscoveryFilterRulesSchema>;
+
+/** A limit at or above this many years means no limit. The control shows it as `15+`. */
+export const NO_EXPERIENCE_LIMIT_YEARS = 15;
+
+/**
+ * The most years a posting may require before it is out of reach, with leeway: two years over
+ * the candidate's experience, or half again as much once that is larger.
+ */
+export function experienceCeilingYears(yearsExperience: number): number {
+  return Math.floor(Math.max(yearsExperience + 2, yearsExperience * 1.5));
+}
+
+/** The default `maxRequiredExperienceYears` for a candidate, null once it reaches `15+`. */
+export function defaultMaxRequiredExperienceYears(yearsExperience: number): number | null {
+  const ceiling = experienceCeilingYears(yearsExperience);
+  return ceiling >= NO_EXPERIENCE_LIMIT_YEARS ? null : ceiling;
+}
 
 export const YesNoUnknownSchema = z.enum(["yes", "no", "unknown"]);
 export type YesNoUnknown = z.infer<typeof YesNoUnknownSchema>;

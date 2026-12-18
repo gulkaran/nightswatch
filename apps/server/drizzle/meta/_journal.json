@@ -225,6 +225,13 @@
       "when": 1740000031000,
       "tag": "0031_raven",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1740000032000,
+      "tag": "0032_experience_requirement",
+      "breakpoints": true
     }
   ]
 }

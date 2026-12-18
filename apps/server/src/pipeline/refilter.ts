@@ -1,6 +1,11 @@
-import type { DiscoveryFilterRules, FilterVerdict, RefilterSummary } from "@nightswatch/shared";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import {
+  type DiscoveryFilterRules,
+  DiscoveryFilterRulesSchema,
+  type RefilterSummary,
+} from "@nightswatch/shared";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
+import { getCandidateProfile } from "../db/knowledge-repo.js";
 import {
   getPostingDescriptions,
   removePostingsFromFts,
@@ -10,31 +15,66 @@ import { applications, jobPostings } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { tagPostingSkills } from "../skills/match.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
-import { compilePostingFilter } from "./filter.js";
+import {
+  EXPERIENCE_PARSER_VERSION,
+  type PostingExperience,
+  postingExperience,
+} from "./experience.js";
+import {
+  EXPERIENCE_REASON_PREFIX,
+  type FilterEvaluation,
+  type FilterablePosting,
+  compilePostingFilter,
+} from "./filter.js";
 
 const IN_CLAUSE_CHUNK_SIZE = 500;
 const DEFAULT_BASELINED_CHUNK_SIZE = 5_000;
+const EXPERIENCE_BACKFILL_CHUNK_SIZE = 1_000;
 
-interface ActivePostingChange {
-  id: string;
-  title: string;
-  verdict: FilterVerdict;
-  reason: string | null;
-  newlyPassed: boolean;
-  needsSkillTags: boolean;
-}
+/** The posting columns a refilter reads to decide and apply a verdict. */
+const REFILTER_COLUMNS = {
+  id: jobPostings.id,
+  title: jobPostings.title,
+  location: jobPostings.location,
+  remotePolicy: jobPostings.remotePolicy,
+  salaryRange: jobPostings.salaryRange,
+  baselined: jobPostings.baselined,
+  filterVerdict: jobPostings.filterVerdict,
+  filterReason: jobPostings.filterReason,
+  skillTagsVersion: jobPostings.skillTagsVersion,
+  requiredExperienceYears: jobPostings.requiredExperienceYears,
+  experienceParserVersion: jobPostings.experienceParserVersion,
+};
 
-interface BaselinedPostingRow {
-  rowid: number;
+interface RefilterRow extends FilterablePosting {
   id: string;
-  title: string;
-  location: string;
-  remotePolicy: string;
-  salaryRange: string | null;
+  baselined: boolean;
   filterVerdict: string;
   filterReason: string | null;
   skillTagsVersion: string | null;
+  experienceParserVersion: string | null;
 }
+
+interface RowDecision {
+  row: RefilterRow;
+  evaluation: FilterEvaluation;
+  /** Set when the row was parsed again because its parser version was stale. */
+  experience: PostingExperience | null;
+  newlyPassed: boolean;
+  newlySkipped: boolean;
+}
+
+interface RefilterOutcome {
+  changedCount: number;
+  newlyPassedIds: string[];
+  newlySkippedIds: string[];
+}
+
+/**
+ * Open postings whose verdict hinges on the experience parser: passed postings and those the
+ * experience rule skipped. `idx_job_postings_experience_pending` repeats this exact predicate.
+ */
+const EXPERIENCE_DEPENDENT = sql`${jobPostings.closedAt} IS NULL AND (${jobPostings.filterVerdict} = 'passed' OR ${jobPostings.filterReason} GLOB 'Requires *')`;
 
 function promoteFilteredApplications(
   db: AppDatabase,
@@ -50,129 +90,148 @@ function promoteFilteredApplications(
   }
 }
 
+function postingIdsWithApplications(db: AppDatabase, postingIds: readonly string[]): Set<string> {
+  const result = new Set<string>();
+  for (let start = 0; start < postingIds.length; start += IN_CLAUSE_CHUNK_SIZE) {
+    const chunk = postingIds.slice(start, start + IN_CLAUSE_CHUNK_SIZE);
+    const rows = db
+      .select({ jobPostingId: applications.jobPostingId })
+      .from(applications)
+      .where(inArray(applications.jobPostingId, chunk))
+      .all();
+    for (const row of rows) result.add(row.jobPostingId);
+  }
+  return result;
+}
+
 /**
- * Re-evaluates all open, non-baselined postings against updated discovery rules.
- * Newly passing postings get skill tags, FTS entries from compressed descriptions, and
- * filter-only applications promoted to `working`. Newly skipped postings leave FTS while
- * worked applications remain intact.
+ * Decides each row against the rules. A row that clears every rule but the experience one,
+ * and whose parser version is stale, is parsed from its description first so its verdict
+ * reflects the current parser. Rows already decided the same way are left out.
  */
+function decideRows(
+  db: AppDatabase,
+  rows: readonly RefilterRow[],
+  evaluate: (posting: FilterablePosting) => FilterEvaluation,
+): { decisions: RowDecision[]; descriptions: Map<string, string> } {
+  const evaluations = new Map<string, FilterEvaluation>();
+  const staleIds: string[] = [];
+  for (const row of rows) {
+    const evaluation = evaluate(row);
+    evaluations.set(row.id, evaluation);
+    // The experience rule runs last, so these verdicts mean every other rule passed.
+    const othersPass =
+      evaluation.verdict === "passed" ||
+      evaluation.reason?.startsWith(EXPERIENCE_REASON_PREFIX) === true;
+    if (othersPass && row.experienceParserVersion !== EXPERIENCE_PARSER_VERSION) {
+      staleIds.push(row.id);
+    }
+  }
+
+  const descriptions = getPostingDescriptions(db, staleIds);
+  const reparsed = new Map<string, PostingExperience>();
+  for (const id of staleIds) reparsed.set(id, postingExperience(descriptions.get(id) ?? ""));
+
+  const decisions: RowDecision[] = [];
+  for (const row of rows) {
+    const experience = reparsed.get(row.id) ?? null;
+    const evaluation = experience
+      ? evaluate({ ...row, requiredExperienceYears: experience.requiredExperienceYears })
+      : (evaluations.get(row.id) ?? evaluate(row));
+    const verdictChanged =
+      evaluation.verdict !== row.filterVerdict || evaluation.reason !== row.filterReason;
+    if (!verdictChanged && experience === null) continue;
+    decisions.push({
+      row,
+      evaluation,
+      experience,
+      newlyPassed: row.filterVerdict !== "passed" && evaluation.verdict === "passed",
+      newlySkipped: row.filterVerdict === "passed" && evaluation.verdict !== "passed",
+    });
+  }
+  return { decisions, descriptions };
+}
+
+/**
+ * Re-decides rows and writes every change in one transaction. Newly passing postings that
+ * findings show (unbaselined, or backed by an application) get skill tags and an FTS entry,
+ * and their filter-only applications move to `working`. Newly skipped postings leave FTS
+ * while worked applications stay intact.
+ */
+function refilterRows(
+  db: AppDatabase,
+  rows: readonly RefilterRow[],
+  evaluate: (posting: FilterablePosting) => FilterEvaluation,
+): RefilterOutcome {
+  const { decisions, descriptions } = decideRows(db, rows, evaluate);
+  const newlyPassedIds = decisions.filter((d) => d.newlyPassed).map((d) => d.row.id);
+  const newlySkippedIds = decisions.filter((d) => d.newlySkipped).map((d) => d.row.id);
+  if (decisions.length === 0) return { changedCount: 0, newlyPassedIds, newlySkippedIds };
+
+  const nowIso = new Date().toISOString();
+  db.transaction((tx) => {
+    const txDb = tx as unknown as AppDatabase;
+    // Read application membership inside the transaction so applications created between
+    // yielded chunks of a sweep are never missed.
+    const withApplication = postingIdsWithApplications(txDb, newlyPassedIds);
+    const surfacing = decisions.filter(
+      (d) => d.newlyPassed && (!d.row.baselined || withApplication.has(d.row.id)),
+    );
+    const unread = surfacing.map((d) => d.row.id).filter((id) => !descriptions.has(id));
+    for (const [id, description] of getPostingDescriptions(txDb, unread)) {
+      descriptions.set(id, description);
+    }
+    const surfacingIds = new Set(surfacing.map((d) => d.row.id));
+
+    for (const { row, evaluation, experience } of decisions) {
+      const surfaces = surfacingIds.has(row.id);
+      const description = descriptions.get(row.id) ?? "";
+      tx.update(jobPostings)
+        .set({
+          filterVerdict: evaluation.verdict,
+          filterReason: evaluation.reason,
+          ...(experience ?? {}),
+          ...(surfaces && row.skillTagsVersion !== SKILL_TAGGER_VERSION
+            ? {
+                skillTagsJson: JSON.stringify(tagPostingSkills({ title: row.title, description })),
+                skillTagsVersion: SKILL_TAGGER_VERSION,
+              }
+            : {}),
+        })
+        .where(eq(jobPostings.id, row.id))
+        .run();
+      if (surfaces) {
+        syncPostingFts(txDb, {
+          postingId: row.id,
+          title: row.title,
+          description,
+          filterVerdict: "passed",
+          baselined: row.baselined,
+          hasApplication: withApplication.has(row.id),
+        });
+      }
+    }
+
+    promoteFilteredApplications(txDb, newlyPassedIds, nowIso);
+    removePostingsFromFts(txDb, newlySkippedIds);
+  });
+
+  return { changedCount: decisions.length, newlyPassedIds, newlySkippedIds };
+}
+
+/** Re-evaluates all open, non-baselined postings against updated discovery rules. */
 export function refilterActiveOpenPostings(
   db: AppDatabase,
   rules: DiscoveryFilterRules,
   eventBus?: EventBus,
 ): RefilterSummary {
   const rows = db
-    .select({
-      id: jobPostings.id,
-      title: jobPostings.title,
-      location: jobPostings.location,
-      remotePolicy: jobPostings.remotePolicy,
-      salaryRange: jobPostings.salaryRange,
-      filterVerdict: jobPostings.filterVerdict,
-      filterReason: jobPostings.filterReason,
-      skillTagsVersion: jobPostings.skillTagsVersion,
-    })
+    .select(REFILTER_COLUMNS)
     .from(jobPostings)
-    .where(and(isNull(jobPostings.closedAt), eq(jobPostings.baselined, false)))
+    .where(and(sql`${jobPostings.closedAt} IS NULL`, eq(jobPostings.baselined, false)))
     .all();
 
-  const evaluate = compilePostingFilter(rules);
-  const changes: ActivePostingChange[] = [];
-  const newlyPassedIds: string[] = [];
-  const newlySkippedIds: string[] = [];
-
-  for (const row of rows) {
-    const evaluation = evaluate(row);
-    if (evaluation.verdict === row.filterVerdict && evaluation.reason === row.filterReason) {
-      continue;
-    }
-
-    const newlyPassed = row.filterVerdict !== "passed" && evaluation.verdict === "passed";
-    const newlySkipped = row.filterVerdict === "passed" && evaluation.verdict !== "passed";
-
-    if (newlyPassed) {
-      newlyPassedIds.push(row.id);
-    } else if (newlySkipped) {
-      newlySkippedIds.push(row.id);
-    }
-
-    changes.push({
-      id: row.id,
-      title: row.title,
-      verdict: evaluation.verdict,
-      reason: evaluation.reason,
-      newlyPassed,
-      needsSkillTags: newlyPassed && row.skillTagsVersion !== SKILL_TAGGER_VERSION,
-    });
-  }
-
-  if (changes.length === 0) {
-    return {
-      evaluatedCount: rows.length,
-      newlyPassedCount: 0,
-      newlySkippedCount: 0,
-    };
-  }
-
-  const descriptions =
-    newlyPassedIds.length > 0
-      ? getPostingDescriptions(db, newlyPassedIds)
-      : new Map<string, string>();
-  const computedSkillTags = new Map<string, string>();
-  for (const change of changes) {
-    if (!change.needsSkillTags) {
-      continue;
-    }
-    const description = descriptions.get(change.id) ?? "";
-    computedSkillTags.set(
-      change.id,
-      JSON.stringify(tagPostingSkills({ title: change.title, description })),
-    );
-  }
-
-  const nowIso = new Date().toISOString();
-  db.transaction((tx) => {
-    const txDb = tx as unknown as AppDatabase;
-    for (const change of changes) {
-      const skillTagsJson = computedSkillTags.get(change.id);
-      if (skillTagsJson !== undefined) {
-        tx.update(jobPostings)
-          .set({
-            filterVerdict: change.verdict,
-            filterReason: change.reason,
-            skillTagsJson,
-            skillTagsVersion: SKILL_TAGGER_VERSION,
-          })
-          .where(eq(jobPostings.id, change.id))
-          .run();
-      } else {
-        tx.update(jobPostings)
-          .set({
-            filterVerdict: change.verdict,
-            filterReason: change.reason,
-          })
-          .where(eq(jobPostings.id, change.id))
-          .run();
-      }
-
-      if (change.newlyPassed) {
-        syncPostingFts(txDb, {
-          postingId: change.id,
-          title: change.title,
-          description: descriptions.get(change.id) ?? "",
-          filterVerdict: "passed",
-          baselined: false,
-        });
-      }
-    }
-
-    if (newlyPassedIds.length > 0) {
-      promoteFilteredApplications(txDb, newlyPassedIds, nowIso);
-    }
-    if (newlySkippedIds.length > 0) {
-      removePostingsFromFts(txDb, newlySkippedIds);
-    }
-  });
+  const { newlyPassedIds, newlySkippedIds } = refilterRows(db, rows, compilePostingFilter(rules));
 
   if (newlyPassedIds.length > 0 || newlySkippedIds.length > 0) {
     eventBus?.publish({
@@ -181,7 +240,7 @@ export function refilterActiveOpenPostings(
       reopenedCount: 0,
       closedCount: newlySkippedIds.length,
       deletedCount: 0,
-      updatedAt: nowIso,
+      updatedAt: new Date().toISOString(),
     });
   }
 
@@ -206,178 +265,71 @@ export async function startBaselinedRefilter(input: {
 }): Promise<{ evaluatedCount: number; changedCount: number }> {
   const chunkSize = Math.max(1, Math.floor(input.chunkSize ?? DEFAULT_BASELINED_CHUNK_SIZE));
   const evaluate = compilePostingFilter(input.rules);
+  const stopped = () => input.signal?.aborted === true || !input.sqlite.open;
 
   let evaluatedCount = 0;
   let changedCount = 0;
-
-  if (input.signal?.aborted || !input.sqlite.open) {
-    return { evaluatedCount, changedCount };
-  }
+  let lastRowId = 0;
 
   try {
-    const selectChunk = input.sqlite.prepare<[number, number], BaselinedPostingRow>(
-      `SELECT
-        rowid,
-        id,
-        title,
-        location,
-        remote_policy AS remotePolicy,
-        salary_range AS salaryRange,
-        filter_verdict AS filterVerdict,
-        filter_reason AS filterReason,
-        skill_tags_version AS skillTagsVersion
-      FROM job_postings
-      WHERE closed_at IS NULL AND baselined = 1 AND rowid > ?
-      ORDER BY rowid ASC
-      LIMIT ?`,
-    );
-
-    const updateRow = input.sqlite.prepare<[string, string | null, string]>(
-      "UPDATE job_postings SET filter_verdict = ?, filter_reason = ? WHERE id = ?",
-    );
-    const updateRowWithSkills = input.sqlite.prepare<
-      [string, string | null, string, string, string]
-    >(
-      "UPDATE job_postings SET filter_verdict = ?, filter_reason = ?, skill_tags_json = ?, skill_tags_version = ? WHERE id = ?",
-    );
-
-    let lastRowId = 0;
-
-    while (true) {
-      if (input.signal?.aborted || !input.sqlite.open) {
-        break;
-      }
-
-      const rows = selectChunk.all(lastRowId, chunkSize);
-      if (rows.length === 0) {
-        break;
-      }
-
+    while (!stopped()) {
+      const rows = input.db
+        .select({ ...REFILTER_COLUMNS, rowid: sql<number>`rowid` })
+        .from(jobPostings)
+        .where(
+          sql`${jobPostings.closedAt} IS NULL AND ${jobPostings.baselined} = 1 AND rowid > ${lastRowId}`,
+        )
+        .orderBy(sql`rowid`)
+        .limit(chunkSize)
+        .all();
+      const lastRow = rows.at(-1);
+      if (lastRow === undefined) break;
       evaluatedCount += rows.length;
-      const lastRow = rows[rows.length - 1];
-      if (!lastRow) {
-        break;
-      }
       lastRowId = lastRow.rowid;
 
-      const updates: Array<{
-        id: string;
-        title: string;
-        verdict: FilterVerdict;
-        reason: string | null;
-        newlyPassed: boolean;
-        newlySkipped: boolean;
-        skillTagsVersion: string | null;
-      }> = [];
-      for (const row of rows) {
-        const evaluation = evaluate(row);
-        if (evaluation.verdict !== row.filterVerdict || evaluation.reason !== row.filterReason) {
-          updates.push({
-            id: row.id,
-            title: row.title,
-            verdict: evaluation.verdict,
-            reason: evaluation.reason,
-            newlyPassed: row.filterVerdict !== "passed" && evaluation.verdict === "passed",
-            newlySkipped: row.filterVerdict === "passed" && evaluation.verdict !== "passed",
-            skillTagsVersion: row.skillTagsVersion,
-          });
-        }
-      }
+      if (stopped()) break;
+      changedCount += refilterRows(input.db, rows, evaluate).changedCount;
 
-      if (updates.length > 0) {
-        if (input.signal?.aborted || !input.sqlite.open) {
-          break;
-        }
-        const nowIso = new Date().toISOString();
-
-        input.db.transaction((tx) => {
-          const txDb = tx as unknown as AppDatabase;
-          // Query live application membership inside the chunk transaction so applications
-          // created between yielded chunks are never missed.
-          const appPostingIds = new Set<string>();
-          for (let start = 0; start < updates.length; start += IN_CLAUSE_CHUNK_SIZE) {
-            const chunkIds = updates.slice(start, start + IN_CLAUSE_CHUNK_SIZE).map((u) => u.id);
-            const appRows = tx
-              .select({ jobPostingId: applications.jobPostingId })
-              .from(applications)
-              .where(inArray(applications.jobPostingId, chunkIds))
-              .all();
-            for (const appRow of appRows) {
-              appPostingIds.add(appRow.jobPostingId);
-            }
-          }
-
-          const appNewlyPassedIds: string[] = [];
-          const appNewlySkippedIds: string[] = [];
-          for (const update of updates) {
-            if (!appPostingIds.has(update.id)) {
-              continue;
-            }
-            if (update.newlyPassed) {
-              appNewlyPassedIds.push(update.id);
-            } else if (update.newlySkipped) {
-              appNewlySkippedIds.push(update.id);
-            }
-          }
-
-          const descriptions =
-            appNewlyPassedIds.length > 0
-              ? getPostingDescriptions(txDb, appNewlyPassedIds)
-              : new Map<string, string>();
-
-          for (const update of updates) {
-            const hasApplication = appPostingIds.has(update.id);
-            const needsSkillTags =
-              hasApplication &&
-              update.newlyPassed &&
-              update.skillTagsVersion !== SKILL_TAGGER_VERSION;
-            if (needsSkillTags) {
-              const description = descriptions.get(update.id) ?? "";
-              updateRowWithSkills.run(
-                update.verdict,
-                update.reason,
-                JSON.stringify(tagPostingSkills({ title: update.title, description })),
-                SKILL_TAGGER_VERSION,
-                update.id,
-              );
-            } else {
-              updateRow.run(update.verdict, update.reason, update.id);
-            }
-
-            if (hasApplication && update.newlyPassed) {
-              syncPostingFts(txDb, {
-                postingId: update.id,
-                title: update.title,
-                description: descriptions.get(update.id) ?? "",
-                filterVerdict: "passed",
-                baselined: true,
-                hasApplication: true,
-              });
-            }
-          }
-
-          if (appNewlyPassedIds.length > 0) {
-            promoteFilteredApplications(txDb, appNewlyPassedIds, nowIso);
-          }
-          if (appNewlySkippedIds.length > 0) {
-            removePostingsFromFts(txDb, appNewlySkippedIds);
-          }
-        });
-        changedCount += updates.length;
-      }
-
-      if (rows.length < chunkSize) {
-        break;
-      }
-
+      if (rows.length < chunkSize) break;
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
   } catch (error) {
-    if (input.signal?.aborted || !input.sqlite.open) {
-      return { evaluatedCount, changedCount };
-    }
+    if (stopped()) return { evaluatedCount, changedCount };
     throw error;
   }
 
   return { evaluatedCount, changedCount };
+}
+
+/** One chunk of experience-dependent postings parsed by another parser version, if any. */
+export function selectExperiencePending(db: AppDatabase) {
+  return db
+    .select(REFILTER_COLUMNS)
+    .from(jobPostings)
+    .where(
+      and(
+        EXPERIENCE_DEPENDENT,
+        sql`${jobPostings.experienceParserVersion} IS NOT ${EXPERIENCE_PARSER_VERSION}`,
+      ),
+    )
+    .limit(EXPERIENCE_BACKFILL_CHUNK_SIZE);
+}
+
+/**
+ * Brings every open posting whose verdict hinges on the experience parser to the current
+ * parser version and re-decides it. Safe on every start: a current database does one indexed
+ * read and no writes. Every row it touches leaves the pending set, either stamped with the
+ * current version or skipped by another rule.
+ */
+export function backfillExperienceRequirements(db: AppDatabase): number {
+  const rules = getCandidateProfile(db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({});
+  const evaluate = compilePostingFilter(rules);
+  const seen = new Set<string>();
+  while (true) {
+    const rows = selectExperiencePending(db).all();
+    if (rows.length === 0 || rows.some((row) => seen.has(row.id))) break;
+    for (const row of rows) seen.add(row.id);
+    refilterRows(db, rows, evaluate);
+  }
+  return seen.size;
 }

@@ -128,6 +128,12 @@ export const jobPostings = sqliteTable(
     skillTagsJson: text("skill_tags_json"),
     /** The `SKILL_TAGGER_VERSION` that wrote `skillTagsJson`. */
     skillTagsVersion: text("skill_tags_version"),
+    /** Fewest years of experience the description requires, or null when it states none. */
+    requiredExperienceYears: real("required_experience_years"),
+    /** The description text the requirement came from, about 200 characters. */
+    requiredExperienceEvidence: text("required_experience_evidence"),
+    /** The `EXPERIENCE_PARSER_VERSION` that wrote the two columns above. */
+    experienceParserVersion: text("experience_parser_version"),
     publishedAt: text("published_at"),
     discoveredAt: text("discovered_at").notNull(),
     /** First time a proven board poll omitted this open posting. Null while listed or closed. */
@@ -168,6 +174,11 @@ export const jobPostings = sqliteTable(
     index("idx_job_postings_open_unbaselined")
       .on(table.id)
       .where(sql`${table.closedAt} IS NULL AND ${table.baselined} = 0`),
+    index("idx_job_postings_experience_pending")
+      .on(table.experienceParserVersion)
+      .where(
+        sql`${table.closedAt} IS NULL AND (${table.filterVerdict} = 'passed' OR ${table.filterReason} GLOB 'Requires *')`,
+      ),
     check(
       "job_postings_closure",
       sql`(${table.closedAt} IS NULL) = (${table.closedReason} IS NULL)`,

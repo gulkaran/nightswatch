@@ -597,3 +597,20 @@ export function parseExperienceRequirement(description: string): ExperienceRequi
   }
   return best;
 }
+
+/** What a posting row stores about its experience requirement. */
+export interface PostingExperience {
+  requiredExperienceYears: number | null;
+  requiredExperienceEvidence: string | null;
+  experienceParserVersion: string;
+}
+
+/** Parses a description into the columns a posting row stores, stamped with this parser version. */
+export function postingExperience(description: string): PostingExperience {
+  const requirement = parseExperienceRequirement(description);
+  return {
+    requiredExperienceYears: requirement?.minYears ?? null,
+    requiredExperienceEvidence: requirement?.evidence ?? null,
+    experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+  };
+}

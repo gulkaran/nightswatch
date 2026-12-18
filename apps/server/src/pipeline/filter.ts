@@ -10,7 +10,8 @@ export type FilterablePosting = Pick<
   NormalizedAtsPosting,
   "title" | "location" | "remotePolicy" | "salaryRange"
 > & {
-  description?: string;
+  /** From `parseExperienceRequirement`. Null when the description states no floor. */
+  requiredExperienceYears: number | null;
 };
 
 export interface FilterEvaluation {
@@ -333,12 +334,20 @@ function stringArraysEqual(left: readonly string[], right: readonly string[]): b
 export function discoveryRulesEqual(a: DiscoveryFilterRules, b: DiscoveryFilterRules): boolean {
   return (
     a.minSalaryUsd === b.minSalaryUsd &&
+    a.maxRequiredExperienceYears === b.maxRequiredExperienceYears &&
     stringArraysEqual(a.targetRoles, b.targetRoles) &&
     stringArraysEqual(a.excludedTitleKeywords, b.excludedTitleKeywords) &&
     stringArraysEqual(a.requiredSeniority, b.requiredSeniority) &&
     stringArraysEqual(a.allowedRemotePolicies, b.allowedRemotePolicies) &&
     stringArraysEqual(a.targetLocations, b.targetLocations)
   );
+}
+
+/** Every skip by the experience rule, and no other, starts with this. */
+export const EXPERIENCE_REASON_PREFIX = "Requires ";
+
+function formatYears(years: number): string {
+  return String(Math.round(years * 10) / 10);
 }
 
 const PASSED_EVALUATION: FilterEvaluation = {
@@ -394,6 +403,7 @@ export function compilePostingFilter(
 
   const minSalaryUsd = rules.minSalaryUsd;
   const minSalaryLabel = minSalaryUsd !== null ? minSalaryUsd.toLocaleString("en-US") : "";
+  const maxRequiredExperienceYears = rules.maxRequiredExperienceYears;
 
   return (posting: FilterablePosting): FilterEvaluation => {
     let normalizedTitle: string | null = null;
@@ -498,6 +508,20 @@ export function compilePostingFilter(
           reason: `Salary upper bound $${upperBoundUsd.toLocaleString("en-US")} is below minimum $${minSalaryLabel}`,
         };
       }
+    }
+
+    // Last on purpose: a reason starting with `Requires ` means every other rule passed, which
+    // the experience backfill relies on to find postings whose verdict hinges on the parser.
+    const requiredYears = posting.requiredExperienceYears;
+    if (
+      maxRequiredExperienceYears !== null &&
+      requiredYears !== null &&
+      requiredYears > maxRequiredExperienceYears
+    ) {
+      return {
+        verdict: "skipped",
+        reason: `${EXPERIENCE_REASON_PREFIX}${formatYears(requiredYears)}+ years of experience; you allow up to ${maxRequiredExperienceYears}`,
+      };
     }
 
     return PASSED_EVALUATION;

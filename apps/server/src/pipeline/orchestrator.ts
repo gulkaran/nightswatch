@@ -56,8 +56,14 @@ import { getAppSettings, getCustomStagePrompt, resolveStageTarget } from "../set
 import { tagPostingSkills } from "../skills/match.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
 import { usageRecorder } from "../usage/record.js";
+import { EXPERIENCE_PARSER_VERSION, postingExperience } from "./experience.js";
 import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
-import { type FilterEvaluation, compilePostingFilter, evaluatePostingFilter } from "./filter.js";
+import {
+  type FilterEvaluation,
+  type FilterablePosting,
+  compilePostingFilter,
+  evaluatePostingFilter,
+} from "./filter.js";
 import { recordTraceStep } from "./trace.js";
 
 export interface IngestPostingResult {
@@ -270,12 +276,7 @@ export interface IngestNormalizedPostingInput {
   /** Only explicit user actions (such as pasting a URL) clear an existing baseline flag. */
   unbaseline?: boolean;
   /** Optional hoisted filter evaluator so bulk board polls reuse compiled rules. */
-  evaluateFilter?: (
-    posting: Pick<
-      NormalizedAtsPosting,
-      "title" | "location" | "remotePolicy" | "salaryRange" | "description"
-    >,
-  ) => FilterEvaluation;
+  evaluateFilter?: (posting: FilterablePosting) => FilterEvaluation;
 }
 
 interface IngestNormalizedPostingSyncResult extends IngestPostingResult {
@@ -318,29 +319,45 @@ function ingestNormalizedPostingSync(
       patch.publishedAt = input.posting.publishedAt;
     }
     const unbaselined = existingPosting.baselined && input.unbaseline === true;
+    let resolvedDescription: string | null = rehydratedDescription;
+    const readDescription = (): string => {
+      if (resolvedDescription === null) {
+        resolvedDescription = getPostingDescription(input.db, existingPosting.id);
+      }
+      return resolvedDescription;
+    };
+
+    let requiredExperienceYears = existingPosting.requiredExperienceYears;
+    if (
+      rehydratedDescription !== null ||
+      (unbaselined && existingPosting.experienceParserVersion !== EXPERIENCE_PARSER_VERSION)
+    ) {
+      const experience = postingExperience(readDescription());
+      Object.assign(patch, experience);
+      requiredExperienceYears = experience.requiredExperienceYears;
+    }
+
     let effectiveVerdict = existingPosting.filterVerdict as "passed" | "skipped";
     let effectiveReason = existingPosting.filterReason;
     let verdictChanged = false;
     if (unbaselined) {
       patch.baselined = false;
+    }
+    if (unbaselined || rehydratedDescription !== null) {
       // Re-evaluate against current rules so direct URL ingestion never leaves a stale backlog
-      // verdict if a background baselined refilter has not reached this row yet.
+      // verdict if a background baselined refilter has not reached this row yet, and so a body
+      // that arrives late is held to the experience rule.
+      const filterable: FilterablePosting = {
+        title: existingPosting.title,
+        location: existingPosting.location,
+        remotePolicy: existingPosting.remotePolicy,
+        salaryRange: existingPosting.salaryRange,
+        requiredExperienceYears,
+      };
       const reevaluated = input.evaluateFilter
-        ? input.evaluateFilter({
-            title: existingPosting.title,
-            location: existingPosting.location,
-            remotePolicy: existingPosting.remotePolicy,
-            salaryRange: existingPosting.salaryRange,
-            description: rehydratedDescription ?? "",
-          })
+        ? input.evaluateFilter(filterable)
         : evaluatePostingFilter(
-            {
-              title: existingPosting.title,
-              location: existingPosting.location,
-              remotePolicy: existingPosting.remotePolicy,
-              salaryRange: existingPosting.salaryRange,
-              description: rehydratedDescription ?? "",
-            },
+            filterable,
             getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({}),
           );
       if (
@@ -354,14 +371,6 @@ function ingestNormalizedPostingSync(
         verdictChanged = true;
       }
     }
-
-    let resolvedDescription: string | null = rehydratedDescription;
-    const readDescription = (): string => {
-      if (resolvedDescription === null) {
-        resolvedDescription = getPostingDescription(input.db, existingPosting.id);
-      }
-      return resolvedDescription;
-    };
 
     if (
       effectiveVerdict === "passed" &&
@@ -423,10 +432,15 @@ function ingestNormalizedPostingSync(
   const discoveredAt = new Date().toISOString();
   const filterStartMs = performance.now();
   const filterStartIso = new Date(Math.max(Date.now(), Date.parse(discoveredAt) + 1)).toISOString();
+  const experience = postingExperience(input.posting.description);
+  const filterable: FilterablePosting = {
+    ...input.posting,
+    requiredExperienceYears: experience.requiredExperienceYears,
+  };
   const filterResult = input.evaluateFilter
-    ? input.evaluateFilter(input.posting)
+    ? input.evaluateFilter(filterable)
     : evaluatePostingFilter(
-        input.posting,
+        filterable,
         getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({}),
       );
   const filterDurationMs = Math.max(0, Math.round(performance.now() - filterStartMs));
@@ -449,6 +463,7 @@ function ingestNormalizedPostingSync(
       url: input.posting.url,
       filterVerdict: filterResult.verdict,
       filterReason: filterResult.reason,
+      ...experience,
       keywordSpansJson: "[]",
       // Passed postings are tagged now, so every finding is scorable the moment it lands.
       ...(filterResult.verdict === "passed"
