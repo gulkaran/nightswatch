@@ -133,8 +133,8 @@ const DEGREE_LEVELS: ReadonlyArray<{ level: string; pattern: RegExp }> = [
  * Each pattern is anchored to the end of the preceding text.
  */
 const BEFORE_GUARDS: readonly RegExp[] = [
-  // Windows and horizons: `within the last 5 years`, `over the next 3 years`, `in just 4 months`.
-  /\b(?:last|past|previous|prior|most recent|preceding|next|coming|upcoming|first|after|every|each|per|within|in|into|ahead)(?:\s+(?:just|only))?\s*$/i,
+  // Windows and horizons: `within the last 5 years`, `in just 4 months`, `grounded in over 11 years`.
+  /\b(?:last|past|previous|prior|most recent|preceding|next|coming|upcoming|first|after|every|each|per|within|in|into|ahead)(?:\s+(?:just|only|over|more than))?\s*$/i,
   // Durations of something other than the candidate's work.
   /(?<!(?:looking|searching|asking|hiring)\s)\bfor\s+(?:(?:at least|over|more than|about|nearly|almost|the past|the last|a total of|a combined|another)\s+)?$/i,
   /(?<!\byou(?:'ve|’ve| have)?\s)\b(?:spent|spend|spending)\s+(?:(?:a combined|over|more than|nearly|almost)\s+)?$/i,
@@ -174,6 +174,7 @@ const AFTER_GUARDS: readonly RegExp[] = [
   // Length of a degree, program, contract, or plan: `4-year degree`, `1 year contract`.
   /^\s*\)?\s*(?:of\s+)?(?:(?!(?:experience|work|with|and|plus|or|for|in|as|a|an|the)\b)[\w'’.-]+\s+){0,3}?(?:degree|diploma|college|university|program|programme|coursework|course|school|apprenticeship|bootcamp|study|studies|education(?!\s+(?:and\/or|or|and)\b)|contract|term|lease|warranty|period|options?|window|plan|roadmap|horizon|vision|rotation|commitment|engagement|assignment)\b/i,
   /^\s*in\s+(?:orbit|business|operation)\b/i,
+  /^\s*work\s+(?:period|year|week|schedule)\b/i,
   /^\s*if\b/i,
 ];
 
@@ -197,7 +198,7 @@ const PAY_BAND_PATTERN = /[$€£¥₹]|\b(?:usd|cad|eur|gbp)\b/i;
 
 /** A requirement stated for a path without a degree, after the mention. */
 const SUBSTITUTION_AFTER =
-  /\b(?:substitut\w*|in lieu of|in place of|may count|equivalent to (?:a|an|the)\b[^,;]{0,40}?\b(?:degree|bachelor\S*|master\S*|diploma))/i;
+  /\b(?:substitut\w*|in lieu of|in place of|may count|(?:would|will|is|are) also be acceptable|(?:is|are) also acceptable|equivalent to (?:a|an|the)\b[^,;]{0,40}?\b(?:degree|bachelor\S*|master\S*|diploma))/i;
 /**
  * A bachelor-level or unnamed degree, for spotting years offered instead of one:
  * `Bachelor's degree or 5 years`. A Master's or PhD offered instead of years is the reverse
@@ -222,8 +223,12 @@ const PREFERRED_PLURAL = /\bare\s+(?:strongly\s+)?(?:preferred|desired|a plus)\b
 const PREFERRED_SENTENCE_START =
   /^\W*(?:ideally|preferably|preferred|bonus|nice to have|plus|desired|even better)\b/i;
 
-/** A sub-requirement of an earlier mention: `10+ years, including 3+ years as a lead`. */
-const NESTED_BEFORE = /\b(?:including|incl\.?|of which|of those|of these|which includes)\b/i;
+/**
+ * A sub-requirement of an earlier mention: `10+ years, including 3+ years as a lead` or
+ * `3 years' experience with 1 year of leadership`.
+ */
+const NESTED_BEFORE =
+  /\b(?:including|incl\.?|of which|of those|of these|which includes)\b|^[\s'’]*(?:of\s+)?(?:[\w-]+\s+){0,2}?experience\s+with\s+(?:at least\s+)?$/i;
 const NESTED_AFTER = /^\s*(?:of which|of those|of these)\b/i;
 
 /** `or 5+ years` and `or a Master's degree`: the sentence lists alternatives. */
@@ -247,7 +252,7 @@ const SECTION_HEADINGS: ReadonlyArray<{ pattern: RegExp; section: Section }> = [
   },
   {
     pattern:
-      /\b(?:who you(?:'|’)?ll work with|who you will work with|meet (?:the|some of the|our) team|benefits|perks|what we offer)\b/i,
+      /\b(?:who you(?:'|’)?ll work with|who you will work with|meet (?:the|some of the|our) team|benefits|perks|what we offer|success looks like|30[\s/-]+60[\s/-]+90|(?:in )?(?:your )?first (?:30|60|90) days)\b/i,
     section: "ignored",
   },
 ];
@@ -573,27 +578,49 @@ function evidenceFor(sentence: string, at: number): string {
   return `${offset > 0 ? "…" : ""}${slice}${offset + EVIDENCE_LENGTH < text.length ? "…" : ""}`;
 }
 
+/** A line that opens with `OR` or `Alternatively` offers an alternative to the line before it. */
+const ALTERNATIVE_LINE = /^\W*(?:or|alternatively)\b/i;
+
+function lineRequirement(line: string): ExperienceRequirement | null {
+  let best: ExperienceRequirement | null = null;
+  for (const sentence of splitSentences(line)) {
+    const requirement = sentenceRequirement(sentence);
+    if (requirement && (best === null || requirement.years > best.minYears)) {
+      best = { minYears: requirement.years, evidence: evidenceFor(sentence, requirement.at) };
+    }
+  }
+  return best;
+}
+
 /**
  * The years of experience a description requires, or null when it states none. Inside one
- * sentence, alternatives take the minimum. Across sentences and bullets, the maximum holds.
+ * sentence, and between a line and an `OR` line right after it, alternatives take the
+ * minimum. Across other sentences and bullets, the maximum holds.
  */
 export function parseExperienceRequirement(description: string): ExperienceRequirement | null {
   let section: Section = "required";
-  let best: ExperienceRequirement | null = null;
+  const lines: (ExperienceRequirement | null)[] = [];
   for (const rawLine of description.split(/\r?\n/)) {
     const line = normalizeLine(rawLine);
+    if (line.trim().length === 0) continue;
     const heading = headingSection(line);
     if (heading !== null) {
       section = heading;
+      lines.push(null);
       continue;
     }
-    if (section !== "required" || !UNIT_HINT.test(line)) continue;
-    for (const sentence of splitSentences(line)) {
-      const requirement = sentenceRequirement(sentence);
-      if (requirement && (best === null || requirement.years > best.minYears)) {
-        best = { minYears: requirement.years, evidence: evidenceFor(sentence, requirement.at) };
-      }
+    const requirement =
+      section === "required" && UNIT_HINT.test(line) ? lineRequirement(line) : null;
+    const previous = lines.at(-1);
+    if (ALTERNATIVE_LINE.test(line) && requirement && previous) {
+      lines[lines.length - 1] = requirement.minYears < previous.minYears ? requirement : previous;
+    } else {
+      lines.push(requirement);
     }
+  }
+  let best: ExperienceRequirement | null = null;
+  for (const requirement of lines) {
+    if (requirement && (best === null || requirement.minYears > best.minYears)) best = requirement;
   }
   return best;
 }

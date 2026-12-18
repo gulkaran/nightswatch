@@ -3423,5 +3423,45 @@
     "heading": "",
     "text": "In just two years, we've raised over $65M from world-class investors, including Menlo Ventures, Bain Capital, Databricks, NVIDIA, Microsoft, and IBM.",
     "gate": null
+  },
+  {
+    "heading": "What success looks like",
+    "text": "- Twelve months. A post-trained open-weight model is running in production.",
+    "gate": null
+  },
+  {
+    "heading": "",
+    "text": "12 Month Work Period",
+    "gate": null
+  },
+  {
+    "heading": "",
+    "text": "Powered by the Creator Graph®, CreatorIQ's proprietary AI and intelligence foundation grounded in over 11 years of data, it’s built for teams, agents, and the entire enterprise tech stack.",
+    "gate": null
+  },
+  {
+    "heading": "",
+    "text": "- A high school diploma or GED plus 19 years of systems engineering experience would also be acceptable",
+    "gate": null
+  },
+  {
+    "heading": "",
+    "text": "Bachelor’s degree with 3 years’ experience with 1 year of demonstrated leadership experience, or Associate’s degree with 5 years’ experience with 1 years demonstrated leadership experience, or HS/GED with 7 years of experience in a large, complex organization like Mayo Clinic may be considered in lieu of the degree.",
+    "gate": 3
+  },
+  {
+    "heading": "Education and Work Experience:",
+    "text": "- Bachelor's Degree plus 3 years of related work experience\nOR advanced degree with 1 year of related work experience\nOR combination of education and experience deemed equivalent (Required)",
+    "gate": 1
+  },
+  {
+    "heading": "",
+    "text": "- Master’s Degree in Computer Science or related field and eight (8) years of applicable experience in software QA/testing is required.\nOR A Bachelor’s Degree and thirteen (13) years of experience.",
+    "gate": 8
+  },
+  {
+    "heading": "",
+    "text": "- Bachelor’s degree in Engineering or a related field with at least 5 years of relevant experience\nAlternatively, at least 12 years of internal experience in a technical role.",
+    "gate": 5
   }
 ]
