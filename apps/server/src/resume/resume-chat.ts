@@ -12,9 +12,9 @@ import {
   type ResumeChatResponse,
   ResumeChatResponseSchema,
   type ResumeChatTurn,
-  type ResumeDiffHunk,
   ResumeDiffHunkSchema,
   ResumeDocumentSchema,
+  carryResumeDiffReasons,
   diffResumeDocuments,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
@@ -71,15 +71,6 @@ function staleError(): ResumeChatConflictError {
     "stale",
     "The tailored resume changed since it was loaded. Reload and try again.",
   );
-}
-
-/** Keeps the full tailor's reasons on hunks a turn left untouched. */
-function carryHunkReasons(previous: ResumeDiffHunk[], next: ResumeDiffHunk[]): ResumeDiffHunk[] {
-  const reasons = new Map(previous.map((hunk) => [`${hunk.targetId}\n${hunk.after}`, hunk.reason]));
-  return next.map((hunk) => ({
-    ...hunk,
-    reason: reasons.get(`${hunk.targetId}\n${hunk.after}`) ?? hunk.reason,
-  }));
 }
 
 /**
@@ -220,7 +211,7 @@ export async function runResumeChatTurn(
     };
     const previousHunks = z.array(ResumeDiffHunkSchema).parse(JSON.parse(resumeRow.diffHunksJson));
     const diffHunks = winner
-      ? carryHunkReasons(previousHunks, diffResumeDocuments(baseDoc, winner.doc))
+      ? carryResumeDiffReasons(previousHunks, diffResumeDocuments(baseDoc, winner.doc))
       : previousHunks;
 
     const committedStatus = db.transaction(() => {
