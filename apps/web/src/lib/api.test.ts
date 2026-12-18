@@ -419,8 +419,6 @@ describe("API boundary validation", () => {
         website: "",
         summary: "Staff engineer",
         yearsExperience: 8,
-        experienceMinYears: 5,
-        experienceMaxYears: 12,
         salaryCurrency: "USD",
         workAuthorization: "US Citizen",
         authorizedCountries: ["US"],

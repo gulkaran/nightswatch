@@ -1030,8 +1030,6 @@ export function completeOnboarding(
     github: input.profile.github,
     website: input.profile.website,
     yearsExperience: input.profile.yearsExperience,
-    experienceMinYears: input.profile.experienceMinYears,
-    experienceMaxYears: input.profile.experienceMaxYears,
     salaryCurrency: input.profile.salaryCurrency,
     citizenship: input.profile.citizenship,
     authorizedCountries: input.profile.authorizedCountries,

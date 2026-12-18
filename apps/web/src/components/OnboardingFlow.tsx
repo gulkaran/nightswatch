@@ -23,12 +23,13 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { DEFAULT_DEMOGRAPHICS } from "@/lib/eeo-options";
-import type {
-  CliProvider,
-  MissionControlResponse,
-  OnboardingAgentKind,
-  OnboardingStateResponse,
-  ProviderHealth,
+import {
+  type CliProvider,
+  type MissionControlResponse,
+  type OnboardingAgentKind,
+  type OnboardingStateResponse,
+  type ProviderHealth,
+  defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
@@ -57,7 +58,7 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   5: {
     title: "Experience & logistics",
-    subtitle: "Set your experience range, minimum salary, and work authorization.",
+    subtitle: "Set your experience limit, minimum salary, and work authorization.",
   },
   6: {
     title: "Supporting documents",
@@ -74,8 +75,7 @@ const DEFAULT_PROFILE_FORM: ProfileFormState = {
   github: "",
   website: "",
   yearsExperienceText: "3",
-  experienceMinYears: 0,
-  experienceMaxYears: 5,
+  maxRequiredExperienceYears: defaultMaxRequiredExperienceYears(3),
   minSalaryText: "150000",
   salaryCurrency: "USD",
   targetRoles: ["Software Engineer", "Full-Stack Engineer"],
@@ -165,8 +165,7 @@ export function OnboardingFlow({
         github: profile.github,
         website: profile.website,
         yearsExperienceText: String(profile.yearsExperience),
-        experienceMinYears: profile.experienceMinYears,
-        experienceMaxYears: profile.experienceMaxYears,
+        maxRequiredExperienceYears: profile.discoveryRules.maxRequiredExperienceYears,
         salaryCurrency: profile.salaryCurrency,
         citizenship: profile.citizenship,
         workAuthorization: profile.workAuthorization,
@@ -488,8 +487,6 @@ export function OnboardingFlow({
           website: profileForm.website.trim(),
           summary: "",
           yearsExperience: parseNonNegativeNumber(profileForm.yearsExperienceText, 0),
-          experienceMinYears: profileForm.experienceMinYears,
-          experienceMaxYears: profileForm.experienceMaxYears,
           salaryCurrency: profileForm.salaryCurrency,
           citizenship: profileForm.citizenship.trim(),
           workAuthorization: profileForm.workAuthorization.trim() || "Unspecified",
@@ -508,6 +505,7 @@ export function OnboardingFlow({
             allowedRemotePolicies: profileForm.allowedRemotePolicies,
             targetLocations: profileForm.targetLocations,
             minSalaryUsd,
+            maxRequiredExperienceYears: profileForm.maxRequiredExperienceYears,
           },
         },
         daemonState: "running",

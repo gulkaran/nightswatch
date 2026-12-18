@@ -1687,8 +1687,6 @@ describe("HTTP API & SSE", () => {
             website: "https://jordanlee.dev",
             summary: "Senior full-stack engineer focused on TypeScript and distributed systems.",
             yearsExperience: 6,
-            experienceMinYears: 3,
-            experienceMaxYears: 8,
             salaryCurrency: "USD",
             workAuthorization: "US Citizen",
             authorizedCountries: ["United States", "Canada"],
@@ -1704,6 +1702,7 @@ describe("HTTP API & SSE", () => {
               allowedRemotePolicies: ["remote", "hybrid"],
               targetLocations: ["New York", "US"],
               minSalaryUsd: 190000,
+              maxRequiredExperienceYears: 9,
             },
           },
           daemonState: "running",
@@ -1719,8 +1718,7 @@ describe("HTTP API & SSE", () => {
       expect(afterState.onboarded).toBe(true);
       expect(afterState.profile?.fullName).toBe("Jordan Lee");
       expect(afterState.profile?.yearsExperience).toBe(6);
-      expect(afterState.profile?.experienceMinYears).toBe(3);
-      expect(afterState.profile?.experienceMaxYears).toBe(8);
+      expect(afterState.profile?.discoveryRules.maxRequiredExperienceYears).toBe(9);
       expect(afterState.profile?.salaryCurrency).toBe("USD");
       expect(afterState.profile?.sponsorshipNow).toBe("no");
       expect(afterState.profile?.willingToRelocate).toBe("yes");

@@ -63,8 +63,6 @@ export function getCandidateProfile(db: AppDatabase): CandidateProfile | null {
     website: details.website,
     summary: row.summary,
     yearsExperience: details.yearsExperience,
-    experienceMinYears: details.experienceMinYears,
-    experienceMaxYears: details.experienceMaxYears,
     salaryCurrency: details.salaryCurrency,
     citizenship: details.citizenship,
     workAuthorization: row.workAuthorization,

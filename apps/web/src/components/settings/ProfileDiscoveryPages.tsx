@@ -1,3 +1,4 @@
+import { ExperienceLimitSlider } from "@/components/onboarding/ExperienceLimitSlider";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,20 +10,21 @@ import {
   EEO_GENDER_OPTIONS,
   EEO_STATUS_OPTIONS,
 } from "@/lib/eeo-options";
-import type {
-  AppSettings,
-  CandidateDemographics,
-  CandidateProfile,
-  EducationEntry,
-  EeoEthnicity,
-  EeoGender,
-  EeoStatus,
-  KnowledgeDoc,
-  RemotePolicyKind,
-  SalaryCurrency,
-  UpdateAppSettingsRequest,
-  UpdateProfileSettingsInput,
-  YesNoUnknown,
+import {
+  type AppSettings,
+  type CandidateDemographics,
+  type CandidateProfile,
+  type EducationEntry,
+  type EeoEthnicity,
+  type EeoGender,
+  type EeoStatus,
+  type KnowledgeDoc,
+  type RemotePolicyKind,
+  type SalaryCurrency,
+  type UpdateAppSettingsRequest,
+  type UpdateProfileSettingsInput,
+  type YesNoUnknown,
+  defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
 import { FileText, Plus, Trash2, Upload } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
@@ -60,8 +62,6 @@ export function createProfileDraft(profile: CandidateProfile | null): UpdateProf
     website: profile?.website ?? "",
     summary: profile?.summary ?? "",
     yearsExperience: profile?.yearsExperience ?? 0,
-    experienceMinYears: profile?.experienceMinYears ?? 0,
-    experienceMaxYears: profile?.experienceMaxYears ?? null,
     salaryCurrency: profile?.salaryCurrency ?? "USD",
     citizenship: profile?.citizenship ?? "",
     workAuthorization: profile?.workAuthorization ?? "Authorized to work",
@@ -82,6 +82,22 @@ export function createProfileDraft(profile: CandidateProfile | null): UpdateProf
       allowedRemotePolicies: [],
       targetLocations: [],
       minSalaryUsd: null,
+      maxRequiredExperienceYears: null,
+    },
+  };
+}
+
+/** Editing years of experience prefills the experience limit, which Discovery can override. */
+export function withYearsExperience(
+  draft: UpdateProfileSettingsInput,
+  yearsExperience: number,
+): UpdateProfileSettingsInput {
+  return {
+    ...draft,
+    yearsExperience,
+    discoveryRules: {
+      ...draft.discoveryRules,
+      maxRequiredExperienceYears: defaultMaxRequiredExperienceYears(yearsExperience),
     },
   };
 }
@@ -331,7 +347,7 @@ export function ProfileSettingsPage({
       >
         <SettingsRow
           label="Years of experience"
-          description="Used for ATS experience questions and seniority matching."
+          description="Used for ATS experience questions and seniority matching. Editing it also resets the experience limit in Job Discovery."
         >
           <Input
             type="number"
@@ -341,7 +357,9 @@ export function ProfileSettingsPage({
             aria-label="Years of experience"
             value={String(draft.yearsExperience ?? 0)}
             onChange={(event) =>
-              updateField("yearsExperience", Math.max(0, Number(event.target.value) || 0))
+              onSaveProfile(
+                withYearsExperience(draft, Math.max(0, Number(event.target.value) || 0)),
+              )
             }
             className="w-20"
           />
@@ -687,6 +705,7 @@ export function JobDiscoverySettingsPage({
     allowedRemotePolicies: [],
     targetLocations: [],
     minSalaryUsd: null,
+    maxRequiredExperienceYears: null,
   };
 
   const updateRules = (patch: Partial<typeof rules>) => {
@@ -745,6 +764,10 @@ export function JobDiscoverySettingsPage({
             values={rules.requiredSeniority ?? []}
             placeholder="Mid-level, Senior..."
             onChange={(requiredSeniority) => updateRules({ requiredSeniority })}
+          />
+          <ExperienceLimitSlider
+            maxYears={rules.maxRequiredExperienceYears ?? null}
+            onChange={(maxRequiredExperienceYears) => updateRules({ maxRequiredExperienceYears })}
           />
         </div>
       </SettingsSection>
