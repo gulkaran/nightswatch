@@ -122,7 +122,7 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 Each application opens in a single center canvas with three sections.
 
 - **Job Posting** displays the company logo, title, full description, AI-highlighted matched keywords, and missing and stretch skills. The header shows the location and salary range as text with icons when available.
-- **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. It becomes read-only once submitted.
+- **Tailored Resume** shows the compiled PDF preview alongside a diff against the base resume. Its floating composer makes one small, validated edit per message, such as tightening a bullet, and keeps the page to one full page. Each turn is saved, so you undo an edit by asking for it. A full re-tailor starts the conversation over. It becomes read-only once submitted.
 - **Application Answers** lists every captured form field with its typed answer, in form order. Each answer is `ready` or `unresolved`. Answers can come from the profile, the AI, or you. A choice answer stores the platform's option ids, so an edit offers only the field's own options. Answers stay editable until the application is submitted.
 
 Each section has its own conversation thread in the bottom composer. **Tailored Resume** and **Application Answers** chats reuse the agentic tool-calling editing loop while the application is editable. After submission, **Tailored Resume** and **Application Answers** lock while **Job Posting** chat stays open for interview preparation.
