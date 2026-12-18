@@ -131,7 +131,19 @@ Position the chat composer at the bottom center of the Application View canvas.
 - Include an agent and model selector, per-turn file attachments, voice dictation, and a send button. Voice dictation supports the browser Web Speech API and user-installed local transcription models such as Parakeet. Do not add an extra scope pill.
 - Keep three independent persisted chat threads per application keyed by section (`job_posting`, `resume`, and `answers`).
 - Update the composer placeholder text to match the active section and route each message to that section's agent.
-- Render replies below the active section's content as a standard conversation thread. Collapse intermediate thinking and tool calls by default so only the final response displays.
+- Outside **Tailored Resume**, render replies below the active section's content as a standard conversation thread. Collapse intermediate thinking and tool calls by default so only the final response displays.
+
+### Tailored Resume composer
+
+On **Tailored Resume** the composer makes one surgical, validated edit per message. There is no Undo button. You undo by asking, because every committed turn is saved and replayed to the next one.
+
+- Float the composer at the bottom center of the main column, at most 640px wide. The page reserves room below its content so nothing hides under it. The Diff, PDF, and Trace views stay where they are, and no thread renders below the PDF.
+- The compact pill holds a paperclip on the left, then the textarea, then the model picker with its provider icon and the round send arrow on the right. There is no voice control. The model defaults to the `tailor_resume` route and applies per turn.
+- The textarea grows from one line to about six. Once the text wraps, the pill stacks the text above its controls until the draft is cleared. Enter sends, Shift+Enter adds a line, and Escape collapses the panel.
+- The paperclip attaches up to 3 `.txt`, `.md`, `.tex`, or `.json` files of at most 20,000 characters each, shown as chips above the text.
+- Focusing the composer expands a panel upward with only the current turn: your instruction, then the live thinking state (the thinking grid, a `Working for 12s` shimmer, and the latest trace steps revealed one by one), then the reply and an `N changes` chip. Earlier turns fold under an `N earlier edits` row that expands in place. Clicking anywhere outside the composer collapses it to the pill.
+- While a turn runs, the Diff and PDF stay visible and interactive. On success they update in place on the same tab, the PDF reloads, and the changed bullets and skill rows flash for about 1.5 seconds (a static tint with reduced motion). **Re-tailor** is disabled while a turn runs.
+- A read-only application disables the composer with the reason as its placeholder, and so does a running full tailor (`Tailoring in progress`). Without a tailored resume the composer is hidden. A failed turn shows a one-line error in the panel and puts the instruction and its files back in the composer. A stale resume also reloads the application first.
 
 ## Read-only rules after submission
 

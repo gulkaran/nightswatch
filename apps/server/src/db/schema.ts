@@ -228,6 +228,7 @@ export const resumeChatTurns = sqliteTable(
       .notNull()
       .references(() => applications.id, { onDelete: "cascade" }),
     instruction: text("instruction").notNull(),
+    attachmentsJson: text("attachments_json").notNull().default("[]"),
     reply: text("reply").notNull(),
     changesJson: text("changes_json").notNull(),
     beforeResumeJson: text("before_resume_json").notNull(),

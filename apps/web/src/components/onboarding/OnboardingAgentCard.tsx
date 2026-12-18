@@ -1,4 +1,5 @@
 import { ResumePdfPreview } from "@/components/ResumePdfPreview";
+import { ThinkingGridIcon } from "@/components/ThinkingGridIcon";
 import { ProviderIcon } from "@/components/brand/ProviderIcon";
 import { SourceChipIcon } from "@/components/onboarding/SourceChipIcon";
 import { Button } from "@/components/ui/button";
@@ -10,42 +11,6 @@ import { AlertCircle, Check, ChevronDown, RotateCcw, Sparkles } from "lucide-rea
 import { useEffect, useMemo, useState } from "react";
 
 const INITIAL_VISIBLE_SOURCES = 4;
-
-const GRID_CELLS = [
-  { id: "c0", delayMs: 0 },
-  { id: "c1", delayMs: 120 },
-  { id: "c2", delayMs: 240 },
-  { id: "c3", delayMs: 120 },
-  { id: "c4", delayMs: 240 },
-  { id: "c5", delayMs: 360 },
-  { id: "c6", delayMs: 240 },
-  { id: "c7", delayMs: 360 },
-  { id: "c8", delayMs: 480 },
-] as const;
-
-function ThinkingGridIcon({
-  status,
-}: {
-  status: OnboardingAgentRun["status"];
-}) {
-  const isWorking = status === "queued" || status === "running";
-  const isFailed = status === "failed";
-
-  return (
-    <span aria-hidden="true" className="grid h-3.5 w-3.5 shrink-0 grid-cols-3 gap-[2px] p-[1px]">
-      {GRID_CELLS.map((cell) => (
-        <span
-          key={cell.id}
-          className={cn(
-            "rounded-[1px] transition-colors",
-            isFailed ? "bg-error" : isWorking ? "thinking-grid-cell bg-info" : "bg-info",
-          )}
-          style={isWorking ? { animationDelay: `${cell.delayMs}ms` } : undefined}
-        />
-      ))}
-    </span>
-  );
-}
 
 function GlobeSearchIcon({ className }: { className?: string }) {
   return (
@@ -221,7 +186,9 @@ export function OnboardingAgentCard({
 
         <div className="flex shrink-0 items-center gap-2.5">
           <div className="flex items-center gap-2 text-sm tabular-nums">
-            <ThinkingGridIcon status={run.status} />
+            <ThinkingGridIcon
+              state={isWorking ? "working" : run.status === "failed" ? "failed" : "done"}
+            />
             {isWorking ? (
               <span className="thinking-shimmer font-medium">Working for {elapsedLabel}</span>
             ) : run.status === "succeeded" ? (

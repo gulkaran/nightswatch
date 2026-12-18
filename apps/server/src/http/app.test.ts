@@ -2079,6 +2079,57 @@ describe("Resume Composer turns", () => {
     }
   });
 
+  it("saves a turn's attached files and replays them in this and later prompts", async () => {
+    const notes = { name: "notes.md", text: "Led the offline sync rewrite for the editor." };
+    const { runner, requests } = fakeAgent({ edit: setBullet("b4", b4After) });
+    const h = composerHarness(runner);
+    try {
+      const tooMany = await h.send({
+        instruction: "Use my notes.",
+        expectedUpdatedAt: (await h.detail()).tailoredResume?.updatedAt,
+        attachments: [notes, notes, notes, notes],
+      });
+      expect(tooMany.status).toBe(400);
+      const tooLong = await h.send({
+        instruction: "Use my notes.",
+        expectedUpdatedAt: (await h.detail()).tailoredResume?.updatedAt,
+        attachments: [{ name: "long.txt", text: "x".repeat(20_001) }],
+      });
+      expect(tooLong.status).toBe(400);
+      expect(requests).toHaveLength(0);
+
+      const first = await h.send({
+        instruction: "Use my notes for the mentoring bullet.",
+        expectedUpdatedAt: (await h.detail()).tailoredResume?.updatedAt,
+        attachments: [notes],
+      });
+      expect(first.status).toBe(200);
+      const firstBody = ResumeChatResponseSchema.parse(await first.json());
+      expect(firstBody.turn.attachments).toEqual([notes]);
+      expect((await h.detail()).resumeChatTurns.at(-1)?.attachments).toEqual([notes]);
+
+      const second = await h.send({
+        instruction: "Undo that.",
+        expectedUpdatedAt: firstBody.tailoredResume.updatedAt,
+      });
+      expect(second.status).toBe(200);
+      expect(ResumeChatResponseSchema.parse(await second.json()).turn.attachments).toEqual([]);
+
+      const [one, two] = requests.map((req) => req.userPrompt);
+      if (!one || !two) throw new Error("expected two agent runs");
+      const attached = `<attachment name="notes.md">\n${notes.text}\n</attachment>`;
+      expect(one.slice(one.indexOf("## New Instruction"))).toContain(attached);
+      const earlierTurns = two.slice(
+        two.indexOf("## Earlier Turns"),
+        two.indexOf("## New Instruction"),
+      );
+      expect(earlierTurns).toContain(attached);
+      expect(two.slice(two.indexOf("## New Instruction"))).not.toContain("<attachment");
+    } finally {
+      await h.close();
+    }
+  });
+
   it("orders the prompt stable sections first and replays prior turns' exact before and after", async () => {
     const b2After =
       "Built an accessible TypeScript and React design system adopted by **18 product squads**.";

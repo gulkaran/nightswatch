@@ -14,7 +14,12 @@ interface ResumeDiffSheetProps {
   baseResume: ResumeDocument;
   tailoredResume: ResumeDocument;
   diffHunks: ResumeDiffHunk[];
+  /** Targets a Resume Composer turn just changed. They flash once. */
+  highlightTargetIds?: ReadonlySet<string>;
 }
+
+const NO_HIGHLIGHTS: ReadonlySet<string> = new Set();
+const FLASH = "resume-edit-flash";
 
 const addition =
   "rounded-sm bg-success-surface px-0.5 text-[color-mix(in_srgb,var(--success-foreground)_65%,var(--foreground))] no-underline";
@@ -118,10 +123,12 @@ function BulletListDiff({
   baseBullets,
   tailoredBullets,
   hunkByTargetId,
+  highlighted,
 }: {
   baseBullets: ResumeBullet[];
   tailoredBullets: ResumeBullet[];
   hunkByTargetId: Map<string, ResumeDiffHunk>;
+  highlighted: ReadonlySet<string>;
 }) {
   const baseById = new Map(baseBullets.map((b) => [b.id, b]));
   const tailoredIds = new Set(tailoredBullets.map((b) => b.id));
@@ -131,11 +138,16 @@ function BulletListDiff({
     <ul className="mt-1.5 list-disc space-y-1.5 pl-5 marker:text-muted-foreground">
       {tailoredBullets.map((bullet) => {
         const base = baseById.get(bullet.id);
+        const flash = highlighted.has(bullet.id) ? FLASH : undefined;
         if (base && stripBold(base.text).trim() === stripBold(bullet.text).trim()) {
-          return <li key={bullet.id}>{renderMarkdownBold(bullet.text)}</li>;
+          return (
+            <li key={bullet.id} className={flash}>
+              {renderMarkdownBold(bullet.text)}
+            </li>
+          );
         }
         return (
-          <li key={bullet.id}>
+          <li key={bullet.id} className={flash}>
             <Edit reason={hunkByTargetId.get(bullet.id)?.reason}>
               {base ? (
                 <InlineBulletDiff before={base.text} after={bullet.text} />
@@ -147,7 +159,7 @@ function BulletListDiff({
         );
       })}
       {removed.map((bullet) => (
-        <li key={bullet.id}>
+        <li key={bullet.id} className={highlighted.has(bullet.id) ? FLASH : undefined}>
           <Edit reason={hunkByTargetId.get(bullet.id)?.reason}>
             <div className={deletion}>{renderMarkdownBold(bullet.text)}</div>
           </Edit>
@@ -227,7 +239,12 @@ function SectionHeading({ title }: { title: string }) {
   return <h2 className="mb-2 text-base font-semibold tracking-tight">{title}</h2>;
 }
 
-export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: ResumeDiffSheetProps) {
+export function ResumeDiffSheet({
+  baseResume,
+  tailoredResume,
+  diffHunks,
+  highlightTargetIds = NO_HIGHLIGHTS,
+}: ResumeDiffSheetProps) {
   const hunkByTargetId = useMemo(() => {
     const map = new Map<string, ResumeDiffHunk>();
     for (const hunk of diffHunks) {
@@ -353,6 +370,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
                               baseBullets={baseRole?.bullets ?? []}
                               tailoredBullets={role.bullets}
                               hunkByTargetId={hunkByTargetId}
+                              highlighted={highlightTargetIds}
                             />
                           </Edit>
                         </div>
@@ -412,6 +430,7 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
                           baseBullets={wholeProject ? [] : (base?.bullets ?? [])}
                           tailoredBullets={project.bullets}
                           hunkByTargetId={hunkByTargetId}
+                          highlighted={highlightTargetIds}
                         />
                       </div>
                     ) : null}
@@ -427,9 +446,14 @@ export function ResumeDiffSheet({ baseResume, tailoredResume, diffHunks }: Resum
             <SectionHeading title="Technical Skills" />
             <div className="space-y-1.5">
               {skills.map((skill) => (
-                <Edit key={skill.id} reason={hunkByTargetId.get(skill.id)?.reason}>
-                  <SkillRowDiff baseSkill={baseSkillById.get(skill.id)} tailoredSkill={skill} />
-                </Edit>
+                <div
+                  key={skill.id}
+                  className={highlightTargetIds.has(skill.id) ? FLASH : undefined}
+                >
+                  <Edit reason={hunkByTargetId.get(skill.id)?.reason}>
+                    <SkillRowDiff baseSkill={baseSkillById.get(skill.id)} tailoredSkill={skill} />
+                  </Edit>
+                </div>
               ))}
               {removedSkills.map((skill) => (
                 <Edit key={skill.id} reason={hunkByTargetId.get(skill.id)?.reason}>

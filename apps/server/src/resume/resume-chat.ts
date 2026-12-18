@@ -8,6 +8,7 @@ import {
   ApplicationStatusSchema,
   type CliProvider,
   KeywordSpanSchema,
+  type ResumeChatAttachment,
   type ResumeChatConflictCode,
   type ResumeChatResponse,
   ResumeChatResponseSchema,
@@ -52,6 +53,7 @@ export interface RunResumeChatTurnInput {
   eventBus?: EventBus;
   applicationId: string;
   instruction: string;
+  attachments: ResumeChatAttachment[];
   expectedUpdatedAt: string;
   provider: CliProvider;
   model?: string;
@@ -156,6 +158,7 @@ export async function runResumeChatTurn(
     currentResume: currentDoc,
     priorTurns,
     instruction: input.instruction,
+    attachments: input.attachments,
   });
 
   const resolvedDataDir = path.resolve(input.dataDir);
@@ -202,6 +205,7 @@ export async function runResumeChatTurn(
       id: makeId("turn"),
       applicationId,
       instruction: input.instruction,
+      attachments: input.attachments,
       reply: run.agentResult.finalText.trim(),
       changes: winner ? diffResumeDocuments(currentDoc, winner.doc) : [],
       beforeResumeJson: currentDoc,

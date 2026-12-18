@@ -31,6 +31,9 @@ import {
   PrepareJobSchema,
   PrepareJobStatusSchema,
   ProviderUsageMetricSchema,
+  RESUME_CHAT_INSTRUCTION_MAX_CHARS,
+  RESUME_CHAT_MAX_ATTACHMENTS,
+  ResumeChatAttachmentSchema,
   ResumeChatTurnSchema,
   RoutableStageSchema,
   SalaryCurrencySchema,
@@ -351,9 +354,10 @@ export const TailorResumeResponseSchema = TailorResumeResultSchema;
 export type TailorResumeResponse = z.infer<typeof TailorResumeResponseSchema>;
 
 export const ResumeChatRequestSchema = z.object({
-  instruction: z.string().trim().min(1).max(4000),
+  instruction: z.string().trim().min(1).max(RESUME_CHAT_INSTRUCTION_MAX_CHARS),
   /** The `tailoredResume.updatedAt` the client is looking at. A mismatch is a 409 `stale`. */
   expectedUpdatedAt: z.string(),
+  attachments: z.array(ResumeChatAttachmentSchema).max(RESUME_CHAT_MAX_ATTACHMENTS).default([]),
   provider: CliProviderSchema.optional(),
   model: z.string().min(1).optional(),
   thinkingLevel: ThinkingLevelSchema.optional(),

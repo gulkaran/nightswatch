@@ -68,12 +68,19 @@ import {
   RestorePostingsRequestSchema,
   type RestorePostingsResponse,
   RestorePostingsResponseSchema,
+  type ResumeChatConflictCode,
+  ResumeChatConflictCodeSchema,
+  type ResumeChatRequest,
+  ResumeChatRequestSchema,
+  type ResumeChatResponse,
+  ResumeChatResponseSchema,
   type RoutableStage,
   SetConnectionSecretRequestSchema,
   type SettingsResponse,
   SettingsResponseSchema,
   type SseEvent,
   SseEventSchema,
+  type SseResumeChatProgressEvent,
   type StartBoardHarvestRequest,
   type StartOnboardingAgentsRequest,
   StartOnboardingAgentsRequestSchema,
@@ -173,6 +180,7 @@ export const API_ENDPOINTS = {
   applicationTailor: (id: string) => `/api/applications/${encodeURIComponent(id)}/tailor`,
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
+  applicationResumeChat: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume/chat`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
   applicationSubmit: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit`,
   applicationSubmitCode: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit-code`,
@@ -212,12 +220,20 @@ export type ApiErrorCode = "HTTP_ERROR" | "INVALID_JSON" | "INVALID_RESPONSE" | 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: ApiErrorCode;
+  /** The parsed JSON body of a failed response, when it had one. */
+  readonly payload: unknown;
 
-  constructor(options: { message: string; status: number; code: ApiErrorCode }) {
+  constructor(options: {
+    message: string;
+    status: number;
+    code: ApiErrorCode;
+    payload?: unknown;
+  }) {
     super(options.message);
     this.name = "ApiError";
     this.status = options.status;
     this.code = options.code;
+    this.payload = options.payload ?? null;
   }
 }
 
@@ -290,6 +306,7 @@ async function requestJson<T>(options: {
       message,
       status: response.status,
       code: "HTTP_ERROR",
+      payload: parsedBody.ok ? parsedBody.data : null,
     });
   }
 
@@ -373,6 +390,44 @@ export function tailorApplicationResume(
     parse: (payload) => parseApiResponse(TailorResumeResponseSchema, payload, "tailor resume"),
     fetchImpl,
   });
+}
+
+/** Runs one Resume Composer turn against the tailored resume the client is looking at. */
+export function sendResumeChat(
+  applicationId: string,
+  input: ResumeChatRequest,
+  fetchImpl?: FetchLike,
+): Promise<ResumeChatResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationResumeChat(applicationId),
+    method: "POST",
+    body: ResumeChatRequestSchema.parse(input),
+    parse: (payload) => parseApiResponse(ResumeChatResponseSchema, payload, "resume chat"),
+    fetchImpl,
+  });
+}
+
+/** The 409 `code` of a refused Resume Composer turn, or null for any other error. */
+export function resumeChatConflictCode(error: unknown): ResumeChatConflictCode | null {
+  if (!(error instanceof ApiError) || error.status !== 409) {
+    return null;
+  }
+  const payload = error.payload;
+  const code =
+    typeof payload === "object" && payload !== null && "code" in payload ? payload.code : null;
+  const parsed = ResumeChatConflictCodeSchema.safeParse(code);
+  return parsed.success ? parsed.data : null;
+}
+
+type ResumeChatProgressListener = (event: SseResumeChatProgressEvent) => void;
+const resumeChatProgressListeners = new Set<ResumeChatProgressListener>();
+
+/** Live traces of Resume Composer turns. They are never cached, so only open composers see them. */
+export function subscribeResumeChatProgress(listener: ResumeChatProgressListener): () => void {
+  resumeChatProgressListeners.add(listener);
+  return () => {
+    resumeChatProgressListeners.delete(listener);
+  };
 }
 
 export function updateDaemonState(
@@ -1158,19 +1213,21 @@ export function parseSseEvent(rawData: string): SseEvent | null {
 
 export type SseConnectionStatus = "connecting" | "connected" | "disconnected";
 
-const SSE_EVENT_NAMES = [
-  "message",
-  "connected",
-  "heartbeat",
-  "application.updated",
-  "linq.updated",
-  "gmail.updated",
-  "postings.dismissal_changed",
-  "postings.updated",
-  "daemon.state_changed",
-  "tailor.trace_updated",
-  "onboarding.agent_updated",
-] as const;
+// The server sends each event under its type name, so every type needs a listener.
+const SSE_EVENT_TYPES: Record<SseEvent["type"], true> = {
+  connected: true,
+  heartbeat: true,
+  "application.updated": true,
+  "linq.updated": true,
+  "gmail.updated": true,
+  "postings.dismissal_changed": true,
+  "postings.updated": true,
+  "daemon.state_changed": true,
+  "tailor.trace_updated": true,
+  "resume_chat.progress": true,
+  "onboarding.agent_updated": true,
+};
+const SSE_EVENT_NAMES = ["message", ...Object.keys(SSE_EVENT_TYPES)];
 
 const POSTINGS_UPDATED_COALESCE_MS = 2_000;
 
@@ -1279,8 +1336,10 @@ export function useNightswatchEvents(): SseConnectionStatus {
           );
           break;
         case "resume_chat.progress":
-          // The Resume Composer consumes this; nothing is cached from it yet.
           setStatus("connected");
+          for (const listener of resumeChatProgressListeners) {
+            listener(parsed);
+          }
           break;
         case "onboarding.agent_updated":
           setStatus("connected");

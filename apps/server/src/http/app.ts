@@ -1234,6 +1234,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         eventBus,
         applicationId,
         instruction: parsed.data.instruction,
+        attachments: parsed.data.attachments,
         expectedUpdatedAt: parsed.data.expectedUpdatedAt,
         provider: target.provider,
         model: target.model,
