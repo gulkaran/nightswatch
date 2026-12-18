@@ -219,6 +219,25 @@ export const tailoredResumes = sqliteTable("tailored_resumes", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/** One committed Resume Composer turn. A full re-tailor deletes every turn of the application. */
+export const resumeChatTurns = sqliteTable(
+  "resume_chat_turns",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    instruction: text("instruction").notNull(),
+    reply: text("reply").notNull(),
+    changesJson: text("changes_json").notNull(),
+    beforeResumeJson: text("before_resume_json").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("resume_chat_turns_application").on(table.applicationId, table.createdAt)],
+);
+
 export const candidateEvidenceBank = sqliteTable(
   "candidate_evidence_bank",
   {

@@ -1278,6 +1278,10 @@ export function useNightswatchEvents(): SseConnectionStatus {
             { trace: parsed.trace },
           );
           break;
+        case "resume_chat.progress":
+          // The Resume Composer consumes this; nothing is cached from it yet.
+          setStatus("connected");
+          break;
         case "onboarding.agent_updated":
           setStatus("connected");
           queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) => {

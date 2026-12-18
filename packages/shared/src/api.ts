@@ -31,6 +31,7 @@ import {
   PrepareJobSchema,
   PrepareJobStatusSchema,
   ProviderUsageMetricSchema,
+  ResumeChatTurnSchema,
   RoutableStageSchema,
   SalaryCurrencySchema,
   ScheduleWindowSchema,
@@ -98,6 +99,8 @@ export const ApplicationDetailSchema = z.object({
   readOnly: z.boolean(),
   jobPosting: JobPostingSchema,
   tailoredResume: TailoredResumeSchema.nullable(),
+  /** Resume Composer turns on the tailored resume, oldest first. A full re-tailor clears them. */
+  resumeChatTurns: z.array(ResumeChatTurnSchema),
   /** The application form's fields with their answers, in form order. */
   fields: z.array(ApplicationFieldSchema),
   prepare: PrepareJobSchema.nullable(),
@@ -346,6 +349,29 @@ export type TailorResumeRequest = z.infer<typeof TailorResumeRequestSchema>;
 
 export const TailorResumeResponseSchema = TailorResumeResultSchema;
 export type TailorResumeResponse = z.infer<typeof TailorResumeResponseSchema>;
+
+export const ResumeChatRequestSchema = z.object({
+  instruction: z.string().trim().min(1).max(4000),
+  /** The `tailoredResume.updatedAt` the client is looking at. A mismatch is a 409 `stale`. */
+  expectedUpdatedAt: z.string(),
+  provider: CliProviderSchema.optional(),
+  model: z.string().min(1).optional(),
+  thinkingLevel: ThinkingLevelSchema.optional(),
+});
+export type ResumeChatRequest = z.infer<typeof ResumeChatRequestSchema>;
+
+export const ResumeChatResponseSchema = z.object({
+  turn: ResumeChatTurnSchema,
+  tailoredResume: TailoredResumeSchema,
+});
+export type ResumeChatResponse = z.infer<typeof ResumeChatResponseSchema>;
+
+export const ResumeChatConflictCodeSchema = z.enum([
+  "no_tailored_resume",
+  "tailor_running",
+  "stale",
+]);
+export type ResumeChatConflictCode = z.infer<typeof ResumeChatConflictCodeSchema>;
 
 export const TailorTraceResponseSchema = z.object({
   trace: TailorTraceSnapshotSchema.nullable(),
