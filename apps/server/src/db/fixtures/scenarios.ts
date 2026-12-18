@@ -425,6 +425,7 @@ function buildSeedChatThread(
       id: turn.id,
       applicationId: initial.applicationId,
       instruction: turn.instruction,
+      attachments: [],
       reply: turn.reply,
       changes: diffResumeDocuments(before, current),
       beforeResumeJson: before,

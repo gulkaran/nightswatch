@@ -455,12 +455,24 @@ export const TailoredResumeSchema = z.object({
 });
 export type TailoredResume = z.infer<typeof TailoredResumeSchema>;
 
+export const RESUME_CHAT_MAX_ATTACHMENTS = 3;
+export const RESUME_CHAT_ATTACHMENT_MAX_CHARS = 20_000;
+
+/** A plain text file the user attached to a Resume Composer turn. */
+export const ResumeChatAttachmentSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  text: z.string().max(RESUME_CHAT_ATTACHMENT_MAX_CHARS),
+});
+export type ResumeChatAttachment = z.infer<typeof ResumeChatAttachmentSchema>;
+
 /** One committed Resume Composer turn. Only validated, saved turns persist. */
 export const ResumeChatTurnSchema = z.object({
   id: z.string().min(1),
   applicationId: z.string().min(1),
   /** The user's message, verbatim. */
   instruction: z.string().min(1),
+  /** Files attached to the instruction, in the order the user added them. */
+  attachments: z.array(ResumeChatAttachmentSchema),
   /** The agent's one-line summary of what it changed. */
   reply: z.string(),
   /** Exact before and after of this turn: `diffResumeDocuments(before, after)`. Empty on a no-op. */

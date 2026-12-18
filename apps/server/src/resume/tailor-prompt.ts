@@ -1,6 +1,7 @@
 import {
   type ExtractedKeyword,
   type KeywordImportance,
+  type ResumeChatAttachment,
   type ResumeChatTurn,
   type ResumeDiffHunk,
   type ResumeDocument,
@@ -235,7 +236,7 @@ You edit an already tailored one-page resume on request. Each request is one ins
 - Surgical edits only. Touch only the bullets, projects, or skills the instruction is about.
 - Every change goes through \`apply_resume_edits\`. Never describe an edit you did not apply.
 - The resume must stay exactly 1 page with page fill >= 95%. If an edit breaks either, adjust the edited content until both pass. Never change spacing or the template.
-- Use only facts from the evidence cards, the verified hard skills, the base resume, or the current resume. Never invent employers, titles, dates, degrees, metrics, or hard skills. Keep every existing number exactly as given.
+- Use only facts from the evidence cards, the verified hard skills, the base resume, the current resume, or files the candidate attached. Never invent employers, titles, dates, degrees, metrics, or hard skills. Keep every existing number exactly as given.
 - To undo or revert an earlier turn, restore the exact "Before" text that turn lists for each change.
 - If the instruction needs no change, or asks for something the rules forbid, apply nothing and say why.
 - The validator reports page count and page fill only. You cannot see how a bullet wraps, so never claim a line count or any other layout result. For a request like "fit it on one line", cut the bullet hard and describe the cut, not the layout.
@@ -253,6 +254,16 @@ export interface ResumeEditUserPromptInput extends TailorUserPromptInput {
   /** Committed turns, oldest first. */
   priorTurns: ResumeChatTurn[];
   instruction: string;
+  attachments: ResumeChatAttachment[];
+}
+
+/** Each attached file as a tagged block, so the agent reads it as data from the candidate. */
+function attachmentLines(attachments: ResumeChatAttachment[]): string[] {
+  return attachments.flatMap((attachment) => [
+    `<attachment name="${attachment.name.replaceAll('"', "'")}">`,
+    attachment.text.trim(),
+    "</attachment>",
+  ]);
 }
 
 function bulletText(doc: ResumeDocument, bulletId: string): string | undefined {
@@ -301,6 +312,7 @@ export function buildResumeEditUserPrompt(input: ResumeEditUserPromptInput): str
       ? input.priorTurns.flatMap((turn, index) => [
           `### Turn ${index + 1}`,
           `Instruction: ${turn.instruction}`,
+          ...attachmentLines(turn.attachments),
           `Reply: ${turn.reply}`,
           "Changes:",
           ...hunkLines(
@@ -338,5 +350,8 @@ export function buildResumeEditUserPrompt(input: ResumeEditUserPromptInput): str
     ...turnLines,
     "## New Instruction",
     input.instruction,
+    ...(input.attachments.length > 0
+      ? ["", "### Attached Files", ...attachmentLines(input.attachments)]
+      : []),
   ].join("\n");
 }

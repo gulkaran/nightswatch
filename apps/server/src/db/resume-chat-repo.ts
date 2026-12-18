@@ -1,4 +1,5 @@
 import {
+  ResumeChatAttachmentSchema,
   type ResumeChatTurn,
   ResumeChatTurnSchema,
   ResumeDiffHunkSchema,
@@ -22,6 +23,7 @@ export function listResumeChatTurns(db: AppDatabase, applicationId: string): Res
         id: row.id,
         applicationId: row.applicationId,
         instruction: row.instruction,
+        attachments: z.array(ResumeChatAttachmentSchema).parse(JSON.parse(row.attachmentsJson)),
         reply: row.reply,
         changes: z.array(ResumeDiffHunkSchema).parse(JSON.parse(row.changesJson)),
         beforeResumeJson: ResumeDocumentSchema.parse(JSON.parse(row.beforeResumeJson)),
@@ -38,6 +40,7 @@ export function insertResumeChatTurn(db: AppDatabase, turn: ResumeChatTurn): voi
       id: turn.id,
       applicationId: turn.applicationId,
       instruction: turn.instruction,
+      attachmentsJson: JSON.stringify(turn.attachments),
       reply: turn.reply,
       changesJson: JSON.stringify(turn.changes),
       beforeResumeJson: JSON.stringify(turn.beforeResumeJson),
