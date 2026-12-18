@@ -7,6 +7,7 @@ import {
   filterFindings,
   normalizeWorkMode,
   parseSalaryBounds,
+  sortFindings,
 } from "./findings-filter";
 
 function makeFinding(overrides: Partial<Finding> = {}): Finding {
@@ -190,5 +191,37 @@ describe("filterFindings and extractFilterFacets", () => {
         salary: "200k",
       }),
     ).toBe(2);
+  });
+});
+
+describe("sortFindings", () => {
+  const older = makeFinding({ postingId: "older" });
+  const higher = makeFinding({ postingId: "higher", match: { ...older.match, score: 95 } });
+  const newer = makeFinding({ postingId: "newer", publishedAt: null });
+  const findings = [older, higher, newer];
+
+  it("defaults to newest first, using discovery time for undated roles and score for ties", () => {
+    expect(sortFindings(findings, EMPTY_FINDINGS_FILTER.sort)).toEqual([newer, higher, older]);
+    expect(sortFindings(findings, { field: "posted", direction: "asc" })).toEqual([
+      higher,
+      older,
+      newer,
+    ]);
+  });
+
+  it("keeps newer roles first for tied scores in both directions", () => {
+    expect(sortFindings(findings, { field: "score", direction: "desc" })).toEqual([
+      higher,
+      newer,
+      older,
+    ]);
+    expect(sortFindings(findings, { field: "score", direction: "asc" })).toEqual([
+      newer,
+      older,
+      higher,
+    ]);
+    expect(
+      countActiveFilters({ ...EMPTY_FINDINGS_FILTER, sort: { field: "score", direction: "asc" } }),
+    ).toBe(0);
   });
 });

@@ -1,9 +1,13 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { cn } from "@/lib/cn";
 import {
+  EMPTY_FINDINGS_FILTER,
   type FilterAttributeKey,
   type FindingsFacets,
   type FindingsFilterState,
+  type FindingsSort,
   SALARY_FILTER_OPTIONS,
   SCORE_FILTER_OPTIONS,
   type SalaryFilterOption,
@@ -12,16 +16,19 @@ import {
   countActiveFilters,
 } from "@/lib/findings-filter";
 import {
+  ArrowDownWideNarrow,
   ArrowLeft,
+  ArrowUpNarrowWide,
   Building2,
   Check,
   ChevronRight,
+  Clock,
   DollarSign,
   Laptop,
   ListFilter,
   MapPin,
   Search,
-  Sparkles,
+  Star,
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -67,7 +74,7 @@ const ATTRIBUTE_SPECS: readonly AttributeSpec[] = [
   {
     key: "minScore",
     label: "Match score",
-    icon: Sparkles,
+    icon: Star,
     searchable: false,
     searchPlaceholder: "",
   },
@@ -442,6 +449,85 @@ function AttributeValuePicker({
   );
 }
 
+function triggerClass(active: boolean) {
+  return cn(
+    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    active
+      ? "border-border bg-accent/80 text-foreground"
+      : "border-border/80 bg-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  );
+}
+
+const sortOptions = {
+  posted: { label: "Time posted", icon: Clock },
+  score: { label: "Score", icon: Star },
+};
+
+function hasCustomSort(sort: FindingsSort) {
+  const defaults = EMPTY_FINDINGS_FILTER.sort;
+  return sort.field !== defaults.field || sort.direction !== defaults.direction;
+}
+
+export function FindingsSortControls({
+  filter,
+  onChange,
+}: {
+  filter: FindingsFilterState;
+  onChange: (next: FindingsFilterState) => void;
+}) {
+  const { sort } = filter;
+  const ascending = sort.direction === "asc";
+  const option = sortOptions[sort.field];
+  const DirectionIcon = ascending ? ArrowUpNarrowWide : ArrowDownWideNarrow;
+  const action = ascending ? "Sort descending" : "Sort ascending";
+
+  return (
+    <>
+      <Select
+        value={sort.field}
+        onValueChange={(field) => {
+          if (field === "posted" || field === "score") {
+            onChange({ ...filter, sort: { ...sort, field } });
+          }
+        }}
+      >
+        <SelectTrigger
+          aria-label={`Sort by ${option.label}`}
+          className={cn(
+            triggerClass(hasCustomSort(sort)),
+            "data-[state=open]:bg-accent/80 data-[state=open]:text-foreground",
+          )}
+        >
+          <option.icon className="h-3.5 w-3.5" aria-hidden="true" />
+          Sort by
+        </SelectTrigger>
+        <SelectContent align="end">
+          {Object.entries(sortOptions).map(([field, { label, icon: Icon }]) => (
+            <SelectItem key={field} value={field}>
+              <span className="flex items-center gap-2">
+                <Icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
+                {label}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        variant="outline"
+        size="icon"
+        className={cn(triggerClass(false), "px-0")}
+        aria-label={action}
+        title={action}
+        onClick={() =>
+          onChange({ ...filter, sort: { ...sort, direction: ascending ? "desc" : "asc" } })
+        }
+      >
+        <DirectionIcon className="h-4 w-4" aria-hidden="true" />
+      </Button>
+    </>
+  );
+}
+
 /**
  * The "Filters" trigger button and its two-level attribute/value popover menu.
  */
@@ -486,12 +572,7 @@ export function FindingsFilterButton({
             setOpen(true);
           }
         }}
-        className={cn(
-          "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          open || activeCount > 0
-            ? "border-border bg-accent/80 text-foreground"
-            : "border-border/80 bg-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-        )}
+        className={triggerClass(open || activeCount > 0)}
       >
         <ListFilter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span>Filters</span>
@@ -618,6 +699,30 @@ export function FindingsFilterButton({
   );
 }
 
+function FilterChip({
+  children,
+  removeLabel,
+  onRemove,
+}: {
+  children: ReactNode;
+  removeLabel: string;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-border/80 bg-card/70 text-xs">
+      {children}
+      <button
+        type="button"
+        aria-label={removeLabel}
+        onClick={onRemove}
+        className="inline-flex shrink-0 cursor-pointer items-center justify-center border-l border-border/80 px-1.5 text-icon-muted transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 function InteractiveFilterChip({
   attribute,
   operator,
@@ -641,7 +746,7 @@ function InteractiveFilterChip({
   const Icon = spec.icon;
 
   return (
-    <div className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-border/80 bg-card/70 text-xs">
+    <FilterChip removeLabel={`Remove ${spec.label} filter`} onRemove={onRemove}>
       <span className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
         <Icon className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
         <span className="font-medium text-foreground/90">{spec.label}</span>
@@ -662,15 +767,6 @@ function InteractiveFilterChip({
         {valueContent}
       </button>
 
-      <button
-        type="button"
-        aria-label={`Remove ${spec.label} filter`}
-        onClick={onRemove}
-        className="inline-flex shrink-0 cursor-pointer items-center justify-center border-l border-border/80 px-1.5 text-icon-muted transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <X className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
-
       <FloatingPopover
         anchorRef={valueButtonRef}
         open={open}
@@ -685,7 +781,7 @@ function InteractiveFilterChip({
           onChange={onChange}
         />
       </FloatingPopover>
-    </div>
+    </FilterChip>
   );
 }
 
@@ -711,7 +807,9 @@ export function ActiveFilterChips({
   onClear: () => void;
 }) {
   const activeCount = countActiveFilters(filter);
-  if (activeCount === 0) {
+  const sorted = hasCustomSort(filter.sort);
+  const sortOption = sortOptions[filter.sort.field];
+  if (activeCount === 0 && !sorted) {
     return null;
   }
 
@@ -799,6 +897,21 @@ export function ActiveFilterChips({
           onRemove={() => onChange({ ...filter, minScore: null })}
           valueContent={<span>{scoreLabel}</span>}
         />
+      ) : null}
+
+      {sorted ? (
+        <FilterChip
+          removeLabel="Remove sort"
+          onRemove={() => onChange({ ...filter, sort: EMPTY_FINDINGS_FILTER.sort })}
+        >
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-foreground/90">
+            <sortOption.icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
+            {sortOption.label}
+          </span>
+          <span className="border-l border-border/80 px-2.5 py-1 font-medium text-foreground">
+            {filter.sort.direction === "asc" ? "Ascending" : "Descending"}
+          </span>
+        </FilterChip>
       ) : null}
 
       <button
