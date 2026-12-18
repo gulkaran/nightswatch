@@ -3,6 +3,7 @@ import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import {
   ActiveFilterChips,
   FindingsFilterButton,
+  FindingsSortControls,
 } from "@/components/mission-control/FindingsFilterBar";
 import { describeApplicationStatus } from "@/components/sidebar/ApplicationRow";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +14,7 @@ import {
   extractFilterFacets,
   filterFindings,
   hasAnyActiveFilter,
+  sortFindings,
 } from "@/lib/findings-filter";
 import { useSubmitApplication } from "@/lib/submit";
 import { formatLocationPill, formatRelativeTime } from "@nightswatch/shared";
@@ -302,16 +304,9 @@ export function RecentFindingsSection({
   const [filter, setFilter] = useFindingsFilter();
 
   const facets = useMemo(() => extractFilterFacets(findings), [findings]);
-  const filteredFindings = useMemo(() => filterFindings(findings, filter), [findings, filter]);
-  // Sort newest posted first so fresh discoveries rise to the top.
   const sortedFindings = useMemo(
-    () =>
-      [...filteredFindings].sort(
-        (a, b) =>
-          (b.publishedAt ?? b.discoveredAt).localeCompare(a.publishedAt ?? a.discoveredAt) ||
-          b.match.score - a.match.score,
-      ),
-    [filteredFindings],
+    () => sortFindings(filterFindings(findings, filter), filter.sort),
+    [findings, filter],
   );
   const isFiltered = hasAnyActiveFilter(filter);
 
@@ -324,13 +319,13 @@ export function RecentFindingsSection({
           <h2 className="text-sm font-semibold tracking-tight text-foreground">Recent Findings</h2>
           <Badge variant="secondary">
             <span className="tabular-nums">
-              {isFiltered ? `${filteredFindings.length} / ${findings.length}` : findings.length}
+              {isFiltered ? `${sortedFindings.length} / ${findings.length}` : findings.length}
             </span>
           </Badge>
         </div>
 
         {findings.length > 0 ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex items-center">
               <Search
                 className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-icon-muted"
@@ -355,7 +350,10 @@ export function RecentFindingsSection({
                 </button>
               ) : null}
             </div>
-            <FindingsFilterButton facets={facets} filter={filter} onChange={setFilter} />
+            <div className="flex items-center gap-2">
+              <FindingsFilterButton facets={facets} filter={filter} onChange={setFilter} />
+              <FindingsSortControls filter={filter} onChange={setFilter} />
+            </div>
           </div>
         ) : null}
       </div>

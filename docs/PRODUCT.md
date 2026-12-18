@@ -111,7 +111,7 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
 - **Needs Your Action** lists applications waiting on you. It starts open. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
 - **Submitted** starts collapsed. Expand it and select a role to open its application.
-- **Recent Findings** stays open and lists undismissed postings that passed your filters, newest first. Each finding shows a match score from 0 to 100.
+- **Recent Findings** stays open and lists undismissed postings that passed your filters. Sort by time posted or match score in either direction. The default is newest first. Each finding shows a match score from 0 to 100.
 - The score comes from your profile skills, base resume, stories, and target roles. It makes no AI call, so an edit to your profile re-scores every finding on the next load.
 - Opening a finding creates its application. Hovering a finding shows **Prepare** and **Dismiss**, and hovering a company shows **Dismiss company**.
 

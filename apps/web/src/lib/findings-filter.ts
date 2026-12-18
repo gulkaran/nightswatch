@@ -8,7 +8,13 @@ export type ScoreFilterOption = "80" | "70" | "60" | "50";
 
 export type FilterAttributeKey = "company" | "location" | "workMode" | "salary" | "minScore";
 
+export interface FindingsSort {
+  field: "posted" | "score";
+  direction: "asc" | "desc";
+}
+
 export interface FindingsFilterState {
+  sort: FindingsSort;
   companies: string[];
   locations: string[];
   workModes: WorkMode[];
@@ -18,6 +24,7 @@ export interface FindingsFilterState {
 }
 
 export const EMPTY_FINDINGS_FILTER: FindingsFilterState = {
+  sort: { field: "posted", direction: "desc" },
   companies: [],
   locations: [],
   workModes: [],
@@ -126,6 +133,16 @@ export function matchesSalaryFilter(
 export function matchesScoreFilter(score: number, option: ScoreFilterOption): boolean {
   const spec = SCORE_FILTER_OPTIONS.find((item) => item.value === option);
   return spec ? score >= spec.minScore : true;
+}
+
+export function sortFindings(findings: readonly Finding[], sort: FindingsSort): Finding[] {
+  const direction = sort.direction === "asc" ? 1 : -1;
+  return findings.toSorted((a, b) => {
+    const posted =
+      Date.parse(a.publishedAt ?? a.discoveredAt) - Date.parse(b.publishedAt ?? b.discoveredAt);
+    const score = a.match.score - b.match.score;
+    return sort.field === "posted" ? direction * posted || -score : direction * score || -posted;
+  });
 }
 
 export function filterFindings(
