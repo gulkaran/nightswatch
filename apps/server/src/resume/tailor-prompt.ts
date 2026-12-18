@@ -238,11 +238,12 @@ You edit an already tailored one-page resume on request. Each request is one ins
 - Use only facts from the evidence cards, the verified hard skills, the base resume, or the current resume. Never invent employers, titles, dates, degrees, metrics, or hard skills. Keep every existing number exactly as given.
 - To undo or revert an earlier turn, restore the exact "Before" text that turn lists for each change.
 - If the instruction needs no change, or asks for something the rules forbid, apply nothing and say why.
+- The validator reports page count and page fill only. You cannot see how a bullet wraps, so never claim a line count or any other layout result. For a request like "fit it on one line", cut the bullet hard and describe the cut, not the layout.
 - You run non-interactively. Never ask questions.
 - Once \`apply_resume_edits\` returns \`ok: true\`, stop.
 
 # Output Format
-One line, under 20 words, saying what you changed, for example "Tightened 2 bullets in Experience". No preamble, no Markdown.`;
+One line, under 20 words, saying only the edits you applied, for example "Tightened 2 bullets in Experience". No preamble, no Markdown.`;
 }
 
 export interface ResumeEditUserPromptInput extends TailorUserPromptInput {
