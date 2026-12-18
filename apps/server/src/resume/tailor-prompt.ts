@@ -1,4 +1,10 @@
-import type { ExtractedKeyword, KeywordImportance, ResumeDocument } from "@nightswatch/shared";
+import type {
+  ExtractedKeyword,
+  KeywordImportance,
+  ResumeChatTurn,
+  ResumeDiffHunk,
+  ResumeDocument,
+} from "@nightswatch/shared";
 import type { RankedEvidenceCard } from "./evidence-matcher.js";
 
 /**
@@ -126,7 +132,7 @@ export interface TailorUserPromptInput {
   matchedCards: RankedEvidenceCard[];
 }
 
-export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
+function jobPostingLines(input: TailorUserPromptInput): string[] {
   const uniqueByKey = new Map<string, ExtractedKeyword>();
   for (const item of input.keywords) {
     const trimmed = item.keyword.trim();
@@ -155,6 +161,23 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
           .join("\n")
       : "(No pre-extracted keywords; derive target keywords directly from the job posting below.)";
 
+  return [
+    "## Job Posting",
+    `- Company: ${input.company}`,
+    `- Title: ${input.title}`,
+    `- Location: ${input.location}`,
+    `- Remote policy: ${input.remotePolicy}`,
+    `- URL: ${input.url}`,
+    "",
+    "### Description",
+    input.description.trim(),
+    "",
+    "## Extracted Keywords",
+    keywordBlock,
+  ];
+}
+
+function evidenceLines(input: TailorUserPromptInput): string[] {
   const evidenceCardsBlock =
     input.matchedCards.length > 0
       ? input.matchedCards
@@ -172,19 +195,6 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
       : "(No additional candidate evidence cards available beyond the base resume.)";
 
   return [
-    "## Job Posting",
-    `- Company: ${input.company}`,
-    `- Title: ${input.title}`,
-    `- Location: ${input.location}`,
-    `- Remote policy: ${input.remotePolicy}`,
-    `- URL: ${input.url}`,
-    "",
-    "### Description",
-    input.description.trim(),
-    "",
-    "## Extracted Keywords",
-    keywordBlock,
-    "",
     "## Skill Coverage Summary",
     `- Already on base resume: ${input.presentSkills.length > 0 ? input.presentSkills.join(", ") : "(none)"}`,
     `- Missing from base resume: ${input.missingSkills.length > 0 ? input.missingSkills.join(", ") : "(none)"}`,
@@ -192,6 +202,14 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
     "",
     "## Pre-Matched Candidate Evidence Cards (Tier A Facts)",
     evidenceCardsBlock,
+  ];
+}
+
+export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
+  return [
+    ...jobPostingLines(input),
+    "",
+    ...evidenceLines(input),
     "",
     "## Base Resume (`resume.json` — header is locked/immutable)",
     "```json",
@@ -199,5 +217,95 @@ export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
     "```",
     "",
     "Apply your complete edit batch with `apply_resume_edits`. Once `apply_resume_edits` returns `ok: true`, stop immediately and return the exact `# Output Format` summary.",
+  ].join("\n");
+}
+
+/** The static Resume Composer system prompt. It never varies, so providers can cache it. */
+export function buildResumeEditSystemPrompt(): string {
+  return `# Role
+You edit an already tailored one-page resume on request. Each request is one instruction from the candidate. Make the smallest edit that satisfies it and leave everything else exactly as it is.
+
+# Tools
+- \`apply_resume_edits\` (MCP tool): applies typed JSON operations (\`update_bullet\`, \`add_bullet\`, \`remove_bullet\`, \`reorder_bullets\`, \`replace_project\`, \`add_project\`, \`remove_project\`, \`add_experience\`, \`update_skills\`) to \`resume.json\`, which starts as the current tailored resume. It renders through the locked template (the header is immutable), compiles with Tectonic, and checks page count, page fill, margins, overlaps, and compile errors.
+- \`fromBase: true\` restarts from the current tailored resume, not the original base resume.
+
+# Rules
+- Surgical edits only. Touch only the bullets, projects, or skills the instruction is about.
+- Every change goes through \`apply_resume_edits\`. Never describe an edit you did not apply.
+- The resume must stay exactly 1 page with page fill >= 95%. If an edit breaks either, adjust the edited content until both pass. Never change spacing or the template.
+- Use only facts from the evidence cards, the verified hard skills, the base resume, or the current resume. Never invent employers, titles, dates, degrees, metrics, or hard skills. Keep every existing number exactly as given.
+- To undo or revert an earlier turn, restore the exact "Before" text that turn lists for each change.
+- If the instruction needs no change, or asks for something the rules forbid, apply nothing and say why.
+- You run non-interactively. Never ask questions.
+- Once \`apply_resume_edits\` returns \`ok: true\`, stop.
+
+# Output Format
+One line, under 20 words, saying what you changed, for example "Tightened 2 bullets in Experience". No preamble, no Markdown.`;
+}
+
+export interface ResumeEditUserPromptInput extends TailorUserPromptInput {
+  /** What the full tailor changed from the base resume, before any Resume Composer turn. */
+  initialChanges: ResumeDiffHunk[];
+  currentResume: ResumeDocument;
+  /** Committed turns, oldest first. */
+  priorTurns: ResumeChatTurn[];
+  instruction: string;
+}
+
+function hunkLines(hunks: ResumeDiffHunk[]): string[] {
+  if (hunks.length === 0) {
+    return ["(No changes.)"];
+  }
+  return hunks.flatMap((hunk) => {
+    const target = [hunk.targetKind, hunk.targetId].filter(Boolean).join(" ");
+    const kind = hunk.changeKind ?? "modified";
+    return [
+      `- ${hunk.section}${target ? ` (${target}, ${kind})` : ` (${kind})`}`,
+      `  Before: ${hunk.before.length > 0 ? hunk.before : "(none)"}`,
+      `  After: ${hunk.after.length > 0 ? hunk.after : "(none)"}`,
+    ];
+  });
+}
+
+/**
+ * The Resume Composer user prompt. Sections run from stable to changing, so consecutive turns
+ * share the longest possible prefix: job posting, evidence, base resume, initial tailoring,
+ * then current resume, prior turns, and the new instruction.
+ */
+export function buildResumeEditUserPrompt(input: ResumeEditUserPromptInput): string {
+  const turnLines =
+    input.priorTurns.length > 0
+      ? input.priorTurns.flatMap((turn, index) => [
+          `### Turn ${index + 1}`,
+          `Instruction: ${turn.instruction}`,
+          `Reply: ${turn.reply}`,
+          "Changes:",
+          ...hunkLines(turn.changes),
+          "",
+        ])
+      : ["(No earlier turns.)", ""];
+
+  return [
+    ...jobPostingLines(input),
+    "",
+    ...evidenceLines(input),
+    "",
+    "## Base Resume (before tailoring)",
+    "```json",
+    JSON.stringify(input.baseResume, null, 2),
+    "```",
+    "",
+    "## Initial Tailoring (base resume to first tailored resume)",
+    ...hunkLines(input.initialChanges),
+    "",
+    "## Current Tailored Resume (`resume.json`, header locked)",
+    "```json",
+    JSON.stringify(input.currentResume, null, 2),
+    "```",
+    "",
+    "## Earlier Turns (oldest first)",
+    ...turnLines,
+    "## New Instruction",
+    input.instruction,
   ].join("\n");
 }
