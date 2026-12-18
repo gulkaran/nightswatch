@@ -16,13 +16,13 @@ import {
   countActiveFilters,
 } from "@/lib/findings-filter";
 import {
-  ArrowDown,
+  ArrowDownWideNarrow,
   ArrowLeft,
-  ArrowUp,
-  ArrowUpDown,
+  ArrowUpNarrowWide,
   Building2,
   Check,
   ChevronRight,
+  Clock,
   DollarSign,
   Laptop,
   ListFilter,
@@ -458,7 +458,10 @@ function triggerClass(active: boolean) {
   );
 }
 
-const sortLabels = { posted: "Time posted", score: "Score" };
+const sortOptions = {
+  posted: { label: "Time posted", icon: Clock },
+  score: { label: "Score", icon: Sparkles },
+};
 
 function hasCustomSort(sort: FindingsSort) {
   const defaults = EMPTY_FINDINGS_FILTER.sort;
@@ -474,7 +477,8 @@ export function FindingsSortControls({
 }) {
   const { sort } = filter;
   const ascending = sort.direction === "asc";
-  const DirectionIcon = ascending ? ArrowUp : ArrowDown;
+  const option = sortOptions[sort.field];
+  const DirectionIcon = ascending ? ArrowUpNarrowWide : ArrowDownWideNarrow;
   const action = ascending ? "Sort descending" : "Sort ascending";
 
   return (
@@ -488,19 +492,22 @@ export function FindingsSortControls({
         }}
       >
         <SelectTrigger
-          aria-label={`Sort by ${sortLabels[sort.field]}`}
+          aria-label={`Sort by ${option.label}`}
           className={cn(
             triggerClass(hasCustomSort(sort)),
             "data-[state=open]:bg-accent/80 data-[state=open]:text-foreground",
           )}
         >
-          <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <option.icon className="h-3.5 w-3.5" aria-hidden="true" />
           Sort by
         </SelectTrigger>
         <SelectContent align="end">
-          {Object.entries(sortLabels).map(([field, label]) => (
+          {Object.entries(sortOptions).map(([field, { label, icon: Icon }]) => (
             <SelectItem key={field} value={field}>
-              {label}
+              <span className="flex items-center gap-2">
+                <Icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
+                {label}
+              </span>
             </SelectItem>
           ))}
         </SelectContent>
@@ -515,7 +522,7 @@ export function FindingsSortControls({
           onChange({ ...filter, sort: { ...sort, direction: ascending ? "desc" : "asc" } })
         }
       >
-        <DirectionIcon className="h-3.5 w-3.5" aria-hidden="true" />
+        <DirectionIcon className="h-4 w-4" aria-hidden="true" />
       </Button>
     </>
   );
@@ -801,6 +808,7 @@ export function ActiveFilterChips({
 }) {
   const activeCount = countActiveFilters(filter);
   const sorted = hasCustomSort(filter.sort);
+  const sortOption = sortOptions[filter.sort.field];
   if (activeCount === 0 && !sorted) {
     return null;
   }
@@ -897,8 +905,8 @@ export function ActiveFilterChips({
           onRemove={() => onChange({ ...filter, sort: EMPTY_FINDINGS_FILTER.sort })}
         >
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-foreground/90">
-            <ArrowUpDown className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
-            {sortLabels[filter.sort.field]}
+            <sortOption.icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
+            {sortOption.label}
           </span>
           <span className="border-l border-border/80 px-2.5 py-1 font-medium text-foreground">
             {filter.sort.direction === "asc" ? "Ascending" : "Descending"}
