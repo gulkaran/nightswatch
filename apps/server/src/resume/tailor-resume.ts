@@ -28,10 +28,13 @@ import type { AppDatabase } from "../db/client.js";
 import { getBaseResumeDocument } from "../db/knowledge-repo.js";
 import { getPostingDescription } from "../db/posting-storage.js";
 import { upsertTailorTrace } from "../db/queries.js";
+import { deleteResumeChatTurns } from "../db/resume-chat-repo.js";
 import { applications, jobPostings, tailoredResumes, traceSteps } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import {
   type AgenticProviderRunner,
+  type AgenticRunRequest,
+  type AgenticRunResult,
   DEFAULT_AGENTIC_TIMEOUT_MS,
   createCliAgenticRunner,
 } from "../providers/agentic-runner.js";
@@ -176,6 +179,168 @@ async function readLastPassingSnapshot(runDir: string): Promise<{
   }
 }
 
+export interface ValidatedResume {
+  doc: ResumeDocument;
+  tex: string;
+  /** The compiled PDF inside the run dir. Copy it out before the run dir is removed. */
+  pdfPath: string;
+  metrics: ResumeValidationMetrics;
+}
+
+export interface ValidatedResumeAgentInput {
+  runner: AgenticProviderRunner;
+  provider: CliProvider;
+  model?: string;
+  systemPrompt: string;
+  userPrompt: string;
+  /** Written to both base-resume.json and resume.json, so `apply_resume_edits` edits from it. */
+  startDoc: ResumeDocument;
+  /**
+   * True when `startDoc` is a committed resume that already passed validation. A run that
+   * leaves it unchanged then returns "unchanged" without compiling.
+   */
+  startDocValidated: boolean;
+  /** The header every winner must keep exactly. */
+  lockedHeader: ResumeDocument["header"];
+  /** An empty directory the caller owns and removes. */
+  runDir: string;
+  dataDir: string;
+  tectonicBin?: string;
+  validateFinalTex?: FinalResumeValidator;
+  timeoutMs?: number;
+  traceContext: NonNullable<AgenticRunRequest["traceContext"]>;
+  onTraceUpdate: (snapshot: TailorTraceSnapshot) => void;
+}
+
+export interface ValidatedResumeAgentRun {
+  agentResult: AgenticRunResult;
+  validationAttempts: ValidationAttempt[];
+  winner: ValidatedResume | "unchanged";
+}
+
+/**
+ * Runs the resume edit agent in `runDir` and picks the validated winner: the last passing
+ * snapshot when it matches the final resume, else a final compile, else the last passing
+ * snapshot. Throws `TailorValidationFailedError` when no build passes or the header changed.
+ */
+export async function runValidatedResumeAgent(
+  input: ValidatedResumeAgentInput,
+): Promise<ValidatedResumeAgentRun> {
+  const { runDir } = input;
+  const resolvedDataDir = path.resolve(input.dataDir);
+  const cacheDir = path.join(resolvedDataDir, "cache");
+  const tectonicBin =
+    input.tectonicBin ??
+    (await resolveTectonicBinary({
+      dataDir: resolvedDataDir,
+      autoInstall: true,
+    }));
+
+  const emptyKnowledgeDir = path.join(runDir, "empty-knowledge");
+  await mkdir(emptyKnowledgeDir, { recursive: true });
+
+  const workingJsonPath = path.join(runDir, WORKING_RESUME_JSON_FILENAME);
+  const serializedStart = `${JSON.stringify(input.startDoc, null, 2)}\n`;
+  await Promise.all([
+    writeFile(path.join(runDir, BASE_RESUME_JSON_FILENAME), serializedStart, "utf8"),
+    writeFile(workingJsonPath, serializedStart, "utf8"),
+  ]);
+
+  const mcpLaunch = resolveEditMcpLaunchSpec();
+  const agentResult = await input.runner.runAgentic({
+    provider: input.provider,
+    model: input.model,
+    systemPrompt: input.systemPrompt,
+    userPrompt: input.userPrompt,
+    runDir,
+    knowledgeDir: emptyKnowledgeDir,
+    strippedHarness: true,
+    timeoutMs: input.timeoutMs ?? DEFAULT_AGENTIC_TIMEOUT_MS,
+    traceContext: input.traceContext,
+    onTraceUpdate: input.onTraceUpdate,
+    mcpServer: {
+      name: "resume",
+      command: mcpLaunch.command,
+      args: mcpLaunch.args,
+      approvedTools: ["apply_resume_edits"],
+      env: {
+        NIGHTSWATCH_RUN_DIR: runDir,
+        NIGHTSWATCH_DATA_DIR: resolvedDataDir,
+        NIGHTSWATCH_TECTONIC_CACHE_DIR: cacheDir,
+        NIGHTSWATCH_TECTONIC_BIN: tectonicBin,
+      },
+    },
+  });
+
+  const currentDoc = ResumeDocumentSchema.parse(
+    JSON.parse(await readFile(workingJsonPath, "utf8")),
+  );
+  if (input.startDocValidated && isDeepStrictEqual(currentDoc, input.startDoc)) {
+    return {
+      agentResult,
+      validationAttempts: await readValidationTrace(runDir),
+      winner: "unchanged",
+    };
+  }
+
+  const lastPassing = await readLastPassingSnapshot(runDir);
+  let validationAttempts = await readValidationTrace(runDir);
+  let winner: ValidatedResume;
+
+  if (lastPassing && isDeepStrictEqual(currentDoc, lastPassing.doc)) {
+    winner = lastPassing;
+  } else {
+    const finalCheck = input.validateFinalTex
+      ? await input.validateFinalTex({
+          runDir,
+          dataDir: resolvedDataDir,
+          cacheDir,
+          tectonicBin,
+        })
+      : await executeResumeDocumentCompile({
+          runDir,
+          doc: currentDoc,
+          conversion: false,
+          dataDir: resolvedDataDir,
+          cacheDir,
+          tectonicBin,
+        });
+    validationAttempts = await readValidationTrace(runDir);
+    if (validationAttempts.length === 0) {
+      validationAttempts = [finalCheck.attempt];
+    }
+
+    const finalPdfPath = path.join(runDir, "resume.pdf");
+    if (finalCheck.metrics.ok && fs.existsSync(finalPdfPath)) {
+      winner = {
+        doc: currentDoc,
+        tex: renderResumeTex(currentDoc),
+        pdfPath: finalPdfPath,
+        metrics: finalCheck.metrics,
+      };
+    } else if (lastPassing) {
+      winner = lastPassing;
+    } else {
+      throw new TailorValidationFailedError(
+        `Tailored resume failed validation and no prior passing build exists: ${finalCheck.metrics.hint}`,
+        {
+          metrics: finalCheck.metrics,
+          validationAttempts,
+        },
+      );
+    }
+  }
+
+  if (!isDeepStrictEqual(input.lockedHeader, winner.doc.header)) {
+    throw new TailorValidationFailedError("Tailored resume violated locked header invariant.", {
+      metrics: winner.metrics,
+      validationAttempts,
+    });
+  }
+
+  return { agentResult, validationAttempts, winner };
+}
+
 function resolveBaseResumeDocument(
   db: AppDatabase,
   override?: string | ResumeDocument,
@@ -213,7 +378,6 @@ export async function tailorResumeForApplication(
 
   const provider: CliProvider = input.provider ?? "claude";
   const resolvedDataDir = path.resolve(input.dataDir);
-  const cacheDir = path.join(resolvedDataDir, "cache");
   const startedAt = new Date().toISOString();
   const startedMs = performance.now();
   const runId = makeId("tailor");
@@ -253,24 +417,7 @@ export async function tailorResumeForApplication(
   publishTrace(latestTrace);
 
   try {
-    const tectonicBin =
-      input.tectonicBin ??
-      (await resolveTectonicBinary({
-        dataDir: resolvedDataDir,
-        autoInstall: true,
-      }));
-
     runDir = await mkdtemp(path.join(os.tmpdir(), "nightswatch-tailor-"));
-    const emptyKnowledgeDir = path.join(runDir, "empty-knowledge");
-    await mkdir(emptyKnowledgeDir, { recursive: true });
-
-    const baseJsonPath = path.join(runDir, BASE_RESUME_JSON_FILENAME);
-    const workingJsonPath = path.join(runDir, WORKING_RESUME_JSON_FILENAME);
-    const serializedBase = `${JSON.stringify(baseResumeDoc, null, 2)}\n`;
-    await Promise.all([
-      writeFile(baseJsonPath, serializedBase, "utf8"),
-      writeFile(workingJsonPath, serializedBase, "utf8"),
-    ]);
 
     const keywordSpans = z.array(KeywordSpanSchema).parse(JSON.parse(row.posting.keywordSpansJson));
     const keywords = keywordSpans.map((span) => ({
@@ -312,20 +459,22 @@ export async function tailorResumeForApplication(
       matchedCards: evidenceMatch.topCards,
     });
 
-    const mcpLaunch = resolveEditMcpLaunchSpec();
-    const runner =
-      input.agenticRunner ??
-      createCliAgenticRunner({ onUsage: usageRecorder(input.db, "tailor_resume") });
-
-    const agentResult = await runner.runAgentic({
+    const run = await runValidatedResumeAgent({
+      runner:
+        input.agenticRunner ??
+        createCliAgenticRunner({ onUsage: usageRecorder(input.db, "tailor_resume") }),
       provider,
       model: input.model,
       systemPrompt,
       userPrompt,
+      startDoc: baseResumeDoc,
+      startDocValidated: false,
+      lockedHeader: baseResumeDoc.header,
       runDir,
-      knowledgeDir: emptyKnowledgeDir,
-      strippedHarness: true,
-      timeoutMs: input.timeoutMs ?? DEFAULT_AGENTIC_TIMEOUT_MS,
+      dataDir: resolvedDataDir,
+      tectonicBin: input.tectonicBin,
+      validateFinalTex: input.validateFinalTex,
+      timeoutMs: input.timeoutMs,
       traceContext: {
         runId,
         applicationId: input.applicationId,
@@ -338,93 +487,18 @@ export async function tailorResumeForApplication(
         }
         publishTrace(snapshot);
       },
-      mcpServer: {
-        name: "resume",
-        command: mcpLaunch.command,
-        args: mcpLaunch.args,
-        approvedTools: ["apply_resume_edits"],
-        env: {
-          NIGHTSWATCH_RUN_DIR: runDir,
-          NIGHTSWATCH_DATA_DIR: resolvedDataDir,
-          NIGHTSWATCH_TECTONIC_CACHE_DIR: cacheDir,
-          NIGHTSWATCH_TECTONIC_BIN: tectonicBin,
-        },
-      },
     });
+    const { agentResult, validationAttempts } = run;
     resolvedModel = agentResult.model;
-
-    const currentDoc = ResumeDocumentSchema.parse(
-      JSON.parse(await readFile(workingJsonPath, "utf8")),
-    );
-    const lastPassing = await readLastPassingSnapshot(runDir);
-    let validationAttempts = await readValidationTrace(runDir);
-
-    let winningDoc: ResumeDocument | null = null;
-    let winningTex: string | null = null;
-    let winningPdfPath: string | null = null;
-    let winningMetrics: ResumeValidationMetrics | null = null;
-
-    if (lastPassing && isDeepStrictEqual(currentDoc, lastPassing.doc)) {
-      winningDoc = lastPassing.doc;
-      winningTex = lastPassing.tex;
-      winningPdfPath = lastPassing.pdfPath;
-      winningMetrics = lastPassing.metrics;
-    } else {
-      const finalCheck = input.validateFinalTex
-        ? await input.validateFinalTex({
-            runDir,
-            dataDir: resolvedDataDir,
-            cacheDir,
-            tectonicBin,
-          })
-        : await executeResumeDocumentCompile({
-            runDir,
-            doc: currentDoc,
-            conversion: false,
-            dataDir: resolvedDataDir,
-            cacheDir,
-            tectonicBin,
-          });
-      validationAttempts = await readValidationTrace(runDir);
-      if (validationAttempts.length === 0) {
-        validationAttempts = [finalCheck.attempt];
-      }
-
-      const finalPdfPath = path.join(runDir, "resume.pdf");
-      if (finalCheck.metrics.ok && fs.existsSync(finalPdfPath)) {
-        winningDoc = currentDoc;
-        winningTex = renderResumeTex(currentDoc);
-        winningPdfPath = finalPdfPath;
-        winningMetrics = finalCheck.metrics;
-      } else if (lastPassing) {
-        winningDoc = lastPassing.doc;
-        winningTex = lastPassing.tex;
-        winningPdfPath = lastPassing.pdfPath;
-        winningMetrics = lastPassing.metrics;
-      } else {
-        throw new TailorValidationFailedError(
-          `Tailored resume failed validation and no prior passing build exists: ${finalCheck.metrics.hint}`,
-          {
-            metrics: finalCheck.metrics,
-            validationAttempts,
-          },
-        );
-      }
-    }
-
-    if (!winningDoc || !winningTex || !winningPdfPath || !winningMetrics) {
-      throw new TailorValidationFailedError(
-        "Tailored resume did not produce a valid PDF artifact.",
-        { metrics: null, validationAttempts },
+    if (run.winner === "unchanged") {
+      throw new Error(
+        "A tailor run starts from the unvalidated base resume and cannot be unchanged.",
       );
     }
-
-    if (!isDeepStrictEqual(baseResumeDoc.header, winningDoc.header)) {
-      throw new TailorValidationFailedError("Tailored resume violated locked header invariant.", {
-        metrics: winningMetrics,
-        validationAttempts,
-      });
-    }
+    const winningDoc = run.winner.doc;
+    const winningTex = run.winner.tex;
+    const winningPdfPath = run.winner.pdfPath;
+    const winningMetrics = run.winner.metrics;
 
     const resumesDir = path.join(resolvedDataDir, "resumes");
     await mkdir(resumesDir, { recursive: true });
@@ -437,43 +511,47 @@ export async function tailorResumeForApplication(
     const finishedAt = new Date().toISOString();
     const totalDurationMs = Math.max(0, Math.round(performance.now() - startedMs));
 
-    const existingResume = input.db
-      .select({ id: tailoredResumes.id })
-      .from(tailoredResumes)
-      .where(eq(tailoredResumes.applicationId, input.applicationId))
-      .get();
+    // The Resume Composer thread belongs to one tailored resume, so a re-tailor resets it.
+    input.db.transaction(() => {
+      const existingResume = input.db
+        .select({ id: tailoredResumes.id })
+        .from(tailoredResumes)
+        .where(eq(tailoredResumes.applicationId, input.applicationId))
+        .get();
 
-    const resumeJsonStr = JSON.stringify(winningDoc);
-    const baseResumeJsonStr = JSON.stringify(baseResumeDoc);
+      const resumeJsonStr = JSON.stringify(winningDoc);
+      const baseResumeJsonStr = JSON.stringify(baseResumeDoc);
 
-    if (existingResume) {
-      input.db
-        .update(tailoredResumes)
-        .set({
-          latexSource: winningTex,
-          pdfPath: persistedPdfPath,
-          resumeJson: resumeJsonStr,
-          baseResumeJson: baseResumeJsonStr,
-          diffHunksJson: JSON.stringify(diffHunks),
-          updatedAt: finishedAt,
-        })
-        .where(eq(tailoredResumes.id, existingResume.id))
-        .run();
-    } else {
-      input.db
-        .insert(tailoredResumes)
-        .values({
-          id: makeId("res"),
-          applicationId: input.applicationId,
-          latexSource: winningTex,
-          pdfPath: persistedPdfPath,
-          resumeJson: resumeJsonStr,
-          baseResumeJson: baseResumeJsonStr,
-          diffHunksJson: JSON.stringify(diffHunks),
-          updatedAt: finishedAt,
-        })
-        .run();
-    }
+      if (existingResume) {
+        input.db
+          .update(tailoredResumes)
+          .set({
+            latexSource: winningTex,
+            pdfPath: persistedPdfPath,
+            resumeJson: resumeJsonStr,
+            baseResumeJson: baseResumeJsonStr,
+            diffHunksJson: JSON.stringify(diffHunks),
+            updatedAt: finishedAt,
+          })
+          .where(eq(tailoredResumes.id, existingResume.id))
+          .run();
+      } else {
+        input.db
+          .insert(tailoredResumes)
+          .values({
+            id: makeId("res"),
+            applicationId: input.applicationId,
+            latexSource: winningTex,
+            pdfPath: persistedPdfPath,
+            resumeJson: resumeJsonStr,
+            baseResumeJson: baseResumeJsonStr,
+            diffHunksJson: JSON.stringify(diffHunks),
+            updatedAt: finishedAt,
+          })
+          .run();
+      }
+      deleteResumeChatTurns(input.db, input.applicationId);
+    });
 
     input.db
       .update(applications)
