@@ -6,11 +6,17 @@ import {
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { getPostingDescription, insertPostingWithDescription } from "../db/posting-storage.js";
-import { applications, jobPostings } from "../db/schema.js";
+import { applications, candidateProfiles, jobPostings } from "../db/schema.js";
 import { openTestDatabase } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { SKILL_TAGGER_VERSION } from "../skills/tagger.js";
-import { refilterActiveOpenPostings, startBaselinedRefilter } from "./refilter.js";
+import { EXPERIENCE_PARSER_VERSION } from "./experience.js";
+import {
+  backfillExperienceRequirements,
+  refilterActiveOpenPostings,
+  selectExperiencePending,
+  startBaselinedRefilter,
+} from "./refilter.js";
 
 function makeRules(overrides: Partial<DiscoveryFilterRules> = {}): DiscoveryFilterRules {
   return DiscoveryFilterRulesSchema.parse({
@@ -650,6 +656,277 @@ describe("startBaselinedRefilter", () => {
       const midResult = await promise;
       expect(midResult.evaluatedCount).toBe(2);
       expect(midResult.changedCount).toBe(2);
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+function insertPosting(
+  handle: ReturnType<typeof openTestDatabase>,
+  overrides: Partial<typeof jobPostings.$inferInsert> & { id: string },
+  description: string,
+  options?: { hasApplication?: boolean },
+): void {
+  const now = new Date().toISOString();
+  insertPostingWithDescription(
+    handle.db,
+    {
+      source: "greenhouse",
+      boardId: null,
+      externalId: `ext-${overrides.id}`,
+      company: "Acme",
+      companyLogoUrl: null,
+      title: "Senior Frontend Engineer",
+      location: "San Francisco, CA",
+      remotePolicy: "Hybrid",
+      salaryRange: "$220k - $260k",
+      url: `https://boards.greenhouse.io/acme/jobs/${overrides.id}`,
+      filterVerdict: "passed",
+      filterReason: null,
+      keywordSpansJson: "[]",
+      skillTagsJson: null,
+      skillTagsVersion: null,
+      publishedAt: now,
+      discoveredAt: now,
+      missingSince: null,
+      closedAt: null,
+      closedReason: null,
+      dismissedAt: null,
+      baselined: false,
+      ...overrides,
+    },
+    description,
+    options,
+  );
+}
+
+function readPosting(handle: ReturnType<typeof openTestDatabase>, id: string) {
+  return handle.db.select().from(jobPostings).where(eq(jobPostings.id, id)).get();
+}
+
+function insertProfile(
+  handle: ReturnType<typeof openTestDatabase>,
+  rules: DiscoveryFilterRules,
+): void {
+  handle.db
+    .insert(candidateProfiles)
+    .values({
+      id: "profile-1",
+      fullName: "Alex Rivera",
+      email: "alex@example.com",
+      location: "San Francisco, CA",
+      summary: "",
+      workAuthorization: "Authorized",
+      targetRolesJson: "[]",
+      discoveryRulesJson: JSON.stringify(rules),
+      detailsJson: "{}",
+      updatedAt: new Date().toISOString(),
+    })
+    .run();
+}
+
+describe("experience limit refilter", () => {
+  it("skips a posting when the limit drops below its requirement and passes it when it rises", () => {
+    const handle = openTestDatabase();
+    try {
+      insertPosting(
+        handle,
+        {
+          id: "post-five-years",
+          requiredExperienceYears: 5,
+          requiredExperienceEvidence: "5+ years of React experience",
+          experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+        },
+        "Ship React and GraphQL interfaces.\n- 5+ years of React experience",
+      );
+
+      const lowered = refilterActiveOpenPostings(
+        handle.db,
+        makeRules({ maxRequiredExperienceYears: 4 }),
+      );
+      expect(lowered).toMatchObject({ newlyPassedCount: 0, newlySkippedCount: 1 });
+      expect(readPosting(handle, "post-five-years")).toMatchObject({
+        filterVerdict: "skipped",
+        filterReason: "Requires 5+ years of experience; you allow up to 4",
+      });
+      expect(ftsPostingIds(handle.sqlite)).toEqual([]);
+
+      const raised = refilterActiveOpenPostings(
+        handle.db,
+        makeRules({ maxRequiredExperienceYears: 7 }),
+      );
+      expect(raised).toMatchObject({ newlyPassedCount: 1, newlySkippedCount: 0 });
+      expect(readPosting(handle, "post-five-years")).toMatchObject({
+        filterVerdict: "passed",
+        filterReason: null,
+      });
+      expect(ftsPostingIds(handle.sqlite, "GraphQL")).toEqual(["post-five-years"]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("parses a never-parsed posting before letting it newly pass", () => {
+    const handle = openTestDatabase();
+    try {
+      insertPosting(
+        handle,
+        {
+          id: "post-unparsed",
+          title: "Senior Full-Stack Engineer",
+          filterVerdict: "skipped",
+          filterReason: "old rule",
+        },
+        "Own billing systems end to end.\n\nRequirements\n- 8+ years of professional software experience",
+      );
+      const widened = makeRules({
+        targetRoles: ["Full-Stack Engineer"],
+        maxRequiredExperienceYears: 4,
+      });
+
+      expect(refilterActiveOpenPostings(handle.db, widened).newlyPassedCount).toBe(0);
+      expect(readPosting(handle, "post-unparsed")).toMatchObject({
+        filterVerdict: "skipped",
+        filterReason: "Requires 8+ years of experience; you allow up to 4",
+        requiredExperienceYears: 8,
+        requiredExperienceEvidence: "8+ years of professional software experience",
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+      });
+      expect(ftsPostingIds(handle.sqlite)).toEqual([]);
+
+      const unlimited = refilterActiveOpenPostings(handle.db, {
+        ...widened,
+        maxRequiredExperienceYears: null,
+      });
+      expect(unlimited.newlyPassedCount).toBe(1);
+      expect(ftsPostingIds(handle.sqlite, "billing")).toEqual(["post-unparsed"]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("parses stale baselined postings in the background sweep too", async () => {
+    const handle = openTestDatabase();
+    try {
+      insertPosting(
+        handle,
+        {
+          id: "post-baselined",
+          title: "Senior Full-Stack Engineer",
+          filterVerdict: "skipped",
+          filterReason: "old rule",
+          baselined: true,
+        },
+        "- 6+ years building web applications",
+      );
+
+      await startBaselinedRefilter({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        rules: makeRules({ targetRoles: ["Full-Stack Engineer"], maxRequiredExperienceYears: 4 }),
+      });
+
+      expect(readPosting(handle, "post-baselined")).toMatchObject({
+        filterVerdict: "skipped",
+        filterReason: "Requires 6+ years of experience; you allow up to 4",
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+        baselined: true,
+      });
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+describe("backfillExperienceRequirements", () => {
+  it("re-decides passed and experience-skipped postings parsed by another version", () => {
+    const handle = openTestDatabase();
+    try {
+      insertProfile(handle, makeRules({ maxRequiredExperienceYears: 4 }));
+      insertPosting(
+        handle,
+        { id: "post-passed-unparsed", skillTagsJson: "[]", skillTagsVersion: SKILL_TAGGER_VERSION },
+        "Build Svelte dashboards.\n- 6+ years of frontend experience",
+      );
+      insertPosting(
+        handle,
+        {
+          id: "post-skipped-old-parser",
+          filterVerdict: "skipped",
+          filterReason: "Requires 9+ years of experience; you allow up to 4",
+          requiredExperienceYears: 9,
+          experienceParserVersion: "0",
+        },
+        "Build Kubernetes services.\n- 3+ years of frontend experience",
+      );
+      insertPosting(
+        handle,
+        { id: "post-title-skipped", filterVerdict: "skipped", filterReason: "Title mismatch" },
+        "- 12+ years of experience",
+      );
+      insertPosting(
+        handle,
+        { id: "post-closed", closedAt: new Date().toISOString(), closedReason: "unseen" },
+        "- 12+ years of experience",
+      );
+
+      expect(backfillExperienceRequirements(handle.db)).toBe(2);
+
+      expect(readPosting(handle, "post-passed-unparsed")).toMatchObject({
+        filterVerdict: "skipped",
+        filterReason: "Requires 6+ years of experience; you allow up to 4",
+        requiredExperienceYears: 6,
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+      });
+      const repassed = readPosting(handle, "post-skipped-old-parser");
+      expect(repassed).toMatchObject({
+        filterVerdict: "passed",
+        filterReason: null,
+        requiredExperienceYears: 3,
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+        skillTagsVersion: SKILL_TAGGER_VERSION,
+      });
+      expect(JSON.parse(repassed?.skillTagsJson ?? "[]")).toContain("kubernetes");
+      expect(ftsPostingIds(handle.sqlite, "Kubernetes")).toEqual(["post-skipped-old-parser"]);
+      expect(ftsPostingIds(handle.sqlite, "Svelte")).toEqual([]);
+      expect(readPosting(handle, "post-title-skipped")?.experienceParserVersion).toBeNull();
+      expect(readPosting(handle, "post-closed")?.experienceParserVersion).toBeNull();
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("does nothing on a second run", () => {
+    const handle = openTestDatabase();
+    try {
+      insertProfile(handle, makeRules({ maxRequiredExperienceYears: 4 }));
+      insertPosting(handle, { id: "post-a" }, "- 2+ years of TypeScript");
+      insertPosting(handle, { id: "post-b" }, "- 10+ years of TypeScript");
+
+      expect(backfillExperienceRequirements(handle.db)).toBe(2);
+      const after = handle.db.select().from(jobPostings).all();
+      const changesBefore = handle.sqlite.prepare("SELECT total_changes() AS n").get();
+
+      expect(backfillExperienceRequirements(handle.db)).toBe(0);
+      expect(handle.db.select().from(jobPostings).all()).toEqual(after);
+      expect(handle.sqlite.prepare("SELECT total_changes() AS n").get()).toEqual(changesBefore);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("finds pending postings through the partial index instead of a table scan", () => {
+    const handle = openTestDatabase();
+    try {
+      const query = selectExperiencePending(handle.db).toSQL();
+      const plan = handle.sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${query.sql}`)
+        .all(...query.params)
+        .map((row) => (row as { detail: string }).detail)
+        .join("\n");
+
+      expect(plan).toContain("idx_job_postings_experience_pending");
     } finally {
       handle.close();
     }

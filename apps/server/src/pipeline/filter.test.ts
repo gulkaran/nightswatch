@@ -13,7 +13,7 @@ function makePosting(
     location: string;
     remotePolicy: string;
     salaryRange: string | null;
-    description: string;
+    requiredExperienceYears: number | null;
   }> = {},
 ) {
   return {
@@ -21,7 +21,7 @@ function makePosting(
     location: "San Francisco, CA",
     remotePolicy: "Hybrid",
     salaryRange: "$240k - $310k + equity",
-    description: "Build TypeScript and React systems.",
+    requiredExperienceYears: null,
     ...overrides,
   };
 }
@@ -387,7 +387,7 @@ describe("evaluatePostingFilter", () => {
 });
 
 describe("compilePostingFilter", () => {
-  it("matches evaluatePostingFilter across rule combinations and postings without descriptions", () => {
+  it("matches evaluatePostingFilter across rule combinations and postings without a requirement", () => {
     const ruleSets = [
       DiscoveryFilterRulesSchema.parse({}),
       makeRules(),
@@ -413,30 +413,35 @@ describe("compilePostingFilter", () => {
         location: "SF, CA",
         remotePolicy: "Hybrid",
         salaryRange: "$210k - $250k",
+        requiredExperienceYears: null,
       },
       {
         title: "Staff Frontend Engineer",
         location: "Remote - Europe Only",
         remotePolicy: "Remote",
         salaryRange: "$240k - $290k",
+        requiredExperienceYears: null,
       },
       {
         title: "Senior Machine-Learning Frontend Engineer",
         location: "San Francisco, CA",
         remotePolicy: "Remote",
         salaryRange: "$260k",
+        requiredExperienceYears: null,
       },
       {
         title: "Frontend Engineer",
         location: "Austin, TX",
         remotePolicy: "Onsite",
         salaryRange: "$140k - $160k",
+        requiredExperienceYears: null,
       },
       {
         title: "Staff Backend Engineer",
         location: "Remote - US",
         remotePolicy: "Remote",
         salaryRange: null,
+        requiredExperienceYears: null,
       },
     ];
 
@@ -479,5 +484,50 @@ describe("discoveryRulesEqual", () => {
     expect(discoveryRulesEqual(base, makeRules({ targetLocations: ["San Francisco"] }))).toBe(
       false,
     );
+    expect(discoveryRulesEqual(base, makeRules({ maxRequiredExperienceYears: 4 }))).toBe(false);
+  });
+});
+
+describe("experience rule", () => {
+  it("skips a posting that requires more years than the limit and says by how much", () => {
+    const rules = makeRules({ maxRequiredExperienceYears: 4 });
+
+    expect(evaluatePostingFilter(makePosting({ requiredExperienceYears: 5 }), rules)).toEqual({
+      verdict: "skipped",
+      reason: "Requires 5+ years of experience; you allow up to 4",
+    });
+    expect(evaluatePostingFilter(makePosting({ requiredExperienceYears: 1.5 }), rules)).toEqual({
+      verdict: "passed",
+      reason: null,
+    });
+    expect(evaluatePostingFilter(makePosting({ requiredExperienceYears: 4.5 }), rules).reason).toBe(
+      "Requires 4.5+ years of experience; you allow up to 4",
+    );
+  });
+
+  it("passes postings at the limit, without a stated requirement, or with no limit set", () => {
+    const limited = makeRules({ maxRequiredExperienceYears: 4 });
+
+    expect(
+      evaluatePostingFilter(makePosting({ requiredExperienceYears: 4 }), limited).verdict,
+    ).toBe("passed");
+    expect(
+      evaluatePostingFilter(makePosting({ requiredExperienceYears: null }), limited).verdict,
+    ).toBe("passed");
+    expect(
+      evaluatePostingFilter(
+        makePosting({ requiredExperienceYears: 20 }),
+        makeRules({ maxRequiredExperienceYears: null }),
+      ).verdict,
+    ).toBe("passed");
+  });
+
+  it("reports any other failing rule first, so only experience skips start with Requires", () => {
+    const result = evaluatePostingFilter(
+      makePosting({ title: "Staff Frontend Intern", requiredExperienceYears: 12 }),
+      makeRules({ maxRequiredExperienceYears: 4 }),
+    );
+
+    expect(result.reason).toBe('Title matches excluded keyword "Intern"');
   });
 });

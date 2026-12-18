@@ -498,8 +498,6 @@ export function updateCandidateProfileSettings(
     github: input.github,
     website: input.website,
     yearsExperience: input.yearsExperience,
-    experienceMinYears: input.experienceMinYears,
-    experienceMaxYears: input.experienceMaxYears,
     salaryCurrency: input.salaryCurrency,
     citizenship: input.citizenship,
     authorizedCountries: input.authorizedCountries,

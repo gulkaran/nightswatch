@@ -13,6 +13,8 @@ import {
   TailoredResumeSchema,
   UpdateDaemonStateRequestSchema,
   UpdateFieldAnswerRequestSchema,
+  defaultMaxRequiredExperienceYears,
+  experienceCeilingYears,
   getApplicationBucket,
   isApplicationReadOnly,
 } from "./index.js";
@@ -83,6 +85,26 @@ describe("getApplicationBucket", () => {
         "closed",
       );
     }
+  });
+});
+
+describe("experienceCeilingYears", () => {
+  it("allows two years of leeway, or half again as much for experienced candidates", () => {
+    const ceilings = [0, 2, 3, 5, 8, 10].map((years) => [years, experienceCeilingYears(years)]);
+    expect(ceilings).toEqual([
+      [0, 2],
+      [2, 4],
+      [3, 5],
+      [5, 7],
+      [8, 12],
+      [10, 15],
+    ]);
+    expect(experienceCeilingYears(2.5)).toBe(4);
+  });
+
+  it("defaults to no limit once the ceiling reaches 15 years", () => {
+    expect(defaultMaxRequiredExperienceYears(9)).toBe(13);
+    expect(defaultMaxRequiredExperienceYears(10)).toBeNull();
   });
 });
 

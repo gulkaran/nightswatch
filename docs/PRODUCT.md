@@ -68,6 +68,8 @@ First-run onboarding collects only the setup required to start discovering jobs.
 2. Upload your base resume to convert it to LaTeX and run initial onboarding research.
 3. Configure your discovery filters.
 
+The discovery filters include **Accept jobs asking for up to N years**, a single slider from 0 to 15+ years. Editing **Your years of experience** prefills it with some leeway: two years over your experience, or half again as much once that is larger. Two years of experience allows up to 4, and 10 years allows any requirement. You can move the slider anywhere, and 15+ accepts any requirement. Nightswatch reads the years each description requires without a model call and skips postings that ask for more. A posting that states no requirement always passes. The parsed requirement never appears on job cards or the job detail. **Settings > Job Discovery** holds the same slider, and editing your years of experience in **Settings > Profile** prefills it again.
+
 Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with 22 starter boards on Greenhouse, Ashby, and Lever plus six company career sites, so you do not pick companies up front.
 
 ## Board catalog
@@ -135,7 +137,7 @@ Settings saves edits automatically. Connection credentials save when you leave t
 
 - **General** controls background work, **Auto Prepare**, **Auto Submit**, time zone, and language.
 - **Profile** stores a single candidate profile in the initial build. It holds contact information, mailing address, conflict-of-interest and demographic preferences, experience, education, skills, portfolio links, work authorization, sponsorship, relocation, availability, salary expectations, supporting documents, and reusable stories. Multiple profiles and multiple base resumes are deferred.
-- **Job Discovery** configures target roles, seniority, locations, remote and hybrid preferences, compensation, polling interval (default 15 minutes), how many days closed postings are kept before deletion (default 7), and optional daily submission cap.
+- **Job Discovery** configures target roles, seniority, the most years of experience a posting may ask for, locations, remote and hybrid preferences, compensation, polling interval (default 15 minutes), how many days closed postings are kept before deletion (default 7), and optional daily submission cap.
 - **Appearance** selects light, dark, or custom themes with SF Pro typography and crisp density.
 - **Notifications** sends Linq alerts when an application enters **Needs Your Input** or Gmail detects a recruiting update. Interviews, assessments, possible offers and application blockers default on. Rejections and messages needing review default off. Raven can answer follow-up questions in the paired private chat.
 - **Providers** manages subscription CLIs (`codex`, `claude`, and `agy` OAuth) behind one provider interface. It displays install status, sign-in status, exact login commands, health checks, and token and run counts without dollar cost estimates. API keys and Ollama are excluded from the initial build.

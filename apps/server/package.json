@@ -21,6 +21,7 @@
     "boards:harvest": "tsx src/cli/boards.ts harvest",
     "boards:snapshot": "tsx src/cli/boards.ts snapshot",
     "submit:dry-run": "tsx src/cli/submit.ts",
+    "experience:audit": "tsx src/cli/experience-audit.ts",
     "skills:import": "tsx src/skills/import-freehire.ts"
   },
   "dependencies": {

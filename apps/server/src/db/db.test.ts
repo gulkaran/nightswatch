@@ -1,14 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DiscoveryFilterRulesSchema } from "@nightswatch/shared";
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
+import { EXPERIENCE_PARSER_VERSION } from "../pipeline/experience.js";
+import { compilePostingFilter } from "../pipeline/filter.js";
+import { backfillExperienceRequirements } from "../pipeline/refilter.js";
 import { getAppSettings } from "../settings/index.js";
 import { listCheckpoints, restoreCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { getSchemaVersion, openDatabase, registerDatabaseFunctions } from "./client.js";
 import { updateFieldAnswerByUser } from "./fields-repo.js";
+import { getCandidateProfile } from "./knowledge-repo.js";
 import { searchKnowledgeDocs } from "./knowledge-search.js";
 import { applyMigrations, resolveMigrationsFolder } from "./migrate.js";
 import { getPostingDescription } from "./posting-storage.js";
@@ -21,7 +26,7 @@ import {
   saveOnboardingResumeSource,
   upsertOnboardingAgentRun,
 } from "./queries.js";
-import { knowledgeDocs, schema } from "./schema.js";
+import { jobPostings, knowledgeDocs, schema } from "./schema.js";
 import { openTestDatabase, seedTestScenario } from "./test-db.js";
 
 const tempDirs: string[] = [];
@@ -184,6 +189,80 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
     }
   });
 
+  it("replaces the experience range with a required experience limit from years of experience", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      registerDatabaseFunctions(sqlite);
+      const dir = resolveMigrationsFolder();
+      for (const file of fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".sql") && name < "0034")
+        .sort()) {
+        sqlite.exec(fs.readFileSync(path.join(dir, file), "utf8"));
+      }
+      const insert = sqlite.prepare(
+        `INSERT INTO candidate_profiles (id,full_name,email,location,summary,work_authorization,target_roles_json,discovery_rules_json,details_json,updated_at)
+         VALUES (?,'Alex','a@example.com','SF','','Authorized','[]',?,?,'2026-12-01')`,
+      );
+      const rules = JSON.stringify({ targetRoles: ["Frontend Engineer"], minSalaryUsd: 150000 });
+      const details = (years?: number) =>
+        JSON.stringify({
+          ...(years === undefined ? {} : { yearsExperience: years }),
+          experienceMinYears: 0,
+          experienceMaxYears: 5,
+          skills: ["React"],
+        });
+      insert.run("none", rules, details());
+      insert.run("junior", rules, details(2));
+      insert.run("fractional", rules, details(2.5));
+      insert.run("senior", rules, details(8));
+      insert.run("veteran", rules, details(10));
+
+      sqlite.exec(fs.readFileSync(path.join(dir, "0034_experience_requirement.sql"), "utf8"));
+
+      const rows = sqlite
+        .prepare<[], { id: string; discovery_rules_json: string; details_json: string }>(
+          "SELECT id, discovery_rules_json, details_json FROM candidate_profiles ORDER BY id",
+        )
+        .all()
+        .map((row) => ({
+          id: row.id,
+          rules: JSON.parse(row.discovery_rules_json),
+          details: JSON.parse(row.details_json),
+        }));
+      expect(rows.map((row) => [row.id, row.rules.maxRequiredExperienceYears])).toEqual([
+        ["fractional", 4],
+        ["junior", 4],
+        ["none", 2],
+        ["senior", 12],
+        ["veteran", null],
+      ]);
+      for (const row of rows) {
+        expect(row.rules).toMatchObject({
+          targetRoles: ["Frontend Engineer"],
+          minSalaryUsd: 150000,
+        });
+        expect(row.details).not.toHaveProperty("experienceMinYears");
+        expect(row.details).not.toHaveProperty("experienceMaxYears");
+        expect(row.details.skills).toEqual(["React"]);
+      }
+
+      const columns = sqlite
+        .prepare<[], { name: string }>("SELECT name FROM pragma_table_info('job_postings')")
+        .all()
+        .map((column) => column.name);
+      expect(columns).toEqual(
+        expect.arrayContaining([
+          "required_experience_years",
+          "required_experience_evidence",
+          "experience_parser_version",
+        ]),
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("migrates legacy v22 job_postings descriptions into zstd sidecar rows and active-only FTS", () => {
     const sqlite = new Database(":memory:");
     try {
@@ -277,6 +356,32 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
 });
 
 describe("Seed scenarios", () => {
+  it("seeds a passed finding and a posting skipped by the experience rule as the filter decides", () => {
+    const handle = openTestDatabase();
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
+      const rules = getCandidateProfile(handle.db)?.discoveryRules;
+      expect(rules?.maxRequiredExperienceYears).toBe(9);
+      const evaluate = compilePostingFilter(DiscoveryFilterRulesSchema.parse(rules));
+
+      for (const id of ["job-supabase-platform-swe", "job-plaid-staff-fe"]) {
+        const row = handle.db.select().from(jobPostings).where(eq(jobPostings.id, id)).get();
+        expect(row?.experienceParserVersion).toBe(EXPERIENCE_PARSER_VERSION);
+        expect(row && evaluate(row)).toEqual({
+          verdict: row?.filterVerdict,
+          reason: row?.filterReason,
+        });
+      }
+      expect(
+        handle.db.select().from(jobPostings).where(eq(jobPostings.id, "job-plaid-staff-fe")).get()
+          ?.filterReason,
+      ).toBe("Requires 12+ years of experience; you allow up to 9");
+      expect(backfillExperienceRequirements(handle.db)).toBe(0);
+    } finally {
+      handle.close();
+    }
+  });
+
   it("seeds every scenario idempotently with valid keyword offsets", () => {
     const handle = openTestDatabase();
     try {

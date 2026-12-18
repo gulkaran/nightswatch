@@ -527,7 +527,7 @@
   background: var(--app-scrollbar-thumb-hover);
 }
 
-/* Dual-thumb range slider inputs (tracks are painted by the wrapper; thumbs stay interactive). */
+/* Range slider inputs (tracks are painted by the wrapper; thumbs stay interactive). */
 .range-slider-thumb {
   pointer-events: none;
   appearance: none;

@@ -1,15 +1,16 @@
-import { ExperienceRangeSlider } from "@/components/onboarding/ExperienceRangeSlider";
+import { ExperienceLimitSlider } from "@/components/onboarding/ExperienceLimitSlider";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
 import type { ProfileFormState } from "@/components/onboarding/types";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { EEO_ETHNICITY_OPTIONS, EEO_GENDER_OPTIONS, EEO_STATUS_OPTIONS } from "@/lib/eeo-options";
-import type {
-  EeoEthnicity,
-  EeoGender,
-  EeoStatus,
-  SalaryCurrency,
-  YesNoUnknown,
+import {
+  type EeoEthnicity,
+  type EeoGender,
+  type EeoStatus,
+  type SalaryCurrency,
+  type YesNoUnknown,
+  defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
 import { ChevronDown } from "lucide-react";
 
@@ -69,6 +70,18 @@ function SegmentedBar<T extends string>({
   );
 }
 
+/** Editing years of experience prefills the experience limit, which the slider can override. */
+export function withYearsExperienceText(text: string): Partial<ProfileFormState> {
+  const years = Number(text);
+  if (text.trim().length === 0 || !Number.isFinite(years) || years < 0) {
+    return { yearsExperienceText: text };
+  }
+  return {
+    yearsExperienceText: text,
+    maxRequiredExperienceYears: defaultMaxRequiredExperienceYears(years),
+  };
+}
+
 export function ExperienceLogisticsStep({
   form,
   onChange,
@@ -94,7 +107,7 @@ export function ExperienceLogisticsStep({
             variant="glass"
             size="lg"
             value={form.yearsExperienceText}
-            onChange={(event) => onChange({ yearsExperienceText: event.target.value })}
+            onChange={(event) => onChange(withYearsExperienceText(event.target.value))}
             placeholder="3"
           />
         </div>
@@ -146,12 +159,9 @@ export function ExperienceLogisticsStep({
         </div>
       </div>
 
-      <ExperienceRangeSlider
-        minYears={form.experienceMinYears}
-        maxYears={form.experienceMaxYears}
-        onChange={({ minYears, maxYears }) =>
-          onChange({ experienceMinYears: minYears, experienceMaxYears: maxYears })
-        }
+      <ExperienceLimitSlider
+        maxYears={form.maxRequiredExperienceYears}
+        onChange={(maxRequiredExperienceYears) => onChange({ maxRequiredExperienceYears })}
       />
 
       <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">

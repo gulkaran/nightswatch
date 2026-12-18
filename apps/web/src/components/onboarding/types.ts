@@ -14,8 +14,8 @@ export interface ProfileFormState {
   github: string;
   website: string;
   yearsExperienceText: string;
-  experienceMinYears: number;
-  experienceMaxYears: number | null;
+  /** The most years of experience a posting may ask for, or null for any. */
+  maxRequiredExperienceYears: number | null;
   minSalaryText: string;
   salaryCurrency: SalaryCurrency;
   targetRoles: string[];

@@ -17,6 +17,7 @@ import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { resetStagePrompt, updateAppSettings, upsertStagePrompt } from "../settings/index.js";
+import { EXPERIENCE_PARSER_VERSION } from "./experience.js";
 import {
   ingestJobByUrl,
   runBoardPoll,
@@ -816,6 +817,70 @@ describe("board catalog polling", () => {
       );
       expect(row?.baselined).toBe(true);
       expect(getMissionControl(handle.db).findings).toEqual([]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("parses each posting's experience requirement before filtering, including late bodies", async () => {
+    const handle = openTestDatabase();
+    try {
+      // The onboarded profile has 6 years of experience and allows up to 9.
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+      let jobs = [] as ReturnType<typeof stripeJob>[];
+      const fetchImpl = (async () =>
+        new Response(JSON.stringify({ jobs }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+      // An empty first sync, so later postings are new rather than baselined backlog.
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+
+      jobs = [
+        stripeJob(601, "<ul><li>12+ years of software engineering experience</li></ul>"),
+        stripeJob(602, "<p>Requirements</p><ul><li>3+ years of TypeScript</li></ul>"),
+        stripeJob(603, ""),
+      ];
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      const byExternalId = () =>
+        new Map(
+          handle.db
+            .select()
+            .from(jobPostings)
+            .all()
+            .map((row) => [row.externalId, row]),
+        );
+
+      let rows = byExternalId();
+      expect(rows.get("601")).toMatchObject({
+        filterVerdict: "skipped",
+        filterReason: "Requires 12+ years of experience; you allow up to 9",
+        requiredExperienceYears: 12,
+        requiredExperienceEvidence: "12+ years of software engineering experience",
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+      });
+      expect(rows.get("602")).toMatchObject({
+        filterVerdict: "passed",
+        requiredExperienceYears: 3,
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+      });
+      expect(rows.get("603")).toMatchObject({
+        filterVerdict: "passed",
+        requiredExperienceYears: null,
+        experienceParserVersion: EXPERIENCE_PARSER_VERSION,
+      });
+
+      jobs = [stripeJob(603, "<ul><li>10+ years building payment systems</li></ul>")];
+      await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      rows = byExternalId();
+      expect(rows.get("603")).toMatchObject({
+        filterVerdict: "skipped",
+        filterReason: "Requires 10+ years of experience; you allow up to 9",
+        requiredExperienceYears: 10,
+      });
+      expect(getMissionControl(handle.db).findings).toHaveLength(1);
     } finally {
       handle.close();
     }
