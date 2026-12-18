@@ -298,6 +298,10 @@ export function ResumeSection() {
                   : null
             }
             onCommitted={highlightTurn}
+            onShowLastEdit={() => {
+              setActiveTab("diff");
+              setDiffAgainst("last_edit");
+            }}
           />
         </div>
       ) : null}

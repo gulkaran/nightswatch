@@ -53,6 +53,8 @@ export interface ResumeComposerProps {
   /** Why the composer cannot send right now, or null when it can. */
   disabledReason: string | null;
   onCommitted: (turn: ResumeChatTurn) => void;
+  /** Opens the Diff against the resume before the latest turn. */
+  onShowLastEdit: () => void;
 }
 
 export function ResumeComposer(props: ResumeComposerProps) {
@@ -131,7 +133,14 @@ export function ResumeComposer(props: ResumeComposerProps) {
       }}
     >
       {expanded && (state.turn.kind !== "idle" || props.turns.length > 0) ? (
-        <ComposerPanel turn={state.turn} turns={props.turns} />
+        <ComposerPanel
+          turn={state.turn}
+          turns={props.turns}
+          onShowLastEdit={() => {
+            dispatch({ type: "collapse" });
+            props.onShowLastEdit();
+          }}
+        />
       ) : null}
       <ComposerPill
         state={state}
@@ -325,7 +334,15 @@ function AttachmentChip({
   );
 }
 
-function ComposerPanel({ turn, turns }: { turn: ComposerTurn; turns: ResumeChatTurn[] }) {
+function ComposerPanel({
+  turn,
+  turns,
+  onShowLastEdit,
+}: {
+  turn: ComposerTurn;
+  turns: ResumeChatTurn[];
+  onShowLastEdit: () => void;
+}) {
   const latest = turn.kind === "idle" ? turns.at(-1) : undefined;
   const earlier = latest ? turns.slice(0, -1) : turns;
 
@@ -355,7 +372,7 @@ function ComposerPanel({ turn, turns }: { turn: ComposerTurn; turns: ResumeChatT
       ) : latest ? (
         <div className="space-y-2.5">
           <InstructionBubble instruction={latest.instruction} attachments={latest.attachments} />
-          <TurnReply turn={latest} />
+          <TurnReply turn={latest} onShowChanges={onShowLastEdit} />
         </div>
       ) : null}
     </section>
@@ -428,15 +445,30 @@ function ThinkingState({
   );
 }
 
-function TurnReply({ turn }: { turn: ResumeChatTurn }) {
+const changeChip =
+  "inline-flex items-center rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-2xs font-medium text-muted-foreground";
+
+function TurnReply({ turn, onShowChanges }: { turn: ResumeChatTurn; onShowChanges: () => void }) {
   return (
     <div className="flex items-start gap-2">
       <ThinkingGridIcon state="done" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <p className="text-[13px] leading-5 text-foreground">{turn.reply || "Done."}</p>
-        <span className="inline-flex items-center rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-2xs font-medium text-muted-foreground">
-          {turn.changes.length === 0 ? "No changes" : countOf(turn.changes.length, "change")}
-        </span>
+        {turn.changes.length === 0 ? (
+          <span className={changeChip}>No changes</span>
+        ) : (
+          <button
+            type="button"
+            title="Show this edit in the Diff"
+            onClick={onShowChanges}
+            className={cn(
+              changeChip,
+              "cursor-pointer transition-colors hover:border-ring/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+          >
+            {countOf(turn.changes.length, "change")}
+          </button>
+        )}
       </div>
     </div>
   );

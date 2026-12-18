@@ -286,6 +286,22 @@ it("switches the diff between the base and the last edit", async () => {
   }
 });
 
+it("jumps from the composer's change count to the diff against the last edit", async () => {
+  const view = await mountResume([detail({ tailored: true, turns: [lastEditTurn()] })]);
+  try {
+    await view.click("PDF");
+    expect(view.diffText()).toBeUndefined();
+    const textarea = view.container.querySelector("textarea");
+    await act(async () => textarea?.focus());
+    await view.click("1 change");
+    expect(view.button("Diff")?.getAttribute("aria-selected")).toBe("true");
+    expect(view.button("vs last edit")?.getAttribute("aria-pressed")).toBe("true");
+    expect(view.diffText()).toContain("shared");
+  } finally {
+    view.unmount();
+  }
+});
+
 it("compares against the base again on another application", async () => {
   const view = await mountResume([
     detail({ tailored: true, turns: [lastEditTurn()] }),
