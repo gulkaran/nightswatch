@@ -143,6 +143,14 @@ async function pressKey(key: string, options: KeyboardEventInit = {}) {
   });
 }
 
+/** Answers the pending request and lets React Query deliver its batched cache notifications. */
+async function settle(response: Response) {
+  await act(async () => {
+    respond(response);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -185,7 +193,7 @@ it("sends on Enter, shows the running turn, then the reply and its change count"
       updatedAt: LATER,
     },
   };
-  await act(async () => respond(json(200, response)));
+  await settle(json(200, response));
   await render([committed]);
 
   expect(onCommitted).toHaveBeenCalledWith(committed);
@@ -196,11 +204,44 @@ it("sends on Enter, shows the running turn, then the reply and its change count"
   expect(panel()?.textContent).toContain("1 change");
 });
 
+it("picks a running turn back up after the composer remounts mid-turn", async () => {
+  await render();
+  await type("Tighten the editor bullet.");
+  await pressKey("Enter");
+  act(() => root.unmount());
+  root = createRoot(container);
+
+  await render();
+  expect(panel()?.textContent).toContain("Tighten the editor bullet.");
+  expect(panel()?.textContent).toMatch(/Working for/);
+
+  const committed = turn("turn-1", "Tighten the editor bullet.", "Tightened the editor bullet.");
+  await settle(
+    json(200, {
+      turn: committed,
+      tailoredResume: {
+        id: "tr-1",
+        applicationId: "app-1",
+        latexSource: "",
+        pdfPath: null,
+        resumeJson: resume("Built the collaborative editor"),
+        baseResumeJson: resume("Built the editor"),
+        diffHunks: committed.changes,
+        updatedAt: LATER,
+      },
+    }),
+  );
+  await render([committed]);
+
+  expect(onCommitted).toHaveBeenCalledWith(committed);
+  expect(panel()?.textContent).toContain("Tightened the editor bullet.");
+});
+
 it("restores the instruction with a one-line error when the resume went stale", async () => {
   await render();
   await type("Shorten the summary.");
   await pressKey("Enter");
-  await act(async () => respond(json(409, { error: "Resume changed", code: "stale" })));
+  await settle(json(409, { error: "Resume changed", code: "stale" }));
 
   expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe(
     "The resume changed since it loaded. It is reloaded now, so send again.",

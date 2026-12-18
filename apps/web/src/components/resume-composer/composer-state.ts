@@ -33,6 +33,12 @@ export type ComposerAction =
   | { type: "attachment_added"; attachment: ResumeChatAttachment }
   | { type: "attachment_removed"; index: number }
   | { type: "submitted"; startedAt: number }
+  | {
+      type: "resumed";
+      instruction: string;
+      attachments: ResumeChatAttachment[];
+      startedAt: number;
+    }
   | { type: "progress"; trace: TailorTraceSnapshot }
   | { type: "succeeded" }
   | { type: "failed"; error: string }
@@ -75,6 +81,22 @@ export function composerReducer(state: ComposerState, action: ComposerAction): C
         panel: "expanded",
         draft: "",
         attachments: [],
+      };
+    case "resumed":
+      // A turn sent before the composer remounted is still in flight.
+      if (state.turn.kind === "running") {
+        return state;
+      }
+      return {
+        ...state,
+        turn: {
+          kind: "running",
+          instruction: action.instruction,
+          attachments: action.attachments,
+          startedAt: action.startedAt,
+          trace: null,
+        },
+        panel: "expanded",
       };
     case "progress":
       return state.turn.kind === "running"

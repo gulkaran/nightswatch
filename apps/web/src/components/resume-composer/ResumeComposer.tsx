@@ -58,6 +58,7 @@ export function ResumeComposer(props: ResumeComposerProps) {
   const { state, dispatch, submit } = useResumeComposer(
     props.applicationId,
     props.expectedUpdatedAt,
+    props.onCommitted,
   );
   const [pickedModel, setPickedModel] = useState<ModelPickerValue | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -97,7 +98,7 @@ export function ResumeComposer(props: ResumeComposerProps) {
 
   const send = () => {
     setAttachError(null);
-    submit(model, props.onCommitted);
+    submit(model);
   };
 
   const handleFiles = async (event: ChangeEvent<HTMLInputElement>) => {

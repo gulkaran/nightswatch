@@ -12,8 +12,8 @@ import type {
   ResumeChatTurn,
   ThinkingLevel,
 } from "@nightswatch/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useReducer } from "react";
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useReducer, useRef } from "react";
 import { canSubmit, composerReducer, initialComposerState } from "./composer-state";
 
 export const resumeChatMutationKey = (applicationId: string) =>
@@ -53,9 +53,15 @@ export function applyCommittedTurn(
   };
 }
 
-export function useResumeComposer(applicationId: string, expectedUpdatedAt: string) {
+export function useResumeComposer(
+  applicationId: string,
+  expectedUpdatedAt: string,
+  onCommitted: (turn: ResumeChatTurn) => void,
+) {
   const queryClient = useQueryClient();
   const [state, dispatch] = useReducer(composerReducer, initialComposerState);
+  const onCommittedRef = useRef(onCommitted);
+  onCommittedRef.current = onCommitted;
 
   useEffect(
     () =>
@@ -70,17 +76,57 @@ export function useResumeComposer(applicationId: string, expectedUpdatedAt: stri
   const mutation = useMutation({
     mutationKey: resumeChatMutationKey(applicationId),
     mutationFn: (request: ResumeChatRequest) => sendResumeChat(applicationId, request),
+    // Mutation-level callbacks run even if the composer unmounted mid-turn.
     onSuccess: (response) => {
       queryClient.setQueryData<ApplicationDetail>(queryKeys.application(applicationId), (prev) =>
         prev ? applyCommittedTurn(prev, response) : prev,
       );
     },
+    onError: (error) => {
+      if (resumeChatConflictCode(error) === "stale") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
+      }
+    },
   });
 
-  const submit = (
-    target: ComposerModelTarget | null,
-    onCommitted: (turn: ResumeChatTurn) => void,
-  ) => {
+  // The mutation cache outlives this component, so it is the source of truth for the turn in
+  // flight: a composer that remounts mid-turn picks the turn back up and sees it settle.
+  const latest = useMutationState({
+    filters: { mutationKey: resumeChatMutationKey(applicationId) },
+    select: (entry) => entry.state,
+  }).at(-1);
+  const settledAt = useRef<number | null>(null);
+  const turnKind = state.turn.kind;
+
+  useEffect(() => {
+    if (!latest) {
+      return;
+    }
+    const request = latest.variables as ResumeChatRequest | undefined;
+    if (latest.status === "pending") {
+      if (turnKind !== "running" && request) {
+        dispatch({
+          type: "resumed",
+          instruction: request.instruction,
+          attachments: request.attachments ?? [],
+          startedAt: latest.submittedAt,
+        });
+      }
+      return;
+    }
+    if (turnKind !== "running" || settledAt.current === latest.submittedAt) {
+      return;
+    }
+    settledAt.current = latest.submittedAt;
+    if (latest.status === "success") {
+      dispatch({ type: "succeeded" });
+      onCommittedRef.current((latest.data as ResumeChatResponse).turn);
+    } else if (latest.status === "error") {
+      dispatch({ type: "failed", error: describeTurnError(latest.error) });
+    }
+  }, [latest, turnKind]);
+
+  const submit = (target: ComposerModelTarget | null) => {
     if (!canSubmit(state)) {
       return;
     }
@@ -91,18 +137,7 @@ export function useResumeComposer(applicationId: string, expectedUpdatedAt: stri
       ...target,
     };
     dispatch({ type: "submitted", startedAt: Date.now() });
-    mutation.mutate(request, {
-      onSuccess: (response) => {
-        dispatch({ type: "succeeded" });
-        onCommitted(response.turn);
-      },
-      onError: (error) => {
-        if (resumeChatConflictCode(error) === "stale") {
-          void queryClient.invalidateQueries({ queryKey: queryKeys.application(applicationId) });
-        }
-        dispatch({ type: "failed", error: describeTurnError(error) });
-      },
-    });
+    mutation.mutate(request);
   };
 
   return { state, dispatch, submit };
