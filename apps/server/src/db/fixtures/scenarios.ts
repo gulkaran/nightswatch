@@ -562,7 +562,7 @@ function buildStripeBundle(): {
   const resume = buildSeedTailoredResume({
     id: "res-stripe-staff-fe",
     applicationId: application.id,
-    pdfPath: "artifacts/resumes/app-stripe-staff-fe.pdf",
+    pdfPath: "resumes/app-stripe-staff-fe/Alex-Rivera-Resume.pdf",
     updatedAt: "2026-04-15T18:35:00.000Z",
     ops: [
       {
@@ -1005,7 +1005,7 @@ function buildVercelBundle(): {
   const resume = buildSeedTailoredResume({
     id: "res-vercel-design-eng",
     applicationId: application.id,
-    pdfPath: "artifacts/resumes/app-vercel-design-eng.pdf",
+    pdfPath: "resumes/app-vercel-design-eng/Alex-Rivera-Resume.pdf",
     updatedAt: "2026-04-15T18:40:00.000Z",
     ops: [
       {
@@ -1148,7 +1148,7 @@ function buildAnthropicBundle(): {
   const resume = buildSeedTailoredResume({
     id: "res-anthropic-fs",
     applicationId: application.id,
-    pdfPath: "artifacts/resumes/app-anthropic-fs.pdf",
+    pdfPath: "resumes/app-anthropic-fs/Alex-Rivera-Resume.pdf",
     updatedAt: "2026-04-12T11:00:00.000Z",
     ops: [
       {
@@ -1467,7 +1467,7 @@ function buildManualApprovalBundle(options: {
   const resume = buildSeedTailoredResume({
     id: `res-${options.idSuffix}`,
     applicationId,
-    pdfPath: `artifacts/resumes/app-${options.idSuffix}.pdf`,
+    pdfPath: `resumes/app-${options.idSuffix}/Alex-Rivera-Resume.pdf`,
     updatedAt: options.updatedAt,
     ops: [
       {

@@ -333,7 +333,7 @@ describe("Submit Runner", () => {
     const harness = createHarness({
       page: { observedOverrides: { email: normalizedEmail } },
     });
-    const resume = path.join(harness.dataDir, "artifacts/resumes", `${WORKABLE.app}.pdf`);
+    const resume = path.join(harness.dataDir, "resumes", WORKABLE.app, "Alex-Rivera-Resume.pdf");
     fs.mkdirSync(path.dirname(resume), { recursive: true });
     fs.writeFileSync(resume, "%PDF-1.4\n");
     const res = await harness.submit(WORKABLE.app);

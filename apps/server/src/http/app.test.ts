@@ -743,6 +743,9 @@ describe("HTTP API & SSE", () => {
       const pdfRes = await app.request("/api/applications/app-linear-senior-pe/resume.pdf");
       expect(pdfRes.status).toBe(200);
       expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+      expect(pdfRes.headers.get("content-disposition")).toBe(
+        'inline; filename="Alex-Rivera-Resume.pdf"',
+      );
       const received = Buffer.from(await pdfRes.arrayBuffer());
       expect(received.equals(pdfBytes)).toBe(true);
     } finally {
@@ -1885,7 +1888,7 @@ describe("Resume Composer turns", () => {
       await harness.app.drainQueues();
       harness.handle.close();
     };
-    return { ...harness, events, detail, send, close, compiles: () => compiles };
+    return { ...harness, dataDir, events, detail, send, close, compiles: () => compiles };
   }
 
   function bulletText(doc: ResumeJson | null | undefined, id: string): string | undefined {
@@ -1916,6 +1919,9 @@ describe("Resume Composer turns", () => {
       expect(bulletText(body.turn.beforeResumeJson, "b4")).toBe(b4Before);
       expect(bulletText(body.tailoredResume.resumeJson, "b4")).toBe(b4After);
       expect(body.tailoredResume.updatedAt).not.toBe(expectedUpdatedAt);
+      expect(body.tailoredResume.pdfPath).toBe(
+        path.join(h.dataDir, "resumes", appId, "Alex-Rivera-Resume.pdf"),
+      );
       expect(body.tailoredResume.diffHunks).toContainEqual(
         expect.objectContaining({ targetId: "b4", after: plain(b4After) }),
       );

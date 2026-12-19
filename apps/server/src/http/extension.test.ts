@@ -136,7 +136,7 @@ function createHarness(
   eventBus.subscribe((event) => events.push(event));
 
   const writeResumePdf = (applicationId: string) => {
-    const file = path.join(dataDir, "artifacts", "resumes", `${applicationId}.pdf`);
+    const file = path.join(dataDir, "resumes", applicationId, "Alex-Rivera-Resume.pdf");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, buildTestPdf([[{ x: 72, y: 720, text: "Alex Rivera" }]]));
   };
