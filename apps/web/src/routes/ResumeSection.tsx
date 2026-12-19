@@ -16,6 +16,7 @@ import {
   Activity,
   AlertCircle,
   FileText,
+  FolderOpen,
   GitCompare,
   Lock,
   Redo2,
@@ -146,6 +147,8 @@ export function ResumeSection() {
 
   const showLiveTrace = isTailoringRunning || (activeTrace?.status === "failed" && !tailoredResume);
   const view = activeTab === "trace" && !activeTrace ? "diff" : activeTab;
+  const pdfPath = tailoredResume?.pdfPath;
+  const desktop = window.nightswatchDesktop;
   const traceShowsFailureBanner =
     (showLiveTrace || view === "trace") &&
     activeTrace?.status === "failed" &&
@@ -245,6 +248,12 @@ export function ResumeSection() {
                 hasEdits={lastTurn !== undefined}
                 onChange={setDiffAgainst}
               />
+            ) : null}
+            {view === "pdf" && pdfPath && desktop?.revealFile ? (
+              <Button variant="outline" size="sm" onClick={() => desktop.revealFile?.(pdfPath)}>
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                Show in Finder
+              </Button>
             ) : null}
           </div>
 

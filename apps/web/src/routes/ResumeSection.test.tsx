@@ -57,6 +57,7 @@ function detail(options: {
   readOnly?: boolean;
   id?: string;
   turns?: ResumeChatTurn[];
+  pdfPath?: string;
 }): ApplicationDetail {
   return {
     application: {
@@ -105,7 +106,7 @@ function detail(options: {
           id: "tr-1",
           applicationId: "app-1",
           latexSource: "",
-          pdfPath: null,
+          pdfPath: options.pdfPath ?? null,
           resumeJson: resume("Built the collaborative editor"),
           baseResumeJson: resume("Built the editor"),
           diffHunks: [],
@@ -315,5 +316,36 @@ it("compares against the base again on another application", async () => {
     expect(view.button("vs base")?.getAttribute("aria-pressed")).toBe("true");
   } finally {
     view.unmount();
+  }
+});
+
+it("reveals the resume PDF in Finder only where the desktop app can", async () => {
+  const pdfPath = "/Users/alex/Nightswatch/data/resumes/app-1/Alex-Rivera-Resume.pdf";
+  const browser = await mountResume([detail({ tailored: true, pdfPath })]);
+  try {
+    await browser.click("PDF");
+    expect(browser.button("Show in Finder")).toBeUndefined();
+  } finally {
+    browser.unmount();
+  }
+
+  const revealFile = vi.fn();
+  window.nightswatchDesktop = {
+    getUpdateState: async () => ({ kind: "disabled" }),
+    onUpdateState: () => () => {},
+    installUpdate: vi.fn(),
+    setAttention: vi.fn(),
+    onOpenApplication: () => () => {},
+    revealFile,
+  };
+  const desktop = await mountResume([detail({ tailored: true, pdfPath })]);
+  try {
+    expect(desktop.button("Show in Finder")).toBeUndefined();
+    await desktop.click("PDF");
+    await desktop.click("Show in Finder");
+    expect(revealFile).toHaveBeenCalledWith(pdfPath);
+  } finally {
+    desktop.unmount();
+    window.nightswatchDesktop = undefined;
   }
 });

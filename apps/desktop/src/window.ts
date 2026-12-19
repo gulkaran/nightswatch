@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolve, sep } from "node:path";
 import { webUrl } from "./connection";
 
 export function partition(origin: string) {
@@ -15,4 +16,11 @@ export function focusWindow(win: Electron.BrowserWindow) {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+/** The absolute path a window asked to reveal, or null unless it lies inside `dir`. */
+export function revealablePath(dir: string, input: unknown) {
+  if (typeof input !== "string") return null;
+  const target = resolve(input);
+  return target.startsWith(resolve(dir) + sep) ? target : null;
 }
