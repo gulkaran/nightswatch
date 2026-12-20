@@ -84,7 +84,7 @@ export function SchedulesSettingsPage({
   };
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-4">
       <SettingsSection title="Night Mode">
         <SettingsRow label="Poll only inside windows">
           <SettingsToggle
@@ -480,7 +480,7 @@ export function ConnectionsSettingsPage({
     onUpdateSettings({ connections: { gmail: update(gmail) } });
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-4">
       <GmailConnectionSection
         gmail={gmail}
         appPasswordSaved={connectionSecrets.gmail_app_password}

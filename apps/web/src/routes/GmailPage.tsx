@@ -180,7 +180,7 @@ function MessageList({
           const thread = BigInt(message.threadId).toString(16);
           return (
             <li key={message.id}>
-              <div className="flex items-center gap-2 rounded-xl py-2 pl-1 pr-1 text-[13px] transition-colors hover:bg-accent/70 focus-within:bg-accent/50 @lg:gap-3 @lg:pl-3">
+              <div className="flex items-center gap-2 rounded-xl py-2 pl-1 pr-1 text-[13px] hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.04] @lg:gap-3 @lg:pl-3">
                 {app ? (
                   <Link
                     to="/apps/$id"

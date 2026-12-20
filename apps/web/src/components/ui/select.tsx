@@ -139,7 +139,7 @@ export function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pr-7 pl-2 text-xs text-foreground outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
+        "relative flex w-full cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pr-7 pl-2 text-xs text-foreground outline-none focus:bg-foreground/[0.07] focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
         className,
       )}
       {...props}

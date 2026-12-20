@@ -1,4 +1,5 @@
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
+import { SETTINGS_CARD_CLASS } from "@/components/settings/SettingsPrimitives";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -116,7 +117,7 @@ function UsageChart({
   return (
     <section
       aria-label="Usage over time"
-      className="grid gap-5 @2xl:grid-cols-[10rem_1fr] @2xl:gap-10"
+      className={cn(SETTINGS_CARD_CLASS, "grid gap-5 @2xl:grid-cols-[10rem_1fr] @2xl:gap-10")}
     >
       <div className="grid grid-cols-3 gap-1 @2xl:grid-cols-1">
         {metrics.map(([key, label]) => (
@@ -239,7 +240,7 @@ const providerColors: Record<CliProvider, string> = {
 function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
   const peak = Math.max(0, ...stages.map((stage) => stage.costUsd));
   return (
-    <section>
+    <section className={SETTINGS_CARD_CLASS}>
       <h2 className="mb-3 text-sm font-semibold">By stage</h2>
       {peak > 0 && (
         <p className="mb-2 text-[13px] text-muted-foreground">
@@ -326,7 +327,7 @@ function PlanBalances() {
     refetchInterval: 60_000,
   });
   return (
-    <section className="space-y-4 text-xs">
+    <section className={cn(SETTINGS_CARD_CLASS, "space-y-4 self-start text-xs")}>
       <h2 className="text-sm font-semibold">Remaining by plan</h2>
       {plans.isPending ? (
         <Skeleton className="h-28" />
@@ -392,7 +393,7 @@ export function UsagePage() {
   const [range, setRange] = useState<UsageRange>("7d");
   const usage = useQuery({ queryKey: queryKeys.usage(range), queryFn: () => fetchUsage(range) });
   return (
-    <div className="@container mx-auto max-w-5xl space-y-9 px-4 py-8 tabular-nums sm:px-6 sm:py-12">
+    <div className="@container mx-auto max-w-5xl space-y-4 px-4 py-8 tabular-nums sm:px-6 sm:py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[22px] font-semibold tracking-tight">Usage</h1>
         <div className="flex gap-1">
@@ -418,7 +419,7 @@ export function UsagePage() {
           Retry usage
         </Button>
       )}
-      <div className="grid gap-9 @3xl:grid-cols-[1.25fr_1fr] @3xl:gap-14">
+      <div className="grid gap-4 @3xl:grid-cols-[1.25fr_1fr]">
         {usage.data && <StageBreakdown stages={usage.data.stages} />}
         <PlanBalances />
       </div>

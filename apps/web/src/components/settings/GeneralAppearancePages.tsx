@@ -63,7 +63,7 @@ function AutoPrepareWarningDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/25 p-4 dark:bg-black/50"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onCancel();

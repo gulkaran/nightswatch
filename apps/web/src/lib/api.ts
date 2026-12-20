@@ -208,7 +208,8 @@ export const queryKeys = {
   notifications: ["notifications"] as const,
   pairedExtensions: ["paired-extensions"] as const,
   boardsSummary: ["boards-summary"] as const,
-  boards: (filters: { q: string; status?: BoardStatus }) => ["boards", filters] as const,
+  boards: (filters: { q: string; status?: BoardStatus; limit: number }) =>
+    ["boards", filters] as const,
   application: (id: string) => ["application", id] as const,
   tailorTrace: (id: string) => ["tailor-trace", id] as const,
 };

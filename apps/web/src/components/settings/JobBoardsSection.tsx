@@ -9,6 +9,7 @@ import {
   startBoardHarvest,
   updateBoardStatus,
 } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
 import { formatRelativeTime } from "@nightswatch/shared";
 import {
@@ -19,12 +20,14 @@ import {
   type BoardStatus,
   SOURCE_REGISTRY,
 } from "@nightswatch/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Radar } from "lucide-react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, Plus, Radar } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 
-const LIST_LIMIT = 50;
+/** Boards shown before the user asks for more, and how many each "Show more" adds. */
+const FIRST_PAGE = 5;
+const PAGE_STEP = 20;
 const NUMBER = new Intl.NumberFormat("en-US");
 
 const SOURCE_OPTIONS = AtsSourceIdSchema.options.map((source) => ({
@@ -128,16 +131,28 @@ function boardHealth(board: Board): string | null {
   return board.lastPostingCount === null ? null : `${board.lastPostingCount} open postings`;
 }
 
+/** A source count, dimmed at zero so the nonzero ones stand out. */
+function CountCell({ value }: { value: number }) {
+  return (
+    <td className={cn("px-3 py-1.5 text-right", value === 0 && "text-muted-foreground/60")}>
+      {NUMBER.format(value)}
+    </td>
+  );
+}
+
 export function JobBoardsSection() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | BoardStatus>("all");
   const [newBoard, setNewBoard] = useState("");
   const [newBoardSource, setNewBoardSource] = useState<AtsSourceId>("greenhouse");
+  const [limit, setLimit] = useState(FIRST_PAGE);
+  const [showAllSources, setShowAllSources] = useState(false);
   const debouncedSearch = useDebounced(search.trim(), 250);
   const listFilters = {
     q: debouncedSearch,
     status: statusFilter === "all" ? undefined : statusFilter,
+    limit,
   };
 
   const summaryQuery = useQuery({
@@ -148,7 +163,9 @@ export function JobBoardsSection() {
   });
   const boardsQuery = useQuery({
     queryKey: queryKeys.boards(listFilters),
-    queryFn: () => fetchBoards({ ...listFilters, limit: LIST_LIMIT }),
+    queryFn: () => fetchBoards(listFilters),
+    // Keep the current rows on screen while the next search or page loads.
+    placeholderData: keepPreviousData,
   });
 
   const harvest = summaryQuery.data?.latestHarvest ?? null;
@@ -200,6 +217,9 @@ export function JobBoardsSection() {
   };
 
   const isUrl = /^https?:\/\//i.test(newBoard.trim());
+  // Largest sources first, so the collapsed table shows where the catalog actually is.
+  const sources = [...(summaryQuery.data?.sources ?? [])].sort((a, b) => b.active - a.active);
+  const visibleSources = showAllSources ? sources : sources.slice(0, FIRST_PAGE);
   const boards = boardsQuery.data?.boards ?? [];
   const total = boardsQuery.data?.total ?? 0;
 
@@ -219,29 +239,43 @@ export function JobBoardsSection() {
       }
     >
       <div className="flex flex-col gap-5">
-        <div className="overflow-x-auto py-1">
+        <div className="overflow-x-auto rounded-lg border border-border">
           <table className="w-full text-xs" aria-label="Board counts by source">
-            <thead className="text-muted-foreground">
+            <thead className="bg-muted/60 text-muted-foreground">
               <tr>
-                <th className="pb-1.5 text-left font-medium">Source</th>
-                <th className="pb-1.5 text-right font-medium">Active</th>
-                <th className="pb-1.5 text-right font-medium">Cooling down</th>
-                <th className="pb-1.5 text-right font-medium">Paused</th>
-                <th className="pb-1.5 text-right font-medium">Retired</th>
+                <th className="px-3 py-2 text-left font-medium">Source</th>
+                <th className="px-3 py-2 text-right font-medium">Active</th>
+                <th className="px-3 py-2 text-right font-medium">Cooling down</th>
+                <th className="px-3 py-2 text-right font-medium">Paused</th>
+                <th className="px-3 py-2 text-right font-medium">Retired</th>
               </tr>
             </thead>
-            <tbody className="tabular-nums text-foreground">
-              {(summaryQuery.data?.sources ?? []).map((counts) => (
+            <tbody className="divide-y divide-border tabular-nums text-foreground">
+              {visibleSources.map((counts) => (
                 <tr key={counts.source}>
-                  <td className="py-0.5">{SOURCE_REGISTRY[counts.source].label}</td>
-                  <td className="py-0.5 text-right">{NUMBER.format(counts.active)}</td>
-                  <td className="py-0.5 text-right">{NUMBER.format(counts.coolingDown)}</td>
-                  <td className="py-0.5 text-right">{NUMBER.format(counts.paused)}</td>
-                  <td className="py-0.5 text-right">{NUMBER.format(counts.retired)}</td>
+                  <td className="px-3 py-1.5">{SOURCE_REGISTRY[counts.source].label}</td>
+                  <CountCell value={counts.active} />
+                  <CountCell value={counts.coolingDown} />
+                  <CountCell value={counts.paused} />
+                  <CountCell value={counts.retired} />
                 </tr>
               ))}
             </tbody>
           </table>
+          {sources.length > FIRST_PAGE ? (
+            <button
+              type="button"
+              aria-expanded={showAllSources}
+              onClick={() => setShowAllSources((current) => !current)}
+              className="flex w-full cursor-pointer items-center justify-center gap-1 border-t border-border py-1.5 text-2xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+            >
+              <ChevronDown
+                className={cn("h-3 w-3 transition-transform", showAllSources && "rotate-180")}
+                aria-hidden="true"
+              />
+              {showAllSources ? "Show fewer sources" : `Show all ${sources.length} sources`}
+            </button>
+          ) : null}
         </div>
 
         <div className="space-y-1">
@@ -297,7 +331,10 @@ export function JobBoardsSection() {
               type="search"
               aria-label="Search boards"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setLimit(FIRST_PAGE);
+              }}
               placeholder="Search by company or token"
               className="min-w-0 flex-1"
             />
@@ -305,14 +342,28 @@ export function JobBoardsSection() {
               ariaLabel="Filter boards by status"
               value={statusFilter}
               options={STATUS_FILTERS}
-              onChange={(value) => setStatusFilter(value as "all" | BoardStatus)}
+              onChange={(value) => {
+                setStatusFilter(value as "all" | BoardStatus);
+                setLimit(FIRST_PAGE);
+              }}
             />
           </div>
-          <ul className="flex flex-col" aria-label="Boards">
+          <ul
+            className={cn(
+              "flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border transition-opacity",
+              boards.length === 0 && "hidden",
+              boardsQuery.isPlaceholderData && "opacity-60",
+            )}
+            aria-label="Boards"
+            aria-busy={boardsQuery.isFetching}
+          >
             {boards.map((board) => {
               const health = boardHealth(board);
               return (
-                <li key={board.id} className="flex items-center justify-between gap-3 py-1.5">
+                <li
+                  key={board.id}
+                  className="group flex items-center justify-between gap-3 px-3 py-2 hover:bg-accent/50"
+                >
                   <div className="min-w-0">
                     <div className="truncate text-[13px] text-foreground">{board.company}</div>
                     <div className="truncate text-2xs text-muted-foreground">
@@ -331,6 +382,7 @@ export function JobBoardsSection() {
                         key={action.to}
                         size="sm"
                         variant="ghost"
+                        className="h-7 px-2 text-muted-foreground hover:text-foreground"
                         aria-label={`${action.label} ${board.company}`}
                         disabled={statusMutation.isPending}
                         onClick={() => statusMutation.mutate({ id: board.id, status: action.to })}
@@ -343,13 +395,26 @@ export function JobBoardsSection() {
               );
             })}
           </ul>
-          <p className="text-2xs text-muted-foreground">
-            {boardsQuery.isPending
-              ? "Loading boards..."
-              : total === 0
-                ? "No boards match."
-                : `Showing ${NUMBER.format(boards.length)} of ${NUMBER.format(total)} boards.`}
-          </p>
+          <div className="flex min-h-7 items-center justify-between gap-3">
+            <p className="text-2xs text-muted-foreground">
+              {boardsQuery.isPending
+                ? "Loading boards..."
+                : total === 0
+                  ? "No boards match."
+                  : `Showing ${NUMBER.format(boards.length)} of ${NUMBER.format(total)} boards`}
+            </p>
+            {boards.length < total ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={boardsQuery.isFetching}
+                onClick={() => setLimit((current) => current + PAGE_STEP)}
+              >
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                Show {NUMBER.format(Math.min(PAGE_STEP, total - boards.length))} more
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     </SettingsSection>

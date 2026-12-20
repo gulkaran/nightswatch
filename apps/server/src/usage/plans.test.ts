@@ -117,3 +117,25 @@ it("isolates missing and malformed providers and shares probes across requests",
   expect(await readPlans(["agy"])).toEqual([plans[2]]);
   expect(readFileSync(calls, "utf8")).toBe("usage");
 });
+
+it("keeps the last good reading while refreshing and after a probe fails", async () => {
+  const { readPlans } = await import("./plans.js");
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  const good = {
+    provider: "agy",
+    windows: [{ label: "Gemini · 5h", remainingPercent: 50, resetsAt: null }],
+  };
+  cli(
+    "agy",
+    `console.log(JSON.stringify({status:"SUCCESS",command:{name:"usage",data:{
+      groups:[{name:"Gemini",buckets:[{window:"5h", remaining_fraction:0.5}]}]
+    }}}));`,
+  );
+  expect(await readPlans(["agy"])).toEqual([good]);
+
+  cli("agy", "process.exit(1)");
+  now.mockReturnValue(1_000_000 + 61_000);
+  expect(await readPlans(["agy"])).toEqual([good]);
+  expect(await readPlans(["agy"])).toEqual([good]);
+  now.mockRestore();
+});

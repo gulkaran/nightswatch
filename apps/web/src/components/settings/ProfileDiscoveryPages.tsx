@@ -216,7 +216,7 @@ export function ProfileSettingsPage({
   ] as const;
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-4">
       <SettingsSection title="Contact & links">
         <SettingsFieldGrid>
           {contactFields.map(([key, label, placeholder]) => (
@@ -661,7 +661,7 @@ export function JobDiscoverySettingsPage({
   };
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-4">
       <SettingsSection title="Roles">
         <div className="space-y-4 py-1">
           <TagPillInput

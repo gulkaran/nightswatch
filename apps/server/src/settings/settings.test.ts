@@ -59,7 +59,6 @@ describe("Settings HTTP API", () => {
       expect(initial.modelRoutes.length).toBe(6);
       expect(initial.prompts.length).toBe(6);
       expect(initial.prompts.every((p) => !p.isCustom)).toBe(true);
-      expect(initial.providerUsage.length).toBe(3);
 
       // Update app settings
       const patchRes = await app.request("/api/settings", {

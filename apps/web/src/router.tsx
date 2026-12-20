@@ -37,7 +37,7 @@ const gmailRoute = createRoute({
 
 const usageRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/usage",
+  path: SETTINGS_PAGE_PATHS.usage,
   component: lazyRouteComponent(() => import("@/routes/UsagePage"), "UsagePage"),
 });
 
@@ -65,8 +65,6 @@ const settingsRoutes = [
   settingsRoute("profile"),
   settingsRoute("discovery"),
   settingsRoute("providers"),
-  settingsRoute("model_routing"),
-  settingsRoute("prompts"),
   settingsRoute("schedules"),
   settingsRoute("connections"),
 ] as const;

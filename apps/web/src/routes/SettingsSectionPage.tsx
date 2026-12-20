@@ -2,15 +2,12 @@ import {
   JobDiscoverySettingsPage,
   ProfileSettingsPage,
 } from "@/components/settings/ProfileDiscoveryPages";
-import {
-  ModelRoutingSettingsPage,
-  PromptsSettingsPage,
-  ProvidersSettingsPage,
-} from "@/components/settings/ProvidersRoutingPromptsPages";
+import { ProvidersSettingsPage } from "@/components/settings/ProvidersSettingsPage";
 import {
   ConnectionsSettingsPage,
   SchedulesSettingsPage,
 } from "@/components/settings/SchedulesConnectionsPages";
+import { SettingsSectionCards } from "@/components/settings/SettingsPrimitives";
 import { SettingsSaveStatus } from "@/components/settings/SettingsSaveStatus";
 import {
   LINQ_CONNECTION_HASH,
@@ -23,8 +20,12 @@ import {
 } from "@/components/settings/useSettingsController";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/cn";
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
+
+/** Pages whose two-pane or wide content needs more room than a settings form. */
+const WIDE_PAGES: ReadonlySet<SettingsPageId> = new Set(["providers"]);
 
 function SettingsSectionBody({
   pageId,
@@ -64,7 +65,11 @@ function SettingsSectionBody({
       return (
         <ProvidersSettingsPage
           providers={providersQuery.data?.providers ?? []}
-          usage={data.providerUsage}
+          routes={data.modelRoutes}
+          prompts={data.prompts}
+          promptInFlight={
+            controller.promptMutation.isPending ? controller.promptMutation.variables : undefined
+          }
           isRefreshing={providersQuery.isFetching}
           busyProvider={providers.busy}
           actionError={providers.error}
@@ -74,26 +79,7 @@ function SettingsSectionBody({
             void providers.toggleFavoriteModel(provider, modelId)
           }
           onLogout={(provider) => void providers.logout(provider)}
-        />
-      );
-    case "model_routing":
-      return (
-        <ModelRoutingSettingsPage
-          routes={data.modelRoutes}
-          providers={providersQuery.data?.providers ?? []}
           onUpdateRoute={(stage, next) => controller.modelRouteMutation.mutate({ stage, ...next })}
-          onToggleFavoriteModel={(provider, modelId) =>
-            void providers.toggleFavoriteModel(provider, modelId)
-          }
-        />
-      );
-    case "prompts":
-      return (
-        <PromptsSettingsPage
-          prompts={data.prompts}
-          inFlight={
-            controller.promptMutation.isPending ? controller.promptMutation.variables : undefined
-          }
           onSavePrompt={controller.promptMutation.mutateAsync}
         />
       );
@@ -136,7 +122,12 @@ export function SettingsSectionPage({ pageId }: { pageId: SettingsPageId }) {
   }, [loaded, hash]);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-8 px-4 py-8 sm:px-6 sm:py-12">
+    <div
+      className={cn(
+        "mx-auto space-y-8 px-4 py-8 sm:px-6 sm:py-12",
+        WIDE_PAGES.has(pageId) ? "max-w-4xl" : "max-w-2xl",
+      )}
+    >
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[22px] font-semibold tracking-tight">{page.label}</h1>
         <SettingsSaveStatus status={controller.status} />
@@ -161,7 +152,9 @@ export function SettingsSectionPage({ pageId }: { pageId: SettingsPageId }) {
         </div>
       ) : (
         <div className="relative">
-          <SettingsSectionBody pageId={pageId} controller={controller} />
+          <SettingsSectionCards>
+            <SettingsSectionBody pageId={pageId} controller={controller} />
+          </SettingsSectionCards>
         </div>
       )}
     </div>

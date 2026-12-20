@@ -1,16 +1,13 @@
 import { Bot, type LucideIcon, User, Workflow } from "lucide-react";
 
-export type SettingsPageId =
-  | "profile"
-  | "discovery"
-  | "providers"
-  | "model_routing"
-  | "prompts"
-  | "schedules"
-  | "connections";
+/** Pages rendered by the settings canvas. */
+export type SettingsPageId = "profile" | "discovery" | "providers" | "schedules" | "connections";
+
+/** Every page the settings groups link to, including Usage, which has its own route. */
+export type SidebarPageId = SettingsPageId | "usage";
 
 export interface SettingsPageEntry {
-  id: SettingsPageId;
+  id: SidebarPageId;
   label: string;
   to: SettingsPagePath;
 }
@@ -26,16 +23,15 @@ export const SETTINGS_PAGE_PATHS = {
   profile: "/candidate/profile",
   discovery: "/candidate/discovery",
   providers: "/agents/providers",
-  model_routing: "/agents/model-routing",
-  prompts: "/agents/prompts",
+  usage: "/agents/usage",
   schedules: "/automation/schedules",
   connections: "/automation/connections",
-} as const satisfies Record<SettingsPageId, string>;
+} as const satisfies Record<SidebarPageId, string>;
 
 /** Hash on the Connections page that scrolls to and focuses the Linq section. */
 export const LINQ_CONNECTION_HASH = "linq-connection";
 
-export type SettingsPagePath = (typeof SETTINGS_PAGE_PATHS)[SettingsPageId];
+export type SettingsPagePath = (typeof SETTINGS_PAGE_PATHS)[SidebarPageId];
 
 /** Sidebar groups for the settings that live on their own pages, in sidebar order. */
 export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
@@ -54,8 +50,7 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
     icon: Bot,
     pages: [
       { id: "providers", label: "Providers", to: SETTINGS_PAGE_PATHS.providers },
-      { id: "model_routing", label: "Model Routing", to: SETTINGS_PAGE_PATHS.model_routing },
-      { id: "prompts", label: "Prompts", to: SETTINGS_PAGE_PATHS.prompts },
+      { id: "usage", label: "Usage", to: SETTINGS_PAGE_PATHS.usage },
     ],
   },
   {

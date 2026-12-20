@@ -1,3 +1,4 @@
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { UpdateState } from "@nightswatch/shared";
 // @vitest-environment jsdom
 import { act } from "react";
@@ -13,7 +14,11 @@ it.each([true, false])(
   "shows download progress then offers restart (collapsed %s)",
   (collapsed) => {
     const render = (state: UpdateState) =>
-      renderToStaticMarkup(<UpdateAction collapsed={collapsed} state={state} onUpdate={vi.fn()} />);
+      renderToStaticMarkup(
+        <TooltipProvider>
+          <UpdateAction collapsed={collapsed} state={state} onUpdate={vi.fn()} />
+        </TooltipProvider>,
+      );
     const progress = render({ kind: "downloading", percent: 42 });
     expect(progress).toContain("Downloading update 42%");
     expect(progress).toContain('disabled=""');
@@ -38,7 +43,13 @@ it.each([true, false])("opens the unsigned download (collapsed %s)", async (coll
     onOpenApplication: vi.fn(),
   };
   try {
-    await act(async () => root.render(<DesktopUpdateButton collapsed={collapsed} />));
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <DesktopUpdateButton collapsed={collapsed} />
+        </TooltipProvider>,
+      ),
+    );
     const button = container.querySelector("button");
     expect(button?.getAttribute("aria-label")).toBe("Download Nightswatch 1.10.0 from GitHub");
     expect(button?.textContent).toBe(collapsed ? "" : "Download");

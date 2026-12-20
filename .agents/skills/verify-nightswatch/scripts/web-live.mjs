@@ -77,7 +77,7 @@ try {
     page.on("request", (request) => {
       if (request.url() === url && request.method() === "PUT") writes.push(request.postDataJSON());
     });
-    await role("link", "Prompts").click();
+    await role("link", "Providers").click();
     await button("Raven Assistant").click();
     const draft = "You are Raven. Reply in one sentence.";
     const editor = role("textbox", "Raven Assistant system prompt");

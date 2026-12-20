@@ -6,9 +6,27 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/cn";
-import type { ReactNode } from "react";
+import { type ReactNode, createContext, useContext } from "react";
 
-/** A titled group of settings. Space and the heading separate groups, not boxes or rules. */
+/** The outlined, unfilled card every sidebar page draws its groups in. */
+export const SETTINGS_CARD_CLASS = "rounded-xl border border-border p-4 sm:p-5";
+
+/** An outlined, unfilled panel that sets one group of settings apart from its neighbors. */
+export function SettingsCard({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn(SETTINGS_CARD_CLASS, className)}>{children}</div>;
+}
+
+const SectionCardsContext = createContext(false);
+
+/** Draws every {@link SettingsSection} inside as an outlined card, as on the sidebar settings pages. */
+export function SettingsSectionCards({ children }: { children: ReactNode }) {
+  return <SectionCardsContext.Provider value={true}>{children}</SectionCardsContext.Provider>;
+}
+
+/**
+ * A titled group of settings. Inside {@link SettingsSectionCards} it sits in an outlined
+ * card; elsewhere, such as the Settings modal, space and the heading separate groups.
+ */
 export function SettingsSection({
   title,
   icon,
@@ -27,11 +45,12 @@ export function SettingsSection({
   className?: string;
   id?: string;
 }) {
+  const card = useContext(SectionCardsContext);
   return (
     <section
       id={id}
       tabIndex={id ? -1 : undefined}
-      className={cn("space-y-3 outline-none", className)}
+      className={cn("space-y-3 outline-none", card && SETTINGS_CARD_CLASS, className)}
     >
       <div className="flex min-h-7 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">

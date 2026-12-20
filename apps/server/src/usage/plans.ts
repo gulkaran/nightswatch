@@ -183,18 +183,47 @@ async function agy(): Promise<Windows> {
 }
 
 const readers = { codex, claude, agy };
-const cache = new Map<CliProvider, { expires: number; plan: Promise<UsagePlan> }>();
 
+interface CacheEntry {
+  expires: number;
+  /** The newest probe, settled or in flight. */
+  plan: Promise<UsagePlan>;
+  /** The last probe that succeeded, served while a newer one runs or after one fails. */
+  lastGood: UsagePlan | null;
+}
+
+const cache = new Map<CliProvider, CacheEntry>();
+
+function refresh(provider: CliProvider): Promise<UsagePlan> {
+  const entry: CacheEntry = {
+    expires: Date.now() + 60_000,
+    plan: Promise.resolve({ provider, windows: [] }),
+    lastGood: cache.get(provider)?.lastGood ?? null,
+  };
+  entry.plan = readers[provider]().then(
+    (windows) => {
+      entry.lastGood = { provider, windows };
+      return entry.lastGood;
+    },
+    () => entry.lastGood ?? { provider, windows: [] },
+  );
+  cache.set(provider, entry);
+  return entry.plan;
+}
+
+/**
+ * Reads each provider's plan windows, probing at most once a minute. An expired entry
+ * answers with its last good reading while the next probe runs, and a failed probe keeps
+ * that reading, so a slow or flaky CLI never blanks a provider that read fine before.
+ */
 export function readPlans(providers: CliProvider[]): Promise<UsagePlan[]> {
   return Promise.all(
     providers.map((provider) => {
       const cached = cache.get(provider);
-      if (cached && cached.expires > Date.now()) return cached.plan;
-      const plan = readers[provider]()
-        .then((windows) => ({ provider, windows }))
-        .catch(() => ({ provider, windows: [] }));
-      cache.set(provider, { expires: Date.now() + 60_000, plan });
-      return plan;
+      if (!cached) return refresh(provider);
+      if (cached.expires > Date.now()) return cached.plan;
+      const next = refresh(provider);
+      return cached.lastGood ?? next;
     }),
   );
 }
