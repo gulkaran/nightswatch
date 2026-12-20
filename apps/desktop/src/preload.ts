@@ -11,6 +11,7 @@ if (process.isMainFrame && location.protocol === "file:") {
   process.argv.includes(`--nightswatch-origin=${location.origin}`)
 ) {
   contextBridge.exposeInMainWorld("nightswatchDesktop", {
+    titleBar: process.platform === "darwin" ? "inset" : "native",
     async getUpdateState() {
       return UpdateStateSchema.parse(await ipcRenderer.invoke("get-update-state"));
     },

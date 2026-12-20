@@ -1,9 +1,12 @@
 import { cn } from "@/lib/cn";
+import { insetTitleBar } from "@/lib/desktop";
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useState } from "react";
 
-export const SIDEBAR_MIN_WIDTH = 232;
-export const SIDEBAR_MAX_WIDTH = 440;
-export const SIDEBAR_DEFAULT_WIDTH = 288;
+// The macOS app's header also holds the traffic lights, so the sidebar starts wider there.
+const TRAFFIC_LIGHTS_ALLOWANCE = insetTitleBar ? 64 : 0;
+export const SIDEBAR_MIN_WIDTH = 232 + TRAFFIC_LIGHTS_ALLOWANCE;
+export const SIDEBAR_MAX_WIDTH = 440 + TRAFFIC_LIGHTS_ALLOWANCE;
+export const SIDEBAR_DEFAULT_WIDTH = 288 + TRAFFIC_LIGHTS_ALLOWANCE;
 const STORAGE_KEY = "nightswatch.sidebar.width";
 const KEYBOARD_STEP = 16;
 
@@ -110,7 +113,7 @@ export function SidebarResizeHandle({
       onPointerDown={handlePointerDown}
       onKeyDown={handleKeyDown}
       onDoubleClick={() => onWidthChange(SIDEBAR_DEFAULT_WIDTH)}
-      className="group absolute inset-y-0 -right-1.5 z-20 w-3 cursor-col-resize touch-none focus-visible:outline-none"
+      className="titlebar-below group absolute inset-y-0 -right-1.5 z-20 w-3 cursor-col-resize touch-none focus-visible:outline-none"
     >
       <span
         aria-hidden="true"

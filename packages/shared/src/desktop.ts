@@ -23,6 +23,8 @@ export const UpdateStateSchema = z.discriminatedUnion("kind", [
 export type UpdateState = z.infer<typeof UpdateStateSchema>;
 
 export interface NightswatchDesktop {
+  /** `inset` when the window hides its title bar and the page draws under the traffic lights. */
+  titleBar: "inset" | "native";
   getUpdateState(): Promise<UpdateState>;
   onUpdateState(callback: (state: UpdateState) => void): () => void;
   installUpdate(): Promise<void>;

@@ -13,6 +13,10 @@ declare global {
   }
 }
 
+/** True in the macOS app, where the page draws under the window's traffic lights. */
+export const insetTitleBar =
+  typeof window !== "undefined" && window.nightswatchDesktop?.titleBar === "inset";
+
 type AttentionApplication = Pick<
   ApplicationSummary,
   "id" | "company" | "title" | "source" | "status" | "needsInputReason"

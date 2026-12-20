@@ -728,3 +728,54 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* macOS desktop app: the window hides its title bar and the page draws under the traffic
+   lights. A fixed strip, first in the document, drags the window; controls stay clickable. */
+.titlebar-drag-region {
+  display: none;
+}
+
+:root[data-titlebar="inset"] {
+  --titlebar-traffic-lights-width: 90px;
+}
+
+:root[data-titlebar="inset"] .titlebar-drag-region {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--workspace-topbar-height);
+  pointer-events: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+:root[data-titlebar="inset"]
+  :is(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    [role="button"],
+    [role="switch"],
+    [role="tab"],
+    [contenteditable="true"]
+  ) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+:root[data-titlebar="inset"] .titlebar-inset {
+  padding-left: var(--titlebar-traffic-lights-width);
+}
+
+/* With the sidebar collapsed, its 28px toggle sits after the traffic lights, past the 56px
+   rail, so a page's top bar starts 12px after it. */
+:root[data-titlebar="inset"][data-sidebar="collapsed"] .titlebar-collapsed-inset {
+  padding-left: calc(var(--titlebar-traffic-lights-width) + 28px + 12px - 56px);
+}
+
+/* The traffic lights sit on an unbroken title row, so vertical dividers start below it. */
+:root[data-titlebar="inset"] .titlebar-below {
+  top: var(--workspace-topbar-height);
+}

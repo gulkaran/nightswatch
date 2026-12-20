@@ -28,6 +28,14 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
     narrow.addEventListener("change", collapseIfNarrow);
     return () => narrow.removeEventListener("change", collapseIfNarrow);
   }, [pathname]);
+  // Lets page headers clear the sidebar toggle, which sits in the title row when collapsed.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.sidebar = collapsed ? "collapsed" : "expanded";
+    return () => {
+      delete root.dataset.sidebar;
+    };
+  }, [collapsed]);
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
 
@@ -50,11 +58,18 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         data-app-sidebar=""
         style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
         className={cn(
-          "sticky top-0 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
+          // z-30 keeps the collapsed toggle, which sits over the page in the macOS title row,
+          // above page headers.
+          "sticky top-0 z-30 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
           !resizing && "transition-[width] duration-100 ease-out",
-          collapsed && "border-r border-sidebar-border",
         )}
       >
+        {collapsed ? (
+          <span
+            aria-hidden="true"
+            className="titlebar-below pointer-events-none absolute inset-y-0 right-0 w-px bg-sidebar-border"
+          />
+        ) : null}
         <SidebarHeader collapsed={collapsed} onToggle={() => setCollapsed((prev) => !prev)} />
 
         <nav

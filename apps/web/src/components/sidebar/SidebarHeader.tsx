@@ -1,5 +1,6 @@
 import { NightswatchLogo, NightswatchWordmark } from "@/components/brand/NightswatchLogo";
 import { Button } from "@/components/ui/button";
+import { insetTitleBar } from "@/lib/desktop";
 import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
@@ -17,7 +18,7 @@ export function SidebarHeader({
   const toggle = (
     <SidebarTooltip
       label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      side={collapsed ? "right" : "top"}
+      side={collapsed && !insetTitleBar ? "right" : "bottom"}
     >
       <Button
         variant="ghost"
@@ -31,6 +32,18 @@ export function SidebarHeader({
       </Button>
     </SidebarTooltip>
   );
+
+  if (collapsed && insetTitleBar) {
+    // In the macOS app the toggle stays in the title row, right after the traffic lights,
+    // and the rail below keeps only its icons.
+    return (
+      <div className="h-[var(--workspace-topbar-height)] shrink-0">
+        <div className="fixed top-0 left-[var(--titlebar-traffic-lights-width)] z-30 flex h-[var(--workspace-topbar-height)] items-center">
+          {toggle}
+        </div>
+      </div>
+    );
+  }
 
   if (collapsed) {
     return (
@@ -52,7 +65,7 @@ export function SidebarHeader({
   }
 
   return (
-    <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 px-2">
+    <div className="titlebar-inset flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 px-2">
       {toggle}
       <Link
         to="/"
