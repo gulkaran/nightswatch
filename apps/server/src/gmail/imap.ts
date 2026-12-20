@@ -1,7 +1,7 @@
 import net from "node:net";
 import tls from "node:tls";
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const MONTHS = [
   "Jan",
@@ -265,13 +265,19 @@ export class ImapClient {
     for (const { line, raw } of response.lines) {
       const match = /^\*\s+(\d+)\s+FETCH\s+\(/i.exec(line);
       if (!match) continue;
-      if (raw === undefined) {
-        if (/\bBODY\[/i.test(line)) throw new Error("Missing IMAP message content");
-        continue;
+      let content = raw;
+      if (content === undefined) {
+        if (/\bBODY\[[^\]]*\]\s+(?:""|NIL)\b/i.test(line)) {
+          content = "";
+        } else if (/\bBODY\[/i.test(line)) {
+          throw new Error("Missing IMAP message content");
+        } else {
+          continue;
+        }
       }
       const uid = Number(/\bUID (\d+)/i.exec(line)?.[1]);
       if (!uid && command.startsWith("UID ")) throw new Error("Missing Gmail UID");
-      messages.push({ seq: Number(match[1]), uid, line, raw });
+      messages.push({ seq: Number(match[1]), uid, line, raw: content });
     }
     return messages;
   }
@@ -358,7 +364,6 @@ export class ImapClient {
   }
 
   private async readBytes(length: number): Promise<Buffer> {
-    const deadline = Date.now() + this.timeoutMs;
     const chunks: Buffer[] = [];
     let remaining = length;
     while (remaining > 0) {
@@ -375,7 +380,7 @@ export class ImapClient {
       if (this.closed) {
         throw new Error("IMAP connection closed while reading literal");
       }
-      await this.waitForData(deadline);
+      await this.waitForData(Date.now() + this.timeoutMs);
     }
     return Buffer.concat(chunks, length);
   }
@@ -383,7 +388,10 @@ export class ImapClient {
   private waitForData(deadline: number): Promise<void> {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      return Promise.reject(new Error(`IMAP read timed out after ${this.timeoutMs}ms`));
+      const err = new Error(`IMAP read timed out after ${this.timeoutMs}ms`);
+      this.fail(err);
+      this.socket?.destroy();
+      return Promise.reject(err);
     }
     return new Promise<void>((resolve, reject) => {
       const onWake = () => {
@@ -392,7 +400,10 @@ export class ImapClient {
       };
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter((fn) => fn !== onWake);
-        reject(new Error(`IMAP read timed out after ${this.timeoutMs}ms`));
+        const err = new Error(`IMAP read timed out after ${this.timeoutMs}ms`);
+        this.fail(err);
+        this.socket?.destroy();
+        reject(err);
       }, remaining);
       this.waiters.push(onWake);
     });

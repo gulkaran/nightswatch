@@ -11,10 +11,11 @@ export interface Candidate {
 }
 
 const ats =
-  /(?:^|\.)(?:greenhouse-mail\.io|greenhouse\.io|ashbyhq\.com|lever\.co|workablemail\.com|workable\.com|myworkday\.com|icims\.com|smartrecruiters\.com|jobvite\.com)$/i;
+  /(?:^|\.)(?:greenhouse-mail\.io|greenhouse\.io|ashbyhq\.com|lever\.co|workablemail\.com|workable\.com|myworkday\.com|myworkdayjobs\.com|icims\.com|smartrecruiters\.com|jobvite\.com|rippling\.com|gem\.com|oraclecloud\.com|dover\.com|breezy\.hr|pinpointhq\.com|avature\.net|bamboohr\.com|eightfold\.ai|applytojob\.com|taleo\.net|successfactors\.com|recruitee\.com|personio\.de|personio\.com|teamtailor\.com|ycombinator\.com)$/i;
 const recruitingTools =
   /(?:^|\.)(?:hackerrank\.com|codesignal\.com|codility\.com|karat\.com|goodtime\.io|calendly\.com)$/i;
-const receipt = /^thank(?:s| you) for (?:applying|your application)\b/i;
+const receipt =
+  /^(?:thank(?:s| you) for (?:applying|submitting your application|your application|your interest)|your application (?:has been )?(?:received|submitted)|application (?:received|confirmation))\b/i;
 const recruiting =
   /\b(?:application|applying|interview|phone screen|assessment|coding challenge|recruit(?:er|ing)|candidate|job offer|employment offer|position|hiring|job opportunity)\b/i;
 
@@ -23,7 +24,9 @@ function senderDomain(from: string) {
 }
 
 function employer(domain: string, candidate: Candidate) {
-  if (domain === "recruiting.facebook.com") return candidate.domain === "metacareers.com";
+  if (domain === "recruiting.facebook.com") {
+    return candidate.domain === "metacareers.com" || candidate.domain === "meta.com";
+  }
   return (
     !!candidate.domain && (domain === candidate.domain || domain.endsWith(`.${candidate.domain}`))
   );
@@ -33,15 +36,22 @@ export function shouldFetch(rawHeaders: string, candidates: Candidate[], linked:
   if (linked) return true;
   const { from, subject } = parseRawEmail(rawHeaders);
   const domain = senderDomain(from);
-  if (ats.test(domain) || recruitingTools.test(domain) || receipt.test(subject)) return true;
+  if (
+    ats.test(domain) ||
+    recruitingTools.test(domain) ||
+    receipt.test(subject) ||
+    candidates.some((c) => employer(domain, c))
+  ) {
+    return true;
+  }
   if (/^List-(?:Unsubscribe|Id):/im.test(rawHeaders)) return false;
-  return recruiting.test(subject) || candidates.some((c) => employer(domain, c));
+  return recruiting.test(subject);
 }
 
 const patterns: [GmailCategory, RegExp][] = [
   [
     "rejection",
-    /\b(?:not (?:be )?(?:moving|proceeding) forward|decided to (?:pursue|move forward with) other candidates|position has been filled|not been selected)\b/i,
+    /\b(?:not (?:be )?(?:moving|proceeding|advancing|continuing) forward|decided not to (?:move|proceed|advance|continue)|decided to (?:pursue|move forward with|proceed with|select) other (?:candidates|applicants)|selected another candidate|position has been (?:filled|closed)|role has been (?:filled|closed)|not been selected|not selected to move forward|unable to (?:move|proceed|advance) forward|will not be able to (?:offer|move forward|proceed)|won['’]t be (?:moving|proceeding|advancing)|regret to inform|no longer (?:under consideration|considering)|unfortunately[^.!?]{0,90}(?:not (?:be )?(?:moving|proceeding|advancing|continuing|selected)|unable to (?:move|proceed|offer)|other candidates|another candidate|filled|closed|at this time))\b/i,
   ],
   [
     "assessment",
@@ -75,7 +85,7 @@ function classify(text: string): GmailCategory {
     }
     return category;
   }
-  return /\b(?:thank(?:s| you) for (?:applying|your application)|(?:we(?:['’]ve| have)?) received your application|application (?:received|submitted))\b/i.test(
+  return /\b(?:thank(?:s| you) for (?:applying|submitting your application|your application|your interest in)|(?:we(?:['’]ve| have)?|just) received your (?:application|resume)|application (?:has been )?(?:received|submitted))\b/i.test(
     text,
   )
     ? "confirmation"
@@ -87,6 +97,10 @@ function words(value: string) {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}+#]+/gu, " ")
     .trim()} `;
+}
+
+function domainMatchesDmarc(fromDomain: string, headerFrom: string): boolean {
+  return fromDomain === headerFrom || fromDomain.endsWith(`.${headerFrom}`);
 }
 
 export function canMatchSubmission(submittedAt: string, receivedAt: Date, category: GmailCategory) {
@@ -119,16 +133,18 @@ export function analyze(
   const candidates = applications.filter((app) =>
     canMatchSubmission(app.submittedAt, receivedAt, category),
   );
+  const dmarcFrom = /(?:^|;)\s*dmarc=pass\b[^;]*\bheader\.from=([\w.-]+)/i
+    .exec(authenticationResults)?.[1]
+    ?.toLowerCase();
   const authenticated =
     /^mx\.google\.com;/i.test(authenticationResults) &&
-    /(?:^|;)\s*dmarc=pass\b[^;]*\bheader\.from=([\w.-]+)/i
-      .exec(authenticationResults)?.[1]
-      ?.toLowerCase() === domain;
+    Boolean(dmarcFrom && domainMatchesDmarc(domain, dmarcFrom));
+
   let applicationId: string | null = null;
   if (authenticated) {
-    const normalized = words(content);
+    const normalized = words(`${from} ${content}`);
     const urls = new Set((text ? body : htmlBody).match(/https?:\/\/[^\s<>"']+/g));
-    const matches = candidates.filter((c) => {
+    const exactMatches = candidates.filter((c) => {
       const company = employer(domain, c);
       if (!company && !ats.test(domain)) return false;
       return (
@@ -137,9 +153,19 @@ export function analyze(
         ((company || normalized.includes(words(c.company))) && normalized.includes(words(c.title)))
       );
     });
-    const [match] = matches;
-    if (matches.length === 1 && match && (!linkedId || match.id === linkedId)) {
-      applicationId = match.id;
+    const [exactMatch] = exactMatches;
+    if (exactMatches.length === 1 && exactMatch && (!linkedId || exactMatch.id === linkedId)) {
+      applicationId = exactMatch.id;
+    } else if (exactMatches.length === 0 && !linkedId) {
+      // Fall back when the company clearly matches and the user has only one submitted role there.
+      const companyMatches = candidates.filter((c) => {
+        const fromEmployer = employer(domain, c);
+        if (fromEmployer) return true;
+        return ats.test(domain) && normalized.includes(words(c.company));
+      });
+      if (companyMatches.length === 1 && companyMatches[0]) {
+        applicationId = companyMatches[0].id;
+      }
     }
   }
   const followUp =

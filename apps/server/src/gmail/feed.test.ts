@@ -53,12 +53,11 @@ it("replays corrections in mail order without duplicating an imported message", 
   expect(db.select().from(gmailEvents).all()).toHaveLength(3);
 });
 
-it("requires confirmation for a rejection and keeps an independent stage change", () => {
+it("automatically marks a matched rejection as rejected and preserves independent stage changes", () => {
   const { db, bus, receive, status, feed } = setup();
   receive("3", "rejection");
   const rejection = GmailMessageSchema.parse(feed().messages[0]);
-  expect(rejection.needsReview).toBe(true);
-  expect(status()).toBe("submitted");
+  expect(status()).toBe("rejected");
   expect(
     reviewMessage(db, bus, rejection.id, {
       action: "link",
@@ -66,6 +65,16 @@ it("requires confirmation for a rejection and keeps an independent stage change"
       category: "rejection",
     }),
   ).toBe(false);
+  // Unlinking restores prior status.
+  expect(
+    reviewMessage(db, bus, rejection.id, {
+      action: "link",
+      applicationId: null,
+      category: "rejection",
+    }),
+  ).toBe(true);
+  expect(status()).toBe("submitted");
+  // Re-linking applies rejected again; independent manual status changes stay respected.
   reviewMessage(db, bus, rejection.id, {
     action: "link",
     applicationId: appId,
@@ -80,7 +89,7 @@ it("requires confirmation for a rejection and keeps an independent stage change"
 it("keeps mail from before submission unlinked and omits internal IDs", () => {
   const { receive, status, feed } = setup();
   receive("4", "interview", "2026-01-01");
-  expect(feed().messages[0]).toMatchObject({ applicationId: null, needsReview: true });
+  expect(feed().messages[0]).toMatchObject({ applicationId: null });
   expect(feed().messages[0]).not.toHaveProperty("account");
   expect(feed().messages[0]).not.toHaveProperty("messageId");
   expect(status()).toBe("submitted");

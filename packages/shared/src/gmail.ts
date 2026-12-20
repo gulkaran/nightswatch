@@ -15,7 +15,7 @@ export const GmailReviewSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("dismiss") }),
   z.object({
     action: z.literal("link"),
-    applicationId: z.string().min(1),
+    applicationId: z.string().min(1).nullable(),
     category: GmailCategorySchema,
   }),
 ]);
@@ -30,15 +30,17 @@ export const GmailMessageSchema = z.object({
   threadId: z.string().regex(/^\d+$/),
   category: GmailCategorySchema,
   applicationId: z.string().nullable(),
-  needsReview: z.boolean(),
 });
 export type GmailMessage = z.infer<typeof GmailMessageSchema>;
+
 export const GmailFeedSchema = z.object({
   messages: z.array(GmailMessageSchema),
   applications: z.array(
     z.object({
       id: z.string(),
       company: z.string(),
+      companyLogoUrl: z.string().nullable().optional(),
+      postingUrl: z.string().url().optional(),
       title: z.string(),
       status: ApplicationStatusSchema,
     }),

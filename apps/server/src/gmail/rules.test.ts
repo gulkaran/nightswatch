@@ -189,6 +189,55 @@ describe("recruiting mail", () => {
     ).toBeNull();
   });
 
+  it("auto-maps single-application company rejections like SpaceX and Lever subdomain DMARC receipts like Palantir", () => {
+    const spacex: Candidate = {
+      id: "app-spacex",
+      company: "SpaceX",
+      domain: "spacex.com",
+      title: "Software Security Engineer, Access Control and Secrets (Starlink)",
+      url: "https://boards.greenhouse.io/spacex/jobs/8989836002",
+      submittedAt: "2026-12-17T02:00:00Z",
+    };
+    const palantir: Candidate = {
+      id: "app-palantir",
+      company: "Palantir",
+      domain: "palantir.com",
+      title: "Software Engineer - Connectivity Platform and Product",
+      url: "https://jobs.lever.co/palantir/3fad64c5",
+      submittedAt: "2026-12-18T01:30:00Z",
+    };
+
+    const spacexRejection = [
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=spacex.com",
+      "List-Unsubscribe: <mailto:unsub@spacex.com>",
+      "From: SpaceX Recruiting <no-reply-recruiting@spacex.com>",
+      "Subject: Update on your SpaceX application",
+      "",
+      "Hi Gulkaran, Thank you for applying to SpaceX. Unfortunately, we have decided not to move forward with your candidacy at this time.",
+    ].join("\r\n");
+    expect(shouldFetch(spacexRejection, [spacex, palantir], false)).toBe(true);
+    expect(
+      analyze(new Date("2026-12-18T05:00:00Z"), spacexRejection, [spacex, palantir], null),
+    ).toMatchObject({
+      category: "rejection",
+      applicationId: "app-spacex",
+    });
+
+    const palantirReceipt = [
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=lever.co",
+      "From: Palantir Technologies <no-reply@hire.lever.co>",
+      "Subject: Your application has been received!",
+      "",
+      "Hi Gulkaran, Thank you for submitting your application to be a Software Engineer - Connectivity Platform and Product at Palantir.",
+    ].join("\r\n");
+    expect(
+      analyze(new Date("2026-12-18T01:35:00Z"), palantirReceipt, [spacex, palantir], null),
+    ).toMatchObject({
+      category: "confirmation",
+      applicationId: "app-palantir",
+    });
+  });
+
   it("keeps verification codes and unrelated mail out of the feed", () => {
     expect(
       analyze(receivedAt, email("Your verification code is 234567"), roles, role.id),

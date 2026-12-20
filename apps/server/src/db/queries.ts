@@ -506,7 +506,7 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     allApps.filter((app) => getApplicationBucket(app) === bucket);
   const needsInput = inBucket("needs_input");
   const working = inBucket("working");
-  const submitted = inBucket("submitted");
+  const submitted = allApps.filter((app) => app.submittedAt !== null && app.dismissedAt === null);
   const active = inBucket("active");
 
   const lastVisited = runtime.lastVisitedAt;

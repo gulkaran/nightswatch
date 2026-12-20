@@ -9,11 +9,11 @@ export function gmailAlert(
   const kind =
     !app || category === "unknown" || category === "confirmation" ? "needs_review" : category;
   const label = {
-    needs_review: "Email needs review",
+    needs_review: "Job email",
     interview: "Interview",
     assessment: "Assessment",
-    offer: "Possible offer",
-    rejection: "Possible rejection",
+    offer: "Offer",
+    rejection: "Rejection",
   }[kind];
   return {
     kind: `gmail.${kind}`,
