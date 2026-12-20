@@ -85,6 +85,26 @@ describe("hydrateListing", () => {
     expect(outcome.completedCleanly).toBe(true);
   });
 
+  it.each(["tesla", "bloomberg", "ea", "intuit"] as const)(
+    "stops requesting details from %s when the employer refuses access",
+    async (source) => {
+      const fetched: string[] = [];
+      const outcome = await hydrateListing({
+        listed: refs("1", "2", "3"),
+        seenExternalIds: new Set(["1"]),
+        concurrency: 1,
+        fetchDetail: async ({ externalId }) => {
+          fetched.push(externalId);
+          throw new AtsRequestError(source, "https://example.org/job/2", 403, "Forbidden");
+        },
+      });
+      expect(fetched).toEqual(["2"]);
+      expect(outcome.seenExternalIds).toEqual(["1"]);
+      expect(outcome.unreadableExternalIds).toEqual(["2", "3"]);
+      expect(outcome.completedCleanly).toBe(false);
+    },
+  );
+
   it("stops fetching once aborted and reports the listing as incomplete", async () => {
     const controller = new AbortController();
     const fetched: string[] = [];

@@ -3,15 +3,22 @@ import { ashbyAdapter } from "./ashby.js";
 import type { AtsFetchOptions, BoardPollOutcome, SourceAdapter } from "./client.js";
 import { amazonAdapter } from "./companies/amazon.js";
 import { appleAdapter } from "./companies/apple.js";
+import { bloombergAdapter, eaAdapter } from "./companies/avature.js";
 import { googleAdapter } from "./companies/google.js";
 import { ibmAdapter } from "./companies/ibm.js";
+import { intuitAdapter } from "./companies/intuit.js";
 import { metaAdapter } from "./companies/meta.js";
+import { microsoftAdapter } from "./companies/microsoft.js";
+import { netflixAdapter } from "./companies/netflix.js";
+import { teslaAdapter } from "./companies/tesla.js";
 import { uberAdapter } from "./companies/uber.js";
 import { greenhouseAdapter } from "./greenhouse.js";
 import { leverAdapter } from "./lever.js";
+import { resolveOpenAiPosting } from "./openai.js";
 import { runPool } from "./pool.js";
 import { mapTenants, tenantSource } from "./tenants/index.js";
 import { resolveWorkableShortUrl } from "./tenants/workable.js";
+import { resolveYcJobUrl } from "./tenants/yc.js";
 import { type KnownBoardLookup, parseJobUrl } from "./url-parser.js";
 
 export const SOURCE_ADAPTERS: Readonly<Record<SourceId, SourceAdapter>> = Object.freeze({
@@ -23,6 +30,12 @@ export const SOURCE_ADAPTERS: Readonly<Record<SourceId, SourceAdapter>> = Object
   google: googleAdapter,
   apple: appleAdapter,
   ibm: ibmAdapter,
+  microsoft: microsoftAdapter,
+  tesla: teslaAdapter,
+  bloomberg: bloombergAdapter,
+  intuit: intuitAdapter,
+  ea: eaAdapter,
+  netflix: netflixAdapter,
   uber: uberAdapter,
   meta: metaAdapter,
 });
@@ -47,8 +60,13 @@ export async function fetchPostingByUrl<TBoard extends BoardTarget>(
   const lookupKnownBoard: KnownBoardLookup | undefined = findBoard
     ? (source, token) => findBoard(source, token)?.boardToken ?? null
     : undefined;
-  const input = URL.parse(url);
-  const resolved = input ? await resolveWorkableShortUrl(input, options) : null;
+  let resolved = URL.parse(url);
+  if (resolved) {
+    // Resolve branded or short links before lookup so paste and polling use the same key.
+    for (const resolve of [resolveWorkableShortUrl, resolveOpenAiPosting, resolveYcJobUrl]) {
+      resolved = await resolve(resolved, options);
+    }
+  }
   const parsed = parseJobUrl(resolved?.href ?? url, lookupKnownBoard);
   const board = findBoard?.(parsed.source, parsed.boardToken) ?? null;
   const posting = await SOURCE_ADAPTERS[parsed.source].fetchPosting(

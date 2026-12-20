@@ -1,6 +1,7 @@
 import { type CreateBoardRequest, SOURCE_REGISTRY } from "@nightswatch/shared";
 import { type AtsFetchOptions, humanizeBoardToken } from "../ats/client.js";
 import { BOARD_PROBERS, type ParsedBoardUrl, parseBoardUrl } from "../ats/harvest/probers.js";
+import { startupJob } from "../ats/tenants/yc.js";
 
 export class BoardNotFoundError extends Error {
   constructor(board: ParsedBoardUrl) {
@@ -10,14 +11,23 @@ export class BoardNotFoundError extends Error {
 }
 
 /** The board a manual add names, or null when its URL is not a supported board host. */
-export function boardFromRequest(request: CreateBoardRequest): ParsedBoardUrl | null {
-  if ("url" in request) return parseBoardUrl(request.url);
+export async function boardFromRequest(
+  request: CreateBoardRequest,
+  options: AtsFetchOptions = {},
+): Promise<ParsedBoardUrl | null> {
+  if ("url" in request) {
+    const url = URL.parse(request.url);
+    if (!url) return null;
+    const job = await startupJob(url, options);
+    return job ? { source: "yc", boardToken: job.company.slug } : parseBoardUrl(request.url);
+  }
   const { source, boardToken } = request;
   const pattern = BOARD_PROBERS[source].crawlPatterns[0];
   if (!pattern) return null;
   if (pattern.kind === "path") {
     if (!/^[\w-][\w.-]*$/i.test(boardToken)) return null;
-    return parseBoardUrl(`https://${pattern.host}/${boardToken}`);
+    const path = source === "yc" ? `companies/${boardToken.toLowerCase()}` : boardToken;
+    return parseBoardUrl(`https://${pattern.host}/${path}`);
   }
   let path: string;
   if (source === "workday" || source === "oracle") {

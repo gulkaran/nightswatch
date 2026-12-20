@@ -906,20 +906,16 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       return c.json({ error: "Invalid board payload", issues: parsedBody.error.issues }, 400);
     }
     const request = parsedBody.data;
-    const ref = boardFromRequest(request);
-    if (!ref) {
-      return c.json({ error: "Unsupported board URL or token" }, 400);
-    }
-    if (findBoard(db, ref.source, ref.boardToken)) {
-      return c.json({ error: new BoardConflictError(ref.source, ref.boardToken).message }, 409);
-    }
     try {
-      const company =
-        request.company ??
-        (await resolveBoardCompany(ref, {
-          fetchImpl: deps.fetchImpl,
-          signal: AbortSignal.timeout(15_000),
-        }));
+      const options = { fetchImpl: deps.fetchImpl, signal: AbortSignal.timeout(15_000) };
+      const ref = await boardFromRequest(request, options);
+      if (!ref) {
+        return c.json({ error: "Unsupported board URL or token" }, 400);
+      }
+      if (findBoard(db, ref.source, ref.boardToken)) {
+        return c.json({ error: new BoardConflictError(ref.source, ref.boardToken).message }, 409);
+      }
+      const company = request.company ?? (await resolveBoardCompany(ref, options));
       const board = addBoard(db, {
         ...ref,
         company,
@@ -927,7 +923,10 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       });
       return c.json(BoardResponseSchema.parse({ board }), 201);
     } catch (error) {
-      if (error instanceof BoardNotFoundError) {
+      if (error instanceof AtsRequestError) {
+        return c.json({ error: error.message }, 502);
+      }
+      if (error instanceof BoardNotFoundError || error instanceof AtsJobNotFoundError) {
         return c.json({ error: error.message }, 404);
       }
       if (error instanceof BoardConflictError) {

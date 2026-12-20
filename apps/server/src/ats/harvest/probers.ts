@@ -1,8 +1,10 @@
 import type { AtsSourceId } from "@nightswatch/shared";
+import { greenhousePortal } from "@nightswatch/shared/submission-url";
 import { z } from "zod";
 import type { PostingLocation } from "../../boards/north-america.js";
 import { type AtsFetchOptions, AtsRequestError, fetchAtsJson } from "../client.js";
 import { decodeHtmlEntities } from "../html.js";
+import { openAiCareersPath } from "../openai.js";
 import type { TenantAdapter } from "../tenants/contract.js";
 import { mapTenants } from "../tenants/index.js";
 import type { CrawlPattern } from "./commoncrawl.js";
@@ -301,6 +303,9 @@ export function parseBoardUrl(rawUrl: string): ParsedBoardUrl | null {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const portal = greenhousePortal(url);
+  if (portal) return { source: "greenhouse", boardToken: portal.boardToken };
+  if (openAiCareersPath(url)) return { source: "ashby", boardToken: "openai" };
   for (const prober of Object.values(BOARD_PROBERS)) {
     const boardToken = prober.boardTokenFromUrl(url);
     if (boardToken !== null) {

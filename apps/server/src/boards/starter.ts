@@ -55,6 +55,11 @@ export const CURATED_STARTER_BOARDS: readonly BoardTarget[] = Object.freeze(
     { source: "lever", boardToken: "spotify", company: "Spotify" },
     { source: "lever", boardToken: "zoox", company: "Zoox" },
     { source: "lever", boardToken: "wealthfront", company: "Wealthfront" },
+    { source: "bamboohr", boardToken: "amii", company: "Alberta Machine Intelligence Institute" },
+    { source: "breezyhr", boardToken: "25madison-llc", company: "25madison" },
+    { source: "pinpoint", boardToken: "smartthings", company: "SmartThings" },
+    { source: "dover", boardToken: "goodday", company: "GoodDay Software" },
+    { source: "yc", boardToken: "interfere", company: "Interfere" },
     ...CompanySourceIdSchema.options.map((source) => ({
       source,
       boardToken: companyBoardToken(source),

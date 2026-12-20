@@ -9,11 +9,11 @@ You review findings and press **Prepare** on the jobs you like, or turn on **Aut
 Each job source has a submit mode, `automatic` or `assisted`, in `SOURCE_REGISTRY`. The UI never shows it.
 
 - **`automatic`.** Greenhouse, Ashby, Lever, and Workable. The Submit Runner fills and submits these applications in headless Chrome, either when you press **Submit** or on its own with **Auto Submit** on.
-- **`assisted`.** Rippling, Gem, SmartRecruiters, Workday, Oracle, iCIMS, Jobvite, JazzHR, and the Amazon, Google, Apple, IBM, Uber, and Meta career sites. You open the posting in Chrome, and the Nightswatch extension fills the form from the prepared answers. You press the employer's submit button yourself.
+- **`assisted`.** Rippling, Gem, SmartRecruiters, Workday, Oracle, iCIMS, Jobvite, JazzHR, BambooHR, Breezy HR, Pinpoint, Dover, YC Work at a Startup, and the Amazon, Google, Apple, IBM, Uber, Meta, Microsoft, Netflix, Tesla, Bloomberg, Intuit, and Electronic Arts career sites. You open the posting in Chrome, and the Nightswatch extension fills the form from the prepared answers. You press the employer's submit button yourself.
 
 The extension also finishes an automatic application that the Submit Runner cannot, such as one behind a CAPTCHA or a sign-in. The Form Driver that both use has page layouts for Greenhouse, Lever, Ashby, Workable, and Workday.
 
-Nightswatch pulls only from employer ATS boards and company career pages. It does not use job aggregators, and it focuses on North American companies.
+Nightswatch focuses on North American roles and polls employer ATS boards and company career pages directly. If Tesla denies access, Nightswatch uses [Stapply’s daily copy of Tesla’s careers feed](https://data.stapply.ai/sources/tesla). New Tesla postings can take an extra day to appear. The posting links still lead to Tesla, and each job keeps its original Tesla ID.
 
 ## Prepare, submit, and daemon control
 
@@ -70,9 +70,11 @@ First-run onboarding collects only the setup required to start discovering jobs.
 
 The discovery filters include **Accept jobs asking for up to N years**, a single slider from 0 to 15+ years. Editing **Your years of experience** prefills it with some leeway: two years over your experience, or half again as much once that is larger. Two years of experience allows up to 4, and 10 years allows any requirement. You can move the slider anywhere, and 15+ accepts any requirement. Nightswatch reads the years each description requires without a model call and skips postings that ask for more. A posting that states no requirement always passes. The parsed requirement never appears on job cards or the job detail. **Candidate > Job Discovery** holds the same slider, and editing your years of experience in **Candidate > Profile** prefills it again.
 
-Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with 22 starter boards on Greenhouse, Ashby, and Lever plus six company career sites, so you do not pick companies up front.
+Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with 27 curated employer boards, twelve company career sites, and the checked-in board catalog. You can start scanning without choosing companies up front.
 
 ## Board catalog
+
+Stripe and Anthropic publish their jobs on Greenhouse, and OpenAI uses Ashby. You can paste a job from the company’s careers page or the underlying job board. Both links open the same application. YC supports public employer pages and individual Work at a Startup job links.
 
 Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards in **Automation > Connections** or through `/api/boards`, and the next poll follows the change.
 

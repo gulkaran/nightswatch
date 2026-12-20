@@ -123,12 +123,12 @@ Before launching a disposable instance, run `"$S/provider-probe.sh" "$EVIDENCE_D
 
 ### Scope a scan
 
-A full seed polls 28 boards including Apple and can take about 30 minutes. On a disposable manual-review instance, pause the daemon and disable automation before scanning. Keep one active board and check the count before the POST. This changes the catalog until teardown.
+A full seed includes the checked-in snapshot and can poll thousands of boards. For a scoped live scan, launch a disposable ready-to-submit instance with the daemon already paused. A running daemon begins polling at startup. Keep one active board and check the count before the POST. This changes the catalog until teardown.
 
 ```bash
 curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"daemonState":"paused"}' "$BASE_URL/api/runtime"
 curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"autoPrepare":false,"autoSubmit":false}' "$BASE_URL/api/settings"
-curl -fsS "$BASE_URL/api/boards" | jq -r '.boards[] | select(.status=="active" and .id!="board-lever-palantir") | .id' |
+curl -fsS "$BASE_URL/api/boards" | jq -r '.boards[] | select(.status=="active" and .id!="board-lever-palantir") | .id | @uri' |
 while read -r id; do
   curl -fsS -X PATCH -H 'Content-Type: application/json' -d '{"status":"paused"}' "$BASE_URL/api/boards/$id" || exit 1
 done
