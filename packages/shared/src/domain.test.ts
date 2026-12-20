@@ -238,6 +238,7 @@ describe("API schemas", () => {
       authMode: "local",
       schemaVersion: 1,
       uptimeSeconds: 42.5,
+      revealFiles: false,
     });
     expect(health.authMode).toBe("local");
 
@@ -249,6 +250,7 @@ describe("API schemas", () => {
         authMode: "local",
         schemaVersion: 1,
         uptimeSeconds: 1,
+        revealFiles: false,
       }).success,
     ).toBe(false);
   });

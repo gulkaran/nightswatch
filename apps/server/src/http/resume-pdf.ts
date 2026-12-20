@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import type { AppDatabase } from "../db/client.js";
 import { tailoredResumePdfFile } from "../resume/pdf-file.js";
 
@@ -12,12 +13,11 @@ export function tailoredResumePdfResponse(
   if (!file) {
     return null;
   }
-  const safeFilename = applicationId.replace(/[^a-zA-Z0-9._-]/g, "_");
   return new Response(fs.readFileSync(file), {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="resume-${safeFilename}.pdf"`,
+      "Content-Disposition": `inline; filename="${path.basename(file)}"`,
       "Cache-Control": "no-store",
     },
   });

@@ -121,6 +121,8 @@ export const HealthResponseSchema = z.object({
   authMode: z.enum(["local", "token"]),
   schemaVersion: z.number().int().nonnegative(),
   uptimeSeconds: z.number().nonnegative(),
+  /** Whether this request comes from the server's own Mac, so it can show resume files in Finder. */
+  revealFiles: z.boolean(),
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 

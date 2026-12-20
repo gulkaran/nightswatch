@@ -71,6 +71,12 @@ describe("tailorResumeForApplication", () => {
 
       const detailBefore = getApplicationDetail(handle.db, "app-stripe-staff-fe");
       expect(detailBefore).not.toBeNull();
+      const flatPdf = path.join(dataDir, "resumes", "app-stripe-staff-fe.pdf");
+      fs.mkdirSync(path.dirname(flatPdf), { recursive: true });
+      fs.writeFileSync(flatPdf, "%PDF-1.4\n");
+      handle.sqlite
+        .prepare("UPDATE tailored_resumes SET pdf_path = ? WHERE application_id = ?")
+        .run(flatPdf, "app-stripe-staff-fe");
 
       let observedRunDir = "";
       const samplePdf = buildTestPdf([
@@ -171,8 +177,11 @@ describe("tailorResumeForApplication", () => {
 
       expect(observedRunDir.length).toBeGreaterThan(0);
       expect(fs.existsSync(observedRunDir)).toBe(false);
-      expect(result.pdfPath).toBe(path.join(dataDir, "resumes", "app-stripe-staff-fe.pdf"));
+      expect(result.pdfPath).toBe(
+        path.join(dataDir, "resumes", "app-stripe-staff-fe", "Alex-Rivera-Resume.pdf"),
+      );
       expect(fs.existsSync(result.pdfPath)).toBe(true);
+      expect(fs.existsSync(flatPdf)).toBe(false);
       expect(result.metrics.ok).toBe(true);
       expect(result.resumeJson.header).toEqual(result.baseResumeJson.header);
       expect(result.skippedHardSkills).toEqual([

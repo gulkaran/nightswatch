@@ -25,7 +25,7 @@ import {
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
-import { getBaseResumeDocument } from "../db/knowledge-repo.js";
+import { getBaseResumeDocument, getCandidateProfile } from "../db/knowledge-repo.js";
 import { getPostingDescription } from "../db/posting-storage.js";
 import { upsertTailorTrace } from "../db/queries.js";
 import { deleteResumeChatTurns } from "../db/resume-chat-repo.js";
@@ -53,6 +53,7 @@ import {
 } from "./edit-mcp.js";
 import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "./evidence-matcher.js";
 import { parseAgentTailorOutput } from "./latex-diff.js";
+import { removeReplacedResumePdf, tailoredResumePdfPath } from "./pdf-file.js";
 import { renderResumeTex } from "./renderer.js";
 import { buildTailorSystemPrompt, buildTailorUserPrompt } from "./tailor-prompt.js";
 import { resolveTectonicBinary } from "./tectonic.js";
@@ -500,9 +501,12 @@ export async function tailorResumeForApplication(
     const winningPdfPath = run.winner.pdfPath;
     const winningMetrics = run.winner.metrics;
 
-    const resumesDir = path.join(resolvedDataDir, "resumes");
-    await mkdir(resumesDir, { recursive: true });
-    const persistedPdfPath = path.join(resumesDir, `${input.applicationId}.pdf`);
+    const persistedPdfPath = tailoredResumePdfPath(
+      resolvedDataDir,
+      input.applicationId,
+      getCandidateProfile(input.db)?.fullName,
+    );
+    await mkdir(path.dirname(persistedPdfPath), { recursive: true });
     await copyFile(winningPdfPath, persistedPdfPath);
 
     const parsedOutput = parseAgentTailorOutput(agentResult.finalText);
@@ -512,9 +516,9 @@ export async function tailorResumeForApplication(
     const totalDurationMs = Math.max(0, Math.round(performance.now() - startedMs));
 
     // The Resume Composer thread belongs to one tailored resume, so a re-tailor resets it.
-    input.db.transaction(() => {
+    const previousPdfPath = input.db.transaction(() => {
       const existingResume = input.db
-        .select({ id: tailoredResumes.id })
+        .select({ id: tailoredResumes.id, pdfPath: tailoredResumes.pdfPath })
         .from(tailoredResumes)
         .where(eq(tailoredResumes.applicationId, input.applicationId))
         .get();
@@ -551,7 +555,9 @@ export async function tailorResumeForApplication(
           .run();
       }
       deleteResumeChatTurns(input.db, input.applicationId);
+      return existingResume?.pdfPath ?? null;
     });
+    await removeReplacedResumePdf(resolvedDataDir, previousPdfPath, persistedPdfPath);
 
     input.db
       .update(applications)

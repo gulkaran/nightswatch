@@ -29,6 +29,7 @@ import {
   TailorTraceResponseSchema,
   UsageResponseSchema,
 } from "@nightswatch/shared";
+import type { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ashbyJobs, cdxLines, createFakeWeb, greenhouseJobs } from "../ats/harvest/test-web.js";
@@ -47,6 +48,7 @@ import type { FinalResumeValidator } from "../resume/index.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
 import { usageRecorder } from "../usage/record.js";
 import { createApp } from "./app.js";
+import type { RevealFile } from "./reveal.js";
 
 const tempDirs: string[] = [];
 
@@ -78,6 +80,8 @@ function createTestHarness(
     structuredRunner?: StructuredProviderRunner;
     tectonicBin?: string;
     validateFinalTex?: FinalResumeValidator;
+    platform?: NodeJS.Platform;
+    revealFile?: RevealFile;
   } = {},
 ) {
   const handle = openTestDatabase();
@@ -122,6 +126,8 @@ function createTestHarness(
     structuredRunner: options.structuredRunner,
     tectonicBin: options.tectonicBin,
     validateFinalTex: options.validateFinalTex,
+    platform: options.platform,
+    revealFile: options.revealFile,
     providerWhichImpl: () => null,
     harvestOptions: { probeIntervalMs: 0, crawl: { retryDelaysMs: [] }, log: () => {} },
   });
@@ -249,6 +255,59 @@ describe("HTTP API & SSE", () => {
     } finally {
       await app.drainQueues();
       handle.close();
+    }
+  });
+
+  it("reveals a stored resume PDF in Finder only for a request from the server's Mac", async () => {
+    const dataDir = createTempDir();
+    const revealFile = vi.fn<RevealFile>(async () => {});
+    const local = { incoming: { socket: { remoteAddress: "::ffff:127.0.0.1" } } };
+    const lan = { incoming: { socket: { remoteAddress: "192.168.1.20" } } };
+    const pdf = path.join(dataDir, "resumes", "app-stripe-staff-fe", "Alex-Rivera-Resume.pdf");
+    const revealFiles = async (app: Hono, env?: object) =>
+      HealthResponseSchema.parse(await (await app.request("/api/health", {}, env)).json())
+        .revealFiles;
+    const reveal = async (app: Hono, env?: object) =>
+      (
+        await app.request(
+          "/api/applications/app-stripe-staff-fe/resume/reveal",
+          { method: "POST" },
+          env,
+        )
+      ).status;
+
+    const mac = createTestHarness({
+      scenario: "active-autopilot",
+      dataDir,
+      platform: "darwin",
+      revealFile,
+    });
+    const linux = createTestHarness({
+      scenario: "active-autopilot",
+      dataDir,
+      platform: "linux",
+      revealFile,
+    });
+    try {
+      expect(await revealFiles(mac.app, local)).toBe(true);
+      expect(await revealFiles(mac.app, lan)).toBe(false);
+      expect(await revealFiles(mac.app)).toBe(false);
+      expect(await revealFiles(linux.app, local)).toBe(false);
+
+      expect(await reveal(mac.app, lan)).toBe(403);
+      expect(await reveal(mac.app)).toBe(403);
+      expect(await reveal(mac.app, local)).toBe(404);
+
+      fs.mkdirSync(path.dirname(pdf), { recursive: true });
+      fs.writeFileSync(pdf, "%PDF-1.4\n");
+      expect(await reveal(linux.app, local)).toBe(403);
+      expect(await reveal(mac.app, local)).toBe(204);
+      expect(revealFile.mock.calls).toEqual([[pdf]]);
+    } finally {
+      for (const h of [mac, linux]) {
+        await h.app.drainQueues();
+        h.handle.close();
+      }
     }
   });
 
@@ -743,6 +802,9 @@ describe("HTTP API & SSE", () => {
       const pdfRes = await app.request("/api/applications/app-linear-senior-pe/resume.pdf");
       expect(pdfRes.status).toBe(200);
       expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+      expect(pdfRes.headers.get("content-disposition")).toBe(
+        'inline; filename="Alex-Rivera-Resume.pdf"',
+      );
       const received = Buffer.from(await pdfRes.arrayBuffer());
       expect(received.equals(pdfBytes)).toBe(true);
     } finally {
@@ -1885,7 +1947,7 @@ describe("Resume Composer turns", () => {
       await harness.app.drainQueues();
       harness.handle.close();
     };
-    return { ...harness, events, detail, send, close, compiles: () => compiles };
+    return { ...harness, dataDir, events, detail, send, close, compiles: () => compiles };
   }
 
   function bulletText(doc: ResumeJson | null | undefined, id: string): string | undefined {
@@ -1916,6 +1978,9 @@ describe("Resume Composer turns", () => {
       expect(bulletText(body.turn.beforeResumeJson, "b4")).toBe(b4Before);
       expect(bulletText(body.tailoredResume.resumeJson, "b4")).toBe(b4After);
       expect(body.tailoredResume.updatedAt).not.toBe(expectedUpdatedAt);
+      expect(body.tailoredResume.pdfPath).toBe(
+        path.join(h.dataDir, "resumes", appId, "Alex-Rivera-Resume.pdf"),
+      );
       expect(body.tailoredResume.diffHunks).toContainEqual(
         expect.objectContaining({ targetId: "b4", after: plain(b4After) }),
       );

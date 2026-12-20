@@ -57,6 +57,7 @@ function detail(options: {
   readOnly?: boolean;
   id?: string;
   turns?: ResumeChatTurn[];
+  pdfPath?: string;
 }): ApplicationDetail {
   return {
     application: {
@@ -105,7 +106,7 @@ function detail(options: {
           id: "tr-1",
           applicationId: "app-1",
           latexSource: "",
-          pdfPath: null,
+          pdfPath: options.pdfPath ?? null,
           resumeJson: resume("Built the collaborative editor"),
           baseResumeJson: resume("Built the editor"),
           diffHunks: [],
@@ -218,7 +219,10 @@ it("disables the composer while a full tailor runs", async () => {
   expect(textarea).toContain('placeholder="Tailoring in progress"');
 });
 
-async function mountResume(apps: ApplicationDetail[]) {
+async function mountResume(
+  apps: ApplicationDetail[],
+  fetch: (url: string, init?: RequestInit) => Promise<Response> = () => new Promise(() => {}),
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("matchMedia", () => ({
@@ -228,10 +232,7 @@ async function mountResume(apps: ApplicationDetail[]) {
   }));
   Element.prototype.scrollTo ??= () => {};
   Element.prototype.scrollIntoView ??= () => {};
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => new Promise<Response>(() => {})),
-  );
+  vi.stubGlobal("fetch", fetch);
   const { instance, client } = await setup(apps);
   const container = document.createElement("div");
   document.body.append(container);
@@ -315,5 +316,47 @@ it("compares against the base again on another application", async () => {
     expect(view.button("vs base")?.getAttribute("aria-pressed")).toBe("true");
   } finally {
     view.unmount();
+  }
+});
+
+it("shows the resume PDF in Finder only when the server shares this Mac", async () => {
+  const pdfPath = "resumes/app-1/Alex-Rivera-Resume.pdf";
+  const server = (revealFiles: boolean) =>
+    vi.fn(async (url: string, _init?: RequestInit) =>
+      url === "/api/health"
+        ? Response.json({
+            status: "ok",
+            service: "nightswatch-server",
+            version: "0.1.0",
+            authMode: "local",
+            schemaVersion: 1,
+            uptimeSeconds: 1,
+            revealFiles,
+          })
+        : new Promise<Response>(() => {}),
+    );
+
+  const remote = await mountResume([detail({ tailored: true, pdfPath })], server(false));
+  try {
+    await remote.click("PDF");
+    expect(remote.button("Show in Finder")).toBeUndefined();
+  } finally {
+    remote.unmount();
+  }
+
+  const fetch = server(true);
+  const local = await mountResume([detail({ tailored: true, pdfPath })], fetch);
+  try {
+    expect(local.button("Show in Finder")).toBeUndefined();
+    await local.click("PDF");
+    expect(local.button("Show in Finder")).toBeDefined();
+    await local.click("Show in Finder");
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith("/api/applications/app-1/resume/reveal", {
+        method: "POST",
+      }),
+    );
+  } finally {
+    local.unmount();
   }
 });

@@ -21,6 +21,7 @@ import {
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
+import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { getPostingDescription } from "../db/posting-storage.js";
 import { insertResumeChatTurn, listResumeChatTurns } from "../db/resume-chat-repo.js";
 import { applications, jobPostings, tailorTraces, tailoredResumes } from "../db/schema.js";
@@ -29,6 +30,7 @@ import { type AgenticProviderRunner, createCliAgenticRunner } from "../providers
 import { parseSkillTagsJson } from "../skills/match.js";
 import { usageRecorder } from "../usage/record.js";
 import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "./evidence-matcher.js";
+import { removeReplacedResumePdf, tailoredResumePdfPath } from "./pdf-file.js";
 import { buildResumeEditSystemPrompt, buildResumeEditUserPrompt } from "./tailor-prompt.js";
 import {
   ApplicationNotFoundError,
@@ -192,7 +194,11 @@ export async function runResumeChatTurn(
       },
     });
 
-    const persistedPdfPath = path.join(resolvedDataDir, "resumes", `${applicationId}.pdf`);
+    const persistedPdfPath = tailoredResumePdfPath(
+      resolvedDataDir,
+      applicationId,
+      getCandidateProfile(db)?.fullName,
+    );
     if (run.winner !== "unchanged") {
       await mkdir(path.dirname(persistedPdfPath), { recursive: true });
       tempPdfPath = `${persistedPdfPath}.${crypto.randomUUID().slice(0, 8)}.tmp`;
@@ -250,6 +256,10 @@ export async function runResumeChatTurn(
         .get();
       return ApplicationStatusSchema.parse(updated?.status);
     });
+
+    if (winner) {
+      await removeReplacedResumePdf(resolvedDataDir, resumeRow.pdfPath, persistedPdfPath);
+    }
 
     input.eventBus?.publish({
       type: "application.updated",

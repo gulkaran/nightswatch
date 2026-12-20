@@ -36,6 +36,8 @@ import {
   ExtensionPairingCodeSchema,
   GmailFeedSchema,
   type GmailReview,
+  type HealthResponse,
+  HealthResponseSchema,
   type IngestJobUrlResponse,
   IngestJobUrlResponseSchema,
   type KnowledgeDocResponse,
@@ -125,6 +127,7 @@ import { useEffect, useState } from "react";
 
 export const API_ENDPOINTS = {
   authLogin: "/api/auth/login",
+  health: "/api/health",
   missionControl: "/api/mission-control",
   usage: (range: UsageRange) => `/api/usage?range=${range}`,
   usagePlans: "/api/usage/plans",
@@ -182,6 +185,8 @@ export const API_ENDPOINTS = {
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
   applicationResumeChat: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume/chat`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
+  applicationResumeReveal: (id: string) =>
+    `/api/applications/${encodeURIComponent(id)}/resume/reveal`,
   applicationSubmit: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit`,
   applicationSubmitCode: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit-code`,
   submitRunScreenshot: (applicationId: string, runId: string) =>
@@ -192,6 +197,7 @@ export const API_ENDPOINTS = {
 } as const;
 
 export const queryKeys = {
+  health: ["health"] as const,
   missionControl: ["mission-control"] as const,
   usage: (range: UsageRange) => ["usage", range] as const,
   usagePlans: ["usage-plans"] as const,
@@ -319,6 +325,27 @@ async function requestJson<T>(options: {
   }
 
   return options.parse(parsedBody.data);
+}
+
+export function fetchHealth(fetchImpl?: FetchLike): Promise<HealthResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.health,
+    parse: (payload) => parseApiResponse(HealthResponseSchema, payload, "health"),
+    fetchImpl,
+  });
+}
+
+/** Asks the server to show the application's tailored resume PDF in Finder on its Mac. */
+export async function revealApplicationResume(id: string, fetchImpl?: FetchLike): Promise<void> {
+  const url = API_ENDPOINTS.applicationResumeReveal(id);
+  const response = await (fetchImpl ?? globalThis.fetch)(url, { method: "POST" });
+  if (!response.ok) {
+    throw new ApiError({
+      message: `Request to ${url} failed with status ${response.status}`,
+      status: response.status,
+      code: "HTTP_ERROR",
+    });
+  }
 }
 
 export function fetchMissionControl(fetchImpl?: FetchLike): Promise<MissionControlResponse> {

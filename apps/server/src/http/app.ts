@@ -176,6 +176,7 @@ import {
   TectonicUnavailableError,
   runResumeChatTurn,
 } from "../resume/index.js";
+import { tailoredResumePdfFile } from "../resume/pdf-file.js";
 import {
   createKnowledgeStory,
   deleteKnowledgeStory,
@@ -208,6 +209,7 @@ import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
+import { type RevealFile, canRevealFiles, peerAddress, revealInFinder } from "./reveal.js";
 import { markSubmitted } from "./submitted.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
@@ -264,6 +266,10 @@ export interface CreateAppDependencies {
   startScheduler?: boolean;
   /** Override the background scheduler check interval in milliseconds. */
   schedulerCheckIntervalMs?: number;
+  /** The host OS that decides whether files can be revealed. Defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
+  /** Shows a file in Finder. Defaults to `open -R`. */
+  revealFile?: RevealFile;
 }
 
 export type NightswatchApp = Hono & {
@@ -358,6 +364,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   const { db, sqlite, config, eventBus } = deps;
   const startedAtMs = deps.startedAtMs ?? Date.now();
   const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+  const platform = deps.platform ?? process.platform;
+  const revealFile = deps.revealFile ?? revealInFinder;
+  const revealsFiles = (c: Context) => canRevealFiles(platform, peerAddress(c));
 
   const app = new Hono();
   let harvestInFlight: Promise<unknown> | null = null;
@@ -518,6 +527,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       authMode: config.auth.mode,
       schemaVersion: getSchemaVersion(sqlite),
       uptimeSeconds: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
+      revealFiles: revealsFiles(c),
     });
     return c.json(payload, 200);
   });
@@ -1256,6 +1266,18 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       tailoredResumePdfResponse(db, config.dataDir, c.req.param("id")) ??
       c.json({ error: "Tailored resume PDF not found" }, 404)
     );
+  });
+
+  app.post("/api/applications/:id/resume/reveal", async (c) => {
+    if (!revealsFiles(c)) {
+      return c.json({ error: "Files can only be revealed on the server's Mac" }, 403);
+    }
+    const file = tailoredResumePdfFile(db, config.dataDir, c.req.param("id"));
+    if (!file) {
+      return c.json({ error: "Tailored resume PDF not found" }, 404);
+    }
+    await revealFile(file);
+    return c.body(null, 204);
   });
 
   app.post("/api/applications/:id/submitted", (c) => {
