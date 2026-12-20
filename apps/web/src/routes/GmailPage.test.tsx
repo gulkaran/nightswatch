@@ -41,6 +41,7 @@ async function renderGmail(path: string, enabled = true) {
     threadId: "18446744073709551615",
     category: "interview",
     applicationId: "app-1",
+    hidden: false,
   };
   client.setQueryData([...queryKeys.gmail, gmail.email, gmail.imapHost, gmail.imapPort], {
     applications: [{ id: "app-1", company: "Acme", title: "Engineer", status: "interviewing" }],
@@ -53,6 +54,7 @@ async function renderGmail(path: string, enabled = true) {
         subject: "SpaceX update",
         category: "rejection",
       },
+      { ...message, id: "m3", subject: "Hidden receipt", hidden: true },
     ],
   });
   await instance.load();
@@ -63,7 +65,7 @@ async function renderGmail(path: string, enabled = true) {
   );
 }
 
-it("renders the job inbox with category filters, escaped snippets, thread links, and no review queue", async () => {
+it("renders the job inbox with category filters, escaped snippets, thread links, a hidden tab, and no review queue", async () => {
   const html = await renderGmail("/gmail");
   expect(html).toContain("sam%2Bjobs%40example.com#all/ffffffffffffffff");
   expect(html).not.toContain("<span>Thursday?</span>");
@@ -73,7 +75,9 @@ it("renders the job inbox with category filters, escaped snippets, thread links,
   expect(html).toContain("Acme");
   expect(html).toContain("Interview invitation");
   expect(html).toContain("Rejection");
-  expect(html).toContain('href="/apps/app-1"');
+  expect(html).not.toContain('href="/apps/app-1"');
+  expect(html).toContain("Hidden");
+  expect(html).not.toContain("Hidden receipt");
 });
 
 it("scopes matching applications to the email's company", () => {

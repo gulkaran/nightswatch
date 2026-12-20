@@ -207,11 +207,17 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
 export function ApplicationList({
   items,
   needsAction = false,
+  submitted = false,
   onDismiss,
   className,
 }: {
   items: readonly ApplicationSummary[];
   needsAction?: boolean;
+  /**
+   * On the Submitted page every row was submitted, so rows show only the company and badge a
+   * status only once it moves past submitted.
+   */
+  submitted?: boolean;
   onDismiss?: (item: ApplicationSummary) => void;
   className?: string;
 }) {
@@ -244,10 +250,14 @@ export function ApplicationList({
                   </div>
                   <div className="truncate text-xs text-muted-foreground">
                     <span>{item.company}</span>
-                    <span className="mx-1.5 opacity-50">·</span>
-                    <span>
-                      {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
-                    </span>
+                    {submitted ? null : (
+                      <>
+                        <span className="mx-1.5 opacity-50">·</span>
+                        <span>
+                          {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -258,7 +268,9 @@ export function ApplicationList({
                     "group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
                 )}
               >
-                <Badge variant={STATUS_VARIANTS[item.status]}>{STATUS_LABELS[item.status]}</Badge>
+                {submitted && item.status === "submitted" ? null : (
+                  <Badge variant={STATUS_VARIANTS[item.status]}>{STATUS_LABELS[item.status]}</Badge>
+                )}
                 <ScoreBadge score={item.matchScore} />
                 <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
                   {formatRelativeTime(item.updatedAt)}

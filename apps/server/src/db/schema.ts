@@ -540,12 +540,6 @@ export const aiUsage = sqliteTable(
   (table) => [index("ai_usage_recorded_at").on(table.recordedAt)],
 );
 
-export const gmailSync = sqliteTable("gmail_sync", {
-  account: text("account").primaryKey(),
-  uidValidity: integer("uid_validity").notNull(),
-  lastUid: integer("last_uid").notNull(),
-});
-
 export const gmailMessages = sqliteTable(
   "gmail_messages",
   {
@@ -624,7 +618,6 @@ export const schema = {
   notifications,
   assistantMessages,
   linqPairingCodes,
-  gmailSync,
   gmailMessages,
   gmailEvents,
   aiUsage,

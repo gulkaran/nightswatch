@@ -797,7 +797,8 @@ const EXCLUDED_CONSENT =
   /\b(marketing|promo(?:s|tional|tions)?|newsletters?|talent (community|network|pool)|(?:future|other) (?:job |career |employment )?(?:opportunities|openings|roles|positions|alerts)|(?:job|career) alerts?|third part(?:y|ies))\b/;
 const CONSENT_TOPICS = [
   /\b(privacy (policy|notice|statement|agreement|consent)|gdpr|data processing)\b/,
-  /\bprocess(ing)? (of )?((my|your|personal|candidate) )+(data|information)\b/,
+  /\bprocess(ing)? (of )?((my|your|personal|candidate) )+(data|information|responses)\b/,
+  /\bdemographic (data|information|surveys?|questions?|responses)\b/,
   /\bterms (of (service|use)|(and )?conditions)\b/,
   /\b(ai|artificial intelligence|automated) (processing|screening|decision making|notice|tools?|assessment|consent)\b/,
   /\b(use of|using|use)\b.*\b(ai|artificial intelligence)\b/,
@@ -929,6 +930,10 @@ const RULES: readonly Rule[] = [
   (field, label, profile) =>
     /\blinkedin\b/.test(label) ? textAnswer(field, profile.linkedin) : null,
   (field, label, profile) => (/\bgithub\b/.test(label) ? textAnswer(field, profile.github) : null),
+  (field, label, profile) =>
+    /\btwitter\b|^x( profile| handle)?( url| link)?$/.test(label)
+      ? textAnswer(field, profile.twitter)
+      : null,
   (field, label, profile) =>
     /^(personal )?(website|portfolio|site)( url| link)?$|^portfolio website$|^other website$/.test(
       label,

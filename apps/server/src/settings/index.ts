@@ -496,6 +496,7 @@ export function updateCandidateProfileSettings(
     phone: input.phone,
     linkedin: input.linkedin,
     github: input.github,
+    twitter: input.twitter,
     website: input.website,
     yearsExperience: input.yearsExperience,
     salaryCurrency: input.salaryCurrency,

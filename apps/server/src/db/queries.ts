@@ -1066,6 +1066,7 @@ export function completeOnboarding(
     phone: input.profile.phone,
     linkedin: input.profile.linkedin,
     github: input.profile.github,
+    twitter: input.profile.twitter,
     website: input.profile.website,
     yearsExperience: input.profile.yearsExperience,
     salaryCurrency: input.profile.salaryCurrency,

@@ -103,6 +103,7 @@ export const ExtensionProfileSchema = CandidateProfileSchema.pick({
   location: true,
   linkedin: true,
   github: true,
+  twitter: true,
   website: true,
 });
 export type ExtensionProfile = z.infer<typeof ExtensionProfileSchema>;

@@ -36,7 +36,7 @@ curl -fsS -X PUT --json "$(jq '{value:.password}' "$F")" "$BASE_URL/api/connecti
 curl -fsS -X POST "$BASE_URL/api/connections/gmail/test"
 ```
 
-- **Sync.** Open `/gmail` before the POST. Verify the page updates without a reload. Expect **All 3** and **Needs review 2**. The assessment links to Vercel, the rejection needs confirmation and **Your application** has no link. Check for `application.updated` with `screening` and `gmail.updated`. The second sync returns the same message IDs. The log shows headers for all four messages and bodies only for UIDs 1, 2 and 3. The repeat search starts at UID 5.
+- **Sync.** Open `/gmail` before the POST. Verify the page updates without a reload. Expect **All 3** and **Needs review 2**. The assessment links to Vercel, the rejection needs confirmation and **Your application** has no link. Check for `application.updated` with `screening` and `gmail.updated`. The second sync returns the same message IDs. The log shows headers for all four messages and bodies only for UIDs 1, 2 and 3. The repeat sync searches the same 30-day window again and fetches no bodies, because UIDs 1, 2 and 3 are stored and UID 4 fails the header filter.
 
 ```bash
 node "$C" sse-probe --run-dir "$RUN_DIR" --trigger-cmd 'curl -fsS -X POST "$NIGHTSWATCH_BASE_URL/api/gmail/sync"' >"$EVIDENCE_DIR/sync.json"

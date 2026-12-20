@@ -1,4 +1,15 @@
-import { Bot, type LucideIcon, User, Workflow } from "lucide-react";
+import {
+  Bot,
+  CalendarClock,
+  CircleUser,
+  Cpu,
+  Gauge,
+  type LucideIcon,
+  Plug,
+  Telescope,
+  User,
+  Workflow,
+} from "lucide-react";
 
 /** Pages rendered by the settings canvas. */
 export type SettingsPageId = "profile" | "discovery" | "providers" | "schedules" | "connections";
@@ -9,6 +20,7 @@ export type SidebarPageId = SettingsPageId | "usage";
 export interface SettingsPageEntry {
   id: SidebarPageId;
   label: string;
+  icon: LucideIcon;
   to: SettingsPagePath;
 }
 
@@ -40,8 +52,13 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
     label: "Candidate",
     icon: User,
     pages: [
-      { id: "profile", label: "Profile", to: SETTINGS_PAGE_PATHS.profile },
-      { id: "discovery", label: "Job Discovery", to: SETTINGS_PAGE_PATHS.discovery },
+      { id: "profile", label: "Profile", icon: CircleUser, to: SETTINGS_PAGE_PATHS.profile },
+      {
+        id: "discovery",
+        label: "Job Discovery",
+        icon: Telescope,
+        to: SETTINGS_PAGE_PATHS.discovery,
+      },
     ],
   },
   {
@@ -49,8 +66,8 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
     label: "Agents",
     icon: Bot,
     pages: [
-      { id: "providers", label: "Providers", to: SETTINGS_PAGE_PATHS.providers },
-      { id: "usage", label: "Usage", to: SETTINGS_PAGE_PATHS.usage },
+      { id: "providers", label: "Providers", icon: Cpu, to: SETTINGS_PAGE_PATHS.providers },
+      { id: "usage", label: "Usage", icon: Gauge, to: SETTINGS_PAGE_PATHS.usage },
     ],
   },
   {
@@ -58,8 +75,13 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
     label: "Automation",
     icon: Workflow,
     pages: [
-      { id: "schedules", label: "Schedules & Night Mode", to: SETTINGS_PAGE_PATHS.schedules },
-      { id: "connections", label: "Connections", to: SETTINGS_PAGE_PATHS.connections },
+      {
+        id: "schedules",
+        label: "Schedules & Night Mode",
+        icon: CalendarClock,
+        to: SETTINGS_PAGE_PATHS.schedules,
+      },
+      { id: "connections", label: "Connections", icon: Plug, to: SETTINGS_PAGE_PATHS.connections },
     ],
   },
 ];

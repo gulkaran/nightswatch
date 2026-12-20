@@ -74,11 +74,11 @@ function history(db: AppDatabase, account?: string) {
 export function gmailFeed(db: AppDatabase) {
   const { latest } = history(db, accountKey(db));
   const messages = [...latest.values()]
-    .filter(({ event }) => event.decision !== "dismiss")
     .map(({ message, event }) => ({
       ...message,
       applicationId: event.applicationId,
       category: event.category,
+      hidden: event.decision === "dismiss",
     }))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
   return GmailFeedSchema.parse({ messages, applications: candidates(db) });
@@ -88,6 +88,7 @@ export function getGmailUpdates(db: AppDatabase, limit: number) {
   const { messages, applications } = gmailFeed(db);
   const byId = new Map(applications.map((a) => [a.id, a]));
   return messages
+    .filter((m) => !m.hidden)
     .slice(0, limit)
     .map((m) => ({ ...m, application: m.applicationId ? byId.get(m.applicationId) : null }));
 }
@@ -160,9 +161,41 @@ function record(db: AppDatabase, bus: EventBus, write: (tx: AppDatabase) => void
   for (const update of updates) bus.publish(update);
 }
 
+/** Replays the message's last event from before it was hidden, so it links and stages as it did. */
+function restoreMessage(db: AppDatabase, bus: EventBus, id: string) {
+  const events = db
+    .select()
+    .from(gmailEvents)
+    .where(eq(gmailEvents.messageId, id))
+    .orderBy(desc(gmailEvents.id))
+    .all();
+  if (events[0]?.decision !== "dismiss") return false;
+  const before = events.find((event) => event.decision !== "dismiss");
+  if (!before) return false;
+  const linked = before.applicationId
+    ? candidates(db).find((a) => a.id === before.applicationId)
+    : null;
+  record(db, bus, (tx) => {
+    tx.insert(gmailEvents)
+      .values({
+        messageId: id,
+        category: before.category,
+        applicationId: linked?.id ?? null,
+        decision: before.decision,
+        priorStatus: linked?.status ?? null,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+  });
+  bus.publish({ type: "gmail.updated" });
+  return true;
+}
+
 export function reviewMessage(db: AppDatabase, bus: EventBus, id: string, review: GmailReview) {
   const previous = history(db, accountKey(db)).latest.get(id);
-  if (!previous || previous.event.decision === "dismiss") return false;
+  if (!previous) return false;
+  if (review.action === "restore") return restoreMessage(db, bus, id);
+  if (previous.event.decision === "dismiss") return false;
   const app =
     review.action === "link" && review.applicationId
       ? candidates(db).find((a) => a.id === review.applicationId)

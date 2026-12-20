@@ -192,13 +192,10 @@ export class ImapClient {
     return this.search(`SEARCH SINCE ${formatImapDate(date)}`);
   }
 
-  async searchNewUids(lastUid: number, since: Date): Promise<number[]> {
-    const criteria = lastUid ? `UID ${lastUid + 1}:*` : `SINCE ${formatImapDate(since)}`;
-    const uids = await this.search(`UID SEARCH ${criteria}`);
-    return uids
-      .filter((uid) => uid > lastUid)
-      .sort((a, b) => a - b)
-      .slice(0, 100);
+  /** Every inbox UID received on or after `since`, oldest first. */
+  async searchUidsSince(since: Date): Promise<number[]> {
+    const uids = await this.search(`UID SEARCH SINCE ${formatImapDate(since)}`);
+    return uids.sort((a, b) => a - b);
   }
 
   private async search(command: string): Promise<number[]> {

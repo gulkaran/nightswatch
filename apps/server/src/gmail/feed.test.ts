@@ -49,8 +49,18 @@ it("replays corrections in mail order without duplicating an imported message", 
   expect(status()).toBe("interviewing");
   expect(reviewMessage(db, bus, interview.id, { action: "dismiss" })).toBe(true);
   expect(status()).toBe("screening");
-  expect(feed().messages).toHaveLength(1);
+  expect(feed().messages).toHaveLength(2);
+  expect(feed().messages.find((m) => m.id === interview.id)).toMatchObject({ hidden: true });
   expect(db.select().from(gmailEvents).all()).toHaveLength(3);
+  expect(reviewMessage(db, bus, interview.id, { action: "dismiss" })).toBe(false);
+  expect(reviewMessage(db, bus, interview.id, { action: "restore" })).toBe(true);
+  expect(status()).toBe("interviewing");
+  expect(feed().messages.find((m) => m.id === interview.id)).toMatchObject({
+    hidden: false,
+    applicationId: appId,
+    category: "interview",
+  });
+  expect(reviewMessage(db, bus, interview.id, { action: "restore" })).toBe(false);
 });
 
 it("automatically marks a matched rejection as rejected and preserves independent stage changes", () => {

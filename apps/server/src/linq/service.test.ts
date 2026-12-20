@@ -210,8 +210,6 @@ it("binds a single active code to the configured private chat, uploads Raven and
   await service.receive({ ...inbound, text: code });
   await service.receive({ ...inbound, chatId: "other" });
   await service.receive({ ...inbound, sender: line });
-  patchAppSettings(db, { connections: { linq: { assistantEnabled: false } } });
-  await service.receive(inbound);
   expect(calls).toHaveLength(0);
   expect(sent).toHaveLength(1);
   service.saveKey(null);

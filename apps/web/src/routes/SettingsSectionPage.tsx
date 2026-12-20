@@ -129,7 +129,10 @@ export function SettingsSectionPage({ pageId }: { pageId: SettingsPageId }) {
       )}
     >
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-semibold tracking-tight">{page.label}</h1>
+        <h1 className="flex items-center gap-2.5 text-[22px] font-semibold tracking-tight">
+          <page.icon className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+          {page.label}
+        </h1>
         <SettingsSaveStatus status={controller.status} />
       </header>
 

@@ -551,6 +551,7 @@ export const CompleteOnboardingRequestSchema = z.object({
     location: z.string().trim().min(1),
     linkedin: z.string().trim().default(""),
     github: z.string().trim().default(""),
+    twitter: z.string().trim().default(""),
     website: z.string().trim().default(""),
     summary: z.string().trim().default(""),
     yearsExperience: z.number().min(0).max(65).default(0),
@@ -639,7 +640,6 @@ export const UpdateAppSettingsRequestSchema = z.object({
       gmail: ConnectionsConfigSchema.shape.gmail.removeDefault().optional(),
       linq: LinqConnectionConfigSchema.pick({
         enabled: true,
-        assistantEnabled: true,
         recipientHandle: true,
       })
         .partial()
@@ -662,6 +662,7 @@ export const UpdateProfileSettingsRequestSchema = z.object({
   location: z.string().trim().min(1),
   linkedin: z.string().trim().default(""),
   github: z.string().trim().default(""),
+  twitter: z.string().trim().default(""),
   website: z.string().trim().default(""),
   summary: z.string().trim().default(""),
   yearsExperience: z.number().min(0).max(65).default(0),

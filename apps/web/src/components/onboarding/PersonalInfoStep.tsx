@@ -99,7 +99,22 @@ export function PersonalInfoStep({
           />
         </div>
 
-        <div className="space-y-1.5 sm:col-span-2">
+        <div className="space-y-1.5">
+          <label htmlFor="onboard-twitter" className="block text-sm font-medium text-foreground">
+            X
+          </label>
+          <Input
+            id="onboard-twitter"
+            type="url"
+            variant="glass"
+            size="lg"
+            value={form.twitter}
+            onChange={(event) => onChange({ twitter: event.target.value })}
+            placeholder="https://x.com/..."
+          />
+        </div>
+
+        <div className="space-y-1.5">
           <label htmlFor="onboard-website" className="block text-sm font-medium text-foreground">
             Website / Portfolio
           </label>

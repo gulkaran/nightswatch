@@ -47,7 +47,7 @@ export function SubmittedPage() {
           <p className="text-sm text-muted-foreground">Applications you submit appear here.</p>
         </div>
       ) : (
-        <ApplicationList items={submitted} />
+        <ApplicationList items={submitted} submitted />
       )}
     </div>
   );

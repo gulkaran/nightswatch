@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { getRuntimeState } from "../db/queries.js";
-import { gmailSync } from "../db/schema.js";
+import { gmailMessages } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { getAppSettings, updateGmailConnectionStatus } from "../settings/index.js";
 import { getConnectionSecret } from "../settings/secrets.js";
@@ -11,6 +11,7 @@ import { analyze, shouldFetch } from "./rules.js";
 import { normalizeGmailAppPassword } from "./service.js";
 
 const SYNC_CHUNK_SIZE = 25;
+const SYNC_WINDOW_MS = 30 * 86_400_000;
 const TRANSIENT_RETRY_DELAY_MS = 1_500;
 const TRANSIENT_ERROR_PATTERN =
   /\b(?:timed out|econnreset|etimedout|epipe|enotfound|eai_again|closed unexpectedly|closed while reading|closed during connect|unavailable|throttled|try again|too many simultaneous|system error)\b/i;
@@ -64,12 +65,19 @@ async function runSyncAttempt(
   try {
     await client.connect();
     await client.login(params.email, normalizeGmailAppPassword(params.password));
-    const { uidValidity } = await client.selectInbox();
-    if (!uidValidity) throw new Error("Missing UIDVALIDITY");
+    await client.selectInbox();
 
-    const cursor = db.select().from(gmailSync).where(eq(gmailSync.account, params.account)).get();
-    let lastUid = cursor?.uidValidity === uidValidity ? cursor.lastUid : 0;
-    const uids = await client.searchNewUids(lastUid, new Date(Date.now() - 30 * 86400000));
+    // Every sync rereads the whole window, so mail that arrived before its application was
+    // submitted, or that older rules skipped, is picked up once it can match.
+    const uids = await client.searchUidsSince(new Date(Date.now() - SYNC_WINDOW_MS));
+    const stored = new Set(
+      db
+        .select({ messageId: gmailMessages.messageId })
+        .from(gmailMessages)
+        .where(eq(gmailMessages.account, params.account))
+        .all()
+        .map((row) => row.messageId),
+    );
     const apps = candidates(db);
     const tracked = threadLinks(db, params.account);
 
@@ -78,6 +86,7 @@ async function runSyncAttempt(
       const headers = await client.fetchHeaders(batchUids);
       const incoming: Incoming[] = [];
       for (const header of headers) {
+        if (stored.has(header.messageId)) continue;
         if (!shouldFetch(header.raw, apps, tracked.has(header.threadId))) continue;
         const raw = await client.fetchBody(header.uid);
         if (!raw) continue;
@@ -91,22 +100,9 @@ async function runSyncAttempt(
       }
       if (!params.current()) return "Gmail settings changed during sync.";
       if (incoming.length) ingest(db, bus, params.account, incoming);
-      lastUid = batchUids.at(-1) ?? lastUid;
-      const next = { account: params.account, uidValidity, lastUid };
-      db.insert(gmailSync)
-        .values(next)
-        .onConflictDoUpdate({ target: gmailSync.account, set: next })
-        .run();
     }
 
     if (!params.current()) return "Gmail settings changed during sync.";
-    if (uids.length === 0) {
-      const next = { account: params.account, uidValidity, lastUid };
-      db.insert(gmailSync)
-        .values(next)
-        .onConflictDoUpdate({ target: gmailSync.account, set: next })
-        .run();
-    }
     updateGmailConnectionStatus(db, {
       status: "connected",
       lastSyncAt: new Date().toISOString(),

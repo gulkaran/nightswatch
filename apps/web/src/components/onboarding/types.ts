@@ -12,6 +12,7 @@ export interface ProfileFormState {
   location: string;
   linkedin: string;
   github: string;
+  twitter: string;
   website: string;
   yearsExperienceText: string;
   /** The most years of experience a posting may ask for, or null for any. */
