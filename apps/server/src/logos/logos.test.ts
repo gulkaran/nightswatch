@@ -170,7 +170,7 @@ describe("GET /api/logos/:domain", () => {
     await expectImage(await getLogo("acme.dev"), FAVICON_ICO, "image/png");
   });
 
-  it("resolves Ashby board logo and get<slug>.com fallback when <slug>.com misses", async () => {
+  it("resolves Ashby board logo and declared publicWebsite fallback without guessing unrelated domains", async () => {
     const web = fakeWeb((url) => {
       if (url.hostname === "jobs.ashbyhq.com" && url.pathname === "/Clera") {
         return new Response(
@@ -181,7 +181,13 @@ describe("GET /api/logos/:domain", () => {
       if (url.hostname === "app.ashbyhq.com" && url.pathname === "/api/images/clera.png") {
         return image(LOGO_DEV_PNG, "image/png");
       }
-      if (url.hostname === "getstartuplab.com" && url.pathname === "/favicon.ico") {
+      if (url.hostname === "jobs.ashbyhq.com" && url.pathname === "/StartupLab") {
+        return new Response(
+          '<html><script>{"publicWebsite":"https://startuplab.ai/"}</script></html>',
+          { status: 200, headers: { "content-type": "text/html" } },
+        );
+      }
+      if (url.hostname === "startuplab.ai" && url.pathname === "/favicon.ico") {
         return image(FAVICON_ICO, "image/x-icon");
       }
       return hunterMiss();
@@ -190,12 +196,16 @@ describe("GET /api/logos/:domain", () => {
     handle.sqlite
       .prepare(
         `INSERT INTO boards (id, source, board_token, company, company_logo_url, status, discovery_source, created_at, updated_at)
-         VALUES ('board-ashby-clera', 'ashby', 'Clera', 'Clera', NULL, 'active', 'seed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`,
+         VALUES
+           ('board-ashby-clera', 'ashby', 'Clera', 'Clera', NULL, 'active', 'seed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+           ('board-ashby-startuplab', 'ashby', 'StartupLab', 'StartupLab', NULL, 'active', 'seed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`,
       )
       .run();
 
     await expectImage(await getLogo("clera.com"), LOGO_DEV_PNG, "image/png");
     await expectImage(await getLogo("startuplab.com"), FAVICON_ICO, "image/x-icon");
+    expect((await getLogo("unknowncorp.com")).status).toBe(404);
+    expect(web.calls.some((call) => call.includes("getunknowncorp.com"))).toBe(false);
   });
 
   it("rejects responses that are not usable raster images and remembers the miss", async () => {

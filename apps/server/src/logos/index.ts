@@ -5,7 +5,6 @@ import { boards, companyLogos } from "../db/schema.js";
 import { getConnectionSecret } from "../settings/secrets.js";
 import {
   type LogoDomain,
-  LogoDomainSchema,
   type LogoImage,
   type LogoResolution,
   extractAshbyBoardBrand,
@@ -116,15 +115,6 @@ export function createLogoService(deps: {
     return null;
   }
 
-  function startupAliasDomain(domain: LogoDomain): LogoDomain | null {
-    const bareComMatch = /^([a-z0-9-]{3,})\.com$/.exec(domain);
-    if (!bareComMatch?.[1] || bareComMatch[1].startsWith("get")) {
-      return null;
-    }
-    const parsed = LogoDomainSchema.safeParse(`get${bareComMatch[1]}.com`);
-    return parsed.success ? parsed.data : null;
-  }
-
   async function resolveWithFallbacks(domain: LogoDomain): Promise<LogoResolution> {
     const credentials = { logoDevKey: readLogoDevKey() };
     const primary = await resolveLogo(domain, credentials, fetchImpl);
@@ -134,13 +124,6 @@ export function createLogoService(deps: {
     const ashby = await resolveAshbyFallback(domain, credentials);
     if (ashby?.kind === "found") {
       return ashby;
-    }
-    const aliasDomain = startupAliasDomain(domain);
-    if (aliasDomain) {
-      const alt = await resolveLogo(aliasDomain, credentials, fetchImpl);
-      if (alt.kind === "found") {
-        return alt;
-      }
     }
     return primary;
   }
