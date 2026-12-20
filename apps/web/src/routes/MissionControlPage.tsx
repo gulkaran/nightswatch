@@ -68,6 +68,7 @@ export function MissionControlPage() {
     mutationFn: (url: string) => ingestJobUrl(url),
     onSuccess: (result) => {
       setJobUrlInput("");
+      queryClient.setQueryData(queryKeys.application(result.detail.application.id), result.detail);
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
       void navigate({
         to: "/apps/$id",
@@ -78,8 +79,24 @@ export function MissionControlPage() {
 
   const openFindingMutation = useMutation({
     mutationFn: (postingId: string) => openFinding(postingId),
-    onSuccess: ({ applicationId }) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+    onSuccess: ({ applicationId, detail }, postingId) => {
+      queryClient.setQueryData(queryKeys.application(applicationId), detail);
+      queryClient.setQueryData<MissionControlResponse>(queryKeys.missionControl, (prev) =>
+        prev
+          ? {
+              ...prev,
+              findings: prev.findings.map((finding) =>
+                finding.postingId === postingId
+                  ? {
+                      ...finding,
+                      applicationId,
+                      applicationStatus: detail.application.status,
+                    }
+                  : finding,
+              ),
+            }
+          : prev,
+      );
       void navigate({ to: "/apps/$id", params: { id: applicationId } });
     },
   });

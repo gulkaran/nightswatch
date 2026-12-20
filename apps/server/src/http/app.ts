@@ -1083,7 +1083,6 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   app.post("/api/postings/:id/application", (c) => {
     const ensured = ensureApplicationForPosting({
       db,
-      eventBus,
       postingId: c.req.param("id"),
     });
     if (!ensured) {
@@ -1338,8 +1337,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
 
   app.get("/api/applications/:id/resume.pdf", (c) => {
     return (
-      tailoredResumePdfResponse(db, config.dataDir, c.req.param("id")) ??
-      c.json({ error: "Tailored resume PDF not found" }, 404)
+      tailoredResumePdfResponse(db, config.dataDir, c.req.param("id"), {
+        cacheable: Boolean(c.req.query("v")),
+      }) ?? c.json({ error: "Tailored resume PDF not found" }, 404)
     );
   });
 

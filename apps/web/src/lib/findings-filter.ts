@@ -137,12 +137,16 @@ export function matchesScoreFilter(score: number, option: ScoreFilterOption): bo
 
 export function sortFindings(findings: readonly Finding[], sort: FindingsSort): Finding[] {
   const direction = sort.direction === "asc" ? 1 : -1;
-  return findings.toSorted((a, b) => {
-    const posted =
-      Date.parse(a.publishedAt ?? a.discoveredAt) - Date.parse(b.publishedAt ?? b.discoveredAt);
-    const score = a.match.score - b.match.score;
+  const decorated = findings.map((finding) => ({
+    finding,
+    postedMs: Date.parse(finding.publishedAt ?? finding.discoveredAt),
+  }));
+  decorated.sort((a, b) => {
+    const posted = a.postedMs - b.postedMs;
+    const score = a.finding.match.score - b.finding.match.score;
     return sort.field === "posted" ? direction * posted || -score : direction * score || -posted;
   });
+  return decorated.map((entry) => entry.finding);
 }
 
 export function filterFindings(
@@ -207,6 +211,8 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
   const companyMap = new Map<string, CompanyFacet>();
   const locationMap = new Map<string, number>();
   const workModeMap = new Map<WorkMode, number>();
+  const salaryCounts = new Array<number>(SALARY_FILTER_OPTIONS.length).fill(0);
+  const scoreCounts = new Array<number>(SCORE_FILTER_OPTIONS.length).fill(0);
 
   for (const finding of findings) {
     const existingCompany = companyMap.get(finding.company);
@@ -230,6 +236,26 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
     if (mode) {
       workModeMap.set(mode, (workModeMap.get(mode) ?? 0) + 1);
     }
+
+    const trimmedSalary = finding.salaryRange?.trim() ?? "";
+    if (trimmedSalary.length > 0) {
+      const bounds = parseSalaryBounds(trimmedSalary);
+      for (let i = 0; i < SALARY_FILTER_OPTIONS.length; i += 1) {
+        const option = SALARY_FILTER_OPTIONS[i];
+        if (!option) continue;
+        if (option.minAmount === null || (bounds !== null && bounds.max >= option.minAmount)) {
+          salaryCounts[i] = (salaryCounts[i] ?? 0) + 1;
+        }
+      }
+    }
+
+    const score = finding.match.score;
+    for (let i = 0; i < SCORE_FILTER_OPTIONS.length; i += 1) {
+      const option = SCORE_FILTER_OPTIONS[i];
+      if (option && score >= option.minScore) {
+        scoreCounts[i] = (scoreCounts[i] ?? 0) + 1;
+      }
+    }
   }
 
   const companies = [...companyMap.values()].sort(
@@ -246,18 +272,16 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
     count: workModeMap.get(value) ?? 0,
   })).filter((entry) => entry.count > 0);
 
-  const salaries = SALARY_FILTER_OPTIONS.map((option) => ({
+  const salaries = SALARY_FILTER_OPTIONS.map((option, index) => ({
     value: option.value,
     label: option.label,
-    count: findings.filter((finding) => matchesSalaryFilter(finding.salaryRange, option.value))
-      .length,
+    count: salaryCounts[index] ?? 0,
   }));
 
-  const scores = SCORE_FILTER_OPTIONS.map((option) => ({
+  const scores = SCORE_FILTER_OPTIONS.map((option, index) => ({
     value: option.value,
     label: option.label,
-    count: findings.filter((finding) => matchesScoreFilter(finding.match.score, option.value))
-      .length,
+    count: scoreCounts[index] ?? 0,
   }));
 
   return { companies, locations, workModes, salaries, scores };

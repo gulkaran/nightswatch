@@ -1361,6 +1361,12 @@ export function useNightswatchEvents(): SseConnectionStatus {
             queryKeys.tailorTrace(parsed.applicationId),
             { trace: parsed.trace },
           );
+          if (parsed.trace.status === "succeeded") {
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.application(parsed.applicationId),
+            });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          }
           break;
         case "resume_chat.progress":
           setStatus("connected");
@@ -1397,7 +1403,11 @@ export function useNightswatchEvents(): SseConnectionStatus {
 
     let reconnecting = false;
     const handleOpen = () => {
-      if (reconnecting) void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+      if (reconnecting) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+        void queryClient.invalidateQueries({ queryKey: ["application"] });
+        void queryClient.invalidateQueries({ queryKey: ["tailor-trace"] });
+      }
       reconnecting = false;
       setStatus("connected");
     };
