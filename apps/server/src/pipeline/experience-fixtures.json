@@ -184,7 +184,8 @@
   {
     "heading": "-",
     "text": "Combined minimum of 8 years’ higher education and/or work experience in systems design, management and/or architecture",
-    "gate": 8
+    "gate": null,
+    "note": "Combined education and/or work experience totals count post-secondary education toward the years, so they do not state a pure work-experience floor."
   },
   {
     "heading": "Qualifications",
@@ -3463,5 +3464,25 @@
     "heading": "",
     "text": "- Bachelor’s degree in Engineering or a related field with at least 5 years of relevant experience\nAlternatively, at least 12 years of internal experience in a technical role.",
     "gate": 5
+  },
+  {
+    "heading": "COMPUTER SPECIALIST (SOFTWARE) - 13632",
+    "text": "(1) A baccalaureate degree from an accredited college, including or supplemented by twenty-four (24) semester credits in computer science or a related computer field and two (2) years of satisfactory full-time software experience in designing, programming, debugging, maintaining, implementing, and enhancing computer software applications, systems programming, systems analysis and design, data communication software, or database design and programming, including one year in a project leader capacity or as a major contributor on a complex project; or\n(2) A four-year high school diploma or its educational equivalent and six (6) years of full-time satisfactory software experience as described in “1\" above, including one year in a project leader capacity or as a major contributor on a complex project; or\n(3) A satisfactory combination of education and experience that is equivalent to (1) or (2) above. College education may be substituted for up to two years of the required experience in (2) above on the basis that sixty (60) semester credits from an accredited college is equated to one year of experience. A masters degree in computer science or a related computer field may be substituted for one year of the required experience in (1) or (2) above. However, all candidates must have a four year high school diploma or its educational equivalent, plus at least one (1) year of satisfactory full-time software experience in a project leader capacity or as a major contributor on a complex project.",
+    "gate": 2
+  },
+  {
+    "heading": "Basic Qualifications:",
+    "text": "- Minimum of five years’ post-secondary education or relevant work experience",
+    "gate": null
+  },
+  {
+    "heading": "Minimum Education & Years of Experience:",
+    "text": "Master’s degree in computer science, Software Engineering, Information Systems, or related field and two (2) years of relevant experience;\nOR\nBachelor's degree in the same fields and five (5) years of relevant experience;\nOR High school diploma/GED and nine (9) years of relevant experience.",
+    "gate": 2
+  },
+  {
+    "heading": "Education",
+    "text": "Required - Bachelor's degree in computer science or related field\nOR\nHigh School degree and 5 years of experience",
+    "gate": null
   }
 ]

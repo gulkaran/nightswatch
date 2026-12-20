@@ -355,13 +355,21 @@ const PASSED_EVALUATION: FilterEvaluation = {
   reason: null,
 };
 
+const EXCLUDED_KEYWORD_EXEMPTIONS: Readonly<Record<string, RegExp>> = {
+  staff: /(?<![\p{L}\p{N}])members? of (?:the )?technical staff(?![\p{L}\p{N}])/gu,
+};
+
 export function compilePostingFilter(
   rules: DiscoveryFilterRules,
 ): (posting: FilterablePosting) => FilterEvaluation {
-  const excludedKeywords = rules.excludedTitleKeywords.map((keyword) => ({
-    pattern: compilePhraseBoundaryPattern(normalizePhrase(keyword)),
-    reason: `Title matches excluded keyword "${keyword}"`,
-  }));
+  const excludedKeywords = rules.excludedTitleKeywords.map((keyword) => {
+    const normalized = normalizePhrase(keyword);
+    return {
+      pattern: compilePhraseBoundaryPattern(normalized),
+      exemption: EXCLUDED_KEYWORD_EXEMPTIONS[normalized] ?? null,
+      reason: `Title matches excluded keyword "${keyword}"`,
+    };
+  });
 
   const hasTargetRoles = rules.targetRoles.length > 0;
   const compiledTargetRoles = rules.targetRoles.map((role) => tokenizeWords(role));
@@ -418,7 +426,10 @@ export function compilePostingFilter(
       const titlePhrase = getNormalizedTitle();
       if (titlePhrase.length > 0) {
         for (const entry of excludedKeywords) {
-          if (entry.pattern?.test(titlePhrase)) {
+          const candidate = entry.exemption
+            ? titlePhrase.replace(entry.exemption, " ")
+            : titlePhrase;
+          if (entry.pattern?.test(candidate)) {
             return {
               verdict: "skipped",
               reason: entry.reason,
