@@ -9,8 +9,8 @@ A single slider limits the experience a posting can require. Changing your own e
 
 ## How to get to it (user POV)
 
-- Open **Candidate > Profile** and edit **Years of experience**. Open **Job Discovery** for **Accept jobs asking for up to**.
-- On first run, continue to **Experience & logistics** (step 5 of 6).
+- Open **Candidate > Profile** and edit **Years of experience**. Open **Job Discovery** for **Role preset**, **Career level**, and **Accept jobs asking for up to**.
+- On first run, continue to **What roles are you targeting?** (step 4 of 6) for **Role preset**, **Career level**, and the experience limit slider, then **Experience & logistics** (step 5 of 6) for **Your years of experience**.
 - Open a finding from Mission Control to see its description. A filtered posting is absent from Findings. With an existing application link, expand **Trace** for its original filter decision.
 
 ## Driving it with control-nightswatch
@@ -43,7 +43,7 @@ sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" "
 
 - **Inspect the reason.** On the disposable seed, run `id=$(curl -fsS -X POST "$BASE_URL/api/postings/job-plaid-staff-fe/application" | jq -r .applicationId)`. Check `curl -fsS "$BASE_URL/api/applications/$id" | jq .jobPosting.filterReason`. Open `/apps/<id>` and expand **Trace** to see the skipped filter step.
 - **Raise.** Focus the slider, press End and wait for autosave. Expect **15+ yrs**, a null limit, a passed verdict, a null reason and **Staff Frontend Engineer, Link** in Findings. Open the row and compare the displayed body to the original description.
-- **Onboard.** Launch a separate `fresh` instance with the same probe PATH. Follow [resume upload](onboarding-agents.md), wait for the probes to finish, enter a name, email and location and continue through job preferences. Set **Your years of experience** to 2 and check the single slider shows 4 yrs.
+- **Onboard.** Launch a separate `fresh` instance with the same probe PATH. Follow [resume upload](onboarding-agents.md), wait for the probes to finish, enter a name, email and location, and continue to **What roles are you targeting?** (step 4). Verify **Software Engineering** and **New Grad / Junior** (`4 yrs`) are active and that clicking a **Career level** preset updates the slider immediately. If you leave step 4's career level and slider untouched and set **Your years of experience** on step 5, it prefills the slider; if you pick a career level or move the slider on step 4 first, step 5 preserves your choice.
 
 ## Gotchas
 

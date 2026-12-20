@@ -1,4 +1,5 @@
 import { SocialIcon, type SocialNetwork } from "@/components/brand/SocialIcon";
+import { DiscoveryPresets } from "@/components/onboarding/DiscoveryPresets";
 import { ExperienceLimitSlider } from "@/components/onboarding/ExperienceLimitSlider";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
 import {
@@ -720,13 +721,27 @@ export function JobDiscoverySettingsPage({
         icon={<Target className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
       >
         <div className="space-y-4 py-1">
+          <DiscoveryPresets
+            compact
+            targetRoles={rules.targetRoles ?? []}
+            excludedTitleKeywords={rules.excludedTitleKeywords ?? []}
+            maxRequiredExperienceYears={rules.maxRequiredExperienceYears ?? null}
+            onApply={(next) =>
+              updateRules({
+                targetRoles: next.targetRoles,
+                excludedTitleKeywords: next.excludedTitleKeywords,
+                maxRequiredExperienceYears: next.maxRequiredExperienceYears,
+              })
+            }
+            onSelectCustom={() => document.getElementById("discovery-target-roles")?.focus()}
+          />
           <TagPillInput
             id="discovery-target-roles"
             label="Target roles"
             variant="subtle"
             compact
             values={rules.targetRoles ?? []}
-            placeholder="Software Engineer, Full Stack Engineer, Backend Engineer..."
+            placeholder="Software Engineer, Product Designer, Product Manager..."
             onChange={(targetRoles) => updateRules({ targetRoles })}
           />
           <TagPillInput
