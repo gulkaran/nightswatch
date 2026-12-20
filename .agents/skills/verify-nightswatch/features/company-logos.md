@@ -1,10 +1,10 @@
 # Company logos
 
-The server resolves every company avatar through `GET /api/logos/<domain>`. It tries logo.dev when a key is saved, then Hunter, then the site's favicon, and caches the result in `company_logos`. The logo.dev key is write-only. You set it in **Automation > Connections > Company logos**, and `GET /api/settings` reports `connectionSecrets.logo_dev` as a boolean and a non-secret `logoVersion`.
+The server resolves every company avatar through `GET /api/logos/<domain>`. It tries logo.dev when a key is saved, then Hunter, then the site's favicon, and caches the result in `company_logos` and an in-memory LRU cache. The logo.dev key is write-only. You set it in **Automation > Connections > Company logos**, and both `GET /api/settings` and `GET /api/mission-control` report the non-secret `logoVersion` (`GET /api/settings` also reports `connectionSecrets.logo_dev` as a boolean).
 
 ## Sub-features
 
-- `logos-resolve` serves a logo from the first provider that returns a raster image, with `Cache-Control: private, max-age=2592000`, or HTTP `404` when none does.
+- `logos-resolve` serves a logo from the first provider that returns a raster image, with `Cache-Control: private, max-age=2592000`, or HTTP `404` with `Cache-Control: private, max-age=300` on a remembered miss (`no-store` when unreachable or when `?v=` is stale).
 - `logos-validate` returns HTTP `400` for IP literals, `localhost`, ports, encoded paths, uppercase names, and LAN TLDs such as `.local`.
 - `logos-cache` stores found logos for 30 days and misses for 7 days, and stores nothing when no provider could be reached.
 - `logos-secret` saves or clears the key with `PUT /api/connections/secrets/logo_dev` and empties `company_logos`. No response contains the key.
@@ -31,7 +31,7 @@ Preconditions:
 - **Save a fake key.** Run `curl -sS -X PUT -H 'Content-Type: application/json' -d '{"value":"pk_fake_verify"}' "$BASE_URL/api/connections/secrets/logo_dev"`. The response is `{"connectionSecrets":{"logo_dev":true}}`. `GET /api/settings` reports the same boolean, and `grep pk_fake_verify` finds nothing in either body. `sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" "select count(*) from company_logos"` prints `0`.
 - **Fall through a rejected key.** Request `stripe.com` again. The proxy log shows `CONNECT img.logo.dev:443`, which answers a fake key with HTTP `401` JSON. The served bytes still match Hunter's, and the `company_logos` row has `provider = hunter` with a new `fetched_at`.
 - **Fall through to the favicon.** Request `brutalist.report`. Hunter has no logo for it, so the server serves `https://brutalist.report/favicon.ico` as `image/vnd.microsoft.icon` and stores `provider = favicon`.
-- **Remember a miss.** Request `definitely-not-a-real-company-xyz123.com` twice. Both return HTTP `404`. The second request adds no CONNECT, and the row has null `provider`, `content_type`, and `bytes`.
+- **Remember a miss.** Request `definitely-not-a-real-company-xyz123.com` twice. Both return HTTP `404` with `Cache-Control: private, max-age=300` (and `no-store` if `?v=` does not match the current `logoVersion`). The second request adds no CONNECT, and the row has null `provider`, `content_type`, and `bytes`.
 - **Drive the Settings section.** Open **Automation > Connections > Company logos**, click **Clear**, and confirm **Using Hunter (free)**. Type a key into `logo.dev publishable key`, press Enter, and confirm **Using logo.dev** with an empty field.
 
 ## Gotchas
