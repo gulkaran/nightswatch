@@ -1,7 +1,14 @@
 import type { BoardTarget, ExtractedKeyword } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { addBoard, findBoard, searchBoards, setBoardStatus } from "../boards/repo.js";
+import {
+  addBoard,
+  findBoard,
+  listActiveBoardPollTimes,
+  loadSeenExternalIdsForBoard,
+  searchBoards,
+  setBoardStatus,
+} from "../boards/repo.js";
 import { getStarterBoards } from "../boards/starter.js";
 import { type AppDatabase, openDatabase } from "../db/client.js";
 import { getPostingDescription } from "../db/posting-storage.js";
@@ -111,9 +118,7 @@ describe("Phase 1A pipeline orchestrator", () => {
       expect(first.createdApplicationIds).toHaveLength(0);
       expect(listApplications(handle.db)).toHaveLength(0);
       expect(getRuntimeState(handle.db).firstSyncCompleted).toBe(true);
-      expect(events.some((e) => e.type === "postings.updated" && e.discoveredCount === 1)).toBe(
-        true,
-      );
+      expect(events.filter((e) => e.type === "postings.updated")).toHaveLength(1);
       events.length = 0;
 
       updateAppSettings(handle.db, { autoPrepare: true });
@@ -985,6 +990,132 @@ describe("board catalog polling", () => {
       expect(after?.skillTagsVersion).not.toBeNull();
       expect(JSON.parse(after?.skillTagsJson ?? "[]")).toContain("react");
       expect(getMissionControl(handle.db).findings).toHaveLength(1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("suppresses postings.updated SSE for invisible skipped or baselined-only changes and emits for visible findings", async () => {
+    const handle = openTestDatabase();
+    const eventBus = new EventBus();
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      // First sync completes baseline.
+      await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: createMockFetch({ [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] } }),
+      });
+
+      const events: Array<{ type: string; [key: string]: unknown }> = [];
+      eventBus.subscribe((event) => events.push(event));
+
+      // Steady-state poll with only a metadata-skipped role should NOT publish postings.updated
+      // and should skip experience parsing on the metadata-rejected row.
+      const skippedRole = {
+        ...stripeJob(2),
+        title: "Account Executive",
+        content: "<p>Requires 8+ years of enterprise sales experience.</p>",
+      };
+      await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        eventBus,
+        fetchImpl: createMockFetch({
+          [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), skippedRole] },
+        }),
+      });
+      expect(events.filter((e) => e.type === "postings.updated")).toHaveLength(0);
+      const skippedRow = handle.db
+        .select()
+        .from(jobPostings)
+        .where(eq(jobPostings.externalId, "2"))
+        .get();
+      expect(skippedRow?.filterVerdict).toBe("skipped");
+      expect(skippedRow?.experienceParserVersion).toBeNull();
+
+      // Steady-state poll with a visible passed role MUST publish postings.updated with count 1.
+      const passedRole = {
+        ...stripeJob(3),
+        title: "Senior Product Engineer",
+        content: "<p>Requires 2+ years of TypeScript experience.</p>",
+      };
+      await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        eventBus,
+        fetchImpl: createMockFetch({
+          [STRIPE_LISTING_URL]: { jobs: [stripeJob(1), skippedRole, passedRole] },
+        }),
+      });
+      expect(events.some((e) => e.type === "postings.updated" && e.discoveredCount === 1)).toBe(
+        true,
+      );
+      const passedRow = handle.db
+        .select()
+        .from(jobPostings)
+        .where(eq(jobPostings.externalId, "3"))
+        .get();
+      expect(passedRow?.experienceParserVersion).toBe(EXPERIENCE_PARSER_VERSION);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("loads seen external IDs per board and aggregates active poll times per source", async () => {
+    const handle = openTestDatabase();
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
+      const linearBoard: BoardTarget = {
+        source: "greenhouse",
+        boardToken: "linear",
+        company: "Linear",
+        companyLogoUrl: null,
+      };
+      useOnlyBoards(handle.db, [STRIPE_BOARD, linearBoard]);
+
+      await runBoardPoll({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl: createMockFetch({
+          [STRIPE_LISTING_URL]: { jobs: [stripeJob(101)] },
+          "https://boards-api.greenhouse.io/v1/boards/linear/jobs?content=true": {
+            jobs: [
+              { ...stripeJob(202), absolute_url: "https://boards.greenhouse.io/linear/jobs/202" },
+            ],
+          },
+        }),
+      });
+
+      const stripe = findBoard(handle.db, "greenhouse", "stripe");
+      const linear = findBoard(handle.db, "greenhouse", "linear");
+      if (!stripe || !linear) throw new Error("expected seeded boards");
+
+      const now = new Date();
+      expect([...loadSeenExternalIdsForBoard(handle.db, stripe.id, now)]).toEqual(["101"]);
+      expect([...loadSeenExternalIdsForBoard(handle.db, linear.id, now)]).toEqual(["202"]);
+
+      handle.db
+        .update(boards)
+        .set({ lastPolledAt: "2026-12-10T01:00:00.000Z" })
+        .where(eq(boards.id, stripe.id))
+        .run();
+      handle.db
+        .update(boards)
+        .set({ lastPolledAt: "2026-12-10T02:00:00.000Z" })
+        .where(eq(boards.id, linear.id))
+        .run();
+      expect(listActiveBoardPollTimes(handle.db, now)).toEqual([
+        { source: "greenhouse", lastPolledAt: "2026-12-10T01:00:00.000Z" },
+      ]);
+
+      handle.db.update(boards).set({ lastPolledAt: null }).where(eq(boards.id, linear.id)).run();
+      expect(listActiveBoardPollTimes(handle.db, now)).toEqual([
+        { source: "greenhouse", lastPolledAt: null },
+      ]);
     } finally {
       handle.close();
     }

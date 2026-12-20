@@ -100,7 +100,7 @@ export type BoardPollAttempt<TBoard extends BoardTarget> =
   | { readonly board: TBoard; readonly ok: false; readonly error: Error };
 
 export interface PollBoardsOptions<TBoard extends BoardTarget> extends AtsFetchOptions {
-  seenExternalIdsFor: (source: SourceId) => ReadonlySet<string>;
+  seenExternalIdsFor: (board: TBoard) => Pick<ReadonlySet<string>, "has">;
   /**
    * Receives each board's result as soon as it lands. The board's worker waits for it, so
    * a catalog of thousands of boards never holds more than one outcome per worker.
@@ -124,8 +124,8 @@ export async function pollBoards<TBoard extends BoardTarget>(
   await Promise.all(
     [...bySource].map(([source, sourceBoards]) => {
       const adapter = SOURCE_ADAPTERS[source];
-      const seenExternalIds = options.seenExternalIdsFor(source);
       return runPool(sourceBoards, adapter.maxConcurrentBoards, async (board) => {
+        const seenExternalIds = options.seenExternalIdsFor(board);
         const timeout = AbortSignal.timeout(adapter.boardTimeoutMs);
         const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
         let attempt: BoardPollAttempt<TBoard>;

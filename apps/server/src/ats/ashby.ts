@@ -16,7 +16,6 @@ import {
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
-  outcomeFromListing,
 } from "./client.js";
 import { htmlToPlainText } from "./html.js";
 
@@ -169,16 +168,36 @@ export async function pollAshbyBoard(
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
   const jobs = await fetchAshbyBoardJobs(board.boardToken, context);
-  const listed = jobs
-    .filter((job) => job.isListed !== false)
-    .map((job) =>
+  const postings: NormalizedAtsPosting[] = [];
+  const seenExternalIds: string[] = [];
+  const seenPublishedAt = new Map<string, string>();
+  for (const job of jobs) {
+    if (job.isListed === false) {
+      continue;
+    }
+    if (context.seenExternalIds.has(job.id)) {
+      seenExternalIds.push(job.id);
+      const publishedAt = normalizeIsoTimestamp(job.publishedAt);
+      if (publishedAt !== null) {
+        seenPublishedAt.set(job.id, publishedAt);
+      }
+      continue;
+    }
+    postings.push(
       normalizeAshbyJob(job, {
         boardToken: board.boardToken,
         company: board.company,
         companyLogoUrl: board.companyLogoUrl,
       }),
     );
-  return outcomeFromListing(listed, context.seenExternalIds);
+  }
+  return {
+    postings,
+    seenExternalIds,
+    seenPublishedAt,
+    unreadableExternalIds: [],
+    completedCleanly: true,
+  };
 }
 
 export async function fetchAshbyPosting(

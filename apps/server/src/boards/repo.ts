@@ -14,6 +14,8 @@ import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { boards, jobPostings } from "../db/schema.js";
 import {
+  BOARD_GONE_MIN_FAILURES,
+  CHRONIC_BOARD_WINDOW_MS,
   SIBLING_HEALTHY_WINDOW_MS,
   boardSafetyNetReason,
   closeBoardPostings,
@@ -39,6 +41,10 @@ export function boardIdFor(source: SourceId, boardToken: string): string {
 
 function rowToBoard(row: BoardRow): Board {
   return BoardSchema.parse(row);
+}
+
+function rowToBoardUnchecked(row: BoardRow): Board {
+  return row as Board;
 }
 
 /** Boards matching a token or company search, with the match count before `limit`. */
@@ -138,10 +144,10 @@ export function listDueBoards(db: AppDatabase, now: Date, source?: SourceId): Bo
     .where(and(...conditions))
     .orderBy(boards.source, boards.boardToken)
     .all()
-    .map(rowToBoard);
+    .map(rowToBoardUnchecked);
 }
 
-/** Lightweight poll-time projection for scheduler ticks without full Zod board parsing. */
+/** Per-source oldest poll-time projection for scheduler ticks (at most one row per source). */
 export function listActiveBoardPollTimes(
   db: AppDatabase,
   now: Date,
@@ -149,7 +155,9 @@ export function listActiveBoardPollTimes(
   const rows = db
     .select({
       source: boards.source,
-      lastPolledAt: boards.lastPolledAt,
+      lastPolledAt: sql<
+        string | null
+      >`CASE WHEN SUM(${boards.lastPolledAt} IS NULL) > 0 THEN NULL ELSE MIN(${boards.lastPolledAt}) END`,
     })
     .from(boards)
     .where(
@@ -158,6 +166,7 @@ export function listActiveBoardPollTimes(
         or(isNull(boards.cooldownUntil), lte(boards.cooldownUntil, now.toISOString())),
       ),
     )
+    .groupBy(boards.source)
     .all();
   return rows.map((row) => ({
     source: row.source as SourceId,
@@ -269,18 +278,45 @@ export function setBoardStatus(
  * many postings closed.
  */
 export function applyBoardSafetyNets(db: AppDatabase, now: Date): number {
-  const active = db.select().from(boards).where(eq(boards.status, "active")).all().map(rowToBoard);
-  const healthyCutoff = now.getTime() - SIBLING_HEALTHY_WINDOW_MS;
-  const healthyBySource = new Map<SourceId, string[]>();
-  for (const board of active) {
-    if (board.lastSuccessAt !== null && Date.parse(board.lastSuccessAt) >= healthyCutoff) {
-      healthyBySource.set(board.source, [...(healthyBySource.get(board.source) ?? []), board.id]);
-    }
+  const healthyCutoffIso = new Date(now.getTime() - SIBLING_HEALTHY_WINDOW_MS).toISOString();
+  const chronicCutoffIso = new Date(now.getTime() - CHRONIC_BOARD_WINDOW_MS).toISOString();
+
+  const healthyRows = db
+    .select({
+      source: boards.source,
+      count: sql<number>`count(*)`,
+      sampleId: sql<string>`min(${boards.id})`,
+    })
+    .from(boards)
+    .where(and(eq(boards.status, "active"), sql`${boards.lastSuccessAt} >= ${healthyCutoffIso}`))
+    .groupBy(boards.source)
+    .all();
+  const healthyBySource = new Map<SourceId, { count: number; sampleId: string }>();
+  for (const row of healthyRows) {
+    healthyBySource.set(row.source as SourceId, { count: row.count, sampleId: row.sampleId });
   }
 
+  const candidates = db
+    .select()
+    .from(boards)
+    .where(
+      and(
+        eq(boards.status, "active"),
+        or(
+          sql`${boards.goneFailures} >= ${BOARD_GONE_MIN_FAILURES}`,
+          gt(boards.consecutiveFailures, 0),
+          lte(boards.lastYieldAt, chronicCutoffIso),
+        ),
+      ),
+    )
+    .all()
+    .map(rowToBoardUnchecked);
+
   let closed = 0;
-  for (const board of active) {
-    const siblingHealthy = (healthyBySource.get(board.source) ?? []).some((id) => id !== board.id);
+  for (const board of candidates) {
+    const healthy = healthyBySource.get(board.source);
+    const siblingHealthy =
+      healthy !== undefined && (healthy.count > 1 || healthy.sampleId !== board.id);
     const reason = boardSafetyNetReason(board, now, siblingHealthy);
     if (reason === null) {
       continue;
@@ -367,6 +403,72 @@ export function loadSeenExternalIds(db: AppDatabase, source: SourceId, now: Date
     seen.add(row.externalId);
   }
   return seen;
+}
+
+/**
+ * External IDs of open postings for one board that have a readable body (or passed the retry
+ * window). Index-only scan via `idx_job_postings_board_open`.
+ */
+export function loadSeenExternalIdsForBoard(
+  db: AppDatabase,
+  boardId: string,
+  now: Date,
+): Set<string> {
+  const retryCutoff = new Date(now.getTime() - HYDRATION_RETRY_WINDOW_MS).toISOString();
+  const sqlite = (db as unknown as { $client?: SqliteDatabase }).$client;
+  if (sqlite) {
+    const rows = sqlite
+      .prepare<[string, string], string>(
+        "SELECT external_id FROM job_postings WHERE board_id = ? AND closed_at IS NULL AND (has_description = 1 OR discovered_at <= ?)",
+      )
+      .pluck()
+      .all(boardId, retryCutoff);
+    return new Set<string>(rows);
+  }
+  const rows = db
+    .select({ externalId: jobPostings.externalId })
+    .from(jobPostings)
+    .where(
+      and(
+        eq(jobPostings.boardId, boardId),
+        isNull(jobPostings.closedAt),
+        or(eq(jobPostings.hasDescription, true), lte(jobPostings.discoveredAt, retryCutoff)),
+      ),
+    )
+    .all();
+  return new Set(rows.map((row) => row.externalId));
+}
+
+/** Seen external IDs among open postings without a `boardId` (uses `idx_job_postings_unlinked`). */
+export function loadUnlinkedSeenExternalIds(
+  db: AppDatabase,
+  source: SourceId,
+  now: Date,
+): Set<string> {
+  const retryCutoff = new Date(now.getTime() - HYDRATION_RETRY_WINDOW_MS).toISOString();
+  const sqlite = (db as unknown as { $client?: SqliteDatabase }).$client;
+  if (sqlite) {
+    const rows = sqlite
+      .prepare<[string, string], string>(
+        "SELECT external_id FROM job_postings WHERE source = ? AND board_id IS NULL AND closed_at IS NULL AND (has_description = 1 OR discovered_at <= ?)",
+      )
+      .pluck()
+      .all(source, retryCutoff);
+    return new Set<string>(rows);
+  }
+  const rows = db
+    .select({ externalId: jobPostings.externalId })
+    .from(jobPostings)
+    .where(
+      and(
+        eq(jobPostings.source, source),
+        isNull(jobPostings.boardId),
+        isNull(jobPostings.closedAt),
+        or(eq(jobPostings.hasDescription, true), lte(jobPostings.discoveredAt, retryCutoff)),
+      ),
+    )
+    .all();
+  return new Set(rows.map((row) => row.externalId));
 }
 
 /** External IDs of closed postings for one source (index-only via `idx_job_postings_source_closed`). */
