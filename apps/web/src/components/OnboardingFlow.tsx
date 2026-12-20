@@ -785,6 +785,7 @@ export function OnboardingFlow({
                   ).map(([kind, title, description]) => (
                     <AgentLaunchRow
                       key={kind}
+                      kind={kind}
                       title={title}
                       description={description}
                       model={agentModels[kind]}

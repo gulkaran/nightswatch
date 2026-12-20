@@ -1,13 +1,13 @@
 import { ResumePdfPreview } from "@/components/ResumePdfPreview";
 import { ThinkingGridIcon } from "@/components/ThinkingGridIcon";
-import { ProviderIcon } from "@/components/brand/ProviderIcon";
+import { AgentMascot } from "@/components/onboarding/AgentMascot";
 import { SourceChipIcon } from "@/components/onboarding/SourceChipIcon";
 import { Button } from "@/components/ui/button";
 import { API_ENDPOINTS } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatAgentElapsed } from "@/lib/format-elapsed";
 import type { OnboardingAgentRun, OnboardingAgentSource } from "@nightswatch/shared";
-import { AlertCircle, Check, ChevronDown, RotateCcw, Sparkles } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 const INITIAL_VISIBLE_SOURCES = 4;
@@ -170,13 +170,7 @@ export function OnboardingAgentCard({
         className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-secondary/50">
-            {run.provider ? (
-              <ProviderIcon provider={run.provider} className="h-4 w-4" />
-            ) : (
-              <Sparkles className="h-4 w-4 text-info-foreground" aria-hidden="true" />
-            )}
-          </span>
+          <AgentMascot kind={run.kind} />
           <div className="min-w-0">
             <div className="truncate text-[15px] font-medium tracking-tight text-foreground">
               {run.title}
