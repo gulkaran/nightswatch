@@ -1772,7 +1772,6 @@ describe("HTTP API & SSE", () => {
             discoveryRules: {
               targetRoles: ["Software Engineer", "Frontend Engineer"],
               excludedTitleKeywords: ["Intern"],
-              requiredSeniority: ["Senior", "Staff"],
               allowedRemotePolicies: ["remote", "hybrid"],
               targetLocations: ["New York", "US"],
               minSalaryUsd: 190000,

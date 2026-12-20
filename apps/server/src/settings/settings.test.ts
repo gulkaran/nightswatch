@@ -388,7 +388,6 @@ describe("Settings HTTP API", () => {
         discoveryRules: {
           targetRoles: ["Backend Engineer"],
           excludedTitleKeywords: [],
-          requiredSeniority: ["Senior"],
           allowedRemotePolicies: ["remote"],
           targetLocations: ["San Francisco", "United States"],
           minSalaryUsd: 200_000,

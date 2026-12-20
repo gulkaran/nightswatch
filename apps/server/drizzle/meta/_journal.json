@@ -288,6 +288,13 @@
       "when": 1740000040000,
       "tag": "0040_drop_gmail_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1740000041000,
+      "tag": "0041_drop_required_seniority",
+      "breakpoints": true
     }
   ]
 }

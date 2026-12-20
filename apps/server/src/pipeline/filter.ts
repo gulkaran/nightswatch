@@ -337,7 +337,6 @@ export function discoveryRulesEqual(a: DiscoveryFilterRules, b: DiscoveryFilterR
     a.maxRequiredExperienceYears === b.maxRequiredExperienceYears &&
     stringArraysEqual(a.targetRoles, b.targetRoles) &&
     stringArraysEqual(a.excludedTitleKeywords, b.excludedTitleKeywords) &&
-    stringArraysEqual(a.requiredSeniority, b.requiredSeniority) &&
     stringArraysEqual(a.allowedRemotePolicies, b.allowedRemotePolicies) &&
     stringArraysEqual(a.targetLocations, b.targetLocations)
   );
@@ -375,12 +374,6 @@ export function compilePostingFilter(
   const compiledTargetRoles = rules.targetRoles.map((role) => tokenizeWords(role));
   const targetRolesLabel = rules.targetRoles.join(", ");
 
-  const hasRequiredSeniority = rules.requiredSeniority.length > 0;
-  const seniorityPatterns = rules.requiredSeniority
-    .map((level) => compilePhraseBoundaryPattern(normalizePhrase(level)))
-    .filter((pattern): pattern is RegExp => pattern !== null);
-  const requiredSeniorityLabel = rules.requiredSeniority.join(", ");
-
   const hasAllowedRemotePolicies = rules.allowedRemotePolicies.length > 0;
   const allowedRemotePolicySet = new Set<RemotePolicyKind>(rules.allowedRemotePolicies);
   const allowedRemotePoliciesLabel = rules.allowedRemotePolicies.join(", ");
@@ -414,16 +407,8 @@ export function compilePostingFilter(
   const maxRequiredExperienceYears = rules.maxRequiredExperienceYears;
 
   return (posting: FilterablePosting): FilterEvaluation => {
-    let normalizedTitle: string | null = null;
-    const getNormalizedTitle = (): string => {
-      if (normalizedTitle === null) {
-        normalizedTitle = normalizePhrase(posting.title);
-      }
-      return normalizedTitle;
-    };
-
     if (excludedKeywords.length > 0) {
-      const titlePhrase = getNormalizedTitle();
+      const titlePhrase = normalizePhrase(posting.title);
       if (titlePhrase.length > 0) {
         for (const entry of excludedKeywords) {
           const candidate = entry.exemption
@@ -448,19 +433,6 @@ export function compilePostingFilter(
         return {
           verdict: "skipped",
           reason: `Title "${posting.title}" does not match target roles (${targetRolesLabel})`,
-        };
-      }
-    }
-
-    if (hasRequiredSeniority) {
-      const titlePhrase = getNormalizedTitle();
-      if (
-        titlePhrase.length === 0 ||
-        !seniorityPatterns.some((pattern) => pattern.test(titlePhrase))
-      ) {
-        return {
-          verdict: "skipped",
-          reason: `Title "${posting.title}" does not match required seniority (${requiredSeniorityLabel})`,
         };
       }
     }

@@ -109,7 +109,6 @@ export function createProfileDraft(profile: CandidateProfile | null): UpdateProf
     discoveryRules: profile?.discoveryRules ?? {
       targetRoles: [],
       excludedTitleKeywords: [],
-      requiredSeniority: [],
       allowedRemotePolicies: [],
       targetLocations: [],
       minSalaryUsd: null,
@@ -689,7 +688,6 @@ export function JobDiscoverySettingsPage({
   const rules = draft.discoveryRules ?? {
     targetRoles: [],
     excludedTitleKeywords: [],
-    requiredSeniority: [],
     allowedRemotePolicies: [],
     targetLocations: [],
     minSalaryUsd: null,
@@ -740,15 +738,6 @@ export function JobDiscoverySettingsPage({
             values={rules.excludedTitleKeywords ?? []}
             placeholder="Manager, Director, Intern, Staff..."
             onChange={(excludedTitleKeywords) => updateRules({ excludedTitleKeywords })}
-          />
-          <TagPillInput
-            id="discovery-seniority"
-            label="Preferred seniority"
-            variant="subtle"
-            compact
-            values={rules.requiredSeniority ?? []}
-            placeholder="Mid-level, Senior..."
-            onChange={(requiredSeniority) => updateRules({ requiredSeniority })}
           />
           <ExperienceLimitSlider
             maxYears={rules.maxRequiredExperienceYears ?? null}

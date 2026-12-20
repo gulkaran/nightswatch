@@ -21,7 +21,6 @@ export interface ProfileFormState {
   salaryCurrency: SalaryCurrency;
   targetRoles: string[];
   excludedKeywords: string[];
-  requiredSeniority: string[];
   targetLocations: string[];
   allowedRemotePolicies: RemotePolicyKind[];
   citizenship: string;

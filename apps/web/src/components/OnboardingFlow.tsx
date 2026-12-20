@@ -57,7 +57,7 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   4: {
     title: "What roles are you targeting?",
-    subtitle: "Type and press Enter to add roles, exclusions, seniority, and locations.",
+    subtitle: "Type and press Enter to add roles, exclusions, and locations.",
   },
   5: {
     title: "Experience & logistics",
@@ -84,7 +84,6 @@ const DEFAULT_PROFILE_FORM: ProfileFormState = {
   salaryCurrency: "USD",
   targetRoles: ["Software Engineer", "Full-Stack Engineer"],
   excludedKeywords: ["Intern", "Sales"],
-  requiredSeniority: [],
   targetLocations: ["San Francisco", "New York", "United States"],
   allowedRemotePolicies: ["remote", "hybrid"],
   citizenship: "",
@@ -197,7 +196,6 @@ export function OnboardingFlow({
           profile.discoveryRules.excludedTitleKeywords.length > 0
             ? profile.discoveryRules.excludedTitleKeywords
             : prev.excludedKeywords,
-        requiredSeniority: profile.discoveryRules.requiredSeniority,
         allowedRemotePolicies:
           profile.discoveryRules.allowedRemotePolicies.length > 0
             ? profile.discoveryRules.allowedRemotePolicies
@@ -527,7 +525,6 @@ export function OnboardingFlow({
           discoveryRules: {
             targetRoles: profileForm.targetRoles,
             excludedTitleKeywords: profileForm.excludedKeywords,
-            requiredSeniority: profileForm.requiredSeniority,
             allowedRemotePolicies: profileForm.allowedRemotePolicies,
             targetLocations: profileForm.targetLocations,
             minSalaryUsd,

@@ -22,7 +22,6 @@ function makeRules(overrides: Partial<DiscoveryFilterRules> = {}): DiscoveryFilt
   return DiscoveryFilterRulesSchema.parse({
     targetRoles: ["Frontend Engineer"],
     excludedTitleKeywords: ["Intern"],
-    requiredSeniority: ["Senior", "Staff"],
     allowedRemotePolicies: ["remote", "hybrid"],
     targetLocations: ["San Francisco", "United States"],
     minSalaryUsd: 180_000,
