@@ -120,10 +120,7 @@ export function GeneralSettingsPage({
   return (
     <div className="space-y-6">
       <SettingsSection title="Daemon">
-        <SettingsRow
-          label="Background work"
-          description="Pause or resume all polling, tailoring, and autofill runs. Synced with Mission Control."
-        >
+        <SettingsRow label="Background work">
           <SettingsToggle
             checked={daemonState === "running"}
             disabled={isSaving}
@@ -134,10 +131,7 @@ export function GeneralSettingsPage({
       </SettingsSection>
 
       <SettingsSection title="Applications">
-        <SettingsRow
-          label="Auto Prepare"
-          description="Automatically tailor resumes and fill out new applications."
-        >
+        <SettingsRow label="Auto Prepare">
           <SettingsToggle
             checked={settings.autoPrepare}
             disabled={isSaving}
@@ -150,10 +144,7 @@ export function GeneralSettingsPage({
           />
         </SettingsRow>
 
-        <SettingsRow
-          label="Auto Submit"
-          description="Automatically submit completed applications on supported boards. Other boards need your action (use the browser extension to submit answers)."
-        >
+        <SettingsRow label="Auto Submit">
           <SettingsToggle
             checked={settings.autoSubmit}
             disabled={isSaving}
@@ -174,10 +165,7 @@ export function GeneralSettingsPage({
       ) : null}
 
       <SettingsSection title="Locale">
-        <SettingsRow
-          label="Time zone"
-          description="Used for timestamps, daily submission caps, and scheduled windows."
-        >
+        <SettingsRow label="Time zone">
           <SettingsSelect
             ariaLabel="Time zone"
             value={settings.timezone}
@@ -187,10 +175,7 @@ export function GeneralSettingsPage({
           />
         </SettingsRow>
 
-        <SettingsRow
-          label="Language"
-          description="Default language for generated answers and date formatting."
-        >
+        <SettingsRow label="Language">
           <SettingsSelect
             ariaLabel="Language"
             value={settings.language}
@@ -339,14 +324,8 @@ export function AppearanceSettingsPage({
         </div>
       </section>
 
-      <SettingsSection
-        title="Surfaces"
-        description="Controls translucency across cards, floating panels, dialogs, and dropdowns."
-      >
-        <SettingsRow
-          label="Glass opacity"
-          description="Lower values let more background bleed through frosted surfaces; 100% makes them solid."
-        >
+      <SettingsSection title="Surfaces">
+        <SettingsRow label="Glass opacity">
           <div className="flex items-center gap-3">
             <input
               type="range"
@@ -366,10 +345,7 @@ export function AppearanceSettingsPage({
             </span>
           </div>
         </SettingsRow>
-        <SettingsRow
-          label="Presets"
-          description="Quickly switch between translucent and solid surfaces."
-        >
+        <SettingsRow label="Presets">
           <div className="flex items-center gap-1.5">
             {GLASS_OPACITY_PRESETS.map((preset) => {
               const active = draftOpacity === preset.value;

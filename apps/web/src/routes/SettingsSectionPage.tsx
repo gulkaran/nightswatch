@@ -110,7 +110,6 @@ function SettingsSectionBody({
         <ConnectionsSettingsPage
           settings={draftSettings}
           connectionSecrets={data.connectionSecrets}
-          profile={data.profile}
           isSaving={controller.appSettingsMutation.isPending}
           onUpdateLinq={controller.appSettingsMutation.mutate}
           persistGmailDraft={controller.appSave.flush}
@@ -124,7 +123,7 @@ function SettingsSectionBody({
 export function SettingsSectionPage({ pageId }: { pageId: SettingsPageId }) {
   const controller = useSettingsController(true);
   const { settingsQuery } = controller;
-  const { group, page } = findSettingsPage(pageId);
+  const { page } = findSettingsPage(pageId);
   const hash = useRouterState({ select: (state) => state.location.hash });
   const loaded = Boolean(controller.data);
 
@@ -137,12 +136,9 @@ export function SettingsSectionPage({ pageId }: { pageId: SettingsPageId }) {
   }, [loaded, hash]);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 px-4 py-8 sm:px-6 sm:py-12">
+    <div className="mx-auto max-w-2xl space-y-8 px-4 py-8 sm:px-6 sm:py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">{group.label}</p>
-          <h1 className="text-[22px] font-semibold tracking-tight">{page.label}</h1>
-        </div>
+        <h1 className="text-[22px] font-semibold tracking-tight">{page.label}</h1>
         <SettingsSaveStatus status={controller.status} />
       </header>
 

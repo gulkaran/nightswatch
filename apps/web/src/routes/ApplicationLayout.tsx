@@ -1,6 +1,7 @@
 import { FloatingContextCard } from "@/components/FloatingContextCard";
 import { LeftSectionToc } from "@/components/LeftSectionToc";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
+import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, fetchApplicationDetail, queryKeys } from "@/lib/api";
@@ -341,8 +342,12 @@ export function ApplicationLayout() {
             aria-label="Breadcrumb"
             className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm"
           >
-            <Link to="/" className="font-medium text-muted-foreground hover:text-foreground">
-              Nightswatch
+            <Link
+              to="/"
+              className="flex items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground"
+            >
+              <NightswatchLogo className="h-4 w-4" />
+              nightswatch
             </Link>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
             <Link

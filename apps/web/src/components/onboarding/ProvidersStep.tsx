@@ -165,16 +165,18 @@ export function ProvidersStep({
       <div
         className={cn(
           "grid grid-cols-1 overflow-hidden rounded-xl",
-          compact
-            ? "border border-border bg-card/60 md:grid-cols-[205px_1fr]"
-            : "context-glass md:grid-cols-[270px_1fr]",
+          compact ? "gap-4 md:grid-cols-[205px_1fr]" : "context-glass md:grid-cols-[270px_1fr]",
         )}
       >
         {/* Left provider list */}
         <div
           role="tablist"
           aria-label="Providers"
-          className="divide-y divide-border border-b border-border md:border-r md:border-b-0"
+          className={cn(
+            compact
+              ? "flex flex-col gap-0.5"
+              : "divide-y divide-border border-b border-border md:border-r md:border-b-0",
+          )}
         >
           {providers.map((item) => {
             const isSelected = active?.provider === item.provider;
@@ -184,7 +186,7 @@ export function ProvidersStep({
                 key={item.provider}
                 className={cn(
                   "flex items-center justify-between gap-2.5 transition-colors",
-                  compact ? "px-3 py-2.5" : "px-4 py-3.5",
+                  compact ? "rounded-lg px-2.5 py-2" : "px-4 py-3.5",
                   isSelected ? "bg-accent" : "hover:bg-accent/50",
                 )}
               >
@@ -271,9 +273,9 @@ export function ProvidersStep({
 
         {/* Right provider detail */}
         {active ? (
-          <div className="divide-y divide-border">
+          <div className={cn(compact ? "space-y-4" : "divide-y divide-border")}>
             {/* Header + Account */}
-            <div className={cn("space-y-2.5", compact ? "p-3" : "p-4")}>
+            <div className={cn("space-y-2.5", compact ? "py-1" : "p-4")}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ProviderIcon
@@ -380,7 +382,7 @@ export function ProvidersStep({
             </div>
 
             {/* Models */}
-            <div className={cn("space-y-2", compact ? "p-3" : "p-4")}>
+            <div className={cn("space-y-2", compact ? "py-1" : "p-4")}>
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}
@@ -394,8 +396,10 @@ export function ProvidersStep({
 
               <ul
                 className={cn(
-                  "divide-y divide-border overflow-y-auto rounded-lg border border-border",
-                  compact ? "max-h-44" : "max-h-56",
+                  "overflow-y-auto",
+                  compact
+                    ? "max-h-56"
+                    : "max-h-56 divide-y divide-border rounded-lg border border-border",
                 )}
               >
                 {active.models.map((model) => (
@@ -403,7 +407,7 @@ export function ProvidersStep({
                     key={model.id}
                     className={cn(
                       "flex items-center justify-between gap-3",
-                      compact ? "px-3 py-1.5" : "px-3.5 py-2",
+                      compact ? "rounded-md px-2 py-1 hover:bg-accent/50" : "px-3.5 py-2",
                     )}
                   >
                     <span

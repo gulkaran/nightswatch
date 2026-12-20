@@ -13,27 +13,16 @@ export function SidebarDock({
 }) {
   return (
     <div className={cn("flex gap-1 p-2", collapsed ? "flex-col items-center" : "items-center")}>
-      {collapsed ? (
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Settings"
-          title="Settings"
-          onClick={onOpenSettings}
-        >
-          <Settings className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      ) : (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onOpenSettings}
-          className="text-sidebar-muted-foreground hover:text-sidebar-foreground"
-        >
-          <Settings className="h-4 w-4" aria-hidden="true" />
-          Settings
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Settings"
+        title="Settings"
+        onClick={onOpenSettings}
+        className="text-sidebar-muted-foreground hover:text-sidebar-foreground"
+      >
+        <Settings className="h-4 w-4" aria-hidden="true" />
+      </Button>
       <DesktopUpdateButton collapsed={collapsed} />
     </div>
   );

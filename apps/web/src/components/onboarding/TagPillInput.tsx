@@ -9,7 +9,7 @@ export interface TagPillInputProps {
   values: readonly string[];
   placeholder?: string;
   hint?: string;
-  variant?: "default" | "ghost" | "glass";
+  variant?: "default" | "ghost" | "subtle" | "glass";
   tone?: "blue" | "gray";
   compact?: boolean;
   onChange: (next: string[]) => void;
@@ -72,7 +72,7 @@ export function TagPillInput({
       <div className="flex items-baseline justify-between gap-2">
         <label
           htmlFor={id}
-          className={cn("block font-medium text-foreground", compact ? "text-xs" : "text-sm")}
+          className={cn("block font-medium text-foreground", compact ? "text-[13px]" : "text-sm")}
         >
           {label}
         </label>
@@ -82,7 +82,7 @@ export function TagPillInput({
       <Input
         id={id}
         variant={variant}
-        size={compact ? "sm" : "lg"}
+        size={compact ? "default" : "lg"}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={handleKeyDown}

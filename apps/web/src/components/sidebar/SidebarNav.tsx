@@ -79,6 +79,7 @@ export function SidebarNavGroup({
   collapsed,
   active,
   firstPage,
+  trailing,
   children,
 }: {
   label: string;
@@ -86,6 +87,8 @@ export function SidebarNavGroup({
   collapsed: boolean;
   active: boolean;
   firstPage: LinkProps["to"];
+  /** Shown before the chevron, such as a count. */
+  trailing?: ReactNode;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(true);
@@ -111,10 +114,12 @@ export function SidebarNavGroup({
       >
         <Icon className="size-4 shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
+        {trailing ? <span className="ml-auto flex shrink-0 items-center">{trailing}</span> : null}
         <ChevronDown
           aria-hidden="true"
           className={cn(
-            "ml-auto size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100",
+            !trailing && "ml-auto",
+            "size-3.5 shrink-0 motion-safe:transition-transform motion-safe:duration-100",
             !open && "-rotate-90",
           )}
         />
@@ -131,21 +136,33 @@ export function SidebarNavGroup({
 /** A page under a {@link SidebarNavGroup}. */
 export function SidebarNavSubItem({
   to,
+  params,
   label,
+  title,
   active,
+  leading,
+  trailing,
 }: {
   to: LinkProps["to"];
+  params?: LinkProps["params"];
   label: string;
+  title?: string;
   active: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
 }) {
   return (
     <li className="min-w-0">
       <Link
         to={to}
+        params={params}
+        title={title}
         aria-current={active ? "page" : undefined}
         className={cn(ROW_CLASS, "h-7.5", active ? ROW_STATE_CLASS.active : ROW_STATE_CLASS.idle)}
       >
+        {leading}
         <span className="truncate">{label}</span>
+        {trailing ? <span className="ml-auto flex shrink-0 items-center">{trailing}</span> : null}
       </Link>
     </li>
   );

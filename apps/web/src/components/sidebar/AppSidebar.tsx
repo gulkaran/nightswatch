@@ -10,6 +10,7 @@ import { SidebarDock } from "./SidebarDock";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarNavCount, SidebarNavGroup, SidebarNavItem, SidebarNavSubItem } from "./SidebarNav";
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
+import { NeedsActionGroup, PlanHeadroomCard } from "./SidebarWidgets";
 
 const COLLAPSED_WIDTH = 56;
 
@@ -57,7 +58,7 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
       <nav
         aria-label="Primary"
         className={cn(
-          "flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pt-1 pb-2",
+          "flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pt-1 pb-2",
           collapsed ? "items-center px-0" : "px-2",
         )}
       >
@@ -69,11 +70,17 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
             active={pathname === "/"}
             collapsed={collapsed}
             trailing={
-              needsInputCount > 0 ? (
+              collapsed && needsInputCount > 0 ? (
                 <SidebarNavCount value={needsInputCount} tone="attention" />
               ) : undefined
             }
           />
+          {collapsed ? null : (
+            <NeedsActionGroup
+              applications={needsInput ?? []}
+              activeId={pathname.startsWith("/apps/") ? (pathname.split("/")[2] ?? null) : null}
+            />
+          )}
           <SidebarNavItem
             to="/submitted"
             icon={Send}
@@ -119,6 +126,12 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
             </SidebarNavGroup>
           ))}
         </div>
+
+        {collapsed ? null : (
+          <div className="mt-auto pt-4">
+            <PlanHeadroomCard />
+          </div>
+        )}
       </nav>
 
       <SidebarDock collapsed={collapsed} onOpenSettings={onOpenSettings} />

@@ -8,64 +8,94 @@ import {
 import { cn } from "@/lib/cn";
 import type { ReactNode } from "react";
 
+/** A titled group of settings. Space and the heading separate groups, not boxes or rules. */
 export function SettingsSection({
   title,
-  description,
+  icon,
+  status,
   action,
   children,
   className,
+  id,
 }: {
   title: string;
-  description?: string;
+  icon?: ReactNode;
+  /** A status badge shown beside the title, away from the action controls. */
+  status?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  id?: string;
 }) {
   return (
-    <section className={cn("space-y-2.5", className)}>
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h3 className="text-[13px] font-medium text-foreground">{title}</h3>
-          {description ? (
-            <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
-          ) : null}
+    <section
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className={cn("space-y-3 outline-none", className)}
+    >
+      <div className="flex min-h-7 items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            {icon}
+            {title}
+          </h2>
+          {status}
         </div>
-        {action ? <div className="shrink-0">{action}</div> : null}
+        {action ? <div className="flex shrink-0 items-center gap-1">{action}</div> : null}
       </div>
-      <div className="divide-y divide-border rounded-xl border border-border bg-card/60">
-        {children}
-      </div>
+      <div className="flex flex-col gap-1">{children}</div>
     </section>
   );
 }
 
+/** One setting: its label on the left and its control on the right. */
 export function SettingsRow({
   label,
-  description,
   children,
   className,
 }: {
-  label: string;
-  description?: string;
+  label: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <div
       className={cn(
-        "flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between",
+        "flex min-h-9 flex-col gap-2 py-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4",
         className,
       )}
     >
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="text-[13px] font-medium text-foreground">{label}</div>
-        {description ? (
-          <p className="text-xs leading-snug text-muted-foreground">{description}</p>
-        ) : null}
-      </div>
+      <div className="min-w-0 flex-1 text-[13px] text-foreground">{label}</div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
   );
+}
+
+/** A label stacked over its field, as on the Application Answers page. */
+export function SettingsField({
+  label,
+  htmlFor,
+  children,
+  className,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("min-w-0 space-y-1.5", className)}>
+      <label htmlFor={htmlFor} className="block text-[13px] font-medium text-foreground">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+/** Two-column grid of {@link SettingsField}s that collapses to one column on phones. */
+export function SettingsFieldGrid({ children }: { children: ReactNode }) {
+  return <div className="grid grid-cols-1 gap-x-6 gap-y-4 py-1 sm:grid-cols-2">{children}</div>;
 }
 
 export function SettingsToggle({
@@ -120,9 +150,10 @@ export function SettingsSelect({
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger
+        variant="subtle"
         size="sm"
         aria-label={ariaLabel}
-        className={cn("h-8 min-w-[140px] bg-card dark:bg-muted", className)}
+        className={cn("h-8 min-w-[140px]", className)}
       >
         <SelectValue placeholder="Select..." />
       </SelectTrigger>

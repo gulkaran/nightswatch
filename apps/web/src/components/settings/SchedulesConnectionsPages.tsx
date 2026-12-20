@@ -1,11 +1,11 @@
+import { ConnectionIcon } from "@/components/brand/ConnectionIcon";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input, inputVariants } from "@/components/ui/input";
 import { queryKeys, setConnectionSecret, testGmailConnection } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
   AppSettings,
-  CandidateProfile,
   ConnectionSecretsStatus,
   GmailConnectionConfig,
   ScheduleDay,
@@ -14,12 +14,12 @@ import type {
   UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Globe, ImageIcon, Mail, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ExtensionPairingSection } from "./ExtensionPairingSection";
 import { JobBoardsSection } from "./JobBoardsSection";
 import { LinqConnectionSection } from "./LinqConnectionSection";
-import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
+import { SettingsField, SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
 const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
   { value: "mon", label: "M" },
@@ -83,12 +83,9 @@ export function SchedulesSettingsPage({
   };
 
   return (
-    <div className="space-y-6">
-      <SettingsSection title="Schedules & Night Mode">
-        <SettingsRow
-          label="Enable schedules"
-          description="When enabled, Nightswatch polls boards only inside active time windows. Global Pause still acts as a kill-switch."
-        >
+    <div className="space-y-10">
+      <SettingsSection title="Night Mode">
+        <SettingsRow label="Poll only inside windows">
           <SettingsToggle
             checked={settings.schedulesEnabled}
             disabled={isSaving}
@@ -99,27 +96,22 @@ export function SchedulesSettingsPage({
       </SettingsSection>
 
       <SettingsSection
-        title="Work windows"
-        description="Configure recurring windows or one-time sessions for polling."
+        title="Windows"
         action={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={addWindow}>
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Add window
-            </Button>
-          </div>
+          <Button variant="ghost" size="sm" onClick={addWindow}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add
+          </Button>
         }
       >
         {windows.length === 0 ? (
-          <div className="px-4 py-6 text-center text-xs text-muted-foreground">
-            No schedule windows configured yet. Add one to automate Night Mode.
-          </div>
+          <p className="py-1 text-[13px] text-muted-foreground">No windows</p>
         ) : (
           windows.map((win) => (
-            <div key={win.id} className="space-y-3 p-4">
+            <div key={win.id} className="space-y-2 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Input
-                  size="sm"
+                  variant="ghost"
                   value={win.name}
                   aria-label="Window name"
                   onChange={(event) => updateWindow(win.id, { name: event.target.value })}
@@ -147,20 +139,16 @@ export function SchedulesSettingsPage({
                   {SCHEDULE_DAYS.map((day) => {
                     const active = win.days.includes(day.value);
                     return (
-                      <button
+                      <Button
                         key={day.value}
-                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         aria-pressed={active}
                         onClick={() => toggleDay(win.id, day.value)}
-                        className={cn(
-                          "flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border text-2xs font-medium transition-colors",
-                          active
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-border bg-card text-muted-foreground hover:text-foreground",
-                        )}
+                        className={cn(active && "bg-accent text-foreground")}
                       >
                         {day.label}
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
@@ -171,7 +159,11 @@ export function SchedulesSettingsPage({
                     aria-label="Start time"
                     value={win.startTime}
                     onChange={(event) => updateWindow(win.id, { startTime: event.target.value })}
-                    className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground dark:bg-muted"
+                    className={inputVariants({
+                      variant: "subtle",
+                      size: "default",
+                      className: "w-auto",
+                    })}
                   />
                   <span>to</span>
                   <input
@@ -179,7 +171,11 @@ export function SchedulesSettingsPage({
                     aria-label="End time"
                     value={win.endTime}
                     onChange={(event) => updateWindow(win.id, { endTime: event.target.value })}
-                    className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground dark:bg-muted"
+                    className={inputVariants({
+                      variant: "subtle",
+                      size: "default",
+                      className: "w-auto",
+                    })}
                   />
                 </div>
               </div>
@@ -214,71 +210,51 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
   return (
     <SettingsSection
       title="Company logos"
-      description="Nightswatch fetches company logos on this server and caches them. Hunter needs no key. A logo.dev key finds logos for more companies."
+      icon={<ConnectionIcon brand="logo_dev" />}
+      action={
+        <a
+          href="https://www.logo.dev/dashboard/api-keys"
+          target="_blank"
+          rel="noreferrer"
+          className={buttonVariants({ variant: "ghost", size: "sm" })}
+        >
+          Get a key
+        </a>
+      }
     >
-      <SettingsRow
-        label="Logo provider"
-        description={
-          logoDevKeySaved
-            ? "Tries logo.dev first, then Hunter, then the company site's favicon."
-            : "Tries Hunter first, then the company site's favicon."
-        }
-      >
-        <div className="flex items-center gap-2.5">
-          <ImageIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          <Badge variant={logoDevKeySaved ? "matched" : "secondary"}>
-            {logoDevKeySaved ? "Using logo.dev" : "Using Hunter (free)"}
-          </Badge>
-        </div>
-      </SettingsRow>
-
-      <div className="space-y-2 px-4 py-3">
-        <label htmlFor="conn-logo-dev-key" className="text-xs font-medium text-foreground">
-          logo.dev publishable key
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            id="conn-logo-dev-key"
-            size="sm"
-            type="password"
-            autoComplete="off"
-            value={draft}
-            disabled={keyMutation.isPending}
-            onBlur={handleSave}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder={logoDevKeySaved ? "Key saved. Paste a new key to replace it." : "pk_..."}
-            className="min-w-0 flex-1"
-          />
+      <SettingsRow label="logo.dev key">
+        <Input
+          id="conn-logo-dev-key"
+          variant="subtle"
+          type="password"
+          autoComplete="off"
+          aria-label="logo.dev publishable key"
+          value={draft}
+          disabled={keyMutation.isPending}
+          onBlur={handleSave}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.currentTarget.blur();
+          }}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder={logoDevKeySaved ? "Saved" : "pk_..."}
+          className="w-60"
+        />
+        {logoDevKeySaved ? (
           <Button
             size="sm"
-            variant="outline"
-            disabled={keyMutation.isPending || !logoDevKeySaved}
+            variant="ghost"
+            disabled={keyMutation.isPending}
             onClick={() => keyMutation.mutate(null)}
           >
             Clear
           </Button>
-        </div>
-        <p className="text-2xs text-muted-foreground">
-          Create a publishable key on the{" "}
-          <a
-            href="https://www.logo.dev/dashboard/api-keys"
-            target="_blank"
-            rel="noreferrer"
-            className="text-foreground underline underline-offset-2"
-          >
-            logo.dev API keys page
-          </a>
-          . The key stays on this server and is never shown again.
-        </p>
-        {keyMutation.error ? (
-          <p className="text-xs text-error-foreground" role="alert">
-            {keyMutation.error.message}
-          </p>
         ) : null}
-      </div>
+      </SettingsRow>
+      {keyMutation.error ? (
+        <p className="text-xs text-error-foreground" role="alert">
+          {keyMutation.error.message}
+        </p>
+      ) : null}
     </SettingsSection>
   );
 }
@@ -348,67 +324,33 @@ function GmailConnectionSection({
   };
 
   return (
-    <SettingsSection title="Gmail (IMAP)">
-      <SettingsRow
-        label="Recruiting email feed & verification codes"
-        description="Links recruiting replies to applications, advances stages automatically, and fetches ATS verification codes."
-      >
-        <div className="flex items-center gap-2.5">
-          <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          <Badge variant={badge.variant}>{badge.label}</Badge>
-          <SettingsToggle
-            checked={gmail.enabled}
-            ariaLabel="Enable Gmail IMAP"
-            onChange={(enabled) => onChange((prev) => ({ ...prev, enabled }))}
-          />
-        </div>
-      </SettingsRow>
-
-      <div className="space-y-1.5 px-4 py-3 text-xs text-muted-foreground">
-        <p className="text-foreground">
-          Gmail IMAP uses a Google App Password, not Sign in with Google.
-        </p>
-        <ul className="list-disc space-y-0.5 pl-4">
-          <li>Turn on 2-Step Verification in your Google Account.</li>
-          <li>
-            Create an App Password named Nightswatch at{" "}
-            <a
-              href="https://myaccount.google.com/apppasswords"
-              target="_blank"
-              rel="noreferrer"
-              className="text-foreground underline underline-offset-2"
-            >
-              myaccount.google.com/apppasswords
-            </a>
-            .
-          </li>
-          <li>
-            Enter your Gmail address and 16-character App Password. Leaving the field saves it.
-          </li>
-        </ul>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-4">
-        <div className="space-y-1 sm:col-span-2">
-          <label htmlFor="conn-gmail-email" className="text-xs font-medium text-foreground">
-            Gmail address
-          </label>
+    <SettingsSection
+      title="Gmail"
+      icon={<ConnectionIcon brand="gmail" />}
+      status={<Badge variant={badge.variant}>{badge.label}</Badge>}
+      action={
+        <SettingsToggle
+          checked={gmail.enabled}
+          ariaLabel="Enable Gmail IMAP"
+          onChange={(enabled) => onChange((prev) => ({ ...prev, enabled }))}
+        />
+      }
+    >
+      <div className="grid grid-cols-1 gap-x-6 gap-y-4 py-1 sm:grid-cols-4">
+        <SettingsField label="Gmail address" htmlFor="conn-gmail-email" className="sm:col-span-2">
           <Input
             id="conn-gmail-email"
-            size="sm"
+            variant="subtle"
             type="email"
             value={gmail.email}
             onChange={(event) => onChange((prev) => ({ ...prev, email: event.target.value }))}
             placeholder="you@gmail.com"
           />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="conn-gmail-host" className="text-xs font-medium text-foreground">
-            IMAP host
-          </label>
+        </SettingsField>
+        <SettingsField label="IMAP host" htmlFor="conn-gmail-host">
           <Input
             id="conn-gmail-host"
-            size="sm"
+            variant="subtle"
             value={gmail.imapHost}
             onChange={(event) => onChange((prev) => ({ ...prev, imapHost: event.target.value }))}
             onBlur={() =>
@@ -419,104 +361,97 @@ function GmailConnectionSection({
             }
             placeholder="imap.gmail.com"
           />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="conn-gmail-port" className="text-xs font-medium text-foreground">
-            IMAP port
-          </label>
+        </SettingsField>
+        <SettingsField label="IMAP port" htmlFor="conn-gmail-port">
           <Input
             id="conn-gmail-port"
-            size="sm"
+            variant="subtle"
             type="number"
             value={String(gmail.imapPort)}
             onChange={(event) =>
               onChange((prev) => ({ ...prev, imapPort: Number(event.target.value) || 993 }))
             }
           />
-        </div>
-      </div>
-
-      <div className="space-y-2 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <label htmlFor="conn-gmail-app-password" className="text-xs font-medium text-foreground">
-            App Password
-          </label>
-          {passwordDraft && passwordDraft.replace(/\s/g, "").length !== 16 ? (
-            <span className="text-xs text-muted-foreground">Enter all 16 characters to save.</span>
-          ) : appPasswordSaved && !passwordDraft ? (
-            <Badge variant="matched">Saved</Badge>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            id="conn-gmail-app-password"
-            size="sm"
-            type="password"
-            autoComplete="off"
-            value={passwordDraft}
-            disabled={secretMutation.isPending}
-            onBlur={handleSavePassword}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-            onChange={(event) => setPasswordDraft(event.target.value)}
-            placeholder={
-              appPasswordSaved
-                ? "Saved — enter a new App Password to replace"
-                : "xxxx xxxx xxxx xxxx"
-            }
-            className="min-w-0 flex-1"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            type="button"
-            disabled={secretMutation.isPending || !appPasswordSaved}
-            onClick={() => secretMutation.mutate(null)}
-          >
-            Clear
-          </Button>
-        </div>
-        {secretMutation.error ? (
-          <p className="text-xs text-error-foreground" role="alert">
-            {secretMutation.error.message}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <div className="min-w-0 flex-1 text-xs">
-          {testMutation.error ? (
-            <p className="text-error-foreground" role="alert">
-              {testMutation.error.message}
-            </p>
-          ) : testMutation.data ? (
-            <p
-              className={testMutation.data.ok ? "text-success-foreground" : "text-error-foreground"}
-              role={testMutation.data.ok ? "status" : "alert"}
+        </SettingsField>
+        <div className="space-y-1.5 sm:col-span-4">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="conn-gmail-app-password"
+              className="text-[13px] font-medium text-foreground"
             >
-              {testMutation.data.message}
-            </p>
-          ) : gmail.error ? (
-            <p className="text-error-foreground" role="alert">
-              {gmail.error}
-            </p>
-          ) : (
-            <p className="text-muted-foreground">
-              Enter your Gmail address and App Password to test the IMAP login.
-            </p>
-          )}
+              App Password
+            </label>
+            <a
+              href="https://myaccount.google.com/apppasswords"
+              target="_blank"
+              rel="noreferrer"
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
+            >
+              Create one
+            </a>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id="conn-gmail-app-password"
+              variant="subtle"
+              type="password"
+              autoComplete="off"
+              value={passwordDraft}
+              disabled={secretMutation.isPending}
+              onBlur={handleSavePassword}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              onChange={(event) => setPasswordDraft(event.target.value)}
+              placeholder={appPasswordSaved ? "Saved" : "xxxx xxxx xxxx xxxx"}
+              className="min-w-0 flex-1"
+            />
+            {appPasswordSaved ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={secretMutation.isPending}
+                onClick={() => secretMutation.mutate(null)}
+              >
+                Clear
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={
+                testMutation.isPending || secretMutation.isPending || !!passwordDraft.trim()
+              }
+              onClick={() => testMutation.mutate()}
+            >
+              {testMutation.isPending ? "Testing..." : "Test"}
+            </Button>
+          </div>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          type="button"
-          disabled={testMutation.isPending || secretMutation.isPending || !!passwordDraft.trim()}
-          onClick={() => testMutation.mutate()}
-        >
-          {testMutation.isPending ? "Testing..." : "Test connection"}
-        </Button>
       </div>
+      {secretMutation.error ? (
+        <p className="text-xs text-error-foreground" role="alert">
+          {secretMutation.error.message}
+        </p>
+      ) : testMutation.error ? (
+        <p className="text-xs text-error-foreground" role="alert">
+          {testMutation.error.message}
+        </p>
+      ) : testMutation.data ? (
+        <p
+          className={cn(
+            "text-xs",
+            testMutation.data.ok ? "text-success-foreground" : "text-error-foreground",
+          )}
+          role={testMutation.data.ok ? "status" : "alert"}
+        >
+          {testMutation.data.message}
+        </p>
+      ) : gmail.error ? (
+        <p className="text-xs text-error-foreground" role="alert">
+          {gmail.error}
+        </p>
+      ) : null}
     </SettingsSection>
   );
 }
@@ -524,7 +459,6 @@ function GmailConnectionSection({
 export function ConnectionsSettingsPage({
   settings,
   connectionSecrets,
-  profile,
   isSaving,
   onUpdateLinq,
   persistGmailDraft,
@@ -532,7 +466,6 @@ export function ConnectionsSettingsPage({
 }: {
   settings: AppSettings;
   connectionSecrets: ConnectionSecretsStatus;
-  profile: CandidateProfile | null;
   isSaving: boolean;
   onUpdateLinq: (patch: UpdateAppSettingsRequest) => void;
   persistGmailDraft: () => Promise<void>;
@@ -543,14 +476,7 @@ export function ConnectionsSettingsPage({
     onUpdateSettings({ connections: { gmail: update(gmail) } });
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          Connect recruiting email, iMessage alerts, the browser extension, job boards, company
-          logos, and candidate portfolio sources.
-        </p>
-      </div>
-
+    <div className="space-y-10">
       <GmailConnectionSection
         gmail={gmail}
         appPasswordSaved={connectionSecrets.gmail_app_password}
@@ -567,30 +493,9 @@ export function ConnectionsSettingsPage({
 
       <ExtensionPairingSection />
 
-      <JobBoardsSection />
-
       <CompanyLogosSection logoDevKeySaved={connectionSecrets.logo_dev} />
 
-      <SettingsSection title="Portfolio sources">
-        <SettingsRow
-          label="Portfolio & public profiles"
-          description={
-            [profile?.github, profile?.linkedin, profile?.website].filter(Boolean).join(" · ") ||
-            "Add GitHub, LinkedIn, or website links in Profile."
-          }
-        >
-          <div className="flex items-center gap-2">
-            <Globe className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <Badge
-              variant={
-                profile?.github || profile?.linkedin || profile?.website ? "matched" : "secondary"
-              }
-            >
-              {[profile?.github, profile?.linkedin, profile?.website].filter(Boolean).length} linked
-            </Badge>
-          </div>
-        </SettingsRow>
-      </SettingsSection>
+      <JobBoardsSection />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { fetchUsage, fetchUsagePlans, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
+import { resetCountdown } from "@/lib/reset-countdown";
 import { STAGE_META } from "@/lib/stages";
 import { formatCompactTokens } from "@/lib/tokens";
 import {
@@ -316,16 +317,6 @@ function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
       </table>
     </section>
   );
-}
-
-function resetCountdown(remainingMs: number) {
-  if (remainingMs <= 0) return "Now";
-  if (remainingMs < 60_000) return "<1m";
-  const minutes = Math.floor(remainingMs / 60_000);
-  const hours = Math.floor(minutes / 60);
-  if (hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-  if (hours > 0) return `${hours}h ${minutes % 60}m`;
-  return `${minutes}m`;
 }
 
 function PlanBalances() {

@@ -1,8 +1,16 @@
 import { ExperienceLimitSlider } from "@/components/onboarding/ExperienceLimitSlider";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
-import { Badge } from "@/components/ui/badge";
+import {
+  Attachment,
+  AttachmentIcon,
+  AttachmentInfo,
+  AttachmentMeta,
+  AttachmentName,
+  AttachmentRemove,
+} from "@/components/ui/attachment";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
 import {
   DEFAULT_DEMOGRAPHICS,
@@ -26,9 +34,16 @@ import {
   type YesNoUnknown,
   defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
-import { FileText, Plus, Trash2, Upload } from "lucide-react";
+import { Plus, Trash2, Upload } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
-import { SettingsRow, SettingsSection, SettingsSelect, SettingsToggle } from "./SettingsPrimitives";
+import {
+  SettingsField,
+  SettingsFieldGrid,
+  SettingsRow,
+  SettingsSection,
+  SettingsSelect,
+  SettingsToggle,
+} from "./SettingsPrimitives";
 
 const YES_NO_OPTIONS: readonly { value: YesNoUnknown; label: string }[] = [
   { value: "yes", label: "Yes" },
@@ -185,116 +200,55 @@ export function ProfileSettingsPage({
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
+    for (const file of Array.from(event.target.files ?? [])) {
       onUploadSupportingDoc(file);
     }
     event.target.value = "";
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          Single candidate profile used for deterministic filtering, resume tailoring, and autofill.
-        </p>
-      </div>
+  const contactFields = [
+    ["fullName", "Full name", "Jane Doe"],
+    ["email", "Email", "jane@example.com"],
+    ["phone", "Phone", "+1 (555) 123-4567"],
+    ["location", "Location", "San Francisco, CA"],
+    ["linkedin", "LinkedIn", "https://linkedin.com/in/..."],
+    ["github", "GitHub", "https://github.com/..."],
+  ] as const;
 
+  return (
+    <div className="space-y-10">
       <SettingsSection title="Contact & links">
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="settings-full-name" className="text-xs font-medium text-foreground">
-              Full name
-            </label>
-            <Input
-              id="settings-full-name"
-              size="sm"
-              value={draft.fullName}
-              onChange={(event) => updateField("fullName", event.target.value)}
-              placeholder="Jane Doe"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="settings-email" className="text-xs font-medium text-foreground">
-              Email
-            </label>
-            <Input
-              id="settings-email"
-              type="email"
-              size="sm"
-              value={draft.email}
-              onChange={(event) => updateField("email", event.target.value)}
-              placeholder="jane@example.com"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="settings-phone" className="text-xs font-medium text-foreground">
-              Phone
-            </label>
-            <Input
-              id="settings-phone"
-              size="sm"
-              value={draft.phone ?? ""}
-              onChange={(event) => updateField("phone", event.target.value)}
-              placeholder="+1 (555) 123-4567"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="settings-location" className="text-xs font-medium text-foreground">
-              Location
-            </label>
-            <Input
-              id="settings-location"
-              size="sm"
-              value={draft.location}
-              onChange={(event) => updateField("location", event.target.value)}
-              placeholder="San Francisco, CA"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="settings-linkedin" className="text-xs font-medium text-foreground">
-              LinkedIn
-            </label>
-            <Input
-              id="settings-linkedin"
-              size="sm"
-              value={draft.linkedin ?? ""}
-              onChange={(event) => updateField("linkedin", event.target.value)}
-              placeholder="https://linkedin.com/in/..."
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="settings-github" className="text-xs font-medium text-foreground">
-              GitHub
-            </label>
-            <Input
-              id="settings-github"
-              size="sm"
-              value={draft.github ?? ""}
-              onChange={(event) => updateField("github", event.target.value)}
-              placeholder="https://github.com/..."
-            />
-          </div>
-          <div className="space-y-1 sm:col-span-2">
-            <label htmlFor="settings-website" className="text-xs font-medium text-foreground">
-              Portfolio / Website
-            </label>
+        <SettingsFieldGrid>
+          {contactFields.map(([key, label, placeholder]) => (
+            <SettingsField key={key} label={label} htmlFor={`settings-${key}`}>
+              <Input
+                id={`settings-${key}`}
+                variant="subtle"
+                type={key === "email" ? "email" : "text"}
+                value={draft[key] ?? ""}
+                onChange={(event) => updateField(key, event.target.value)}
+                placeholder={placeholder}
+              />
+            </SettingsField>
+          ))}
+          <SettingsField
+            label="Portfolio / Website"
+            htmlFor="settings-website"
+            className="sm:col-span-2"
+          >
             <Input
               id="settings-website"
-              size="sm"
+              variant="subtle"
               value={draft.website ?? ""}
               onChange={(event) => updateField("website", event.target.value)}
               placeholder="https://yoursite.dev"
             />
-          </div>
-        </div>
+          </SettingsField>
+        </SettingsFieldGrid>
       </SettingsSection>
 
-      <SettingsSection
-        title="Mailing address"
-        description="Used for address fields on applications."
-      >
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+      <SettingsSection title="Mailing address">
+        <SettingsFieldGrid>
           {(
             [
               ["line1", "Street address"],
@@ -306,16 +260,10 @@ export function ProfileSettingsPage({
               ["county", "County"],
             ] as const
           ).map(([key, label]) => (
-            <div key={key} className="space-y-1">
-              <label
-                htmlFor={`settings-address-${key}`}
-                className="text-xs font-medium text-foreground"
-              >
-                {label}
-              </label>
+            <SettingsField key={key} label={label} htmlFor={`settings-address-${key}`}>
               <Input
                 id={`settings-address-${key}`}
-                size="sm"
+                variant="subtle"
                 value={draft.address?.[key] ?? ""}
                 onChange={(event) =>
                   updateField("address", {
@@ -331,29 +279,18 @@ export function ProfileSettingsPage({
                   })
                 }
               />
-            </div>
+            </SettingsField>
           ))}
-        </div>
+        </SettingsFieldGrid>
       </SettingsSection>
 
-      <SettingsSection
-        title="Experience, education & skills"
-        action={
-          <Button variant="ghost" size="sm" disabled={!!newEducation} onClick={addEducation}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Add education
-          </Button>
-        }
-      >
-        <SettingsRow
-          label="Years of experience"
-          description="Used for ATS experience questions and seniority matching. Editing it also resets the experience limit in Job Discovery."
-        >
+      <SettingsSection title="Experience & skills">
+        <SettingsRow label="Years of experience">
           <Input
             type="number"
             min={0}
             max={65}
-            size="sm"
+            variant="subtle"
             aria-label="Years of experience"
             value={String(draft.yearsExperience ?? 0)}
             onChange={(event) =>
@@ -364,91 +301,84 @@ export function ProfileSettingsPage({
             className="w-20"
           />
         </SettingsRow>
-
-        <div className="p-4">
+        <div className="py-1">
           <TagPillInput
             id="settings-skills"
             label="Skills"
-            variant="default"
+            variant="subtle"
             compact
             values={draft.skills ?? []}
             placeholder="TypeScript, React, Distributed Systems..."
             onChange={(skills) => updateField("skills", skills)}
           />
         </div>
+      </SettingsSection>
 
-        {education.length > 0 ? (
-          <div className="divide-y divide-border">
-            {education.map((edu, index) => (
-              <div key={edu.id} className="space-y-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Education #{index + 1}
-                    {edu === newEducation ? " · Enter a school to save" : ""}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove education ${index + 1}`}
-                    onClick={() => removeEducation(index)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <Input
-                    size="sm"
-                    value={edu.school}
-                    placeholder="University / School"
-                    aria-label="School"
-                    onChange={(event) => updateEducation(index, { school: event.target.value })}
-                  />
-                  <Input
-                    size="sm"
-                    value={edu.degree ?? ""}
-                    placeholder="Degree (e.g. B.S.)"
-                    aria-label="Degree"
-                    onChange={(event) => updateEducation(index, { degree: event.target.value })}
-                  />
-                  <Input
-                    size="sm"
-                    value={edu.field ?? ""}
-                    placeholder="Field of study"
-                    aria-label="Field of study"
-                    onChange={(event) => updateEducation(index, { field: event.target.value })}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input
-                      size="sm"
-                      value={edu.endDate ?? ""}
-                      placeholder="Grad year"
-                      aria-label="Graduation year"
-                      onChange={(event) => updateEducation(index, { endDate: event.target.value })}
-                    />
-                    <Input
-                      size="sm"
-                      value={edu.gpa ?? ""}
-                      placeholder="GPA"
-                      aria-label="GPA"
-                      onChange={(event) => updateEducation(index, { gpa: event.target.value })}
-                    />
-                  </div>
-                </div>
+      <SettingsSection
+        title="Education"
+        action={
+          <Button variant="ghost" size="sm" disabled={!!newEducation} onClick={addEducation}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add
+          </Button>
+        }
+      >
+        {education.map((edu, index) => (
+          <div key={edu.id} className="group/education flex items-start gap-2 py-1">
+            <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
+              <Input
+                variant="subtle"
+                value={edu.school}
+                placeholder="School"
+                aria-label="School"
+                onChange={(event) => updateEducation(index, { school: event.target.value })}
+              />
+              <Input
+                variant="subtle"
+                value={edu.degree ?? ""}
+                placeholder="Degree"
+                aria-label="Degree"
+                onChange={(event) => updateEducation(index, { degree: event.target.value })}
+              />
+              <Input
+                variant="subtle"
+                value={edu.field ?? ""}
+                placeholder="Field of study"
+                aria-label="Field of study"
+                onChange={(event) => updateEducation(index, { field: event.target.value })}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <Input
+                  variant="subtle"
+                  value={edu.endDate ?? ""}
+                  placeholder="Grad year"
+                  aria-label="Graduation year"
+                  onChange={(event) => updateEducation(index, { endDate: event.target.value })}
+                />
+                <Input
+                  variant="subtle"
+                  value={edu.gpa ?? ""}
+                  placeholder="GPA"
+                  aria-label="GPA"
+                  onChange={(event) => updateEducation(index, { gpa: event.target.value })}
+                />
               </div>
-            ))}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Remove education ${index + 1}`}
+              onClick={() => removeEducation(index)}
+              className="mt-0.5"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
           </div>
-        ) : (
-          <div className="px-4 py-3 text-xs text-muted-foreground">
-            No education entries yet. Add your degree details for ATS autofill.
-          </div>
-        )}
+        ))}
       </SettingsSection>
 
       <SettingsSection title="Work authorization & logistics">
-        <SettingsRow
-          label="Conflict of interest"
-          description="Do you have a potential conflict to disclose?"
-        >
+        <SettingsRow label="Conflict of interest">
           <SettingsSelect
             ariaLabel="Conflict of interest"
             options={YES_NO_OPTIONS}
@@ -458,44 +388,23 @@ export function ProfileSettingsPage({
         </SettingsRow>
         <SettingsRow label="Citizenship / Passport country">
           <Input
-            size="sm"
+            variant="subtle"
             aria-label="Citizenship / Passport country"
             value={draft.citizenship ?? ""}
-            placeholder="e.g. Canada"
+            placeholder="Canada"
             onChange={(event) => updateField("citizenship", event.target.value)}
             className="w-60"
           />
         </SettingsRow>
-        <SettingsRow label="Work authorization summary">
+        <SettingsRow label="Work authorization">
           <Input
-            size="sm"
-            aria-label="Work authorization summary"
+            variant="subtle"
+            aria-label="Work authorization"
             value={draft.workAuthorization}
             onChange={(event) => updateField("workAuthorization", event.target.value)}
             className="w-60"
           />
         </SettingsRow>
-        <div className="space-y-4 p-4">
-          <TagPillInput
-            id="settings-auth-countries"
-            label="Authorized countries"
-            variant="default"
-            compact
-            values={draft.authorizedCountries ?? []}
-            placeholder="United States, Canada..."
-            onChange={(countries) => updateField("authorizedCountries", countries)}
-          />
-          <TagPillInput
-            id="settings-unauth-countries"
-            label="Not authorized to work in"
-            variant="default"
-            tone="gray"
-            compact
-            values={draft.unauthorizedCountries ?? []}
-            placeholder="United Kingdom, Germany..."
-            onChange={(countries) => updateField("unauthorizedCountries", countries)}
-          />
-        </div>
         <SettingsRow label="Requires sponsorship now">
           <SettingsSelect
             ariaLabel="Requires sponsorship now"
@@ -520,22 +429,40 @@ export function ProfileSettingsPage({
             onChange={(value) => updateField("willingToRelocate", value as YesNoUnknown)}
           />
         </SettingsRow>
-        <SettingsRow label="Availability / Notice period">
+        <SettingsRow label="Notice period">
           <Input
-            size="sm"
+            variant="subtle"
             aria-label="Notice period"
             value={draft.noticePeriod ?? ""}
-            placeholder="e.g. 2 weeks, Immediately"
+            placeholder="2 weeks"
             onChange={(event) => updateField("noticePeriod", event.target.value)}
-            className="w-52"
+            className="w-60"
           />
         </SettingsRow>
+        <div className="space-y-4 py-1">
+          <TagPillInput
+            id="settings-auth-countries"
+            label="Authorized countries"
+            variant="subtle"
+            compact
+            values={draft.authorizedCountries ?? []}
+            placeholder="United States, Canada..."
+            onChange={(countries) => updateField("authorizedCountries", countries)}
+          />
+          <TagPillInput
+            id="settings-unauth-countries"
+            label="Not authorized to work in"
+            variant="subtle"
+            tone="gray"
+            compact
+            values={draft.unauthorizedCountries ?? []}
+            placeholder="United Kingdom, Germany..."
+            onChange={(countries) => updateField("unauthorizedCountries", countries)}
+          />
+        </div>
       </SettingsSection>
 
-      <SettingsSection
-        title="Demographics & EEO"
-        description="Optional defaults used to autofill voluntary EEO questions. Leave unset to decline on forms."
-      >
+      <SettingsSection title="Demographics">
         <SettingsRow label="Race / Ethnicity">
           <SettingsSelect
             ariaLabel="Race / Ethnicity"
@@ -579,55 +506,46 @@ export function ProfileSettingsPage({
       </SettingsSection>
 
       <SettingsSection
-        title="Documents & reusable stories"
-        description="Indexed in SQLite FTS5 for resume tailoring evidence and open-ended answers."
+        title="Documents & stories"
         action={
-          <div className="flex items-center gap-1.5">
+          <>
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               accept=".pdf,.docx,.txt,.md,.tex"
               className="hidden"
               onChange={handleFileChange}
             />
-            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+            <Button variant="ghost" size="sm" onClick={() => fileInputRef.current?.click()}>
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              Upload doc
+              Upload
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setShowStoryForm((prev) => !prev)}>
+            <Button variant="ghost" size="sm" onClick={() => setShowStoryForm((prev) => !prev)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Add story
+              Story
             </Button>
-          </div>
+          </>
         }
       >
-        <SettingsRow
-          label="Base resume"
-          description={baseResume ? baseResume.title : "No base resume uploaded yet."}
-        >
-          <Badge variant={baseResume ? "matched" : "secondary"}>
-            {baseResume ? "Loaded" : "Missing"}
-          </Badge>
-        </SettingsRow>
-
         {showStoryForm ? (
-          <div className="space-y-2.5 bg-muted/30 p-4">
+          <div className="space-y-2 py-1">
             <Input
-              size="sm"
+              variant="subtle"
               value={storyTitle}
               onChange={(event) => setStoryTitle(event.target.value)}
-              placeholder="Story title (e.g. Scaled payments queue to 10k req/s)"
+              placeholder="Scaled payments queue to 10k req/s"
               aria-label="Story title"
             />
-            <textarea
-              rows={3}
+            <Textarea
+              variant="subtle"
+              rows={4}
               value={storyContent}
               onChange={(event) => setStoryContent(event.target.value)}
-              placeholder="Describe the context, technical decisions, and measurable outcome..."
+              placeholder="Context, decisions, and the measurable outcome"
               aria-label="Story content"
-              className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs text-foreground placeholder:text-placeholder focus:border-ring focus:outline-none dark:bg-muted"
             />
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-1.5">
               <Button variant="ghost" size="sm" onClick={() => setShowStoryForm(false)}>
                 Cancel
               </Button>
@@ -647,34 +565,49 @@ export function ProfileSettingsPage({
           </div>
         ) : null}
 
-        {supportingDocs.map((doc) => (
-          <SettingsRow key={doc.id} label={doc.title} description="Supporting document">
-            <div className="flex items-center gap-2">
-              <FileText className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Delete ${doc.title}`}
-                onClick={() => onDeleteSupportingDoc(doc.id)}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </div>
-          </SettingsRow>
-        ))}
-
-        {stories.map((story) => (
-          <SettingsRow key={story.id} label={story.title} description={story.content.slice(0, 110)}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Delete story ${story.title}`}
-              onClick={() => onDeleteStory(story.id)}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </SettingsRow>
-        ))}
+        <ul aria-label="Documents and stories" className="flex flex-wrap gap-2.5 py-1">
+          {baseResume ? (
+            <li className="max-w-full">
+              <Attachment className="max-w-[260px]">
+                <AttachmentIcon filename={baseResume.title} kind="tex" />
+                <AttachmentInfo>
+                  <AttachmentName title={baseResume.title}>{baseResume.title}</AttachmentName>
+                  <AttachmentMeta>Base resume</AttachmentMeta>
+                </AttachmentInfo>
+              </Attachment>
+            </li>
+          ) : null}
+          {supportingDocs.map((doc) => (
+            <li key={doc.id} className="max-w-full">
+              <Attachment className="max-w-[260px]">
+                <AttachmentIcon filename={doc.title} />
+                <AttachmentInfo>
+                  <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
+                  <AttachmentMeta>{`${doc.content.length.toLocaleString()} chars`}</AttachmentMeta>
+                </AttachmentInfo>
+                <AttachmentRemove
+                  aria-label={`Remove ${doc.title}`}
+                  onClick={() => onDeleteSupportingDoc(doc.id)}
+                />
+              </Attachment>
+            </li>
+          ))}
+          {stories.map((story) => (
+            <li key={story.id} className="max-w-full">
+              <Attachment className="max-w-[260px]" title={story.content}>
+                <AttachmentIcon filename={story.title} kind="markdown" />
+                <AttachmentInfo>
+                  <AttachmentName title={story.title}>{story.title}</AttachmentName>
+                  <AttachmentMeta>Story</AttachmentMeta>
+                </AttachmentInfo>
+                <AttachmentRemove
+                  aria-label={`Delete story ${story.title}`}
+                  onClick={() => onDeleteStory(story.id)}
+                />
+              </Attachment>
+            </li>
+          ))}
+        </ul>
       </SettingsSection>
     </div>
   );
@@ -728,19 +661,13 @@ export function JobDiscoverySettingsPage({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          Deterministic pass/skip filters evaluated before keyword extraction or resume tailoring.
-        </p>
-      </div>
-
-      <SettingsSection title="Role & title filters">
-        <div className="space-y-4 p-4">
+    <div className="space-y-10">
+      <SettingsSection title="Roles">
+        <div className="space-y-4 py-1">
           <TagPillInput
             id="discovery-target-roles"
             label="Target roles"
-            variant="default"
+            variant="subtle"
             compact
             values={rules.targetRoles ?? []}
             placeholder="Software Engineer, Full Stack Engineer, Backend Engineer..."
@@ -749,7 +676,7 @@ export function JobDiscoverySettingsPage({
           <TagPillInput
             id="discovery-excluded-keywords"
             label="Excluded title keywords"
-            variant="default"
+            variant="subtle"
             tone="gray"
             compact
             values={rules.excludedTitleKeywords ?? []}
@@ -759,7 +686,7 @@ export function JobDiscoverySettingsPage({
           <TagPillInput
             id="discovery-seniority"
             label="Preferred seniority"
-            variant="default"
+            variant="subtle"
             compact
             values={rules.requiredSeniority ?? []}
             placeholder="Mid-level, Senior..."
@@ -772,36 +699,32 @@ export function JobDiscoverySettingsPage({
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Location, remote & compensation">
-        <SettingsRow label="Work arrangement" description="Leave all unselected to accept any.">
-          <div className="flex items-center gap-1.5">
+      <SettingsSection title="Location & pay">
+        <SettingsRow label="Work arrangement">
+          <div className="flex items-center gap-1">
             {REMOTE_OPTIONS.map((option) => {
               const active = (rules.allowedRemotePolicies ?? []).includes(option.value);
               return (
-                <button
+                <Button
                   key={option.value}
-                  type="button"
+                  variant="ghost"
+                  size="sm"
                   aria-pressed={active}
                   onClick={() => toggleRemotePolicy(option.value)}
-                  className={cn(
-                    "cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? "border-primary bg-primary/15 text-foreground"
-                      : "border-border bg-card text-muted-foreground hover:text-foreground",
-                  )}
+                  className={cn(active && "bg-accent text-foreground")}
                 >
                   {option.label}
-                </button>
+                </Button>
               );
             })}
           </div>
         </SettingsRow>
 
-        <div className="p-4">
+        <div className="py-1">
           <TagPillInput
             id="discovery-locations"
             label="Target locations"
-            variant="default"
+            variant="subtle"
             compact
             values={rules.targetLocations ?? []}
             placeholder="San Francisco, New York, Remote US..."
@@ -809,10 +732,7 @@ export function JobDiscoverySettingsPage({
           />
         </div>
 
-        <SettingsRow
-          label="Minimum salary"
-          description="Postings with lower published ranges are skipped."
-        >
+        <SettingsRow label="Minimum salary">
           <div className="flex items-center gap-2">
             <SettingsSelect
               ariaLabel="Salary currency"
@@ -826,7 +746,7 @@ export function JobDiscoverySettingsPage({
               type="number"
               min={0}
               step={5000}
-              size="sm"
+              variant="subtle"
               aria-label="Minimum salary"
               placeholder="No minimum"
               value={
@@ -845,16 +765,13 @@ export function JobDiscoverySettingsPage({
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Polling, retention & submission limits">
-        <SettingsRow
-          label="Polling interval (minutes)"
-          description="How often Nightswatch checks active job boards."
-        >
+      <SettingsSection title="Polling & limits">
+        <SettingsRow label="Poll every (minutes)">
           <Input
             type="number"
             min={1}
             max={1440}
-            size="sm"
+            variant="subtle"
             aria-label="Polling interval in minutes"
             value={pollInterval}
             onChange={(event) => {
@@ -865,15 +782,12 @@ export function JobDiscoverySettingsPage({
           />
         </SettingsRow>
 
-        <SettingsRow
-          label="Remove closed postings after N days"
-          description="Closed postings you never worked on are deleted after this many days. Anything you applied to or worked on is kept."
-        >
+        <SettingsRow label="Delete closed postings after (days)">
           <Input
             type="number"
             min={1}
             max={365}
-            size="sm"
+            variant="subtle"
             aria-label="Remove closed postings after N days"
             value={retentionDays}
             onChange={(event) => {
@@ -884,17 +798,14 @@ export function JobDiscoverySettingsPage({
           />
         </SettingsRow>
 
-        <SettingsRow
-          label="Daily submission cap"
-          description="Stop automatic submissions once this daily limit is reached."
-        >
+        <SettingsRow label="Daily submission cap">
           <div className="flex items-center gap-3">
             {capEnabled ? (
               <Input
                 type="number"
                 min={1}
                 max={500}
-                size="sm"
+                variant="subtle"
                 aria-label="Daily submission cap"
                 value={dailyCap}
                 onChange={(event) => {
