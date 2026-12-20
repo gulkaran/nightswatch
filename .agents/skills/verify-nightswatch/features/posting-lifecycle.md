@@ -9,7 +9,7 @@ A posting closes when a healthy board stops listing it for 48 hours, when its bo
 - `lifecycle-reopen` reopens a closed posting that its board lists again, with `discoveredCount: 0` and no new applications or trace steps.
 - `lifecycle-retire` closes every open posting of a board retired with `PATCH /api/boards/<id>`, with `closed_reason = 'board_retired'`.
 - `lifecycle-safety-nets` closes postings of boards that are gone (`board_gone`), unreachable for 30 days (`board_unreachable`), or empty for 30 days (`feed_empty`).
-- `lifecycle-retention` deletes closed postings past the retention window together with their `filtered` applications, and keeps postings with any other application. A dismissed posting expires like any other posting with no application, and a dismissed posting with an application row stays.
+- `lifecycle-retention` deletes closed postings past the retention window together with their unworked `filtered` applications, and keeps postings with any non-filtered application or any `filtered` application that has a `tailored_resumes` row. A dismissed posting expires like any other posting with no application, and a dismissed posting with an application row stays.
 - `lifecycle-restrict` refuses a raw `DELETE` of a posting that still has an application, through the `RESTRICT` foreign key.
 - `lifecycle-ui` shows the **Posting closed** badge, the **This posting is no longer available** state, and the retention field in **Candidate > Job Discovery**.
 

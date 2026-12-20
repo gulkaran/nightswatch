@@ -511,13 +511,12 @@ async function handleLaunch(flags) {
     Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !excludedKeys.has(key)));
 
   if (fromDb !== null) {
-    // An online backup copies a consistent snapshot even while another server holds the file
-    // open in WAL mode. The source is opened read-only and never written. The server applies
-    // pending migrations to the copy when it starts.
-    const { DatabaseSync, backup } = await import("node:sqlite");
+    // VACUUM INTO takes one read snapshot in WAL mode without restarting on concurrent writers.
+    const { DatabaseSync } = await import("node:sqlite");
+    const destPath = path.join(dataDir, "nightswatch.sqlite");
     const source = new DatabaseSync(fromDb, { readOnly: true });
     try {
-      await backup(source, path.join(dataDir, "nightswatch.sqlite"));
+      source.exec(`VACUUM INTO '${destPath.replaceAll("'", "''")}'`);
     } finally {
       source.close();
     }
