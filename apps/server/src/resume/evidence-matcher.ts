@@ -28,6 +28,7 @@ export interface MatchEvidenceJobInput {
   title: string;
   description: string;
   extractedKeywords: string[];
+  hardKeywords?: string[];
   dictionarySkills?: string[];
 }
 
@@ -78,8 +79,30 @@ function uniqueStrings(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeSkillPhrase(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[-_/\s]+/g, " ")
+    .trim();
+}
+
+function containsPhrase(haystack: string, needle: string): boolean {
+  const normalized = normalizeSkillPhrase(needle);
+  if (!normalized || !haystack) {
+    return false;
+  }
+  const pattern = normalized.split(" ").map(escapeRegExp).join("[-_/\\s]+");
+  const regex = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "u");
+  return regex.test(haystack.toLowerCase());
+}
+
 function skillKey(raw: string): string {
-  return canonicalizeSkill(raw) ?? raw.trim().toLowerCase();
+  return canonicalizeSkill(raw) ?? normalizeSkillPhrase(raw);
 }
 
 function wordsOf(text: string): string[] {
@@ -348,9 +371,9 @@ export function ensureCandidateEvidenceBank(db: AppDatabase): CandidateEvidenceB
 }
 
 /**
- * Deterministically extracts job skills via Freehire, computes missing skills
- * relative to `baseResume`, and ranks `CandidateEvidenceBank.cards` by canonical
- * skill overlap + keyword/token match.
+ * Deterministically extracts job skills via Freehire and custom hard keywords,
+ * computes missing skills relative to `baseResume`, and ranks
+ * `CandidateEvidenceBank.cards` by skill overlap + keyword/token match.
  */
 export function matchEvidenceForJob(input: {
   job: MatchEvidenceJobInput;
@@ -360,15 +383,52 @@ export function matchEvidenceForJob(input: {
 }): EvidenceMatchResult {
   const { job, baseResume, bank, maxCards = 10 } = input;
   const body = stripMarkup(`${job.title}\n${job.description}`);
+  const companyKey = job.company?.trim() ? skillKey(job.company) : null;
+  const companyPhraseKey = job.company?.trim() ? normalizeSkillPhrase(job.company) : null;
 
-  const required = uniqueStrings([
+  const dictionaryRequired = uniqueStrings([
     ...parseSkills(body),
     ...(job.dictionarySkills ?? []),
     ...job.extractedKeywords.flatMap((kw) => {
       const canonical = canonicalizeSkill(kw);
       return canonical ? [canonical] : [];
     }),
-  ]).filter((slug) => isCompetency(slug) && (!job.company || slug !== skillKey(job.company)));
+  ]).filter((slug) => isCompetency(slug) && slug !== companyKey);
+
+  const dictionaryKeys = new Set(dictionaryRequired);
+  const requiredLabels = new Map<string, string>();
+  for (const slug of dictionaryRequired) {
+    requiredLabels.set(slug, skillLabel(slug));
+  }
+
+  const addCustomHardSkill = (raw: string): void => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 40 || canonicalizeSkill(trimmed) !== null) {
+      return;
+    }
+    const key = normalizeSkillPhrase(trimmed);
+    if (
+      !key ||
+      key.length > 40 ||
+      key === companyKey ||
+      key === companyPhraseKey ||
+      requiredLabels.has(key)
+    ) {
+      return;
+    }
+    requiredLabels.set(key, trimmed);
+  };
+
+  for (const kw of job.hardKeywords ?? []) {
+    addCustomHardSkill(kw);
+  }
+  for (const skill of bank.verifiedHardSkills) {
+    if (canonicalizeSkill(skill) === null && containsPhrase(body, skill)) {
+      addCustomHardSkill(skill);
+    }
+  }
+
+  const required = [...requiredLabels.keys()];
 
   const resumeTexts = [
     ...resumeParents(baseResume).flatMap((p) => p.bullets.map((b) => b.text)),
@@ -377,44 +437,69 @@ export function matchEvidenceForJob(input: {
     ...baseResume.education.map((e) => `${e.degree} ${e.details ?? ""}`),
   ];
   const skillItems = baseResume.skills.flatMap((s) => s.items);
+  const resumeFullText = [...resumeTexts, ...skillItems].join("\n");
   const known = new Set([
     ...parseSkills(resumeTexts.join("\n"), { resumeAcronyms: true }),
     ...parseSkills(skillItems.join("\n"), { skillList: true, resumeAcronyms: true }),
     ...skillItems.map(skillKey),
   ]);
 
-  const missing = required.filter((slug) => !known.has(slug));
-  const present = required.filter((slug) => known.has(slug));
+  const hasOnResume = (key: string): boolean => {
+    if (known.has(key)) {
+      return true;
+    }
+    if (dictionaryKeys.has(key)) {
+      return false;
+    }
+    const label = requiredLabels.get(key);
+    return label ? containsPhrase(resumeFullText, label) : false;
+  };
+
+  const missing = required.filter((key) => !hasOnResume(key));
+  const present = required.filter((key) => hasOnResume(key));
 
   const bodyWords = new Set(tokensOf(body).filter((t) => t.length > 3 && !STOPWORDS.has(t)));
   const lowerKeywords = job.extractedKeywords.map((kw) => kw.toLowerCase());
+  const labelFor = (key: string): string => requiredLabels.get(key) ?? skillLabel(key);
 
   const rankedCards: RankedEvidenceCard[] = bank.cards
     .map((card) => {
       const tags = cardSkills(card);
-      const overlap = missing.filter((slug) => tags.has(slug));
-      const raw = cardContent(card).toLowerCase();
+      const content = cardContent(card);
+      const searchableText = [card.title, ...card.skills, ...card.facts].join(" ");
+      const cardHasSkill = (key: string): boolean => {
+        if (tags.has(key)) {
+          return true;
+        }
+        if (dictionaryKeys.has(key)) {
+          return false;
+        }
+        const label = requiredLabels.get(key);
+        return label ? containsPhrase(searchableText, label) : false;
+      };
+
+      const overlap = missing.filter(cardHasSkill);
+      const raw = content.toLowerCase();
       const hits = tokensOf(raw).filter((word) => bodyWords.has(word));
+      const keywordHits = lowerKeywords.filter(
+        (kw) => tags.has(skillKey(kw)) || ` ${raw} `.includes(` ${kw} `),
+      ).length;
+      const requiredOverlap = required.filter(cardHasSkill).length;
       const rawScore =
-        overlap.length * 15 +
-        lowerKeywords.filter((kw) => tags.has(skillKey(kw)) || ` ${raw} `.includes(` ${kw} `))
-          .length *
-          3 +
-        Math.min(10, hits.length) +
-        required.filter((slug) => tags.has(slug)).length;
+        overlap.length * 15 + keywordHits * 3 + Math.min(10, hits.length) + requiredOverlap;
 
       return {
         card,
         score: card.kind === "skill_group" ? rawScore * 0.5 : rawScore,
-        missingMatches: overlap.map(skillLabel),
+        missingMatches: overlap.map(labelFor),
         hits,
       };
     })
     .sort((a, b) => b.score - a.score);
 
   return {
-    missingSkills: missing.map(skillLabel),
-    presentSkills: present.map(skillLabel),
+    missingSkills: missing.map(labelFor),
+    presentSkills: present.map(labelFor),
     rankedCards,
     topCards: rankedCards.slice(0, maxCards),
   };

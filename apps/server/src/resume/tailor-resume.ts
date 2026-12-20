@@ -435,6 +435,7 @@ export async function tailorResumeForApplication(
         title: row.posting.title,
         description: postingDescription,
         extractedKeywords: keywords.map((k) => k.keyword),
+        hardKeywords: keywords.filter((k) => k.category === "technology").map((k) => k.keyword),
         dictionarySkills: parseSkillTagsJson(row.posting.skillTagsJson),
       },
       baseResume: baseResumeDoc,
