@@ -18,7 +18,13 @@ import {
 import { cn } from "@/lib/cn";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
 import type { ResumeChatTurn, TailorTraceSnapshot } from "@nightswatch/shared";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsFetching,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   Activity,
   AlertCircle,
@@ -46,23 +52,31 @@ const EDIT_HIGHLIGHT_MS = 1500;
 const NO_TARGETS: ReadonlySet<string> = new Set();
 
 export function ResumeSection() {
-  const { application, tailoredResume, readOnly, resumeChatTurns } = useApplicationDetail();
+  const { application, prepare, tailoredResume, readOnly, resumeChatTurns } =
+    useApplicationDetail();
   const composerRunning = useIsMutating({ mutationKey: resumeChatMutationKey(application.id) }) > 0;
+  const isDetailFetching = useIsFetching({ queryKey: queryKeys.application(application.id) }) > 0;
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<ResumeViewTab>("diff");
   const [optimisticStartedAt, setOptimisticStartedAt] = useState<string | null>(null);
   const [tailorError, setTailorError] = useState<string | null>(null);
   const [highlightTargetIds, setHighlightTargetIds] = useState(NO_TARGETS);
   const [diffAgainst, setDiffAgainst] = useState<DiffAgainst>("base");
+  const prevTraceStatusRef = useRef<string | null>(null);
+  const invalidatedRunIdRef = useRef<string | null>(null);
   const prevAppIdRef = useRef(application.id);
   if (prevAppIdRef.current !== application.id) {
     prevAppIdRef.current = application.id;
+    prevTraceStatusRef.current = null;
+    invalidatedRunIdRef.current = null;
     setActiveTab("diff");
     setOptimisticStartedAt(null);
     setTailorError(null);
     setHighlightTargetIds(NO_TARGETS);
     setDiffAgainst("base");
   }
+
+  const isPreparing = prepare?.status === "queued" || prepare?.status === "running";
 
   // A committed composer turn flashes the targets it changed, once.
   useEffect(() => {
@@ -76,20 +90,6 @@ export function ResumeSection() {
     setHighlightTargetIds(
       new Set(turn.changes.flatMap((hunk) => (hunk.targetId ? [hunk.targetId] : []))),
     );
-
-  const traceQuery = useQuery({
-    queryKey: queryKeys.tailorTrace(application.id),
-    queryFn: () => fetchTailorTrace(application.id),
-    refetchInterval: (query) => {
-      if (query.state.data?.trace?.status === "running") {
-        return 1000;
-      }
-      if (!readOnly) {
-        return 2000;
-      }
-      return false;
-    },
-  });
 
   const tailorMutation = useMutation({
     mutationFn: () => tailorApplicationResume(application.id),
@@ -110,27 +110,56 @@ export function ResumeSection() {
     },
   });
 
-  // Whether the server shares this Mac, checked once per page load.
+  const traceQuery = useQuery({
+    queryKey: queryKeys.tailorTrace(application.id),
+    queryFn: () => fetchTailorTrace(application.id),
+    refetchInterval: (query) => {
+      if (
+        query.state.data?.trace?.status === "running" ||
+        isPreparing ||
+        tailorMutation.isPending
+      ) {
+        return 1000;
+      }
+      return false;
+    },
+  });
+
+  // Whether the server shares this Mac, checked once per page load when a PDF is present.
   const revealFiles =
     useQuery({
       queryKey: queryKeys.health,
       queryFn: () => fetchHealth(),
+      enabled: Boolean(tailoredResume?.pdfPath),
       staleTime: Number.POSITIVE_INFINITY,
     }).data?.revealFiles ?? false;
   const revealMutation = useMutation({ mutationFn: (id: string) => revealApplicationResume(id) });
 
   const liveTrace = traceQuery.data?.trace ?? null;
   const isTailoringRunning = tailorMutation.isPending || liveTrace?.status === "running";
+  const isAwaitingTailoredResume =
+    liveTrace?.status === "succeeded" &&
+    tailoredResume === null &&
+    (isDetailFetching || invalidatedRunIdRef.current !== liveTrace.runId);
 
-  const prevTraceStatusRef = useRef<string | null>(null);
   useEffect(() => {
     const nextStatus = liveTrace?.status ?? null;
-    if (prevTraceStatusRef.current === "running" && nextStatus === "succeeded") {
+    const runId = liveTrace?.runId ?? null;
+    const finishedRunning = prevTraceStatusRef.current === "running" && nextStatus === "succeeded";
+    const succeededBeforeResumeLoaded =
+      nextStatus === "succeeded" &&
+      tailoredResume === null &&
+      runId !== null &&
+      invalidatedRunIdRef.current !== runId;
+    if (finishedRunning || succeededBeforeResumeLoaded) {
+      if (runId !== null) {
+        invalidatedRunIdRef.current = runId;
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.application(application.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
     }
     prevTraceStatusRef.current = nextStatus;
-  }, [application.id, liveTrace?.status, queryClient]);
+  }, [application.id, liveTrace?.runId, liveTrace?.status, tailoredResume, queryClient]);
 
   const activeTrace: TailorTraceSnapshot | null = useMemo(() => {
     if (liveTrace && (liveTrace.status === "running" || !tailorMutation.isPending)) {
@@ -161,7 +190,10 @@ export function ResumeSection() {
     return liveTrace;
   }, [application.id, liveTrace, optimisticStartedAt, tailorMutation.isPending]);
 
-  const showLiveTrace = isTailoringRunning || (activeTrace?.status === "failed" && !tailoredResume);
+  const showLiveTrace =
+    isTailoringRunning ||
+    isAwaitingTailoredResume ||
+    (activeTrace?.status === "failed" && !tailoredResume);
   const view = activeTab === "trace" && !activeTrace ? "diff" : activeTab;
   const traceShowsFailureBanner =
     (showLiveTrace || view === "trace") &&
@@ -192,13 +224,18 @@ export function ResumeSection() {
           <Button
             variant={tailoredResume === null ? "default" : "outline"}
             size="sm"
-            disabled={isTailoringRunning || composerRunning}
+            disabled={isTailoringRunning || isPreparing || composerRunning}
             onClick={() => tailorMutation.mutate()}
           >
             {isTailoringRunning ? (
               <>
                 <RotateCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 Tailoring…
+              </>
+            ) : isPreparing ? (
+              <>
+                <RotateCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                Preparing…
               </>
             ) : (
               <>
@@ -224,6 +261,19 @@ export function ResumeSection() {
 
       {showLiveTrace && activeTrace ? (
         <TailorTraceWaterfall trace={activeTrace} />
+      ) : tailoredResume === null && isPreparing ? (
+        <div className="rounded-xl border border-dashed border-border bg-muted/30 px-5 py-8 text-center">
+          <div className="inline-flex items-center gap-2 text-[13px] font-medium text-foreground">
+            <RotateCw
+              className="h-3.5 w-3.5 animate-spin text-muted-foreground"
+              aria-hidden="true"
+            />
+            Preparing application…
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Capturing the form and extracting job requirements before tailoring your resume.
+          </p>
+        </div>
       ) : tailoredResume === null ? (
         <div className="rounded-xl border border-dashed border-border bg-muted/30 px-5 py-8 text-center">
           <p className="text-[13px] font-medium text-foreground">

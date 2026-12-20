@@ -8,6 +8,7 @@ export function tailoredResumePdfResponse(
   db: AppDatabase,
   dataDir: string,
   applicationId: string,
+  options?: { cacheable?: boolean },
 ): Response | null {
   const file = tailoredResumePdfFile(db, dataDir, applicationId);
   if (!file) {
@@ -18,7 +19,7 @@ export function tailoredResumePdfResponse(
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `inline; filename="${path.basename(file)}"`,
-      "Cache-Control": "no-store",
+      "Cache-Control": options?.cacheable ? "private, max-age=300" : "no-store",
     },
   });
 }

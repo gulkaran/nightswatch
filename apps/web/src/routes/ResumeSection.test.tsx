@@ -58,7 +58,24 @@ function detail(options: {
   id?: string;
   turns?: ResumeChatTurn[];
   pdfPath?: string;
+  prepareStatus?: "queued" | "running" | "succeeded" | "failed" | null;
 }): ApplicationDetail {
+  const prepare =
+    options.prepareStatus != null
+      ? {
+          applicationId: options.id ?? "app-1",
+          status: options.prepareStatus,
+          attempts: 1,
+          error: null,
+          queuedAt: NOW,
+          startedAt: options.prepareStatus === "queued" ? null : NOW,
+          finishedAt:
+            options.prepareStatus === "succeeded" || options.prepareStatus === "failed"
+              ? NOW
+              : null,
+          updatedAt: NOW,
+        }
+      : null;
   return {
     application: {
       id: options.id ?? "app-1",
@@ -74,7 +91,7 @@ function detail(options: {
       updatedAt: NOW,
       submittedAt: null,
       dismissedAt: null,
-      prepareStatus: "succeeded",
+      prepareStatus: options.prepareStatus ?? "succeeded",
       submitStatus: null,
       matchScore: 88,
       latestStep: null,
@@ -104,7 +121,7 @@ function detail(options: {
     tailoredResume: options.tailored
       ? {
           id: "tr-1",
-          applicationId: "app-1",
+          applicationId: options.id ?? "app-1",
           latexSource: "",
           pdfPath: options.pdfPath ?? null,
           resumeJson: resume("Built the collaborative editor"),
@@ -115,21 +132,28 @@ function detail(options: {
       : null,
     resumeChatTurns: options.turns ?? [],
     fields: [],
-    prepare: null,
+    prepare,
     submitRun: null,
     traceSteps: [],
     chatCounts: { job_posting: 0, resume: 0, answers: 0 },
   };
 }
 
-async function setup(apps: ApplicationDetail[], trace: TailorTraceSnapshot | null = null) {
+async function setup(
+  apps: ApplicationDetail[],
+  trace: TailorTraceSnapshot | null = null,
+  initialPath?: string,
+) {
   const instance = createRouter({
     routeTree: router.routeTree,
-    history: createMemoryHistory({ initialEntries: [`/apps/${apps[0]?.application.id}/resume`] }),
+    history: createMemoryHistory({
+      initialEntries: [initialPath ?? `/apps/${apps[0]?.application.id}/resume`],
+    }),
   });
   const client = new QueryClient();
   client.setQueryData(queryKeys.missionControl, {
     onboarded: true,
+    logoVersion: "hunter",
     needsInput: [],
     working: [],
     submitted: [],
@@ -222,6 +246,7 @@ it("disables the composer while a full tailor runs", async () => {
 async function mountResume(
   apps: ApplicationDetail[],
   fetch: (url: string, init?: RequestInit) => Promise<Response> = () => new Promise(() => {}),
+  options?: { trace?: TailorTraceSnapshot | null; initialPath?: string },
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", () => {});
@@ -233,7 +258,7 @@ async function mountResume(
   Element.prototype.scrollTo ??= () => {};
   Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal("fetch", fetch);
-  const { instance, client } = await setup(apps);
+  const { instance, client } = await setup(apps, options?.trace ?? null, options?.initialPath);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -250,6 +275,7 @@ async function mountResume(
     );
   return {
     instance,
+    client,
     container,
     button,
     click: (name: string) => act(async () => button(name)?.click()),
@@ -358,5 +384,77 @@ it("shows the resume PDF in Finder only when the server shares this Mac", async 
     );
   } finally {
     local.unmount();
+  }
+});
+
+it("shows preparing state instead of empty state while Prepare is queued or running", async () => {
+  const html = await renderResume(detail({ tailored: false, prepareStatus: "running" }));
+  expect(html).toContain("Preparing application");
+  expect(html).not.toContain("No tailored resume has been generated");
+});
+
+it("refetches application detail when a succeeded trace lands without observing running first", async () => {
+  const succeededTrace: TailorTraceSnapshot = {
+    runId: "run-done",
+    applicationId: "app-1",
+    provider: "claude",
+    model: null,
+    status: "succeeded",
+    startedAt: NOW,
+    updatedAt: NOW,
+    finishedAt: NOW,
+    durationMs: 1200,
+    inputTokens: 100,
+    cachedInputTokens: 0,
+    outputTokens: 50,
+    totalTokens: 150,
+    llmCalls: 1,
+    toolCalls: 0,
+    errors: 0,
+    spans: [],
+    error: null,
+  };
+  const refreshed = detail({ tailored: true, pdfPath: "resumes/app-1/Alex.pdf" });
+  const requestedUrls: string[] = [];
+  const fetchMock = vi.fn(async (url: string) => {
+    requestedUrls.push(url);
+    if (url === "/api/applications/app-1") {
+      return Response.json(refreshed);
+    }
+    if (url === "/api/applications/app-1/tailor/trace") {
+      return Response.json({ trace: succeededTrace });
+    }
+    return new Promise<Response>(() => {});
+  });
+
+  const view = await mountResume([detail({ tailored: false })], fetchMock, {
+    trace: succeededTrace,
+  });
+  try {
+    await vi.waitFor(() => {
+      expect(requestedUrls).toContain("/api/applications/app-1");
+      expect(view.button("PDF")).toBeDefined();
+    });
+    expect(view.container.textContent).not.toContain("No tailored resume has been generated");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("does not mount ResumeSection or fetch /tailor/trace while viewing only the job posting", async () => {
+  const requestedUrls: string[] = [];
+  const fetchMock = vi.fn(async (url: string) => {
+    requestedUrls.push(url);
+    return new Promise<Response>(() => {});
+  });
+
+  const view = await mountResume([detail({ tailored: true })], fetchMock, {
+    initialPath: "/apps/app-1",
+  });
+  try {
+    expect(requestedUrls.some((url) => url.includes("/tailor/trace"))).toBe(false);
+    expect(view.container.textContent).not.toContain("Tailored Resume");
+  } finally {
+    view.unmount();
   }
 });

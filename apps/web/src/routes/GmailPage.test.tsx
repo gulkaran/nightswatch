@@ -14,6 +14,7 @@ async function renderGmail(path: string, enabled = true) {
   const client = new QueryClient();
   client.setQueryData(queryKeys.missionControl, {
     onboarded: true,
+    logoVersion: "hunter",
     needsInput: [],
     working: [],
     submitted: [],

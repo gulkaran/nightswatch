@@ -8,6 +8,7 @@ import type {
   AppSettings,
   ConnectionSecretsStatus,
   GmailConnectionConfig,
+  MissionControlResponse,
   ScheduleDay,
   ScheduleWindow,
   SettingsResponse,
@@ -196,6 +197,9 @@ function CompanyLogosSection({ logoDevKeySaved }: { logoDevKeySaved: boolean }) 
       setDraft("");
       queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
         prev ? { ...prev, connectionSecrets, logoVersion } : prev,
+      );
+      queryClient.setQueryData<MissionControlResponse>(queryKeys.missionControl, (prev) =>
+        prev ? { ...prev, logoVersion } : prev,
       );
     },
   });

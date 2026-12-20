@@ -2382,4 +2382,31 @@ describe("Resume Composer turns", () => {
       handle.close();
     }
   });
+
+  it("caches versioned resume PDF responses while leaving unversioned ones no-store", async () => {
+    const dataDir = createTempDir();
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot", dataDir });
+    try {
+      const detailRes = await app.request("/api/applications/app-stripe-staff-fe");
+      const detail = ApplicationDetailSchema.parse(await detailRes.json());
+      const pdfRel = detail.tailoredResume?.pdfPath;
+      if (!pdfRel) throw new Error("expected seeded pdfPath");
+      const pdfAbs = path.join(dataDir, pdfRel);
+      fs.mkdirSync(path.dirname(pdfAbs), { recursive: true });
+      fs.writeFileSync(pdfAbs, buildTestPdf([[{ x: 72, y: 720, text: "Alex Rivera" }]]));
+
+      const unversioned = await app.request("/api/applications/app-stripe-staff-fe/resume.pdf");
+      expect(unversioned.status).toBe(200);
+      expect(unversioned.headers.get("cache-control")).toBe("no-store");
+
+      const versioned = await app.request(
+        "/api/applications/app-stripe-staff-fe/resume.pdf?v=2026-12-16T00:00:00Z",
+      );
+      expect(versioned.status).toBe(200);
+      expect(versioned.headers.get("cache-control")).toBe("private, max-age=300");
+    } finally {
+      await app.drainQueues();
+      handle.close();
+    }
+  });
 });

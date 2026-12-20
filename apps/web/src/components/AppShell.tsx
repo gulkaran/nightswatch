@@ -1,8 +1,6 @@
-import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { LogoVersionContext } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { FindingsFilterContext } from "@/components/mission-control/FindingsFilterContext";
-import { SettingsModal } from "@/components/settings/SettingsModal";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +8,6 @@ import {
   ApiError,
   fetchMissionControl,
   fetchProvidersHealth,
-  fetchSettings,
   loginWithToken,
   queryKeys,
   useNightswatchEvents,
@@ -19,7 +16,14 @@ import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, Suspense, lazy, useCallback, useEffect, useState } from "react";
+
+const OnboardingFlow = lazy(() =>
+  import("@/components/OnboardingFlow").then((mod) => ({ default: mod.OnboardingFlow })),
+);
+const SettingsModal = lazy(() =>
+  import("@/components/settings/SettingsModal").then((mod) => ({ default: mod.SettingsModal })),
+);
 
 function TokenLoginGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [token, setToken] = useState("");
@@ -91,10 +95,20 @@ function AuthenticatedOnboarding({
 }) {
   // Keep SSE connected during onboarding so background conversion & research agents stream live.
   useNightswatchEvents();
-  return <OnboardingFlow onCompleted={onCompleted} />;
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-background">
+          <NightswatchLogo className="h-9 w-9 animate-pulse" />
+        </div>
+      }
+    >
+      <OnboardingFlow onCompleted={onCompleted} />
+    </Suspense>
+  );
 }
 
-function AuthenticatedShell() {
+function AuthenticatedShell({ logoVersion }: { logoVersion: string | undefined }) {
   const navigate = useNavigate();
   useEffect(
     () =>
@@ -110,14 +124,12 @@ function AuthenticatedShell() {
   const queryClient = useQueryClient();
   const findingsFilter = useState(EMPTY_FINDINGS_FILTER);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  const openSettings = useCallback(() => {
+    setSettingsMounted(true);
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
-
-  const { data: logoVersion } = useQuery({
-    queryKey: queryKeys.settings,
-    queryFn: () => fetchSettings(),
-    staleTime: 30_000,
-    select: (settings) => settings.logoVersion,
-  });
 
   useEffect(() => {
     void queryClient.prefetchQuery({
@@ -131,6 +143,7 @@ function AuthenticatedShell() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
+        setSettingsMounted(true);
         setSettingsOpen((prev) => !prev);
       }
     };
@@ -141,13 +154,17 @@ function AuthenticatedShell() {
   return (
     <LogoVersionContext.Provider value={logoVersion}>
       <div className="flex min-h-screen bg-background text-foreground">
-        <AppSidebar onOpenSettings={() => setSettingsOpen(true)} />
+        <AppSidebar onOpenSettings={openSettings} />
         <main className="min-w-0 flex-1 overflow-x-hidden">
           <FindingsFilterContext.Provider value={findingsFilter}>
             <Outlet />
           </FindingsFilterContext.Provider>
         </main>
-        <SettingsModal open={settingsOpen} onClose={closeSettings} />
+        {settingsMounted ? (
+          <Suspense fallback={null}>
+            <SettingsModal open={settingsOpen} onClose={closeSettings} />
+          </Suspense>
+        ) : null}
       </div>
     </LogoVersionContext.Provider>
   );
@@ -200,5 +217,5 @@ export function AppShell() {
     );
   }
 
-  return <AuthenticatedShell />;
+  return <AuthenticatedShell logoVersion={authCheckQuery.data?.logoVersion} />;
 }

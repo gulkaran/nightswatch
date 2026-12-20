@@ -1,12 +1,17 @@
 import { AppShell } from "@/components/AppShell";
 import { SETTINGS_PAGE_PATHS, type SettingsPageId } from "@/components/settings/settingsPages";
-import { ApplicationLayout } from "@/routes/ApplicationLayout";
-import { GmailPage } from "@/routes/GmailPage";
 import { MissionControlPage } from "@/routes/MissionControlPage";
-import { SettingsSectionPage } from "@/routes/SettingsSectionPage";
-import { SubmittedPage } from "@/routes/SubmittedPage";
-import { UsagePage } from "@/routes/UsagePage";
-import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+} from "@tanstack/react-router";
+import { Suspense, lazy } from "react";
+
+const LazySettingsSectionPage = lazy(() =>
+  import("@/routes/SettingsSectionPage").then((mod) => ({ default: mod.SettingsSectionPage })),
+);
 
 function ApplicationSectionSlot() {
   return null;
@@ -27,19 +32,19 @@ const gmailRoute = createRoute({
   path: "/gmail",
   validateSearch: (search: Record<string, unknown>): { applicationId?: string } =>
     typeof search.applicationId === "string" ? { applicationId: search.applicationId } : {},
-  component: GmailPage,
+  component: lazyRouteComponent(() => import("@/routes/GmailPage"), "GmailPage"),
 });
 
 const usageRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/usage",
-  component: UsagePage,
+  component: lazyRouteComponent(() => import("@/routes/UsagePage"), "UsagePage"),
 });
 
 const submittedRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/submitted",
-  component: SubmittedPage,
+  component: lazyRouteComponent(() => import("@/routes/SubmittedPage"), "SubmittedPage"),
 });
 
 function settingsRoute<Id extends SettingsPageId>(pageId: Id) {
@@ -47,7 +52,11 @@ function settingsRoute<Id extends SettingsPageId>(pageId: Id) {
     getParentRoute: () => rootRoute,
     path: SETTINGS_PAGE_PATHS[pageId],
     component: function SettingsRouteComponent() {
-      return <SettingsSectionPage pageId={pageId} />;
+      return (
+        <Suspense fallback={null}>
+          <LazySettingsSectionPage pageId={pageId} />
+        </Suspense>
+      );
     },
   });
 }
@@ -65,7 +74,7 @@ const settingsRoutes = [
 const applicationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/apps/$id",
-  component: ApplicationLayout,
+  component: lazyRouteComponent(() => import("@/routes/ApplicationLayout"), "ApplicationLayout"),
 });
 
 const applicationPostingRoute = createRoute({

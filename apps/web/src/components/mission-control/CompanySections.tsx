@@ -26,7 +26,7 @@ import {
   nextApplicationAction,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, Search, Send, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Loader2, Search, Send, X } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { useFindingsFilter } from "./FindingsFilterContext";
 
@@ -282,7 +282,7 @@ export function ApplicationList({
   );
 }
 
-function FindingRowBody({ finding }: { finding: Finding }) {
+function FindingRowBody({ finding, opening = false }: { finding: Finding; opening?: boolean }) {
   return (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -304,6 +304,12 @@ function FindingRowBody({ finding }: { finding: Finding }) {
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2.5">
+        {opening ? (
+          <Loader2
+            className="h-3.5 w-3.5 animate-spin text-muted-foreground"
+            aria-label="Opening posting"
+          />
+        ) : null}
         <ScoreBadge score={finding.match.score} title={describeBreakdown(finding.match)} />
         <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
           {formatRelativeTime(finding.publishedAt ?? finding.discoveredAt)}
@@ -312,6 +318,8 @@ function FindingRowBody({ finding }: { finding: Finding }) {
     </>
   );
 }
+
+const FINDINGS_PAGE_SIZE = 50;
 
 export function RecentFindingsSection({
   findings,
@@ -326,12 +334,19 @@ export function RecentFindingsSection({
   onDismiss: (finding: Finding) => void;
 }) {
   const [filter, setFilter] = useFindingsFilter();
+  const [pagination, setPagination] = useState({ filter, count: FINDINGS_PAGE_SIZE });
+  const visibleCount = pagination.filter === filter ? pagination.count : FINDINGS_PAGE_SIZE;
 
   const facets = useMemo(() => extractFilterFacets(findings), [findings]);
   const sortedFindings = useMemo(
     () => sortFindings(filterFindings(findings, filter), filter.sort),
     [findings, filter],
   );
+  const visibleFindings = useMemo(
+    () => sortedFindings.slice(0, visibleCount),
+    [sortedFindings, visibleCount],
+  );
+  const remainingCount = Math.max(0, sortedFindings.length - visibleFindings.length);
   const isFiltered = hasAnyActiveFilter(filter);
 
   const clearFilters = () => setFilter(EMPTY_FINDINGS_FILTER);
@@ -401,34 +416,51 @@ export function RecentFindingsSection({
           </Button>
         </div>
       ) : (
-        <ul className="space-y-0.5">
-          {sortedFindings.map((finding) => (
-            <li key={finding.postingId} className={GHOST_ROW_CLASS}>
-              {finding.applicationId ? (
-                <Link
-                  to="/apps/$id"
-                  params={{ id: finding.applicationId }}
-                  className={ROW_MAIN_LINK_CLASS}
-                >
-                  <FindingRowBody finding={finding} />
-                </Link>
-              ) : (
-                <button
-                  type="button"
-                  className={cn(ROW_MAIN_LINK_CLASS, "cursor-pointer")}
-                  disabled={openingPostingId === finding.postingId}
-                  onClick={() => onOpen(finding.postingId)}
-                >
-                  <FindingRowBody finding={finding} />
-                </button>
-              )}
-              <DismissRowButton
-                label={`Dismiss ${finding.title}`}
-                onClick={() => onDismiss(finding)}
-              />
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="space-y-0.5">
+            {visibleFindings.map((finding) => (
+              <li key={finding.postingId} className={GHOST_ROW_CLASS}>
+                {finding.applicationId ? (
+                  <Link
+                    to="/apps/$id"
+                    params={{ id: finding.applicationId }}
+                    className={ROW_MAIN_LINK_CLASS}
+                  >
+                    <FindingRowBody finding={finding} />
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    className={cn(ROW_MAIN_LINK_CLASS, "cursor-pointer")}
+                    disabled={openingPostingId === finding.postingId}
+                    onClick={() => onOpen(finding.postingId)}
+                  >
+                    <FindingRowBody
+                      finding={finding}
+                      opening={openingPostingId === finding.postingId}
+                    />
+                  </button>
+                )}
+                <DismissRowButton
+                  label={`Dismiss ${finding.title}`}
+                  onClick={() => onDismiss(finding)}
+                />
+              </li>
+            ))}
+          </ul>
+          {remainingCount > 0 ? (
+            <div className="flex justify-center pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPagination({ filter, count: visibleCount + FINDINGS_PAGE_SIZE })}
+              >
+                Show {Math.min(FINDINGS_PAGE_SIZE, remainingCount)} more ({remainingCount}{" "}
+                remaining)
+              </Button>
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   );

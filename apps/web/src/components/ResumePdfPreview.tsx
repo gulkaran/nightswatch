@@ -1,12 +1,7 @@
 import { cn } from "@/lib/cn";
 import { FileWarning } from "lucide-react";
-import * as pdfjsLib from "pdfjs-dist";
+import type { PDFDocumentLoadingTask } from "pdfjs-dist";
 import { useEffect, useRef, useState } from "react";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  "pdfjs-dist/build/pdf.worker.min.mjs",
-  import.meta.url,
-).toString();
 
 interface RenderedPage {
   pageNumber: number;
@@ -20,6 +15,50 @@ type PreviewState =
   | { kind: "unavailable"; message: string }
   | { kind: "ready"; pages: RenderedPage[] };
 
+const DEFAULT_CONTAINER_WIDTH = 720;
+const RENDER_CACHE_LIMIT = 8;
+const renderedPagesCache = new Map<string, RenderedPage[]>();
+
+let pdfJsPromise: Promise<typeof import("pdfjs-dist")> | null = null;
+
+function loadPdfJs(): Promise<typeof import("pdfjs-dist")> {
+  if (pdfJsPromise === null) {
+    pdfJsPromise = import("pdfjs-dist").then((mod) => {
+      mod.GlobalWorkerOptions.workerSrc = new URL(
+        "pdfjs-dist/build/pdf.worker.min.mjs",
+        import.meta.url,
+      ).toString();
+      return mod;
+    });
+  }
+  return pdfJsPromise;
+}
+
+function getCachedPages(key: string): RenderedPage[] | null {
+  const hit = renderedPagesCache.get(key);
+  if (!hit) {
+    return null;
+  }
+  renderedPagesCache.delete(key);
+  renderedPagesCache.set(key, hit);
+  return hit;
+}
+
+function setCachedPages(key: string, pages: RenderedPage[]): void {
+  renderedPagesCache.delete(key);
+  renderedPagesCache.set(key, pages);
+  if (renderedPagesCache.size > RENDER_CACHE_LIMIT) {
+    const oldest = renderedPagesCache.keys().next().value;
+    if (oldest !== undefined) {
+      renderedPagesCache.delete(oldest);
+    }
+  }
+}
+
+export function clearResumePdfPreviewCache(): void {
+  renderedPagesCache.clear();
+}
+
 export function ResumePdfPreview({
   pdfUrl,
   versionKey,
@@ -32,32 +71,46 @@ export function ResumePdfPreview({
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(760);
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const [state, setState] = useState<PreviewState>({ kind: "loading" });
 
   useEffect(() => {
     const el = containerRef.current;
+    const measure = () => {
+      const measured = el ? Math.round(el.clientWidth) : 0;
+      const next = measured > 120 ? measured : DEFAULT_CONTAINER_WIDTH;
+      setContainerWidth((prev) => {
+        if (prev === null || Math.abs(prev - next) >= 24) {
+          return next;
+        }
+        return prev;
+      });
+    };
+
+    measure();
     if (!el || typeof ResizeObserver === "undefined") {
       return;
     }
 
-    const updateWidth = () => {
-      const next = Math.round(el.clientWidth);
-      if (next > 120) {
-        setContainerWidth((prev) => (Math.abs(prev - next) >= 24 ? next : prev));
-      }
-    };
-
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
+    if (containerWidth === null) {
+      return;
+    }
+    const cacheKey = `${pdfUrl}|${versionKey}|${containerWidth}`;
+    const cached = getCachedPages(cacheKey);
+    if (cached) {
+      setState({ kind: "ready", pages: cached });
+      return;
+    }
+
     const controller = new AbortController();
     let cancelled = false;
-    let activeTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+    let activeTask: PDFDocumentLoadingTask | null = null;
 
     async function renderPdf() {
       setState({ kind: "loading" });
@@ -65,10 +118,10 @@ export function ResumePdfPreview({
       try {
         const separator = pdfUrl.includes("?") ? "&" : "?";
         const versionedUrl = `${pdfUrl}${separator}v=${encodeURIComponent(versionKey)}`;
-        const response = await fetch(versionedUrl, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
+        const [pdfjsLib, response] = await Promise.all([
+          loadPdfJs(),
+          fetch(versionedUrl, { signal: controller.signal }),
+        ]);
 
         if (!response.ok) {
           if (!cancelled) {
@@ -96,7 +149,7 @@ export function ResumePdfPreview({
         }
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetCssWidth = Math.max(containerWidth, 320);
+        const targetCssWidth = Math.max(containerWidth ?? DEFAULT_CONTAINER_WIDTH, 320);
         const renderedPages: RenderedPage[] = [];
 
         for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber += 1) {
@@ -137,6 +190,7 @@ export function ResumePdfPreview({
         }
 
         if (!cancelled) {
+          setCachedPages(cacheKey, renderedPages);
           setState({ kind: "ready", pages: renderedPages });
         }
       } catch (error) {

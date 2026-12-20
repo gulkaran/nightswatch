@@ -117,6 +117,31 @@ export function ApplicationLayout() {
   const activeSection = resolveActiveSection(pathname);
   const activeIndex = SECTION_ORDER.indexOf(activeSection);
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const [visitedState, setVisitedState] = useState<{
+    appId: string;
+    sections: ReadonlySet<ActiveApplicationSection>;
+  }>(() => ({ appId: id, sections: new Set([activeSection]) }));
+
+  const visitedSections =
+    visitedState.appId === id
+      ? visitedState.sections.has(activeSection)
+        ? visitedState.sections
+        : new Set([...visitedState.sections, activeSection])
+      : new Set<ActiveApplicationSection>([activeSection]);
+
+  useEffect(() => {
+    setVisitedState((prev) => {
+      if (prev.appId !== id) {
+        return { appId: id, sections: new Set([activeSection]) };
+      }
+      if (prev.sections.has(activeSection)) {
+        return prev;
+      }
+      const next = new Set(prev.sections);
+      next.add(activeSection);
+      return { appId: id, sections: next };
+    });
+  }, [id, activeSection]);
 
   const panelRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
   const prevAppIdRef = useRef<string>(id);
@@ -484,7 +509,7 @@ export function ApplicationLayout() {
             >
               <div className="mx-auto flex min-h-full w-full max-w-[1040px] flex-col px-6 pt-6 pb-2 sm:pl-12 lg:pr-[324px]">
                 <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col">
-                  <ResumeSection />
+                  {visitedSections.has("resume") ? <ResumeSection /> : null}
                 </div>
               </div>
             </div>
@@ -502,7 +527,7 @@ export function ApplicationLayout() {
             >
               <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
                 <div className="mx-auto max-w-[720px]">
-                  <AnswersSection />
+                  {visitedSections.has("answers") ? <AnswersSection /> : null}
                 </div>
               </div>
             </div>
