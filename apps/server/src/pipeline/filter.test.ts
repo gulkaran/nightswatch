@@ -130,6 +130,92 @@ describe("evaluatePostingFilter", () => {
     expect(internalToolsResult).toEqual({ verdict: "passed", reason: null });
   });
 
+  it('does not let excluded keyword "Staff" catch Member of Technical Staff titles', () => {
+    const rules = makeRules({
+      targetRoles: ["Software Engineer", "Product Engineer"],
+      requiredSeniority: [],
+      excludedTitleKeywords: ["Staff", "Senior"],
+    });
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({
+          title: "Software Engineer (HPC | GPU Infrastructure) - Member of Technical Staff",
+        }),
+        rules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({ title: "Member of the Technical Staff - Product Engineer" }),
+        rules,
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({ title: "Member of Technical Staff" }),
+        makeRules({
+          targetRoles: [],
+          requiredSeniority: [],
+          excludedTitleKeywords: ["Staff", "Senior"],
+        }),
+      ),
+    ).toEqual({ verdict: "passed", reason: null });
+
+    const seniorMts = evaluatePostingFilter(
+      makePosting({ title: "Senior Member of Technical Staff - Software Engineer" }),
+      rules,
+    );
+    expect(seniorMts).toEqual({
+      verdict: "skipped",
+      reason: 'Title matches excluded keyword "Senior"',
+    });
+
+    const staffSwe = evaluatePostingFilter(
+      makePosting({ title: "Staff Software Engineer" }),
+      rules,
+    );
+    expect(staffSwe).toEqual({
+      verdict: "skipped",
+      reason: 'Title matches excluded keyword "Staff"',
+    });
+
+    const principalStaff = evaluatePostingFilter(
+      makePosting({ title: "Principal / Staff Software Engineer" }),
+      rules,
+    );
+    expect(principalStaff).toEqual({
+      verdict: "skipped",
+      reason: 'Title matches excluded keyword "Staff"',
+    });
+
+    const staffLevelMts = evaluatePostingFilter(
+      makePosting({
+        title: "Member of Technical Staff, Software Engineer (Staff+ Level)",
+      }),
+      rules,
+    );
+    expect(staffLevelMts).toEqual({
+      verdict: "skipped",
+      reason: 'Title matches excluded keyword "Staff"',
+    });
+
+    const explicitMtsExcluded = evaluatePostingFilter(
+      makePosting({ title: "Member of Technical Staff - Software Engineer" }),
+      makeRules({
+        targetRoles: ["Software Engineer"],
+        requiredSeniority: [],
+        excludedTitleKeywords: ["Member of Technical Staff"],
+      }),
+    );
+    expect(explicitMtsExcluded).toEqual({
+      verdict: "skipped",
+      reason: 'Title matches excluded keyword "Member of Technical Staff"',
+    });
+  });
+
   it("matches targetRoles with hyphen normalization and token-subset matching", () => {
     const rules = makeRules({
       targetRoles: ["Frontend Engineer", "Full-Stack Engineer"],
@@ -312,6 +398,13 @@ describe("evaluatePostingFilter", () => {
     ["US", "Austin"],
     ["US", "San Mateo HQ"],
     ["US", "SAN JOSE"],
+    ["US", "Greater Seattle Area"],
+    ["US", "Office - Boise"],
+    ["US", "PA - Philadelphia, 1800 Arch St"],
+    ["US", "Washington, D.C."],
+    ["US", "Boise, ID - Main Site"],
+    ["Canada", "Waterloo, ON - Hybrid"],
+    ["Canada", "CA - Ontario - Waterloo Office"],
   ])("includes %s postings listed as %s", (target, location) => {
     const rules = makeRules({ targetLocations: [target] });
     expect(evaluatePostingFilter(makePosting({ location }), rules).verdict).toBe("passed");
@@ -329,6 +422,16 @@ describe("evaluatePostingFilter", () => {
     ["Canada", "Applicants can work on site"],
     ["San Francisco", "Mountain View, CA"],
     ["Toronto", "Vancouver, BC"],
+    ["US", "POL - Gdansk"],
+    ["US", "CHN Suzhou"],
+    ["US", "India - Pune"],
+    ["US", "DLF CYBERCITY 12B"],
+    ["US", "Munich"],
+    ["US", "IN - TDC 1 (IN110)"],
+    ["US", "DE - Glinde"],
+    ["Canada", "NL - Boxmeer"],
+    ["US", "Office - Noida"],
+    ["US", "Hybrid"],
   ])("keeps %s narrow when the posting says %s", (target, location) => {
     const rules = makeRules({ targetLocations: [target] });
     expect(evaluatePostingFilter(makePosting({ location }), rules).verdict).toBe("skipped");
