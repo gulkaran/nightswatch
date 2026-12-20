@@ -93,18 +93,24 @@ export function SettingsRow({
 /** A label stacked over its field, as on the Application Answers page. */
 export function SettingsField({
   label,
+  icon,
   htmlFor,
   children,
   className,
 }: {
   label: string;
+  icon?: ReactNode;
   htmlFor?: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <label htmlFor={htmlFor} className="block text-[13px] font-medium text-foreground">
+      <label
+        htmlFor={htmlFor}
+        className="flex items-center gap-1.5 text-[13px] font-medium text-foreground"
+      >
+        {icon}
         {label}
       </label>
       {children}

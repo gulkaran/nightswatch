@@ -157,9 +157,11 @@ export function analyze(
     if (exactMatches.length === 1 && exactMatch && (!linkedId || exactMatch.id === linkedId)) {
       applicationId = exactMatch.id;
     } else if (exactMatches.length === 0 && !linkedId) {
+      // A large employer also sends receipts and promotions from its own domain, so mail from
+      // it links by company alone only when it reads as recruiting.
+      const aboutRecruiting = category !== "unknown" || recruiting.test(content);
       const companyMatches = candidates.filter((c) => {
-        const fromEmployer = employer(domain, c);
-        if (fromEmployer) return true;
+        if (employer(domain, c)) return aboutRecruiting;
         return ats.test(domain) && normalized.includes(words(c.company));
       });
       if (companyMatches.length === 1 && companyMatches[0]) {

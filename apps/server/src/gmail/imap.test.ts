@@ -28,7 +28,7 @@ async function mailbox(reply: (command: string) => string | null) {
 
 const since = new Date("2026-12-01T00:00:00Z");
 
-it("pages forward from the oldest recent UIDs and ignores the previous maximum on an empty poll", async () => {
+it("lists every recent UID oldest first", async () => {
   const uids = Array.from({ length: 101 }, (_, i) => i + 20);
   const client = await mailbox((command) => {
     switch (command) {
@@ -36,17 +36,12 @@ it("pages forward from the oldest recent UIDs and ignores the previous maximum o
         return "* 101 EXISTS\r\n* OK [UIDVALIDITY 4147483647] valid\r\n";
       case "UID SEARCH SINCE 01-Dec-2026":
         return `* SEARCH ${uids.toReversed().join(" ")}\r\n`;
-      case "UID SEARCH UID 120:*":
-      case "UID SEARCH UID 121:*":
-        return "* SEARCH 120\r\n";
       default:
         return null;
     }
   });
   expect(await client.selectInbox()).toEqual({ exists: 101, uidValidity: 4147483647 });
-  expect(await client.searchNewUids(0, since)).toEqual(uids.slice(0, 100));
-  expect(await client.searchNewUids(119, since)).toEqual([120]);
-  expect(await client.searchNewUids(120, since)).toEqual([]);
+  expect(await client.searchUidsSince(since)).toEqual(uids);
 });
 
 it("reads headers without marking mail seen and fetches only the selected message despite flag updates", async () => {
@@ -75,13 +70,13 @@ it("reads headers without marking mail seen and fetches only the selected messag
   expect(await client.fetchBody(7)).toBeNull();
 });
 
-it("rejects failed commands and incomplete Gmail metadata so the cursor can be retried", async () => {
+it("rejects failed commands and incomplete Gmail metadata so the sync can be retried", async () => {
   const client = await mailbox((cmd) => {
     if (cmd.startsWith("UID FETCH 5 ")) return "* 1 FETCH (UID 5 BODY[HEADER] {0}\r\n)\r\n";
     if (cmd.startsWith("UID FETCH 7 ")) return "* 2 FETCH (BODY[] {1}\r\na)\r\n";
     return null;
   });
-  await expect(client.searchNewUids(3, since)).rejects.toThrow();
+  await expect(client.searchUidsSince(since)).rejects.toThrow();
   await expect(client.fetchHeaders([5])).rejects.toThrow();
   await expect(client.fetchBody(6)).rejects.toThrow();
   await expect(client.fetchBody(7)).rejects.toThrow();

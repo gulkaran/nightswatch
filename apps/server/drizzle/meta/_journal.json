@@ -281,6 +281,13 @@
       "when": 1740000039000,
       "tag": "0039_cleanup_stale_logos",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1740000040000,
+      "tag": "0040_drop_gmail_sync",
+      "breakpoints": true
     }
   ]
 }

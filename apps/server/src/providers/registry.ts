@@ -71,7 +71,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
   agy: {
     provider: "agy",
     binary: "agy",
-    loginCommand: "agy auth login",
+    loginCommand: "agy login",
     buildCommand({ model, systemPrompt, userPrompt }) {
       const prompt = combineSystemAndUserPrompts(systemPrompt, userPrompt);
       return {

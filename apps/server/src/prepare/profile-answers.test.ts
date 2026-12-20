@@ -826,6 +826,7 @@ describe("consent and contact preferences", () => {
     "I agree to receive SMS recruiting updates",
     "I consent to recruitment communications",
     "I authorize a background check",
+    "By checking this box, I consent to Block collecting, storing, and processing my responses to the demographic data surveys above.",
   ])("accepts %s", (label) => {
     expect(planProfileAnswer({ ...checkbox, label }, profile)).toMatchObject({
       answer: { origin: "profile", status: "ready", value: { kind: "boolean", value: true } },

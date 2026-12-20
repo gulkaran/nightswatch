@@ -151,19 +151,13 @@ export function createLinqService(
       remember(db, chat, "assistant", welcome);
       return;
     }
-    if (
-      isCode ||
-      message.chatId !== state.chatId ||
-      message.sender !== state.recipientHandle ||
-      !state.assistantEnabled
-    )
+    if (isCode || message.chatId !== state.chatId || message.sender !== state.recipientHandle)
       return;
     if (!remember(db, chat, "user", message.text, {}, message.id)) return;
     const current = () => {
       const now = config();
       return (
         now.enabled &&
-        now.assistantEnabled &&
         now.chatId === chat.chatId &&
         now.pairedAt === state.pairedAt &&
         key === token()

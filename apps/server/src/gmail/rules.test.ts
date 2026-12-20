@@ -250,5 +250,11 @@ describe("recruiting mail", () => {
         null,
       ),
     ).toBeNull();
+    const receipt = email(
+      "Thanks for your purchase. Your order total was $9.99.",
+      "Your Acme Store order receipt",
+      "Acme Store <store-noreply@acme.com>",
+    ).replace("header.from=lever.co", "header.from=acme.com");
+    expect(analyze(receivedAt, receipt, [role], null)).toBeNull();
   });
 });

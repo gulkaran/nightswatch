@@ -587,7 +587,7 @@ describe("detectInstalledProviders", () => {
         binary: "agy",
         installed: true,
         resolvedPath: "/data/bin/agy",
-        loginCommand: "agy auth login",
+        loginCommand: "agy login",
       },
     ]);
   });

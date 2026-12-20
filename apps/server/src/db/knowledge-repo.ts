@@ -60,6 +60,7 @@ export function getCandidateProfile(db: AppDatabase): CandidateProfile | null {
     location: row.location,
     linkedin: details.linkedin,
     github: details.github,
+    twitter: details.twitter,
     website: details.website,
     summary: row.summary,
     yearsExperience: details.yearsExperience,

@@ -118,11 +118,6 @@ function EditEmailForm({
 
   return (
     <div className="mt-2 space-y-2.5 rounded-lg bg-muted p-3">
-      <div className="space-y-1 wrap-anywhere text-xs text-muted-foreground">
-        <p className="font-medium text-foreground">{message.subject || "(No subject)"}</p>
-        <p>{message.sender}</p>
-        {message.snippet ? <p>{message.snippet}</p> : null}
-      </div>
       <div className="grid grid-cols-1 gap-2 @lg:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0 space-y-1">
           <Select
@@ -217,22 +212,30 @@ function MessageList({
   email: string;
   applicationId?: string;
 }) {
-  const [selectedCategory, setSelectedCategory] = useState<GmailCategory | "all">("all");
+  const [selectedCategory, setSelectedCategory] = useState<GmailCategory | "all" | "hidden">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  const client = useQueryClient();
+  const restore = useMutation({
+    mutationFn: (id: string) => reviewGmail(id, { action: "restore" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.gmail }),
+  });
 
   const applications = useMemo(
     () => new Map(feed.applications.map((app) => [app.id, app])),
     [feed.applications],
   );
   const selected = applicationId ? applications.get(applicationId) : undefined;
-  const scopedMessages = useMemo(
+  const scopedAll = useMemo(
     () =>
       applicationId
         ? feed.messages.filter((message) => message.applicationId === applicationId)
         : feed.messages,
     [applicationId, feed.messages],
   );
+  const scopedMessages = useMemo(() => scopedAll.filter((m) => !m.hidden), [scopedAll]);
+  const hiddenMessages = useMemo(() => scopedAll.filter((m) => m.hidden), [scopedAll]);
+  const showingHidden = selectedCategory === "hidden" && hiddenMessages.length > 0;
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<GmailCategory, number>();
@@ -245,8 +248,13 @@ function MessageList({
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visible = useMemo(
     () =>
-      scopedMessages.filter((message) => {
-        if (selectedCategory !== "all" && message.category !== selectedCategory) {
+      (showingHidden ? hiddenMessages : scopedMessages).filter((message) => {
+        if (
+          !showingHidden &&
+          selectedCategory !== "all" &&
+          selectedCategory !== "hidden" &&
+          message.category !== selectedCategory
+        ) {
           return false;
         }
         if (normalizedQuery.length === 0) return true;
@@ -255,7 +263,14 @@ function MessageList({
           `${message.sender} ${message.subject} ${message.snippet} ${app?.company ?? ""} ${app?.title ?? ""}`.toLowerCase();
         return haystack.includes(normalizedQuery);
       }),
-    [applications, normalizedQuery, scopedMessages, selectedCategory],
+    [
+      applications,
+      hiddenMessages,
+      normalizedQuery,
+      scopedMessages,
+      selectedCategory,
+      showingHidden,
+    ],
   );
 
   return (
@@ -293,6 +308,16 @@ function MessageList({
               <span className="tabular-nums opacity-70">{categoryCounts.get(cat)}</span>
             </Button>
           ))}
+          {hiddenMessages.length > 0 ? (
+            <Button
+              variant={showingHidden ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={showingHidden}
+              onClick={() => setSelectedCategory("hidden")}
+            >
+              Hidden <span className="tabular-nums opacity-70">{hiddenMessages.length}</span>
+            </Button>
+          ) : null}
         </div>
 
         <div className="w-full @md:w-56">
@@ -312,7 +337,7 @@ function MessageList({
         <p className="py-10 text-center text-sm text-muted-foreground">
           {applicationId
             ? "No emails linked to this application."
-            : normalizedQuery.length > 0 || selectedCategory !== "all"
+            : normalizedQuery.length > 0 || (selectedCategory !== "all" && !showingHidden)
               ? "No matching job emails."
               : "No job emails yet."}
         </p>
@@ -326,38 +351,31 @@ function MessageList({
 
             return (
               <li key={message.id}>
-                <div className="group flex items-center gap-2 rounded-xl py-2 pl-1.5 pr-1 text-[13px] hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.04] @lg:gap-3 @lg:pl-3">
-                  {app ? (
-                    <Link
-                      to="/apps/$id"
-                      params={{ id: app.id }}
-                      title={`${app.company} · ${app.title}`}
-                      className="flex w-[34%] max-w-44 shrink-0 items-center gap-2.5 font-medium hover:underline"
-                    >
+                <div className="group relative flex items-center gap-2 rounded-xl py-2 pl-1.5 pr-1 text-[13px] hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.04] @lg:gap-3 @lg:pl-3">
+                  <div
+                    className="flex w-[34%] max-w-44 shrink-0 items-center gap-2.5 font-medium"
+                    title={app ? `${app.company} · ${app.title}` : message.sender}
+                  >
+                    {app ? (
                       <CompanyAvatar
                         company={app.company}
                         logoUrl={app.companyLogoUrl}
                         postingUrl={app.postingUrl}
                         className="size-7 rounded-lg text-xs"
                       />
-                      <span className="truncate">{app.company}</span>
-                    </Link>
-                  ) : (
-                    <div
-                      className="flex w-[34%] max-w-44 shrink-0 items-center gap-2.5 font-medium"
-                      title={message.sender}
-                    >
+                    ) : (
                       <CompanyAvatar company={senderLabel} className="size-7 rounded-lg text-xs" />
-                      <span className="truncate">{senderLabel}</span>
-                    </div>
-                  )}
+                    )}
+                    <span className="truncate">{app?.company ?? senderLabel}</span>
+                  </div>
 
+                  {/* The link stretches over the whole row, so a click anywhere opens the thread. */}
                   <a
                     target="_blank"
                     rel="noreferrer"
                     href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${thread}`}
-                    className="min-w-0 flex-1 hover:underline"
-                    title={message.subject || "Open in Gmail"}
+                    className="min-w-0 flex-1 rounded-xl after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none"
+                    aria-label={`Open ${message.subject || "email"} in Gmail`}
                   >
                     <div className="truncate font-medium text-foreground">
                       {message.subject || "(No subject)"}
@@ -378,8 +396,17 @@ function MessageList({
                     </span>
                   </div>
 
-                  <div className="flex shrink-0 justify-end">
-                    {!isEditing ? (
+                  <div className="relative z-10 flex shrink-0 justify-end">
+                    {message.hidden ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={restore.isPending}
+                        onClick={() => restore.mutate(message.id)}
+                      >
+                        Unhide
+                      </Button>
+                    ) : !isEditing ? (
                       <Button
                         size="icon-sm"
                         variant="ghost"

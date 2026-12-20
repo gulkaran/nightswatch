@@ -1,3 +1,4 @@
+import { SocialIcon, type SocialNetwork } from "@/components/brand/SocialIcon";
 import { ExperienceLimitSlider } from "@/components/onboarding/ExperienceLimitSlider";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
 import {
@@ -34,7 +35,21 @@ import {
   type YesNoUnknown,
   defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
-import { Plus, Trash2, Upload } from "lucide-react";
+import {
+  BadgeCheck,
+  Briefcase,
+  Contact,
+  Files,
+  GraduationCap,
+  Mail,
+  MapPin,
+  Plus,
+  Target,
+  Timer,
+  Trash2,
+  Upload,
+  Users,
+} from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
 import {
   SettingsField,
@@ -74,6 +89,7 @@ export function createProfileDraft(profile: CandidateProfile | null): UpdateProf
     location: profile?.location ?? "",
     linkedin: profile?.linkedin ?? "",
     github: profile?.github ?? "",
+    twitter: profile?.twitter ?? "",
     website: profile?.website ?? "",
     summary: profile?.summary ?? "",
     yearsExperience: profile?.yearsExperience ?? 0,
@@ -206,21 +222,40 @@ export function ProfileSettingsPage({
     event.target.value = "";
   };
 
-  const contactFields = [
-    ["fullName", "Full name", "Jane Doe"],
-    ["email", "Email", "jane@example.com"],
-    ["phone", "Phone", "+1 (555) 123-4567"],
-    ["location", "Location", "San Francisco, CA"],
-    ["linkedin", "LinkedIn", "https://linkedin.com/in/..."],
-    ["github", "GitHub", "https://github.com/..."],
-  ] as const;
+  const contactFields: readonly {
+    key: "fullName" | "email" | "phone" | "location" | "linkedin" | "github" | "twitter";
+    label: string;
+    placeholder: string;
+    network?: SocialNetwork;
+  }[] = [
+    { key: "fullName", label: "Full name", placeholder: "Jane Doe" },
+    { key: "email", label: "Email", placeholder: "jane@example.com" },
+    { key: "phone", label: "Phone", placeholder: "+1 (555) 123-4567" },
+    { key: "location", label: "Location", placeholder: "San Francisco, CA" },
+    {
+      key: "linkedin",
+      label: "LinkedIn",
+      placeholder: "https://linkedin.com/in/...",
+      network: "linkedin",
+    },
+    { key: "github", label: "GitHub", placeholder: "https://github.com/...", network: "github" },
+    { key: "twitter", label: "X", placeholder: "https://x.com/...", network: "x" },
+  ];
 
   return (
     <div className="space-y-4">
-      <SettingsSection title="Contact & links">
+      <SettingsSection
+        title="Contact & links"
+        icon={<Contact className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsFieldGrid>
-          {contactFields.map(([key, label, placeholder]) => (
-            <SettingsField key={key} label={label} htmlFor={`settings-${key}`}>
+          {contactFields.map(({ key, label, placeholder, network }) => (
+            <SettingsField
+              key={key}
+              label={label}
+              icon={network ? <SocialIcon network={network} /> : undefined}
+              htmlFor={`settings-${key}`}
+            >
               <Input
                 id={`settings-${key}`}
                 variant="subtle"
@@ -231,11 +266,7 @@ export function ProfileSettingsPage({
               />
             </SettingsField>
           ))}
-          <SettingsField
-            label="Portfolio / Website"
-            htmlFor="settings-website"
-            className="sm:col-span-2"
-          >
+          <SettingsField label="Portfolio / Website" htmlFor="settings-website">
             <Input
               id="settings-website"
               variant="subtle"
@@ -247,7 +278,10 @@ export function ProfileSettingsPage({
         </SettingsFieldGrid>
       </SettingsSection>
 
-      <SettingsSection title="Mailing address">
+      <SettingsSection
+        title="Mailing address"
+        icon={<Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsFieldGrid>
           {(
             [
@@ -284,7 +318,10 @@ export function ProfileSettingsPage({
         </SettingsFieldGrid>
       </SettingsSection>
 
-      <SettingsSection title="Experience & skills">
+      <SettingsSection
+        title="Experience & skills"
+        icon={<Briefcase className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsRow label="Years of experience">
           <Input
             type="number"
@@ -316,6 +353,7 @@ export function ProfileSettingsPage({
 
       <SettingsSection
         title="Education"
+        icon={<GraduationCap className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
         action={
           <Button variant="ghost" size="sm" disabled={!!newEducation} onClick={addEducation}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -377,7 +415,10 @@ export function ProfileSettingsPage({
         ))}
       </SettingsSection>
 
-      <SettingsSection title="Work authorization & logistics">
+      <SettingsSection
+        title="Work authorization & logistics"
+        icon={<BadgeCheck className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsRow label="Conflict of interest">
           <SettingsSelect
             ariaLabel="Conflict of interest"
@@ -461,7 +502,10 @@ export function ProfileSettingsPage({
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Demographics">
+      <SettingsSection
+        title="Demographics"
+        icon={<Users className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsRow label="Are you Hispanic/Latino?">
           <SettingsSelect
             ariaLabel="Are you Hispanic/Latino?"
@@ -514,6 +558,7 @@ export function ProfileSettingsPage({
 
       <SettingsSection
         title="Documents & stories"
+        icon={<Files className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
         action={
           <>
             <input
@@ -572,10 +617,13 @@ export function ProfileSettingsPage({
           </div>
         ) : null}
 
-        <ul aria-label="Documents and stories" className="flex flex-wrap gap-2.5 py-1">
+        <ul
+          aria-label="Documents and stories"
+          className="grid grid-cols-1 gap-2.5 py-1 sm:grid-cols-2"
+        >
           {baseResume ? (
-            <li className="max-w-full">
-              <Attachment className="max-w-[260px]">
+            <li className="min-w-0">
+              <Attachment className="flex w-full">
                 <AttachmentIcon filename={baseResume.title} kind="tex" />
                 <AttachmentInfo>
                   <AttachmentName title={baseResume.title}>{baseResume.title}</AttachmentName>
@@ -585,8 +633,8 @@ export function ProfileSettingsPage({
             </li>
           ) : null}
           {supportingDocs.map((doc) => (
-            <li key={doc.id} className="max-w-full">
-              <Attachment className="max-w-[260px]">
+            <li key={doc.id} className="min-w-0">
+              <Attachment className="flex w-full">
                 <AttachmentIcon filename={doc.title} />
                 <AttachmentInfo>
                   <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
@@ -600,8 +648,8 @@ export function ProfileSettingsPage({
             </li>
           ))}
           {stories.map((story) => (
-            <li key={story.id} className="max-w-full">
-              <Attachment className="max-w-[260px]" title={story.content}>
+            <li key={story.id} className="min-w-0">
+              <Attachment className="flex w-full" title={story.content}>
                 <AttachmentIcon filename={story.title} kind="markdown" />
                 <AttachmentInfo>
                   <AttachmentName title={story.title}>{story.title}</AttachmentName>
@@ -669,7 +717,10 @@ export function JobDiscoverySettingsPage({
 
   return (
     <div className="space-y-4">
-      <SettingsSection title="Roles">
+      <SettingsSection
+        title="Roles"
+        icon={<Target className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <div className="space-y-4 py-1">
           <TagPillInput
             id="discovery-target-roles"
@@ -706,7 +757,10 @@ export function JobDiscoverySettingsPage({
         </div>
       </SettingsSection>
 
-      <SettingsSection title="Location & pay">
+      <SettingsSection
+        title="Location & pay"
+        icon={<MapPin className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsRow label="Work arrangement">
           <div className="flex items-center gap-1">
             {REMOTE_OPTIONS.map((option) => {
@@ -772,7 +826,10 @@ export function JobDiscoverySettingsPage({
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Polling & limits">
+      <SettingsSection
+        title="Polling & limits"
+        icon={<Timer className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      >
         <SettingsRow label="Poll every (minutes)">
           <Input
             type="number"

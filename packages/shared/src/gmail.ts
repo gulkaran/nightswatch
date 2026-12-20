@@ -13,6 +13,8 @@ export type GmailCategory = z.infer<typeof GmailCategorySchema>;
 
 export const GmailReviewSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("dismiss") }),
+  /** Brings back a hidden message as it was before it was hidden. */
+  z.object({ action: z.literal("restore") }),
   z.object({
     action: z.literal("link"),
     applicationId: z.string().min(1).nullable(),
@@ -30,6 +32,8 @@ export const GmailMessageSchema = z.object({
   threadId: z.string().regex(/^\d+$/),
   category: GmailCategorySchema,
   applicationId: z.string().nullable(),
+  /** True once the user hid the message. Hidden messages never move an application. */
+  hidden: z.boolean(),
 });
 export type GmailMessage = z.infer<typeof GmailMessageSchema>;
 

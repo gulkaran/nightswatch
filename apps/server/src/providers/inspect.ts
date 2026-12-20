@@ -15,6 +15,9 @@ import { spawnCliExecutor } from "./runner.js";
 import type { CliExecutor } from "./types.js";
 
 const INSPECT_TIMEOUT_MS = 4_000;
+// `agy models` attaches to or boots the shared agy server before it lists models, which takes
+// several seconds even when signed in. A short timeout reads as signed out.
+const AGY_MODELS_TIMEOUT_MS = 30_000;
 
 interface ModelCatalogItem {
   id: string;
@@ -369,9 +372,10 @@ async function safeExec(
   executor: CliExecutor,
   command: string,
   args: string[],
+  timeoutMs: number = INSPECT_TIMEOUT_MS,
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   try {
-    const result = await executor({ command, args }, { timeoutMs: INSPECT_TIMEOUT_MS });
+    const result = await executor({ command, args }, { timeoutMs });
     return {
       ok: !result.timedOut && result.exitCode === 0,
       stdout: result.stdout,
@@ -443,7 +447,7 @@ async function inspectSingleProvider(
         catalog = cachedClaudeModels;
       }
     } else if (provider === "agy") {
-      const modelsExec = await safeExec(executor, entry.binary, ["models"]);
+      const modelsExec = await safeExec(executor, entry.binary, ["models"], AGY_MODELS_TIMEOUT_MS);
       const discovered = parseAgyModelsOutput(modelsExec.stdout);
       if (modelsExec.ok && discovered.length > 0) {
         authenticated = true;

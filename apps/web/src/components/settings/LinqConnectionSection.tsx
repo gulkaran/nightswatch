@@ -86,9 +86,8 @@ function SetupGuide({ onContinue }: { onContinue: () => void }) {
   return (
     <ol className="list-decimal space-y-3 py-1 pl-4 text-[13px] marker:text-muted-foreground">
       <li className="space-y-1.5">
-        <p>Install the Linq CLI on the machine running Nightswatch. Choose one command.</p>
+        <p>Install the Linq CLI on the machine running nightswatch.</p>
         <Command text="npm i -g @linqapp/cli" />
-        <Command text="brew install linq-team/tap/linq" />
       </li>
       <li className="space-y-1.5">
         <p>Sign up for a free account and copy your API token.</p>
@@ -358,14 +357,6 @@ export function LinqConnectionSection({
             onChange={onChange}
           />
         ) : null}
-        <SettingsRow label="Raven replies to questions">
-          <SettingsToggle
-            ariaLabel="Raven Assistant"
-            checked={linq.assistantEnabled}
-            disabled={busy}
-            onChange={(assistantEnabled) => onChange({ assistantEnabled })}
-          />
-        </SettingsRow>
       </div>
     </SettingsSection>
   );

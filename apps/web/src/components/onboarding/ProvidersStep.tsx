@@ -89,14 +89,31 @@ export function ProvidersStep({
     return (
       <div
         aria-label="Loading providers"
-        className="grid grid-cols-1 overflow-hidden rounded-xl context-glass md:grid-cols-[270px_1fr]"
+        className={cn(
+          "grid grid-cols-1 overflow-hidden rounded-xl",
+          compact ? "gap-4 md:grid-cols-[205px_1fr]" : "context-glass md:grid-cols-[270px_1fr]",
+        )}
       >
         {/* Left provider list skeleton */}
-        <div className="divide-y divide-border border-b border-border md:border-r md:border-b-0">
+        <div
+          className={cn(
+            compact
+              ? "flex flex-col gap-0.5"
+              : "divide-y divide-border border-b border-border md:border-r md:border-b-0",
+          )}
+        >
           {[0, 1, 2].map((index) => (
-            <div key={index} className="flex items-center justify-between gap-3 px-4 py-3.5">
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                <Skeleton className="mt-0.5 h-5 w-5 shrink-0 rounded-full" />
+            <div
+              key={index}
+              className={cn(
+                "flex items-center justify-between gap-2.5",
+                compact ? "rounded-lg px-2.5 py-2" : "px-4 py-3.5",
+              )}
+            >
+              <div className={cn("flex min-w-0 flex-1 items-start", compact ? "gap-2" : "gap-3")}>
+                <Skeleton
+                  className={cn("mt-0.5 shrink-0 rounded-full", compact ? "h-4 w-4" : "h-5 w-5")}
+                />
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-center gap-2">
                     <Skeleton className="h-4 w-20" />
@@ -111,11 +128,11 @@ export function ProvidersStep({
         </div>
 
         {/* Right provider detail skeleton */}
-        <div className="divide-y divide-border">
-          <div className="space-y-3 p-4">
+        <div className={cn(compact ? "space-y-4" : "divide-y divide-border")}>
+          <div className={cn("space-y-3", compact ? "py-1" : "p-4")}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <Skeleton className="h-5 w-5 rounded-full" />
+                <Skeleton className={cn("rounded-full", compact ? "h-4 w-4" : "h-5 w-5")} />
                 <Skeleton className="h-4 w-20" />
                 <Skeleton className="h-3 w-12" />
               </div>
@@ -124,22 +141,37 @@ export function ProvidersStep({
                 <Skeleton className="h-6 w-6 rounded-md" />
               </div>
             </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/40 px-3.5 py-2.5">
+            <div
+              className={cn(
+                "flex items-center justify-between gap-3 rounded-lg border border-border",
+                compact ? "px-3 py-2" : "px-3.5 py-2.5",
+              )}
+            >
               <Skeleton className="h-4 w-40" />
               <Skeleton className="h-7 w-20 rounded-md" />
             </div>
           </div>
 
-          <div className="space-y-2.5 p-4">
+          <div className={cn("space-y-2.5", compact ? "py-1" : "p-4")}>
             <div className="flex items-center justify-between gap-2">
               <Skeleton className="h-4 w-14" />
               <Skeleton className="h-5 w-16 rounded-full" />
             </div>
-
-            <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+            <div
+              className={cn(
+                compact
+                  ? "space-y-1"
+                  : "divide-y divide-border overflow-hidden rounded-lg border border-border",
+              )}
+            >
               {[0, 1, 2, 3, 4].map((index) => (
-                <div key={index} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <div
+                  key={index}
+                  className={cn(
+                    "flex items-center justify-between gap-3",
+                    compact ? "px-2 py-1" : "px-3.5 py-2.5",
+                  )}
+                >
                   <Skeleton className="h-4 w-32" />
                   <Skeleton className="h-4 w-4 rounded-sm" />
                 </div>
