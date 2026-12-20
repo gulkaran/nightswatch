@@ -1,53 +1,40 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { ChartNoAxesColumn, Mail, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import { DesktopUpdateButton } from "./DesktopUpdateButton";
 
-/** Bottom icon dock. Stacks vertically when the sidebar is collapsed. */
+/** Bottom dock: the Settings modal and any pending desktop update. Stacks when collapsed. */
 export function SidebarDock({
   collapsed,
   onOpenSettings,
-  onOpenGmail,
-  gmailActive,
-  onOpenUsage,
-  usageActive,
 }: {
   collapsed: boolean;
-  onOpenSettings?: () => void;
-  onOpenGmail: () => void;
-  gmailActive: boolean;
-  onOpenUsage: () => void;
-  usageActive: boolean;
+  onOpenSettings: () => void;
 }) {
   return (
-    <nav
-      aria-label="Sidebar actions"
-      className={cn("flex gap-1 p-2", collapsed ? "flex-col items-center" : "items-center")}
-    >
-      <Button variant="ghost" size="icon" aria-label="Settings" onClick={onOpenSettings}>
-        <Settings className="h-4 w-4" aria-hidden="true" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Gmail"
-        title="Gmail"
-        aria-current={gmailActive ? "page" : undefined}
-        onClick={onOpenGmail}
-      >
-        <Mail className="h-4 w-4" aria-hidden="true" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Usage"
-        title="Usage"
-        aria-current={usageActive ? "page" : undefined}
-        onClick={onOpenUsage}
-      >
-        <ChartNoAxesColumn className="h-4 w-4" aria-hidden="true" />
-      </Button>
+    <div className={cn("flex gap-1 p-2", collapsed ? "flex-col items-center" : "items-center")}>
+      {collapsed ? (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Settings"
+          title="Settings"
+          onClick={onOpenSettings}
+        >
+          <Settings className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onOpenSettings}
+          className="text-sidebar-muted-foreground hover:text-sidebar-foreground"
+        >
+          <Settings className="h-4 w-4" aria-hidden="true" />
+          Settings
+        </Button>
+      )}
       <DesktopUpdateButton collapsed={collapsed} />
-    </nav>
+    </div>
   );
 }

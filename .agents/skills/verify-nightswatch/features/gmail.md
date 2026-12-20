@@ -10,7 +10,7 @@ The Gmail feed shows recruiting email snippets and linked applications. A matche
 
 ## How to get to it (user POV)
 
-- Click **Gmail** in the dock or open `/gmail`. **Connect Gmail** opens **Settings > Connections > Gmail (IMAP)**.
+- Click **Gmail** in the sidebar or open `/gmail`. **Connect Gmail** opens **Automation > Connections > Gmail (IMAP)**.
 - On `/apps/app-vercel-design-eng`, click **Linked emails** to open `/gmail?applicationId=app-vercel-design-eng`.
 - Read `GET /api/gmail`. Use `POST /api/gmail/sync` and `POST /api/gmail/<id>/review` to update the feed.
 

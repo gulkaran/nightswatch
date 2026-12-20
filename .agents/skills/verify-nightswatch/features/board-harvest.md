@@ -1,10 +1,10 @@
 # Common Crawl board harvest
 
-A harvest grows the board catalog with live multi-tenant ATS boards that Common Crawl's URL index has seen. Nightswatch probes each new board against its public listing and inserts only boards with at least one North America posting, as `discoverySource: "common_crawl"`. A harvest skips every board already in the catalog in any status, so it never duplicates a board or reactivates a retired one. You start a harvest from **Settings > Connections** or from `pnpm run boards:harvest`.
+A harvest grows the board catalog with live multi-tenant ATS boards that Common Crawl's URL index has seen. Nightswatch probes each new board against its public listing and inserts only boards with at least one North America posting, as `discoverySource: "common_crawl"`. A harvest skips every board already in the catalog in any status, so it never duplicates a board or reactivates a retired one. You start a harvest from **Automation > Connections** or from `pnpm run boards:harvest`.
 
 ## Sub-features
 
-- `harvest-settings` starts a background harvest of every source with `POST /api/boards/harvest` (HTTP `202` with `run.status: "running"`, or `409` while a harvest runs), and the **Harvest boards** button in **Settings > Connections**.
+- `harvest-settings` starts a background harvest of every source with `POST /api/boards/harvest` (HTTP `202` with `run.status: "running"`, or `409` while a harvest runs), and the **Harvest boards** button in **Automation > Connections**.
 - `harvest-progress` reports the latest run in `GET /api/boards/summary` `latestHarvest`. Its `reports` gain one entry per finished source, and inserted boards appear in the counts as each probe confirms them.
 - `harvest-cli` runs `pnpm run boards:harvest -- [<source> ...] [--apply] [--limit <n>]`. Without `--apply` it writes no boards. It prints each kept board to stderr and the finished run as JSON to stdout, and exits `1` when the run fails.
 - `harvest-idempotent` makes a second harvest count earlier boards in `knownCount`, insert none of them, and leave a retired harvested board retired.
@@ -13,7 +13,7 @@ A harvest grows the board catalog with live multi-tenant ATS boards that Common 
 
 ## How to get to it (user POV)
 
-- Open **Settings**, choose **Connections**, and click **Harvest boards** in the **Job boards** section. The status line under the counts table shows `Harvesting`, then `Last harvest ...: <n> boards added from <m> candidates, <p> probed.`
+- Open **Automation > Connections** from the sidebar, and click **Harvest boards** in the **Job boards** section. The status line under the counts table shows `Harvesting`, then `Last harvest ...: <n> boards added from <m> candidates, <p> probed.`
 - Call `POST $BASE_URL/api/boards/harvest` with an optional `{"sources": ["ashby"]}` body, then poll `GET $BASE_URL/api/boards/summary`.
 - Run `NIGHTSWATCH_DATA_DIR="$RUN_DIR/data" pnpm -s run boards:harvest -- <source> [--apply] [--limit <n>]`.
 

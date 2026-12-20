@@ -1,6 +1,6 @@
 # Company logos
 
-The server resolves every company avatar through `GET /api/logos/<domain>`. It tries logo.dev when a key is saved, then Hunter, then the site's favicon, and caches the result in `company_logos`. The logo.dev key is write-only. You set it in **Settings > Connections > Company logos**, and `GET /api/settings` reports `connectionSecrets.logo_dev` as a boolean and a non-secret `logoVersion`.
+The server resolves every company avatar through `GET /api/logos/<domain>`. It tries logo.dev when a key is saved, then Hunter, then the site's favicon, and caches the result in `company_logos`. The logo.dev key is write-only. You set it in **Automation > Connections > Company logos**, and `GET /api/settings` reports `connectionSecrets.logo_dev` as a boolean and a non-secret `logoVersion`.
 
 ## Sub-features
 
@@ -12,8 +12,8 @@ The server resolves every company avatar through `GET /api/logos/<domain>`. It t
 
 ## How to get to it (user POV)
 
-- Open `/` and look at the sidebar and Mission Control avatars. Each company image loads from `/api/logos/<domain>`.
-- Open **Settings**, choose **Connections**, and use the **Company logos** section. The key field is labeled `logo.dev publishable key`.
+- Open `/` and look at the Mission Control avatars. Each company image loads from `/api/logos/<domain>`.
+- Open **Automation > Connections** from the sidebar, and use the **Company logos** section. The key field is labeled `logo.dev publishable key`.
 - Call `GET /api/logos/<domain>` and `PUT /api/connections/secrets/logo_dev` against a running instance.
 
 ## Driving it with control-nightswatch
@@ -32,7 +32,7 @@ Preconditions:
 - **Fall through a rejected key.** Request `stripe.com` again. The proxy log shows `CONNECT img.logo.dev:443`, which answers a fake key with HTTP `401` JSON. The served bytes still match Hunter's, and the `company_logos` row has `provider = hunter` with a new `fetched_at`.
 - **Fall through to the favicon.** Request `brutalist.report`. Hunter has no logo for it, so the server serves `https://brutalist.report/favicon.ico` as `image/vnd.microsoft.icon` and stores `provider = favicon`.
 - **Remember a miss.** Request `definitely-not-a-real-company-xyz123.com` twice. Both return HTTP `404`. The second request adds no CONNECT, and the row has null `provider`, `content_type`, and `bytes`.
-- **Drive the Settings section.** Open **Settings > Connections > Company logos**, click **Clear**, and confirm **Using Hunter (free)**. Type a key into `logo.dev publishable key`, press Enter, and confirm **Using logo.dev** with an empty field.
+- **Drive the Settings section.** Open **Automation > Connections > Company logos**, click **Clear**, and confirm **Using Hunter (free)**. Type a key into `logo.dev publishable key`, press Enter, and confirm **Using logo.dev** with an empty field.
 
 ## Gotchas
 

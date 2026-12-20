@@ -9,7 +9,7 @@ A single slider limits the experience a posting can require. Changing your own e
 
 ## How to get to it (user POV)
 
-- Open **Settings > Profile** and edit **Years of experience**. Open **Job Discovery** for **Accept jobs asking for up to**.
+- Open **Candidate > Profile** and edit **Years of experience**. Open **Job Discovery** for **Accept jobs asking for up to**.
 - On first run, continue to **Experience & logistics** (step 5 of 6).
 - Open a finding from Mission Control to see its description. A filtered posting is absent from Findings. With an existing application link, expand **Trace** for its original filter decision.
 

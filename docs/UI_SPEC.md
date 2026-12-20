@@ -41,17 +41,28 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 
 - Collapse or expand the sidebar without losing navigation context.
 - In the signed Mac app, show download progress at the right end of the sidebar dock. When ready, **Update** restarts the app. The collapsed dock uses icons with accessible labels. Keep the dock unchanged in browsers and when no update is pending.
-- Keep all application agents in the sidebar. Do not add a separate Applications page.
-- Place a search input and a filter trigger at the top of the sidebar to filter by company, status, and related attributes.
-- Pin **Needs Your Input** at the top of the sidebar list so items awaiting review or manual handoff stay visible first. Each row's status line names its reason, as the [Needs Your Input reasons](#needs-your-input-reasons) table lists.
-- Anchor **Working** and **Submitted** at the bottom of the sidebar directly above the bottom icon dock. Place **Working** directly above **Submitted**, and render **Submitted** collapsed by default.
-- Render **Settings**, **Gmail**, and **Usage** in the bottom dock. At `/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
-- In **Working**, show a row's Prepare or Submit Runner progress, such as `Queued to prepare`, `Prepare failed`, `Queued to submit`, or `Submitting`.
-- Exclude `filtered` postings and dismissed postings from the sidebar.
+- The sidebar is navigation only. Mission Control is the single place that lists applications, so the sidebar never repeats application rows and has no search or filter.
+- At the top, list **Mission Control** (`/`), **Submitted** (`/submitted`), **Gmail** (`/gmail`), and **Usage** (`/usage`). **Mission Control** shows the **Needs Your Action** count in the warning tone, and **Submitted** shows its count in a muted tone.
+- Below them, render the **Candidate**, **Agents**, and **Automation** groups. Each group header has an icon and a chevron, starts open, and collapses on click. Its pages hang off a guide line, and each opens its own page:
+
+| Group | Page | Route |
+| --- | --- | --- |
+| Candidate | Profile | `/candidate/profile` |
+| Candidate | Job Discovery | `/candidate/discovery` |
+| Agents | Providers | `/agents/providers` |
+| Agents | Model Routing | `/agents/model-routing` |
+| Agents | Prompts | `/agents/prompts` |
+| Automation | Schedules & Night Mode | `/automation/schedules` |
+| Automation | Connections | `/automation/connections` |
+
+- Highlight the active row with the raised row surface. The collapsed sidebar shows one icon per top item and per group, and a group icon opens its first page.
+- Render **Settings** in the bottom dock. It opens the Settings modal, which holds only **General**, **Appearance**, and **Notifications**. `Cmd+,` toggles it.
+- At `/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
+- `/submitted` lists every submitted application, newest update first. Each row links to its application.
 
 ### Needs Your Input reasons
 
-`describeNeedsInput` in `apps/web/src/components/sidebar/ApplicationRow.tsx` writes each reason's status line. `nextApplicationAction` in `packages/shared/src/submit.ts` picks the button that **Needs Your Action** and the context card offer. An assisted board always offers **Open posting**.
+`describeNeedsInput` in `apps/web/src/lib/application-status.ts` writes each reason's status line. `nextApplicationAction` in `packages/shared/src/submit.ts` picks the button that **Needs Your Action** and the context card offer. An assisted board always offers **Open posting**.
 
 | Reason | Status line | Next action on an automatic board |
 | --- | --- | --- |
@@ -70,9 +81,9 @@ Mission Control renders at `/` on app launch and whenever you click **Nightswatc
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
 - Use the time zone in **Settings > General** for the **Activity** heatmap and monthly totals. Start each day at local midnight and leave future cells empty.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
-- Use equal vertical gaps below the cards and between **Needs Your Action**, **Submitted**, and **Recent Findings**.
-- **Needs Your Action** starts open. **Submitted** starts closed. Each heading shows a count and a right-aligned chevron. Animate the chevron and list height when the user toggles the heading. Omit the empty action message.
-- The whole **Submitted** row links to the application. Its arrow moves up and right on hover or keyboard focus. Respect reduced motion for both animations.
+- Use equal vertical gaps below the cards and between **Needs Your Action**, **Working**, and **Recent Findings**.
+- **Needs Your Action** and **Working** start open. Hide **Working** when it is empty. Each heading shows a count and a right-aligned chevron. Animate the chevron and list height when the user toggles the heading. Omit the empty action message.
+- A **Working** row shows its Prepare or Submit Runner progress, such as `Queued to prepare`, `Prepare failed`, `Queued to submit`, or `Submitting`. The whole row links to the application, and its arrow moves up and right on hover or keyboard focus. Respect reduced motion for both animations.
 - **Recent Findings** stays open. Place **Sort by** beside **Filters**. Let users choose time posted or match score and reverse the order with the adjacent sort icon. Pair a clock with time posted and a star with score. Default to newest first, with higher scores first for ties. Show a removable chip for any other order. Removing it restores newest first and leaves the search and filters intact.
 - Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.

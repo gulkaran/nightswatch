@@ -253,7 +253,7 @@ export function MissionControlPage() {
         items={data.needsInput}
         onDismiss={(item) => dismissMutation.mutate({ kind: "application", item })}
       />
-      <ApplicationSection kind="submitted" items={data.submitted} />
+      {data.working.length > 0 ? <ApplicationSection kind="working" items={data.working} /> : null}
       <RecentFindingsSection
         findings={data.findings}
         onOpen={(postingId) => openFindingMutation.mutate(postingId)}

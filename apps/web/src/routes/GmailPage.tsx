@@ -1,5 +1,5 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
-import { OpenSettingsContext } from "@/components/settings/SettingsModal";
+import { SETTINGS_PAGE_PATHS } from "@/components/settings/settingsPages";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,9 +19,9 @@ import {
   type GmailReview,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Ellipsis, Mail, RefreshCw, Settings } from "lucide-react";
-import { useContext, useState } from "react";
+import { useState } from "react";
 
 const labels: Record<GmailCategory, string> = {
   confirmation: "Confirmation",
@@ -250,7 +250,8 @@ function MessageList({
 
 export function GmailPage() {
   const { applicationId } = useSearch({ from: "/gmail" });
-  const openSettings = useContext(OpenSettingsContext);
+  const navigate = useNavigate();
+  const openConnections = () => void navigate({ to: SETTINGS_PAGE_PATHS.connections });
   const client = useQueryClient();
   const settings = useQuery({
     queryKey: queryKeys.settings,
@@ -282,7 +283,7 @@ export function GmailPage() {
               variant="ghost"
               size="icon-sm"
               aria-label="Gmail settings"
-              onClick={() => openSettings("connections")}
+              onClick={openConnections}
             >
               <Settings aria-hidden="true" />
             </Button>
@@ -313,7 +314,7 @@ export function GmailPage() {
           <p className="text-sm">
             Connect Gmail to see recruiting emails and update your applications.
           </p>
-          <Button size="sm" onClick={() => openSettings("connections")}>
+          <Button size="sm" onClick={openConnections}>
             Connect Gmail
           </Button>
         </div>

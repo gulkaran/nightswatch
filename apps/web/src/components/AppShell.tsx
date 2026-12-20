@@ -2,11 +2,7 @@ import { OnboardingFlow } from "@/components/OnboardingFlow";
 import { LogoVersionContext } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { FindingsFilterContext } from "@/components/mission-control/FindingsFilterContext";
-import {
-  OpenSettingsContext,
-  SettingsModal,
-  type SettingsTabId,
-} from "@/components/settings/SettingsModal";
+import { SettingsModal } from "@/components/settings/SettingsModal";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +19,7 @@ import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 function TokenLoginGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [token, setToken] = useState("");
@@ -103,7 +99,7 @@ function AuthenticatedShell() {
   useEffect(
     () =>
       window.nightswatchDesktop?.onOpenApplication((id) => {
-        setSettingsTab(null);
+        setSettingsOpen(false);
         void navigate({ to: "/apps/$id", params: { id } });
       }),
     [navigate],
@@ -113,7 +109,8 @@ function AuthenticatedShell() {
   useNightswatchEvents();
   const queryClient = useQueryClient();
   const findingsFilter = useState(EMPTY_FINDINGS_FILTER);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const { data: logoVersion } = useQuery({
     queryKey: queryKeys.settings,
@@ -134,7 +131,7 @@ function AuthenticatedShell() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
-        setSettingsTab((prev) => (prev ? null : "general"));
+        setSettingsOpen((prev) => !prev);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -144,19 +141,13 @@ function AuthenticatedShell() {
   return (
     <LogoVersionContext.Provider value={logoVersion}>
       <div className="flex min-h-screen bg-background text-foreground">
-        <AppSidebar onOpenSettings={() => setSettingsTab("general")} />
+        <AppSidebar onOpenSettings={() => setSettingsOpen(true)} />
         <main className="min-w-0 flex-1 overflow-x-hidden">
-          <OpenSettingsContext.Provider value={setSettingsTab}>
-            <FindingsFilterContext.Provider value={findingsFilter}>
-              <Outlet />
-            </FindingsFilterContext.Provider>
-          </OpenSettingsContext.Provider>
+          <FindingsFilterContext.Provider value={findingsFilter}>
+            <Outlet />
+          </FindingsFilterContext.Provider>
         </main>
-        <SettingsModal
-          open={settingsTab !== null}
-          initialTab={settingsTab ?? "general"}
-          onClose={() => setSettingsTab(null)}
-        />
+        <SettingsModal open={settingsOpen} onClose={closeSettings} />
       </div>
     </LogoVersionContext.Provider>
   );

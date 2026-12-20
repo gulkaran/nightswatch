@@ -45,7 +45,7 @@ These daemon rules also apply.
 
 The Nightswatch Chrome extension (`apps/extension`) fills prepared applications in your own browser. It holds no AI and no database. It reads and writes only through the Nightswatch server.
 
-1. In Nightswatch, open **Settings > Connections > Browser extension** and press **Pair extension**. Nightswatch shows the engine address and a one-time code that expires after 10 minutes.
+1. In Nightswatch, open **Automation > Connections > Browser extension** and press **Pair extension**. Nightswatch shows the engine address and a one-time code that expires after 10 minutes.
 2. In the extension's options page, enter the Nightswatch address, the code, and a name for this browser, then press **Pair**.
 3. Open a prepared posting. The panel opens automatically on recognized job pages. Click the toolbar button to reopen it.
 
@@ -58,7 +58,7 @@ The side panel matches the tab and its frames to a stored posting. For a prepare
 
 After you press Submit, the extension watches for a confirmation page or a visible receipt replacing the form. It records the submission and shows a green **Submitted** check when you reopen the posting or receipt. During a temporary connection loss, the panel keeps your current view and shows **Reconnecting to Nightswatch…** after two missed checks.
 
-The extension never presses the employer's submit button. **Settings > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
+The extension never presses the employer's submit button. **Automation > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
 
 ## Onboarding
 
@@ -68,13 +68,13 @@ First-run onboarding collects only the setup required to start discovering jobs.
 2. Upload your base resume to convert it to LaTeX and run initial onboarding research.
 3. Configure your discovery filters.
 
-The discovery filters include **Accept jobs asking for up to N years**, a single slider from 0 to 15+ years. Editing **Your years of experience** prefills it with some leeway: two years over your experience, or half again as much once that is larger. Two years of experience allows up to 4, and 10 years allows any requirement. You can move the slider anywhere, and 15+ accepts any requirement. Nightswatch reads the years each description requires without a model call and skips postings that ask for more. A posting that states no requirement always passes. The parsed requirement never appears on job cards or the job detail. **Settings > Job Discovery** holds the same slider, and editing your years of experience in **Settings > Profile** prefills it again.
+The discovery filters include **Accept jobs asking for up to N years**, a single slider from 0 to 15+ years. Editing **Your years of experience** prefills it with some leeway: two years over your experience, or half again as much once that is larger. Two years of experience allows up to 4, and 10 years allows any requirement. You can move the slider anywhere, and 15+ accepts any requirement. Nightswatch reads the years each description requires without a model call and skips postings that ask for more. A posting that states no requirement always passes. The parsed requirement never appears on job cards or the job detail. **Candidate > Job Discovery** holds the same slider, and editing your years of experience in **Candidate > Profile** prefills it again.
 
 Onboarding omits company selection, Gmail setup, and Linq setup. A fresh instance starts with 22 starter boards on Greenhouse, Ashby, and Lever plus six company career sites, so you do not pick companies up front.
 
 ## Board catalog
 
-Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards in **Settings > Connections** or through `/api/boards`, and the next poll follows the change.
+Nightswatch stores every board it polls in its SQLite database. You can list, add, pause, resume, and retire boards in **Automation > Connections** or through `/api/boards`, and the next poll follows the change.
 
 - A poll skips paused and retired boards.
 - A board that times out or returns server errors 3 polls in a row cools down for 15 minutes. The cooldown doubles on each further failure, up to 24 hours.
@@ -82,20 +82,18 @@ Nightswatch stores every board it polls in its SQLite database. You can list, ad
 - A board that no longer exists cools down for 24 hours and is flagged so you can retire it.
 - The first successful poll after a cooldown resets the board to healthy.
 
-A harvest grows the catalog with boards found on the web. It reads Common Crawl's index of supported ATS board URLs, checks each new board against its live listing, and adds only boards with at least one open posting in the US or Canada or open to remote work from anywhere. Run it from **Harvest boards** in **Settings > Connections** or with `pnpm run boards:harvest`. A harvest takes several minutes and runs again safely. It skips boards you already have, so it never brings back a board you paused or retired.
+A harvest grows the catalog with boards found on the web. It reads Common Crawl's index of supported ATS board URLs, checks each new board against its live listing, and adds only boards with at least one open posting in the US or Canada or open to remote work from anywhere. Run it from **Harvest boards** in **Automation > Connections** or with `pnpm run boards:harvest`. A harvest takes several minutes and runs again safely. It skips boards you already have, so it never brings back a board you paused or retired.
 
 - A new board indexes its existing postings without queueing them until its first successful poll, so a large harvest or a new company career site does not flood the pipeline. Its later postings are queued normally.
 - A board you add yourself skips the North America check. Paste a board or job URL, or enter a board token and choose its source.
 
 ## Sidebar
 
-The collapsible sidebar holds the single list of application agents. Nightswatch does not duplicate this list on a separate Applications page.
+The collapsible sidebar is navigation only. Mission Control is the one page that lists applications.
 
-- The top area contains a search input and a filter button for company, status, and related criteria.
-- **Needs Your Input** stays pinned at the top for prepared applications and blocker handoffs. Each row names its reason, such as `Ready for your review`, `Finish in your browser`, or `Blocked by CAPTCHA`.
-- **Working** and **Submitted** anchor near the bottom directly above the bottom icon dock. **Working** sits above **Submitted**, and **Submitted** starts collapsed. A row in **Working** shows its Prepare or Submit Runner progress, such as `Queued to prepare` or `Submitting`.
-- The bottom icon dock opens **Settings**, **Gmail**, and **Usage**.
-- Filtered postings and dismissed postings stay out of the sidebar.
+- **Mission Control**, **Submitted**, **Gmail**, and **Usage** sit at the top. **Mission Control** shows how many applications need your action, and **Submitted** lists every application you have sent.
+- **Candidate** holds **Profile** and **Job Discovery**. **Agents** holds **Providers**, **Model Routing**, and **Prompts**. **Automation** holds **Schedules & Night Mode** and **Connections**. Each opens its own page and saves edits automatically.
+- **Settings** at the bottom opens a modal with **General**, **Appearance**, and **Notifications**.
 
 ## Usage
 
@@ -112,7 +110,7 @@ Mission Control is the home view shown when you open Nightswatch or click **Nigh
 - The top bar holds the **Paste a job URL** input with **Scan now**, **Pause** or **Resume**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
 - **Needs Your Action** lists applications waiting on you. It starts open. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
-- **Submitted** starts collapsed. Expand it and select a role to open its application.
+- **Working** lists applications that Prepare or the Submit Runner is still working on, with their progress. It is hidden when empty.
 - **Recent Findings** stays open and lists undismissed postings that passed your filters. Sort by time posted or match score in either direction. The default is newest first. Each finding shows a match score from 0 to 100.
 - The score comes from your profile skills, base resume, stories, and target roles. It makes no AI call, so an edit to your profile re-scores every finding on the next load.
 - Opening a finding creates its application. Hovering a finding shows **Prepare** and **Dismiss**, and hovering a company shows **Dismiss company**.

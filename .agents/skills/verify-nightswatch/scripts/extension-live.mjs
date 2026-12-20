@@ -245,8 +245,7 @@ export async function driveExtension(flags, inspectFixture) {
     // Pair the way a person does: a code from Settings, typed into the options page.
     const app = await context.newPage();
     await app.goto(baseUrl);
-    await app.getByRole("button", { name: "Settings" }).click();
-    await app.getByRole("button", { name: "Connections", exact: true }).click();
+    await app.getByRole("link", { name: "Connections", exact: true }).click();
     await app.getByRole("button", { name: "Pair extension" }).click();
     const code = (await app.getByRole("status", { name: "Pairing code" }).textContent())?.match(
       /[A-Z0-9]{4}-[A-Z0-9]{4}/,

@@ -23,7 +23,7 @@ The Chrome extension (`apps/extension`, Manifest V3) finishes an application in 
 ## How to get to it (user POV)
 
 - Load `apps/extension/dist` unpacked in Chrome (`chrome://extensions`, Developer mode, **Load unpacked**). The options page opens from the extension's details, or from the panel's pairing prompt.
-- In Nightswatch, open **Settings > Connections > Browser extension** and click **Pair extension**. Click **Copy Nightswatch address**. Paste the address into the options page, enter the code and press **Pair**.
+- In Nightswatch, open **Automation > Connections > Browser extension** and click **Pair extension**. Click **Copy Nightswatch address**. Paste the address into the options page, enter the code and press **Pair**.
 - Visit a supported posting. Verify the embedded panel opens automatically and that the toolbar reopens it after dismissal.
 
 ## Driving it with control-nightswatch
