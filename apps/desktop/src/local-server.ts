@@ -9,6 +9,7 @@ let loginPath: Promise<string | undefined> | undefined;
 
 type LaunchOptions = {
   runtime: string;
+  webDist: string;
   node: string;
   userData: string;
   onExit: () => void;
@@ -18,6 +19,7 @@ type LaunchOptions = {
 
 export async function startLocalServer({
   runtime,
+  webDist,
   node,
   userData,
   onExit,
@@ -37,7 +39,7 @@ export async function startLocalServer({
     NIGHTSWATCH_HOST: "127.0.0.1",
     NIGHTSWATCH_AUTH_MODE: "local",
     NIGHTSWATCH_DATA_DIR: join(userData, "data"),
-    NIGHTSWATCH_WEB_DIST: join(runtime, "../web/dist"),
+    NIGHTSWATCH_WEB_DIST: webDist,
   };
   for (const key of [
     "NIGHTSWATCH_DB_PATH",

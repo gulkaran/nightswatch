@@ -14,7 +14,14 @@ function start(script: string, onExit = vi.fn(), timeout = 3000) {
   dirs.push(dir);
   mkdirSync(join(dir, "server/dist"), { recursive: true });
   writeFileSync(join(dir, "server/dist/index.js"), script);
-  return startLocalServer({ runtime: dir, userData: dir, onExit, timeout, node: process.execPath });
+  return startLocalServer({
+    runtime: dir,
+    webDist: join(dir, "web/dist"),
+    userData: dir,
+    onExit,
+    timeout,
+    node: process.execPath,
+  });
 }
 const healthy = `
 console.log("not JSON");
@@ -50,4 +57,31 @@ it("rejects an unhealthy child", async () => {
 });
 it("stops a child that never reports readiness", async () => {
   await expect(start("setInterval(()=>{},1000)", vi.fn(), 150)).rejects.toThrow("timed out");
+});
+it("passes the configured webDist as NIGHTSWATCH_WEB_DIST", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "desktop-server-"));
+  dirs.push(dir);
+  const webDist = join(dir, "custom-web/dist");
+  mkdirSync(join(dir, "server/dist"), { recursive: true });
+  writeFileSync(
+    join(dir, "server/dist/index.js"),
+    `
+const server=require("node:http").createServer((req,res)=>res.end(JSON.stringify({status:"ok",webDist:process.env.NIGHTSWATCH_WEB_DIST})));
+server.listen(0,"127.0.0.1",()=>console.log(JSON.stringify({event:"server.started",authMode:"local",url:"http://127.0.0.1:"+server.address().port})));
+`,
+  );
+  const server = await startLocalServer({
+    runtime: dir,
+    webDist,
+    userData: dir,
+    onExit: vi.fn(),
+    timeout: 3000,
+    node: process.execPath,
+  });
+  try {
+    const res = await fetch(`${server.origin}/api/health`);
+    expect(await res.json()).toEqual({ status: "ok", webDist });
+  } finally {
+    await server.stop();
+  }
 });

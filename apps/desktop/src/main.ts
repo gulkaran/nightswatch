@@ -161,8 +161,12 @@ async function openConnection(next: Connection) {
   const runtime = app.isPackaged
     ? join(process.resourcesPath, "runtime")
     : join(app.getAppPath(), "..");
+  const webDist = app.isPackaged
+    ? join(process.resourcesPath, "web/dist")
+    : join(runtime, "web/dist");
   const server = startLocalServer({
     runtime,
+    webDist,
     userData: app.getPath("userData"),
     node: app.isPackaged ? join(runtime, "node") : (process.env.npm_node_execpath ?? "node"),
     signal: controller.signal,
