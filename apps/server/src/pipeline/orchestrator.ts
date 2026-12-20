@@ -23,8 +23,9 @@ import {
   listDueBoards,
   loadClosedExternalIds,
   loadMissingPublishedIds,
-  loadSeenExternalIds,
+  loadSeenExternalIdsForBoard,
   loadUnlinkedExternalIds,
+  loadUnlinkedSeenExternalIds,
   recordBoardPoll,
 } from "../boards/repo.js";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
@@ -277,6 +278,8 @@ export interface IngestNormalizedPostingInput {
   unbaseline?: boolean;
   /** Optional hoisted filter evaluator so bulk board polls reuse compiled rules. */
   evaluateFilter?: (posting: FilterablePosting) => FilterEvaluation;
+  /** True when the caller already wraps this write in a SQLite transaction. */
+  inTransaction?: boolean;
 }
 
 interface IngestNormalizedPostingSyncResult extends IngestPostingResult {
@@ -432,17 +435,32 @@ function ingestNormalizedPostingSync(
   const discoveredAt = new Date().toISOString();
   const filterStartMs = performance.now();
   const filterStartIso = new Date(Math.max(Date.now(), Date.parse(discoveredAt) + 1)).toISOString();
-  const experience = postingExperience(input.posting.description);
-  const filterable: FilterablePosting = {
+  const evaluate =
+    input.evaluateFilter ??
+    compilePostingFilter(
+      getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({}),
+    );
+  const metadataResult = evaluate({
     ...input.posting,
-    requiredExperienceYears: experience.requiredExperienceYears,
+    requiredExperienceYears: null,
+  });
+  let experience: {
+    requiredExperienceYears: number | null;
+    requiredExperienceEvidence: string | null;
+    experienceParserVersion: string | null;
+  } = {
+    requiredExperienceYears: null,
+    requiredExperienceEvidence: null,
+    experienceParserVersion: null,
   };
-  const filterResult = input.evaluateFilter
-    ? input.evaluateFilter(filterable)
-    : evaluatePostingFilter(
-        filterable,
-        getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({}),
-      );
+  let filterResult = metadataResult;
+  if (metadataResult.verdict === "passed") {
+    experience = postingExperience(input.posting.description);
+    filterResult = evaluate({
+      ...input.posting,
+      requiredExperienceYears: experience.requiredExperienceYears,
+    });
+  }
   const filterDurationMs = Math.max(0, Math.round(performance.now() - filterStartMs));
   const filterEndIso = new Date(Math.max(Date.now(), Date.parse(filterStartIso))).toISOString();
 
@@ -478,7 +496,7 @@ function ingestNormalizedPostingSync(
       baselined: input.baselined ?? false,
     },
     input.posting.description,
-    { hasApplication: !input.indexOnly },
+    { hasApplication: !input.indexOnly, inTransaction: input.inTransaction },
   );
 
   if (input.indexOnly) {
@@ -544,7 +562,7 @@ export async function ingestNormalizedPosting(
   input: IngestNormalizedPostingInput,
 ): Promise<IngestPostingResult> {
   const { publishedEvent, ...result } = input.db.transaction(() =>
-    ingestNormalizedPostingSync(input),
+    ingestNormalizedPostingSync({ ...input, inTransaction: true }),
   );
   if (publishedEvent) {
     input.eventBus?.publish(publishedEvent);
@@ -559,7 +577,7 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 interface SourcePollState {
-  seenExternalIds: Set<string>;
+  unlinkedSeenExternalIds: Set<string>;
   closedExternalIds: Set<string>;
   unlinkedExternalIds: Set<string>;
   missingPublishedIds: Map<string, string>;
@@ -618,7 +636,7 @@ export async function runBoardPoll(input: {
     let state = sourceStates.get(source);
     if (!state) {
       state = {
-        seenExternalIds: loadSeenExternalIds(input.db, source, startedAt),
+        unlinkedSeenExternalIds: loadUnlinkedSeenExternalIds(input.db, source, startedAt),
         closedExternalIds: loadClosedExternalIds(input.db, source),
         unlinkedExternalIds: loadUnlinkedExternalIds(input.db, source),
         missingPublishedIds: loadMissingPublishedIds(input.db, source),
@@ -685,7 +703,7 @@ export async function runBoardPoll(input: {
     // flooding Recent Findings or the Prepare queue.
     const boardBaselined = isFirstSync || board.lastSuccessAt === null;
     const boardIndexOnly = boardBaselined || !autoPrepare;
-    let boardDiscoveredCount = 0;
+    let boardVisibleDiscoveredCount = 0;
 
     for (let start = 0; start < outcome.postings.length; start += INGEST_CHUNK_SIZE) {
       const chunk = outcome.postings.slice(start, start + INGEST_CHUNK_SIZE);
@@ -707,6 +725,7 @@ export async function runBoardPoll(input: {
             indexOnly: boardIndexOnly,
             baselined: boardBaselined,
             evaluateFilter: currentEvaluator,
+            inTransaction: true,
           });
           if (ingested.publishedEvent) {
             pendingAppEvents.push(ingested.publishedEvent);
@@ -718,9 +737,11 @@ export async function runBoardPoll(input: {
           }
 
           discoveredCount += 1;
-          boardDiscoveredCount += 1;
           if (ingested.filterVerdict === "passed") {
             passedCount += 1;
+            if (!boardBaselined) {
+              boardVisibleDiscoveredCount += 1;
+            }
           } else {
             skippedCount += 1;
           }
@@ -748,6 +769,8 @@ export async function runBoardPoll(input: {
     const {
       reopenedCount: boardReopenedCount,
       closedCount: boardClosedCount,
+      visibleReopenedCount,
+      visibleClosedCount,
       reopenedExternalIds,
       closedExternalIds,
     } = reconcileBoardListing(input.db, {
@@ -794,12 +817,12 @@ export async function runBoardPoll(input: {
       reportFailure({ kind: "transient", error: "Board listing did not complete" });
     }
 
-    if (boardDiscoveredCount > 0 || boardReopenedCount > 0 || boardClosedCount > 0) {
+    if (boardVisibleDiscoveredCount > 0 || visibleReopenedCount > 0 || visibleClosedCount > 0) {
       input.eventBus?.publish({
         type: "postings.updated",
-        discoveredCount: boardDiscoveredCount,
-        reopenedCount: boardReopenedCount,
-        closedCount: boardClosedCount,
+        discoveredCount: boardVisibleDiscoveredCount,
+        reopenedCount: visibleReopenedCount,
+        closedCount: visibleClosedCount,
         deletedCount: 0,
         updatedAt: listedAt.toISOString(),
       });
@@ -811,7 +834,13 @@ export async function runBoardPoll(input: {
   await pollBoards(dueBoards, {
     fetchImpl: input.fetchImpl,
     signal: input.signal,
-    seenExternalIdsFor: (source: SourceId) => getSourceState(source).seenExternalIds,
+    seenExternalIdsFor: (board) => {
+      const boardSeen = loadSeenExternalIdsForBoard(input.db, board.id, startedAt);
+      const unlinkedSeen = getSourceState(board.source).unlinkedSeenExternalIds;
+      return unlinkedSeen.size === 0
+        ? boardSeen
+        : { has: (id: string) => boardSeen.has(id) || unlinkedSeen.has(id) };
+    },
     onAttempt: handleAttempt,
   });
 

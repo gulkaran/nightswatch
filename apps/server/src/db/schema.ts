@@ -151,7 +151,14 @@ export const jobPostings = sqliteTable(
       .on(table.source, table.hasDescription, table.discoveredAt, table.externalId)
       .where(sql`${table.closedAt} IS NULL`),
     index("idx_job_postings_board_open")
-      .on(table.boardId, table.externalId, table.missingSince)
+      .on(
+        table.boardId,
+        table.hasDescription,
+        table.filterVerdict,
+        table.discoveredAt,
+        table.externalId,
+        table.missingSince,
+      )
       .where(sql`${table.closedAt} IS NULL`),
     index("idx_job_postings_closed_at")
       .on(table.closedAt)

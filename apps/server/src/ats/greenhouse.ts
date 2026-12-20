@@ -15,7 +15,6 @@ import {
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
-  outcomeFromListing,
 } from "./client.js";
 import { decodeHtmlEntities, htmlToPlainText } from "./html.js";
 
@@ -163,14 +162,34 @@ export async function pollGreenhouseBoard(
     options: context,
   });
 
-  const listed = payload.jobs.map((job) =>
-    normalizeGreenhouseJob(job, {
-      boardToken: board.boardToken,
-      company: board.company,
-      companyLogoUrl: board.companyLogoUrl,
-    }),
-  );
-  return outcomeFromListing(listed, context.seenExternalIds);
+  const postings: NormalizedAtsPosting[] = [];
+  const seenExternalIds: string[] = [];
+  const seenPublishedAt = new Map<string, string>();
+  for (const job of payload.jobs) {
+    const externalId = String(job.id);
+    if (context.seenExternalIds.has(externalId)) {
+      seenExternalIds.push(externalId);
+      const publishedAt = normalizeIsoTimestamp(job.first_published ?? job.updated_at);
+      if (publishedAt !== null) {
+        seenPublishedAt.set(externalId, publishedAt);
+      }
+      continue;
+    }
+    postings.push(
+      normalizeGreenhouseJob(job, {
+        boardToken: board.boardToken,
+        company: board.company,
+        companyLogoUrl: board.companyLogoUrl,
+      }),
+    );
+  }
+  return {
+    postings,
+    seenExternalIds,
+    seenPublishedAt,
+    unreadableExternalIds: [],
+    completedCleanly: true,
+  };
 }
 
 export async function fetchGreenhousePosting(

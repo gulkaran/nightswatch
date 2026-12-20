@@ -117,18 +117,18 @@ export function insertPostingWithDescription(
   db: AppDatabase,
   row: Omit<typeof jobPostings.$inferInsert, "hasDescription">,
   description: string,
-  options?: { hasApplication?: boolean },
+  options?: { hasApplication?: boolean; inTransaction?: boolean },
 ): void {
   const hasDescription = description.length > 0;
-  db.transaction((tx) => {
-    const txDb = tx as unknown as AppDatabase;
-    tx.insert(jobPostings)
+  const write = (targetDb: AppDatabase) => {
+    targetDb
+      .insert(jobPostings)
       .values({ ...row, hasDescription })
       .run();
     if (hasDescription) {
-      upsertPostingDescription(txDb, row.id, description);
+      upsertPostingDescription(targetDb, row.id, description);
     }
-    insertPostingIntoFts(txDb, {
+    insertPostingIntoFts(targetDb, {
       postingId: row.id,
       title: row.title,
       description,
@@ -136,5 +136,12 @@ export function insertPostingWithDescription(
       baselined: row.baselined ?? false,
       hasApplication: options?.hasApplication,
     });
+  };
+  if (options?.inTransaction) {
+    write(db);
+    return;
+  }
+  db.transaction((tx) => {
+    write(tx as unknown as AppDatabase);
   });
 }

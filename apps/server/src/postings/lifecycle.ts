@@ -145,6 +145,8 @@ export interface ReconcileBoardListingInput {
 export interface ReconcileBoardListingResult {
   reopenedCount: number;
   closedCount: number;
+  visibleReopenedCount: number;
+  visibleClosedCount: number;
   reopenedExternalIds: string[];
   closedExternalIds: string[];
 }
@@ -159,6 +161,7 @@ export function reconcileBoardListing(
   input: ReconcileBoardListingInput,
 ): ReconcileBoardListingResult {
   let reopenedCount = 0;
+  let visibleReopenedCount = 0;
   const reopenedExternalIds: string[] = [];
 
   const reopenCandidates = input.closedExternalIds
@@ -196,6 +199,7 @@ export function reconcileBoardListing(
 
     if (closedRows.length > 0) {
       db.transaction(() => {
+        const appPostingIds = new Set<string>();
         forEachChunk(
           closedRows.map((row) => row.id),
           (chunk) => {
@@ -204,13 +208,24 @@ export function reconcileBoardListing(
               .set({ closedAt: null, closedReason: null, missingSince: null })
               .where(inArray(jobPostings.id, chunk))
               .run().changes;
+            const appRows = db
+              .select({ jobPostingId: applications.jobPostingId })
+              .from(applications)
+              .where(inArray(applications.jobPostingId, chunk))
+              .all();
+            for (const appRow of appRows) {
+              appPostingIds.add(appRow.jobPostingId);
+            }
           },
         );
         for (const row of closedRows) {
           reopenedExternalIds.push(row.externalId);
+          if ((row.filterVerdict === "passed" && !row.baselined) || appPostingIds.has(row.id)) {
+            visibleReopenedCount += 1;
+          }
         }
         const ftsRows = closedRows.filter(
-          (row) => row.filterVerdict === "passed" && !row.baselined,
+          (row) => row.filterVerdict === "passed" && (!row.baselined || appPostingIds.has(row.id)),
         );
         if (ftsRows.length > 0) {
           const descriptions = getPostingDescriptions(
@@ -224,6 +239,7 @@ export function reconcileBoardListing(
               description: descriptions.get(row.id) ?? "",
               filterVerdict: row.filterVerdict,
               baselined: row.baselined,
+              hasApplication: appPostingIds.has(row.id),
             });
           }
         }
@@ -264,6 +280,7 @@ export function reconcileBoardListing(
   }
 
   let closedCount = 0;
+  let visibleClosedCount = 0;
   if (toClearMissing.length > 0 || toMarkMissing.length > 0 || toClose.length > 0) {
     db.transaction(() => {
       forEachChunk(toClearMissing, (chunk) => {
@@ -291,6 +308,41 @@ export function reconcileBoardListing(
           .run();
       });
       forEachChunk(toClose, (chunk) => {
+        const closingRows = db
+          .select({
+            id: jobPostings.id,
+            filterVerdict: jobPostings.filterVerdict,
+            baselined: jobPostings.baselined,
+          })
+          .from(jobPostings)
+          .where(
+            and(
+              eq(jobPostings.boardId, input.boardId),
+              isNull(jobPostings.closedAt),
+              inArray(jobPostings.externalId, chunk),
+            ),
+          )
+          .all();
+        if (closingRows.length > 0) {
+          const appPostingIds = new Set(
+            db
+              .select({ jobPostingId: applications.jobPostingId })
+              .from(applications)
+              .where(
+                inArray(
+                  applications.jobPostingId,
+                  closingRows.map((row) => row.id),
+                ),
+              )
+              .all()
+              .map((row) => row.jobPostingId),
+          );
+          for (const row of closingRows) {
+            if ((row.filterVerdict === "passed" && !row.baselined) || appPostingIds.has(row.id)) {
+              visibleClosedCount += 1;
+            }
+          }
+        }
         closedCount += db
           .update(jobPostings)
           .set({ closedAt: nowIso, closedReason: "unseen", missingSince: null })
@@ -306,7 +358,14 @@ export function reconcileBoardListing(
     });
   }
 
-  return { reopenedCount, closedCount, reopenedExternalIds, closedExternalIds: toClose };
+  return {
+    reopenedCount,
+    closedCount,
+    visibleReopenedCount,
+    visibleClosedCount,
+    reopenedExternalIds,
+    closedExternalIds: toClose,
+  };
 }
 
 /**

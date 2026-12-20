@@ -15,7 +15,6 @@ import {
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
-  outcomeFromListing,
 } from "./client.js";
 import { htmlToPlainText } from "./html.js";
 
@@ -170,21 +169,40 @@ export async function pollLeverBoard(
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
   const url = `${LEVER_API_BASE}/${encodeURIComponent(board.boardToken)}?mode=json`;
-  const postings = await fetchAtsJson({
+  const rawPostings = await fetchAtsJson({
     source: "lever",
     url,
     schema: LeverBoardResponseSchema,
     options: context,
   });
 
-  const listed = postings.map((posting) =>
-    normalizeLeverPosting(posting, {
-      boardToken: board.boardToken,
-      company: board.company,
-      companyLogoUrl: board.companyLogoUrl,
-    }),
-  );
-  return outcomeFromListing(listed, context.seenExternalIds);
+  const postings: NormalizedAtsPosting[] = [];
+  const seenExternalIds: string[] = [];
+  const seenPublishedAt = new Map<string, string>();
+  for (const posting of rawPostings) {
+    if (context.seenExternalIds.has(posting.id)) {
+      seenExternalIds.push(posting.id);
+      const publishedAt = normalizeIsoTimestamp(posting.createdAt);
+      if (publishedAt !== null) {
+        seenPublishedAt.set(posting.id, publishedAt);
+      }
+      continue;
+    }
+    postings.push(
+      normalizeLeverPosting(posting, {
+        boardToken: board.boardToken,
+        company: board.company,
+        companyLogoUrl: board.companyLogoUrl,
+      }),
+    );
+  }
+  return {
+    postings,
+    seenExternalIds,
+    seenPublishedAt,
+    unreadableExternalIds: [],
+    completedCleanly: true,
+  };
 }
 
 export async function fetchLeverPosting(

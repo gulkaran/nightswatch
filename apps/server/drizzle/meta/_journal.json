@@ -253,6 +253,13 @@
       "when": 1740000035000,
       "tag": "0035_perf_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1740000036000,
+      "tag": "0036_board_open_covering",
+      "breakpoints": true
     }
   ]
 }

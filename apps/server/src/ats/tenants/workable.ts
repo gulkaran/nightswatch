@@ -1,4 +1,4 @@
-import { NormalizedAtsPostingSchema } from "@nightswatch/shared";
+import { type NormalizedAtsPosting, NormalizedAtsPostingSchema } from "@nightswatch/shared";
 import { z } from "zod";
 import {
   type AtsFetchOptions,
@@ -8,7 +8,6 @@ import {
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
-  outcomeFromListing,
 } from "../client.js";
 import { htmlToPlainText } from "../html.js";
 import type { TenantAdapter } from "./contract.js";
@@ -81,11 +80,32 @@ function locations(job: z.infer<typeof Job>) {
   }));
 }
 
-async function postings(
+function normalizeWorkableEntry(
   board: { boardToken: string; company?: string; companyLogoUrl?: string | null },
-  options?: AtsFetchOptions,
-) {
-  const { name, jobs } = await list(board.boardToken, options);
+  accountName: string | null | undefined,
+  job: z.infer<typeof Job>,
+  places: ReturnType<typeof locations>,
+): NormalizedAtsPosting {
+  const location = [...new Set(places.map((p) => p.label).filter(Boolean))].join("; ");
+  return NormalizedAtsPostingSchema.parse({
+    source: "workable",
+    externalId: job.shortcode,
+    company: board.company || accountName?.trim() || humanizeBoardToken(board.boardToken),
+    companyLogoUrl: board.companyLogoUrl ?? null,
+    title: job.title,
+    url: `https://${host}/${encodeURIComponent(board.boardToken)}/j/${job.shortcode}/`,
+    location,
+    remotePolicy: normalizeRemotePolicy(
+      location,
+      places.some((p) => p.remote),
+    ),
+    salaryRange: null,
+    description: htmlToPlainText(job.description ?? ""),
+    publishedAt: normalizeIsoTimestamp(job.published_on),
+  });
+}
+
+function groupByShortcode(jobs: readonly z.infer<typeof Job>[]) {
   const byCode = new Map<
     string,
     { job: z.infer<typeof Job>; places: ReturnType<typeof locations> }
@@ -95,25 +115,7 @@ async function postings(
     if (entry) entry.places.push(...locations(job));
     else byCode.set(job.shortcode, { job, places: locations(job) });
   }
-  return [...byCode.values()].map(({ job, places }) => {
-    const location = [...new Set(places.map((p) => p.label).filter(Boolean))].join("; ");
-    return NormalizedAtsPostingSchema.parse({
-      source: "workable",
-      externalId: job.shortcode,
-      company: board.company || name?.trim() || humanizeBoardToken(board.boardToken),
-      companyLogoUrl: board.companyLogoUrl ?? null,
-      title: job.title,
-      url: `https://${host}/${encodeURIComponent(board.boardToken)}/j/${job.shortcode}/`,
-      location,
-      remotePolicy: normalizeRemotePolicy(
-        location,
-        places.some((p) => p.remote),
-      ),
-      salaryRange: null,
-      description: htmlToPlainText(job.description ?? ""),
-      publishedAt: normalizeIsoTimestamp(job.published_on),
-    });
-  });
+  return byCode;
 }
 
 export const workableAdapter: TenantAdapter = {
@@ -132,13 +134,34 @@ export const workableAdapter: TenantAdapter = {
     };
   },
   async pollBoard(board, context) {
-    return outcomeFromListing(await postings(board, context), context.seenExternalIds);
+    const { name, jobs } = await list(board.boardToken, context);
+    const byCode = groupByShortcode(jobs);
+    const postings: NormalizedAtsPosting[] = [];
+    const seenExternalIds: string[] = [];
+    const seenPublishedAt = new Map<string, string>();
+    for (const [shortcode, { job, places }] of byCode) {
+      if (context.seenExternalIds.has(shortcode)) {
+        seenExternalIds.push(shortcode);
+        const publishedAt = normalizeIsoTimestamp(job.published_on);
+        if (publishedAt !== null) {
+          seenPublishedAt.set(shortcode, publishedAt);
+        }
+        continue;
+      }
+      postings.push(normalizeWorkableEntry(board, name, job, places));
+    }
+    return {
+      postings,
+      seenExternalIds,
+      seenPublishedAt,
+      unreadableExternalIds: [],
+      completedCleanly: true,
+    };
   },
   async fetchPosting(params, options) {
-    const posting = (await postings(params, options)).find(
-      (p) => p.externalId === params.externalId,
-    );
-    if (!posting) throw new AtsJobNotFoundError("workable", params.boardToken, params.externalId);
-    return posting;
+    const { name, jobs } = await list(params.boardToken, options);
+    const entry = groupByShortcode(jobs).get(params.externalId);
+    if (!entry) throw new AtsJobNotFoundError("workable", params.boardToken, params.externalId);
+    return normalizeWorkableEntry(params, name, entry.job, entry.places);
   },
 };
