@@ -1852,7 +1852,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (lookup.kind !== "found") {
       c.header(
         "Cache-Control",
-        cacheable && lookup.kind === "missing" ? "private, max-age=300" : "no-store",
+        cacheable && lookup.kind === "missing" ? "private, max-age=86400" : "no-store",
       );
       return c.json({ error: "Logo not found" }, 404);
     }

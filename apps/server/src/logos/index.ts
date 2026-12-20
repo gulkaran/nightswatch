@@ -1,8 +1,17 @@
-import { eq } from "drizzle-orm";
+import { deriveCompanyDomain } from "@nightswatch/shared";
+import { and, eq } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
-import { companyLogos } from "../db/schema.js";
+import { boards, companyLogos } from "../db/schema.js";
 import { getConnectionSecret } from "../settings/secrets.js";
-import { type LogoDomain, type LogoImage, resolveLogo } from "./resolve.js";
+import {
+  type LogoDomain,
+  LogoDomainSchema,
+  type LogoImage,
+  type LogoResolution,
+  extractAshbyBoardBrand,
+  fetchLogoImage,
+  resolveLogo,
+} from "./resolve.js";
 
 export { LogoDomainSchema, type LogoDomain, type LogoImage } from "./resolve.js";
 
@@ -63,9 +72,77 @@ export function createLogoService(deps: {
     return cachedLogoDevKey;
   }
 
+  async function resolveAshbyFallback(
+    domain: LogoDomain,
+    credentials: { logoDevKey: string | null },
+  ): Promise<LogoResolution | null> {
+    const ashbyBoards = db
+      .select({
+        id: boards.id,
+        boardToken: boards.boardToken,
+        company: boards.company,
+        companyLogoUrl: boards.companyLogoUrl,
+      })
+      .from(boards)
+      .where(and(eq(boards.source, "ashby"), eq(boards.status, "active")))
+      .all();
+    const match = ashbyBoards.find((board) => deriveCompanyDomain(board.company) === domain);
+    if (!match) {
+      return null;
+    }
+    if (match.companyLogoUrl) {
+      const existing = await fetchLogoImage(match.companyLogoUrl, fetchImpl);
+      if (existing.kind === "found") {
+        return { kind: "found", provider: "ashby", image: existing.image };
+      }
+    }
+    const brand = await extractAshbyBoardBrand(match.boardToken, fetchImpl);
+    if (brand.logoUrl) {
+      const fetched = await fetchLogoImage(brand.logoUrl, fetchImpl);
+      if (fetched.kind === "found") {
+        db.update(boards)
+          .set({ companyLogoUrl: brand.logoUrl })
+          .where(eq(boards.id, match.id))
+          .run();
+        return { kind: "found", provider: "ashby", image: fetched.image };
+      }
+    }
+    if (brand.websiteDomain && brand.websiteDomain !== domain) {
+      const websiteResolution = await resolveLogo(brand.websiteDomain, credentials, fetchImpl);
+      if (websiteResolution.kind === "found") {
+        return websiteResolution;
+      }
+    }
+    return null;
+  }
+
+  async function resolveWithFallbacks(domain: LogoDomain): Promise<LogoResolution> {
+    const credentials = { logoDevKey: readLogoDevKey() };
+    const primary = await resolveLogo(domain, credentials, fetchImpl);
+    if (primary.kind !== "missing") {
+      return primary;
+    }
+    const ashby = await resolveAshbyFallback(domain, credentials);
+    if (ashby?.kind === "found") {
+      return ashby;
+    }
+    // Startups frequently host on get<name>.com when <name>.com is parked or missing.
+    const bareComMatch = /^([a-z0-9-]{3,})\.com$/.exec(domain);
+    if (bareComMatch?.[1] && !bareComMatch[1].startsWith("get")) {
+      const altParsed = LogoDomainSchema.safeParse(`get${bareComMatch[1]}.com`);
+      if (altParsed.success) {
+        const alt = await resolveLogo(altParsed.data, credentials, fetchImpl);
+        if (alt.kind === "found") {
+          return alt;
+        }
+      }
+    }
+    return primary;
+  }
+
   async function resolveAndStore(domain: LogoDomain): Promise<LogoLookupResult> {
     const startedIn = generation;
-    const resolution = await resolveLogo(domain, { logoDevKey: readLogoDevKey() }, fetchImpl);
+    const resolution = await resolveWithFallbacks(domain);
     if (resolution.kind === "unreachable") {
       return { kind: "unreachable" };
     }

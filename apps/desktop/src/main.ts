@@ -218,6 +218,29 @@ app.whenReady().then(() => {
       },
       { role: "editMenu" },
       { role: "viewMenu" },
+      {
+        label: "History",
+        submenu: [
+          {
+            label: "Back",
+            accelerator: "Cmd+[",
+            click: () => {
+              if (current?.webContents.navigationHistory.canGoBack()) {
+                current.webContents.navigationHistory.goBack();
+              }
+            },
+          },
+          {
+            label: "Forward",
+            accelerator: "Cmd+]",
+            click: () => {
+              if (current?.webContents.navigationHistory.canGoForward()) {
+                current.webContents.navigationHistory.goForward();
+              }
+            },
+          },
+        ],
+      },
       { role: "windowMenu" },
     ]),
   );

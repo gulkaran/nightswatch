@@ -24,17 +24,24 @@ export const LogoDomainSchema = z
   .brand<"LogoDomain">();
 export type LogoDomain = z.infer<typeof LogoDomainSchema>;
 
-export type LogoProviderId = "logo_dev" | "hunter" | "favicon";
+export type LogoProviderId = "logo_dev" | "hunter" | "favicon" | "ashby";
 
 export interface LogoCredentials {
   logoDevKey: string | null;
 }
 
 interface LogoProvider {
-  id: LogoProviderId;
+  id: Exclude<LogoProviderId, "ashby">;
   /** The image URL for the domain, or null when the provider cannot be used. */
   url(domain: LogoDomain, credentials: LogoCredentials): string | null;
+  timeoutMs: number;
 }
+
+const LOGO_FETCH_TIMEOUT_MS = 5_000;
+const FAVICON_FETCH_TIMEOUT_MS = 2_500;
+const HTML_SCAN_MAX_BYTES = 128 * 1024;
+const ASHBY_HTML_MAX_BYTES = 256 * 1024;
+const LOGO_MAX_BYTES = 512 * 1024;
 
 /** Tried in order. The first provider that serves an acceptable image wins. */
 const LOGO_PROVIDERS: readonly LogoProvider[] = [
@@ -45,14 +52,20 @@ const LOGO_PROVIDERS: readonly LogoProvider[] = [
       logoDevKey === null
         ? null
         : `https://img.logo.dev/${domain}?${new URLSearchParams({ token: logoDevKey, format: "png", fallback: "404" })}`,
+    timeoutMs: LOGO_FETCH_TIMEOUT_MS,
   },
   // Hunter answers 404 text/plain for a domain it has no logo for.
-  { id: "hunter", url: (domain) => `https://logos.hunter.io/${domain}` },
-  { id: "favicon", url: (domain) => `https://${domain}/favicon.ico` },
+  {
+    id: "hunter",
+    url: (domain) => `https://logos.hunter.io/${domain}`,
+    timeoutMs: LOGO_FETCH_TIMEOUT_MS,
+  },
+  {
+    id: "favicon",
+    url: (domain) => `https://${domain}/favicon.ico`,
+    timeoutMs: FAVICON_FETCH_TIMEOUT_MS,
+  },
 ];
-
-const LOGO_FETCH_TIMEOUT_MS = 5_000;
-const LOGO_MAX_BYTES = 512 * 1024;
 
 export interface LogoImage {
   contentType: string;
@@ -74,9 +87,9 @@ function rasterImageType(header: string | null): string | null {
   return mediaType.startsWith("image/") && mediaType !== "image/svg+xml" ? mediaType : null;
 }
 
-/** The body, or null when it is empty or larger than LOGO_MAX_BYTES. */
-async function readImageBytes(response: Response): Promise<Buffer | null> {
-  if (response.body === null || Number(response.headers.get("content-length")) > LOGO_MAX_BYTES) {
+/** The body, or null when it is empty or larger than maxBytes. */
+async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (response.body === null || Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
     return null;
   }
@@ -84,7 +97,7 @@ async function readImageBytes(response: Response): Promise<Buffer | null> {
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > LOGO_MAX_BYTES) {
+    if (size > maxBytes) {
       return null;
     }
     chunks.push(chunk);
@@ -92,24 +105,178 @@ async function readImageBytes(response: Response): Promise<Buffer | null> {
   return size === 0 ? null : Buffer.concat(chunks);
 }
 
-async function fetchLogoImage(
+async function readPrefixText(response: Response, maxBytes: number): Promise<string> {
+  if (response.body === null) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of response.body) {
+      const remaining = maxBytes - size;
+      if (remaining <= 0) break;
+      chunks.push(chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk);
+      size += Math.min(chunk.byteLength, remaining);
+      if (size >= maxBytes) break;
+    }
+  } catch {
+    // Ignore abort/close after cap.
+  } finally {
+    await response.body.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function isSafePublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    return LogoDomainSchema.safeParse(parsed.hostname.toLowerCase()).success;
+  } catch {
+    return false;
+  }
+}
+
+type FetchImageOutcome =
+  | { kind: "found"; image: LogoImage }
+  | { kind: "rejected"; status: number }
+  | { kind: "unreachable" };
+
+export async function fetchLogoImage(
   url: string,
   fetchImpl: typeof fetch,
-): Promise<LogoImage | "rejected" | "unreachable"> {
+  timeoutMs = LOGO_FETCH_TIMEOUT_MS,
+): Promise<FetchImageOutcome> {
+  if (!isSafePublicHttpUrl(url)) {
+    return { kind: "rejected", status: 400 };
+  }
   try {
     const response = await fetchImpl(url, {
       headers: { Accept: "image/*" },
-      signal: AbortSignal.timeout(LOGO_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const contentType = rasterImageType(response.headers.get("content-type"));
     if (!response.ok || contentType === null) {
       await response.body?.cancel();
-      return "rejected";
+      return { kind: "rejected", status: response.status };
     }
-    const bytes = await readImageBytes(response);
-    return bytes === null ? "rejected" : { contentType, bytes };
+    const bytes = await readBoundedBytes(response, LOGO_MAX_BYTES);
+    return bytes === null
+      ? { kind: "rejected", status: response.status }
+      : { kind: "found", image: { contentType, bytes } };
   } catch {
-    return "unreachable";
+    return { kind: "unreachable" };
+  }
+}
+
+function parseIconLinksFromHtml(html: string, baseUrl: string): string[] {
+  const candidates: Array<{ href: string; priority: number }> = [];
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  for (const tag of linkTags) {
+    const rel = /\brel\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.toLowerCase() ?? "";
+    if (!/\bicon\b/.test(rel)) continue;
+    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.trim();
+    if (!href || href.startsWith("data:")) continue;
+    const type = /\btype\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.toLowerCase() ?? "";
+    if (type.includes("svg") || /\.svg(?:[?#]|$)/i.test(href)) continue;
+    try {
+      const resolved = new URL(href, baseUrl).toString();
+      if (!isSafePublicHttpUrl(resolved)) continue;
+      const priority = rel.includes("apple-touch-icon")
+        ? 0
+        : type.includes("png") || /\.png(?:[?#]|$)/i.test(resolved)
+          ? 1
+          : 2;
+      candidates.push({ href: resolved, priority });
+    } catch {
+      // Ignore malformed icon URLs.
+    }
+  }
+  candidates.sort((a, b) => a.priority - b.priority);
+  return [...new Set(candidates.map((c) => c.href))].slice(0, 3);
+}
+
+async function fetchHtmlFavicon(
+  domain: LogoDomain,
+  fetchImpl: typeof fetch,
+): Promise<LogoImage | null> {
+  try {
+    const response = await fetchImpl(`https://${domain}`, {
+      headers: { Accept: "text/html,application/xhtml+xml" },
+      signal: AbortSignal.timeout(FAVICON_FETCH_TIMEOUT_MS),
+    });
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!response.ok || !contentType.includes("text/html")) {
+      await response.body?.cancel();
+      return null;
+    }
+    const html = await readPrefixText(response, HTML_SCAN_MAX_BYTES);
+    const links = parseIconLinksFromHtml(html, response.url || `https://${domain}`);
+    for (const iconUrl of links) {
+      const outcome = await fetchLogoImage(iconUrl, fetchImpl, FAVICON_FETCH_TIMEOUT_MS);
+      if (outcome.kind === "found") {
+        return outcome.image;
+      }
+    }
+  } catch {
+    // Ignore unreachable homepage HTML.
+  }
+  return null;
+}
+
+export interface AshbyBoardBrand {
+  logoUrl: string | null;
+  websiteDomain: LogoDomain | null;
+}
+
+function unescapeJsonString(raw: string): string {
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw;
+  }
+}
+
+export async function extractAshbyBoardBrand(
+  boardToken: string,
+  fetchImpl: typeof fetch,
+): Promise<AshbyBoardBrand> {
+  try {
+    const response = await fetchImpl(`https://jobs.ashbyhq.com/${encodeURIComponent(boardToken)}`, {
+      headers: { Accept: "text/html" },
+      signal: AbortSignal.timeout(3_500),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { logoUrl: null, websiteDomain: null };
+    }
+    const html = await readPrefixText(response, ASHBY_HTML_MAX_BYTES);
+    const square = /"logoSquareImageUrl"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(html)?.[1];
+    const wordmark = /"logoWordmarkImageUrl"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(html)?.[1];
+    const rawLogoUrl = square
+      ? unescapeJsonString(square)
+      : wordmark
+        ? unescapeJsonString(wordmark)
+        : null;
+    const logoUrl = rawLogoUrl && isSafePublicHttpUrl(rawLogoUrl) ? rawLogoUrl : null;
+
+    const websiteMatch =
+      /"publicWebsite"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(html)?.[1] ??
+      /"website"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(html)?.[1];
+    let websiteDomain: LogoDomain | null = null;
+    if (websiteMatch) {
+      try {
+        const parsedUrl = new URL(unescapeJsonString(websiteMatch));
+        const host = parsedUrl.hostname.toLowerCase().replace(/^www\./, "");
+        const domainResult = LogoDomainSchema.safeParse(host);
+        if (domainResult.success) {
+          websiteDomain = domainResult.data;
+        }
+      } catch {
+        // Ignore malformed website URL.
+      }
+    }
+    return { logoUrl, websiteDomain };
+  } catch {
+    return { logoUrl: null, websiteDomain: null };
   }
 }
 
@@ -124,15 +291,21 @@ export async function resolveLogo(
     if (url === null) {
       continue;
     }
-    const outcome = await fetchLogoImage(url, fetchImpl);
-    if (outcome === "unreachable") {
+    const outcome = await fetchLogoImage(url, fetchImpl, provider.timeoutMs);
+    if (outcome.kind === "unreachable") {
       continue;
     }
-    if (outcome === "rejected") {
+    if (outcome.kind === "rejected") {
       answered = true;
+      if (provider.id === "favicon" && outcome.status === 404) {
+        const htmlIcon = await fetchHtmlFavicon(domain, fetchImpl);
+        if (htmlIcon) {
+          return { kind: "found", provider: "favicon", image: htmlIcon };
+        }
+      }
       continue;
     }
-    return { kind: "found", provider: provider.id, image: outcome };
+    return { kind: "found", provider: provider.id, image: outcome.image };
   }
   return answered ? { kind: "missing" } : { kind: "unreachable" };
 }

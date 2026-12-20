@@ -13,6 +13,12 @@ const KNOWN_COMPANY_DOMAINS: Readonly<Record<string, string>> = {
   huggingface: "huggingface.co",
 };
 
+const CAREER_HOST_OVERRIDES: Readonly<Record<string, string>> = {
+  "amazon.jobs": "amazon.com",
+  "metacareers.com": "meta.com",
+  "netflix.net": "netflix.com",
+};
+
 const ATS_HOST_SUFFIXES = [
   "greenhouse.io",
   "ashbyhq.com",
@@ -23,12 +29,34 @@ const ATS_HOST_SUFFIXES = [
   "smartrecruiters.com",
   "jobvite.com",
   "bamboohr.com",
+  "oraclecloud.com",
+  "rippling.com",
+  "gem.com",
+  "dover.com",
+  "breezy.hr",
+  "pinpointhq.com",
+  "applytojob.com",
+  "ycombinator.com",
+  "workatastartup.com",
+  "avature.net",
+  "eightfold.ai",
+  "ultipro.com",
+  "paylocity.com",
+  "paycomonline.net",
+  "taleo.net",
+  "successfactors.com",
+  "recruitee.com",
+  "personio.de",
+  "personio.com",
+  "teamtailor.com",
+  "wellfound.com",
+  "angel.co",
 ];
 
 const CORPORATE_SUFFIX_PATTERN =
   /\b(?:inc\.?|llc\.?|ltd\.?|corp\.?|corporation|co\.?|company|limited|gmbh|plc)\b/gi;
 
-function isAtsHostname(hostname: string): boolean {
+export function isAtsHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   return ATS_HOST_SUFFIXES.some((suffix) => lower === suffix || lower.endsWith(`.${suffix}`));
 }
@@ -39,9 +67,13 @@ export function deriveCompanyDomain(company: string, postingUrl?: string | null)
       const parsed = new URL(postingUrl);
       const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
       if (host.length > 0 && !isAtsHostname(host)) {
-        const cleaned = host.replace(/^(?:jobs|careers|boards|apply)\./, "");
-        if (cleaned.includes(".")) {
-          return cleaned;
+        const cleaned = host.replace(
+          /^(?:(?:jobs|careers|boards|apply|explore|hire|recruiting|talent)\.)+/,
+          "",
+        );
+        const overridden = CAREER_HOST_OVERRIDES[cleaned] ?? cleaned;
+        if (overridden.includes(".")) {
+          return overridden;
         }
       }
     } catch {

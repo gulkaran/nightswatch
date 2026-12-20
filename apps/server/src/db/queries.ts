@@ -418,6 +418,7 @@ function listFindings(
     url: row.url,
     ...FindingSchema.parse({
       ...row,
+      postingUrl: row.url,
       match: scoreFinding({
         company: row.company,
         title: row.title,

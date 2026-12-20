@@ -235,6 +235,7 @@ export function ApplicationList({
                 <CompanyAvatar
                   company={item.company}
                   logoUrl={item.companyLogoUrl}
+                  postingUrl={item.postingUrl}
                   className="h-7 w-7 shrink-0 rounded-lg text-xs"
                 />
                 <div className="min-w-0 flex-1">
@@ -288,6 +289,7 @@ function FindingRowBody({ finding, opening = false }: { finding: Finding; openin
         <CompanyAvatar
           company={finding.company}
           logoUrl={finding.companyLogoUrl}
+          postingUrl={finding.postingUrl}
           className="h-8 w-8 shrink-0 rounded-lg text-xs"
         />
         <div className="min-w-0 flex-1 space-y-1">

@@ -209,6 +209,7 @@ export const FindingSchema = z.object({
   prepareStatus: PrepareJobStatusSchema.nullable(),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
+  postingUrl: z.string().url().optional(),
   title: z.string().min(1),
   location: z.string(),
   remotePolicy: z.string(),

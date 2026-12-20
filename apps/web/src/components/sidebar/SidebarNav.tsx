@@ -23,7 +23,7 @@ export function SidebarTooltip({
   children,
 }: {
   label: ReactNode;
-  side?: "right" | "top";
+  side?: "right" | "top" | "bottom";
   enabled?: boolean;
   children: ReactElement;
 }) {

@@ -8,6 +8,22 @@ describe("company-logo", () => {
       "stripe.com",
     );
     expect(deriveCompanyDomain("Linear", "https://jobs.ashbyhq.com/linear/abc")).toBe("linear.app");
+    expect(
+      deriveCompanyDomain(
+        "American Express",
+        "https://egug.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/26016937",
+      ),
+    ).toBe("americanexpress.com");
+    expect(deriveCompanyDomain("Disco", "https://ats.rippling.com/disco/jobs/123")).toBe(
+      "disco.com",
+    );
+    expect(deriveCompanyDomain("Precision AI", "https://jobs.gem.com/precision-ai/abc")).toBe(
+      "precisionai.com",
+    );
+    expect(
+      deriveCompanyDomain("Microsoft", "https://apply.careers.microsoft.com/careers/job/123"),
+    ).toBe("microsoft.com");
+    expect(deriveCompanyDomain("Amazon", "https://www.amazon.jobs/en/jobs/123")).toBe("amazon.com");
     expect(deriveCompanyDomain("Acme Corp.")).toBe("acme.com");
   });
 
