@@ -286,6 +286,7 @@ export const applicationFields = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.applicationId, table.fieldKey] }),
+    index("idx_application_fields_app_pos").on(table.applicationId, table.position),
     check(
       "application_fields_options",
       sql`(${table.kind} IN ('single_choice', 'multi_choice')) = (${table.optionsJson} IS NOT NULL)`,
@@ -369,7 +370,10 @@ export const traceSteps = sqliteTable(
     startedAt: text("started_at").notNull(),
     finishedAt: text("finished_at"),
   },
-  (table) => [index("idx_trace_steps_application_id").on(table.applicationId)],
+  (table) => [
+    index("idx_trace_steps_application_id").on(table.applicationId),
+    index("idx_trace_steps_app_latest").on(table.applicationId, table.startedAt),
+  ],
 );
 
 export const chatMessages = sqliteTable(

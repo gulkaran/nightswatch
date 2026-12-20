@@ -3,7 +3,6 @@ import { Temporal } from "@js-temporal/polyfill";
 import {
   type ApplicationBucket,
   type ApplicationDetail,
-  ApplicationDetailSchema,
   type ApplicationLatestStep,
   ApplicationLatestStepSchema,
   type ApplicationStatus,
@@ -26,7 +25,6 @@ import {
   type KnowledgeDoc,
   KnowledgeDocSchema,
   type MissionControlResponse,
-  MissionControlResponseSchema,
   type OnboardingAgentKind,
   type OnboardingAgentRun,
   OnboardingAgentRunSchema,
@@ -47,11 +45,11 @@ import {
 import { and, asc, desc, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getAppSettings } from "../settings/index.js";
+import { getConnectionSecretsStatus } from "../settings/secrets.js";
 import {
-  type CandidateSignals,
+  type ScoringContext,
+  getCachedScoringContext,
   parseSkillTagsJson,
-  readCandidateSignals,
-  readRelevancePercentiles,
   scoreFinding,
 } from "../skills/match.js";
 import { latestSubmitRun } from "../submit/runs.js";
@@ -171,23 +169,33 @@ export function markRuntimeVisited(db: AppDatabase): RuntimeStateRecord {
   return updateRuntimeState(db, { lastVisitedAt: new Date().toISOString() });
 }
 
+export function applicationExists(db: AppDatabase, applicationId: string): boolean {
+  const row = db
+    .select({ id: applications.id })
+    .from(applications)
+    .where(eq(applications.id, applicationId))
+    .limit(1)
+    .get();
+  return row !== undefined;
+}
+
 function listLatestSteps(db: AppDatabase): Map<string, ApplicationLatestStep> {
+  // SQLite selects bare columns from the row that attains MAX(started_at) per group.
   const rows = db
     .select({
       applicationId: traceSteps.applicationId,
       stage: traceSteps.stage,
       status: traceSteps.status,
       provider: traceSteps.provider,
+      latestStartedAt: sql<string>`MAX(${traceSteps.startedAt})`,
     })
     .from(traceSteps)
-    .orderBy(desc(traceSteps.startedAt))
+    .groupBy(traceSteps.applicationId)
     .all();
 
   const latest = new Map<string, ApplicationLatestStep>();
   for (const row of rows) {
-    if (!latest.has(row.applicationId)) {
-      latest.set(row.applicationId, ApplicationLatestStepSchema.parse(row));
-    }
+    latest.set(row.applicationId, ApplicationLatestStepSchema.parse(row));
   }
   return latest;
 }
@@ -214,20 +222,11 @@ const latestSubmitStatus = sql<string | null>`(
   LIMIT 1
 )`;
 
-interface ScoringContext {
-  candidate: CandidateSignals;
-  relevance: Map<string, number>;
-}
-
 function createScoringContextLoader(db: AppDatabase): () => ScoringContext {
   let cached: ScoringContext | null = null;
   return () => {
     if (cached === null) {
-      const candidate = readCandidateSignals(db);
-      cached = {
-        candidate,
-        relevance: readRelevancePercentiles(db, candidate.relevanceQuery),
-      };
+      cached = getCachedScoringContext(db);
     }
     return cached;
   };
@@ -608,9 +607,10 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     matchedDelta: matchedThisMonth - matchedPrevMonth,
   };
 
-  return MissionControlResponseSchema.parse({
+  return {
     onboarded: runtime.onboarded,
     daemonState: runtime.daemonState,
+    logoVersion: getConnectionSecretsStatus(db).logoVersion,
     lastVisitedAt: runtime.lastVisitedAt,
     sinceLastVisited,
     activity,
@@ -620,7 +620,7 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     working,
     submitted,
     findings: listFindings(db, nowMs, getScoringContext),
-  });
+  };
 }
 
 export function getApplicationDetail(
@@ -649,8 +649,7 @@ export function getApplicationDetail(
   const prepare = prepareRow ? PrepareJobSchema.parse(prepareRow) : null;
   const submitRun = latestSubmitRun(db, applicationId);
 
-  const candidate = readCandidateSignals(db);
-  const relevance = readRelevancePercentiles(db, candidate.relevanceQuery);
+  const { candidate, relevance } = getCachedScoringContext(db);
   const matchScore = scoreFinding({
     company: appRow.posting.company,
     title: appRow.posting.title,
@@ -767,7 +766,7 @@ export function getApplicationDetail(
     chatCounts[section] += 1;
   }
 
-  return ApplicationDetailSchema.parse({
+  return {
     application: summary,
     readOnly: isApplicationReadOnly(summary.status),
     jobPosting,
@@ -778,7 +777,7 @@ export function getApplicationDetail(
     submitRun,
     traceSteps: steps,
     chatCounts,
-  });
+  };
 }
 
 export function upsertTailorTrace(db: AppDatabase, snapshot: TailorTraceSnapshot): void {

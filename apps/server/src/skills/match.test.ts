@@ -8,6 +8,8 @@ import { candidateProfiles, jobPostings, knowledgeDocs } from "../db/schema.js";
 import { openTestDatabase } from "../db/test-db.js";
 import {
   type CandidateSignals,
+  getCachedScoringContext,
+  optimizePostingFtsIfFragmented,
   readCandidateSignals,
   readRelevancePercentiles,
   scoreFinding,
@@ -237,6 +239,111 @@ describe("tagging and relevance", () => {
       expect(signals.targetRoles).toEqual(["Software Engineer"]);
       expect(signals.relevanceQuery).toContain('"kafka"');
       expect(signals.relevanceQuery).toContain('"postgresql"');
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("caches scoring context until profile, knowledge docs, or FTS changes", () => {
+    const handle = openTestDatabase();
+    try {
+      handle.db
+        .insert(candidateProfiles)
+        .values({
+          id: "profile-1",
+          fullName: "Test Candidate",
+          email: "test@example.com",
+          location: "Remote",
+          summary: "",
+          workAuthorization: "US",
+          targetRolesJson: JSON.stringify(["Software Engineer"]),
+          detailsJson: JSON.stringify({ skills: ["Go"] }),
+          updatedAt: "2026-12-11T00:00:00.000Z",
+        })
+        .run();
+      handle.db
+        .insert(knowledgeDocs)
+        .values({
+          id: "doc-resume-1",
+          kind: "base_resume",
+          title: "Base Resume",
+          content: "Built distributed ledger services with Go and payments.",
+          sourceUrl: null,
+          updatedAt: "2026-12-11T00:00:00.000Z",
+        })
+        .run();
+      insertPosting(handle, {
+        id: "job-1",
+        title: "Graphic Designer",
+        description: "Typography and brand illustration",
+      });
+
+      const first = getCachedScoringContext(handle.db);
+      const second = getCachedScoringContext(handle.db);
+      expect(second).toBe(first);
+      expect(first.relevance.has("job-1")).toBe(false);
+
+      syncPostingFts(handle.db, {
+        postingId: "job-1",
+        title: "Graphic Designer",
+        description: "Distributed ledger payments",
+        filterVerdict: "passed",
+        baselined: false,
+      });
+      const afterFts = getCachedScoringContext(handle.db);
+      expect(afterFts).not.toBe(first);
+      expect(afterFts.relevance.has("job-1")).toBe(true);
+
+      handle.sqlite
+        .prepare("UPDATE candidate_profiles SET updated_at = ?, details_json = ? WHERE id = ?")
+        .run("2026-12-11T01:00:00.000Z", JSON.stringify({ skills: ["Go", "Rust"] }), "profile-1");
+      const afterProfile = getCachedScoringContext(handle.db);
+      expect(afterProfile).not.toBe(afterFts);
+      expect(afterProfile.candidate.skills.has("rust")).toBe(true);
+
+      handle.sqlite
+        .prepare("UPDATE knowledge_docs SET updated_at = ?, content = ? WHERE id = ?")
+        .run(
+          "2026-12-11T02:00:00.000Z",
+          "Built distributed ledger services with Go, payments, and Kubernetes.",
+          "doc-resume-1",
+        );
+      const afterDoc = getCachedScoringContext(handle.db);
+      expect(afterDoc).not.toBe(afterProfile);
+      expect(afterDoc.candidate.skills.has("kubernetes")).toBe(true);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("optimizes fragmented FTS5 indexes and skips already compact ones", () => {
+    const handle = openTestDatabase();
+    try {
+      expect(optimizePostingFtsIfFragmented(handle.sqlite)).toBe(false);
+
+      for (let i = 0; i < 8; i++) {
+        insertPosting(handle, {
+          id: `job-frag-${i}`,
+          title: `Engineer ${i}`,
+          description: `Distributed systems token${i} kubernetes postgres`,
+        });
+      }
+      const segmentsBefore = (
+        handle.sqlite
+          .prepare("SELECT COUNT(DISTINCT segid) AS cnt FROM job_postings_fts_idx")
+          .get() as { cnt: number }
+      ).cnt;
+      expect(segmentsBefore).toBeGreaterThan(4);
+
+      const ran = optimizePostingFtsIfFragmented(handle.sqlite);
+      const segmentsAfter = (
+        handle.sqlite
+          .prepare("SELECT COUNT(DISTINCT segid) AS cnt FROM job_postings_fts_idx")
+          .get() as { cnt: number }
+      ).cnt;
+      expect(ran).toBe(true);
+      expect(segmentsAfter).toBe(1);
+      expect(optimizePostingFtsIfFragmented(handle.sqlite)).toBe(false);
     } finally {
       handle.close();
     }

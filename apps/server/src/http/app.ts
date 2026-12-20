@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   ApplicationBucketSchema,
   ApplicationFieldSchema,
@@ -30,7 +31,7 @@ import {
   LinqTestResponseSchema,
   OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
-  OpenFindingResponseSchema,
+  type OpenFindingResponse,
   PairedExtensionsResponseSchema,
   PostingDismissalSchema,
   PrepareCompanyRequestSchema,
@@ -100,6 +101,7 @@ import { updateFieldAnswerByUser } from "../db/fields-repo.js";
 import { getBaseResumeDoc, getCandidateProfile, listKnowledgeDocs } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
 import {
+  applicationExists,
   clearOnboardingAgentRuns,
   completeOnboarding,
   createSupportingDoc,
@@ -209,7 +211,13 @@ import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
-import { type RevealFile, canRevealFiles, peerAddress, revealInFinder } from "./reveal.js";
+import {
+  type RevealFile,
+  canRevealFiles,
+  isLoopbackAddress,
+  peerAddress,
+  revealInFinder,
+} from "./reveal.js";
 import { markSubmitted } from "./submitted.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
@@ -294,6 +302,22 @@ function getContentType(filePath: string): string {
   return CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 
+const COMPRESS_MIN_BYTES = 1024;
+const COMPRESSIBLE_CONTENT_TYPE = /^(?:application\/json|text\/|application\/javascript)/i;
+
+function selectCompression(acceptEncoding: string | undefined): "br" | "gzip" | null {
+  if (!acceptEncoding) {
+    return null;
+  }
+  if (/\bbr\b/i.test(acceptEncoding)) {
+    return "br";
+  }
+  if (/\bgzip\b/i.test(acceptEncoding)) {
+    return "gzip";
+  }
+  return null;
+}
+
 function serveStaticOrSpa(webDistDir: string, requestPathname: string): Response | null {
   const resolvedRoot = path.resolve(webDistDir);
   const indexHtmlPath = path.join(resolvedRoot, "index.html");
@@ -315,10 +339,13 @@ function serveStaticOrSpa(webDistDir: string, requestPathname: string): Response
       const stat = fs.statSync(candidatePath);
       if (stat.isFile()) {
         const body = fs.readFileSync(candidatePath);
-        return new Response(body, {
-          status: 200,
-          headers: { "Content-Type": getContentType(candidatePath) },
-        });
+        const headers: Record<string, string> = { "Content-Type": getContentType(candidatePath) };
+        if (relativePath.startsWith("assets/")) {
+          headers["Cache-Control"] = "public, max-age=31536000, immutable";
+        } else if (relativePath === "index.html") {
+          headers["Cache-Control"] = "no-cache";
+        }
+        return new Response(body, { status: 200, headers });
       }
     }
   }
@@ -326,7 +353,10 @@ function serveStaticOrSpa(webDistDir: string, requestPathname: string): Response
   const indexHtml = fs.readFileSync(indexHtmlPath);
   return new Response(indexHtml, {
     status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-cache",
+    },
   });
 }
 
@@ -501,6 +531,13 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     return fresh;
   };
   const logos = createLogoService({ db, fetchImpl: deps.fetchImpl });
+  let cachedLogoVersion: string | undefined;
+  const getLogoVersion = (): string => {
+    if (cachedLogoVersion === undefined) {
+      cachedLogoVersion = getConnectionSecretsStatus(db).logoVersion;
+    }
+    return cachedLogoVersion;
+  };
   const onboardingAgents = createOnboardingAgentsManager({
     db,
     dataDir: config.dataDir,
@@ -512,6 +549,44 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     readResearchPage: deps.readResearchPage,
     providerWhichImpl: deps.providerWhichImpl,
     providerExecutor: deps.providerExecutor,
+  });
+
+  // Skip loopback where CPU cost outweighs localhost transfer time, and never buffer SSE.
+  app.use("/api/*", async (c, next) => {
+    await next();
+    if (c.req.path === "/api/events") {
+      return;
+    }
+    const peer = peerAddress(c);
+    if (peer === undefined || isLoopbackAddress(peer)) {
+      return;
+    }
+    const encoding = selectCompression(c.req.header("accept-encoding"));
+    if (!encoding) {
+      return;
+    }
+    const res = c.res;
+    if (res.headers.has("content-encoding")) {
+      return;
+    }
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!COMPRESSIBLE_CONTENT_TYPE.test(contentType)) {
+      return;
+    }
+    const raw = Buffer.from(await res.arrayBuffer());
+    if (raw.byteLength < COMPRESS_MIN_BYTES) {
+      c.res = new Response(raw, { status: res.status, headers: res.headers });
+      return;
+    }
+    const compressed =
+      encoding === "br"
+        ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
+        : zlib.gzipSync(raw);
+    const headers = new Headers(res.headers);
+    headers.set("Content-Encoding", encoding);
+    headers.set("Vary", "Accept-Encoding");
+    headers.delete("Content-Length");
+    c.res = new Response(compressed, { status: res.status, headers });
   });
 
   app.use("/api/*", createAuthMiddleware(config.auth));
@@ -1014,10 +1089,12 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!ensured) {
       return c.json({ error: "Posting not found" }, 404);
     }
-    return c.json(
-      OpenFindingResponseSchema.parse({ applicationId: ensured.applicationId }),
-      ensured.created ? 201 : 200,
-    );
+    const detail = getApplicationDetail(db, ensured.applicationId);
+    if (!detail) {
+      return c.json({ error: "Application not found" }, 404);
+    }
+    const body: OpenFindingResponse = { applicationId: ensured.applicationId, detail };
+    return c.json(body, ensured.created ? 201 : 200);
   });
 
   app.on("POST", ["/api/postings/:id/prepare", "/api/extension/postings/:id/prepare"], (c) => {
@@ -1138,8 +1215,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
 
   app.get("/api/applications/:id/tailor/trace", (c) => {
     const applicationId = c.req.param("id");
-    const detail = getApplicationDetail(db, applicationId);
-    if (!detail) {
+    if (!applicationExists(db, applicationId)) {
       return c.json({ error: "Application not found" }, 404);
     }
     return c.json(
@@ -1654,6 +1730,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     else setConnectionSecret(db, idParsed.data, parsed.data.value);
     if (idParsed.data === "logo_dev") {
       logos.clearCache();
+      cachedLogoVersion = undefined;
     }
     if (idParsed.data === "gmail_app_password") {
       updateGmailConnectionStatus(db, {
@@ -1754,16 +1831,19 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       return c.json({ error: "Invalid logo domain" }, 400);
     }
     const version = c.req.query("v");
-    const cacheable =
-      version === undefined || version === getConnectionSecretsStatus(db).logoVersion;
-    const image = await logos.get(domain.data);
-    if (!image) {
+    const cacheable = version === undefined || version === getLogoVersion();
+    const lookup = await logos.lookup(domain.data);
+    if (lookup.kind !== "found") {
+      c.header(
+        "Cache-Control",
+        cacheable && lookup.kind === "missing" ? "private, max-age=300" : "no-store",
+      );
       return c.json({ error: "Logo not found" }, 404);
     }
-    return new Response(new Uint8Array(image.bytes), {
+    return new Response(new Uint8Array(lookup.image.bytes), {
       status: 200,
       headers: {
-        "Content-Type": image.contentType,
+        "Content-Type": lookup.image.contentType,
         "Cache-Control": cacheable ? "private, max-age=2592000" : "no-store",
         "X-Content-Type-Options": "nosniff",
       },

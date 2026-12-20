@@ -9,12 +9,25 @@ export { LogoDomainSchema, type LogoDomain, type LogoImage } from "./resolve.js"
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FOUND_TTL_MS = 30 * DAY_MS;
 const MISSING_TTL_MS = 7 * DAY_MS;
+const MEMORY_CACHE_LIMIT = 500;
+
+export type LogoLookupResult =
+  | { kind: "found"; image: LogoImage }
+  | { kind: "missing" }
+  | { kind: "unreachable" };
 
 export interface LogoService {
   /** The cached or freshly resolved logo, or null when no provider has one. */
   get(domain: LogoDomain): Promise<LogoImage | null>;
+  /** Like `get`, distinguishing a remembered miss from an unreachable lookup. */
+  lookup(domain: LogoDomain): Promise<LogoLookupResult>;
   /** Forgets cached logos and in-flight resolutions so the next request walks the providers again. */
   clearCache(): void;
+}
+
+interface MemoryCacheEntry {
+  image: LogoImage | null;
+  expiresAt: number;
 }
 
 export function createLogoService(deps: {
@@ -25,61 +38,105 @@ export function createLogoService(deps: {
   const { db } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? Date.now;
-  // One resolution per domain at a time, because the sidebar requests many logos at once.
-  const inFlight = new Map<LogoDomain, Promise<LogoImage | null>>();
+  // One resolution per domain at a time, because Mission Control requests many logos at once.
+  const inFlight = new Map<LogoDomain, Promise<LogoLookupResult>>();
+  const memoryCache = new Map<LogoDomain, MemoryCacheEntry>();
+  let cachedLogoDevKey: string | null | undefined;
   // clearCache bumps this so a resolution that started under the old providers is not stored.
   let generation = 0;
 
-  async function resolveAndStore(domain: LogoDomain): Promise<LogoImage | null> {
+  function setMemoryCache(domain: LogoDomain, image: LogoImage | null, expiresAt: number): void {
+    memoryCache.delete(domain);
+    memoryCache.set(domain, { image, expiresAt });
+    if (memoryCache.size > MEMORY_CACHE_LIMIT) {
+      const oldest = memoryCache.keys().next().value;
+      if (oldest !== undefined) {
+        memoryCache.delete(oldest);
+      }
+    }
+  }
+
+  function readLogoDevKey(): string | null {
+    if (cachedLogoDevKey === undefined) {
+      cachedLogoDevKey = getConnectionSecret(db, "logo_dev");
+    }
+    return cachedLogoDevKey;
+  }
+
+  async function resolveAndStore(domain: LogoDomain): Promise<LogoLookupResult> {
     const startedIn = generation;
-    const resolution = await resolveLogo(
-      domain,
-      { logoDevKey: getConnectionSecret(db, "logo_dev") },
-      fetchImpl,
-    );
+    const resolution = await resolveLogo(domain, { logoDevKey: readLogoDevKey() }, fetchImpl);
     if (resolution.kind === "unreachable") {
-      return null;
+      return { kind: "unreachable" };
     }
     const image = resolution.kind === "found" ? resolution.image : null;
     if (startedIn === generation) {
+      const fetchedAtMs = now();
       const row = {
         provider: resolution.kind === "found" ? resolution.provider : null,
         contentType: image?.contentType ?? null,
         bytes: image?.bytes ?? null,
-        fetchedAt: new Date(now()).toISOString(),
+        fetchedAt: new Date(fetchedAtMs).toISOString(),
       };
       db.insert(companyLogos)
         .values({ domain, ...row })
         .onConflictDoUpdate({ target: companyLogos.domain, set: row })
         .run();
+      setMemoryCache(domain, image, fetchedAtMs + (image === null ? MISSING_TTL_MS : FOUND_TTL_MS));
     }
-    return image;
+    return image ? { kind: "found", image } : { kind: "missing" };
+  }
+
+  async function lookup(domain: LogoDomain): Promise<LogoLookupResult> {
+    const currentMs = now();
+    const mem = memoryCache.get(domain);
+    if (mem) {
+      if (currentMs < mem.expiresAt) {
+        memoryCache.delete(domain);
+        memoryCache.set(domain, mem);
+        return mem.image ? { kind: "found", image: mem.image } : { kind: "missing" };
+      }
+      memoryCache.delete(domain);
+    }
+
+    const row = db.select().from(companyLogos).where(eq(companyLogos.domain, domain)).get();
+    const ttlMs = row?.bytes === null ? MISSING_TTL_MS : FOUND_TTL_MS;
+    if (row) {
+      const expiresAt = Date.parse(row.fetchedAt) + ttlMs;
+      if (currentMs < expiresAt) {
+        const image =
+          row.bytes === null || row.contentType === null
+            ? null
+            : { contentType: row.contentType, bytes: row.bytes };
+        setMemoryCache(domain, image, expiresAt);
+        return image ? { kind: "found", image } : { kind: "missing" };
+      }
+    }
+
+    const pending = inFlight.get(domain);
+    if (pending) {
+      return pending;
+    }
+    const task = resolveAndStore(domain).finally(() => {
+      if (inFlight.get(domain) === task) {
+        inFlight.delete(domain);
+      }
+    });
+    inFlight.set(domain, task);
+    return task;
   }
 
   return {
+    lookup,
     async get(domain) {
-      const row = db.select().from(companyLogos).where(eq(companyLogos.domain, domain)).get();
-      const ttlMs = row?.bytes === null ? MISSING_TTL_MS : FOUND_TTL_MS;
-      if (row && now() - Date.parse(row.fetchedAt) < ttlMs) {
-        return row.bytes === null || row.contentType === null
-          ? null
-          : { contentType: row.contentType, bytes: row.bytes };
-      }
-      const pending = inFlight.get(domain);
-      if (pending) {
-        return pending;
-      }
-      const task = resolveAndStore(domain).finally(() => {
-        if (inFlight.get(domain) === task) {
-          inFlight.delete(domain);
-        }
-      });
-      inFlight.set(domain, task);
-      return task;
+      const result = await lookup(domain);
+      return result.kind === "found" ? result.image : null;
     },
     clearCache() {
       generation += 1;
       inFlight.clear();
+      memoryCache.clear();
+      cachedLogoDevKey = undefined;
       db.delete(companyLogos).run();
     },
   };

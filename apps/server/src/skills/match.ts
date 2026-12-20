@@ -10,7 +10,7 @@ import {
 } from "@nightswatch/shared";
 import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { AppDatabase } from "../db/client.js";
+import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getPostingDescriptions } from "../db/posting-storage.js";
 import { candidateProfiles, jobPostings, knowledgeDocs } from "../db/schema.js";
 import {
@@ -49,6 +49,92 @@ export interface CandidateSignals {
   targetRoles: readonly string[];
   /** An FTS5 OR query over the candidate's distinct terms, or null with nothing to search. */
   relevanceQuery: string | null;
+}
+
+export interface ScoringContext {
+  candidate: CandidateSignals;
+  relevance: Map<string, number>;
+}
+
+interface CachedScoringEntry {
+  key: string;
+  context: ScoringContext;
+}
+
+const scoringCacheByDb = new WeakMap<object, CachedScoringEntry>();
+
+function scoringCacheKey(db: AppDatabase): string | null {
+  const sqlite = (db as unknown as { $client?: SqliteDatabase }).$client;
+  if (!sqlite) {
+    return null;
+  }
+  const profile = sqlite
+    .prepare(
+      "SELECT updated_at, LENGTH(target_roles_json) AS rlen, LENGTH(details_json) AS dlen FROM candidate_profiles ORDER BY updated_at DESC, id ASC LIMIT 1",
+    )
+    .get() as { updated_at: string; rlen: number; dlen: number } | undefined;
+  const docs = sqlite
+    .prepare(
+      "SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), '') AS max_u, COALESCE(SUM(LENGTH(content)), 0) AS slen FROM knowledge_docs WHERE kind IN ('base_resume', 'story')",
+    )
+    .get() as { cnt: number; max_u: string; slen: number };
+  const fts = sqlite
+    .prepare(
+      "SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id, COALESCE(SUM(id), 0) AS sum_id FROM job_postings_fts_docsize",
+    )
+    .get() as { cnt: number; max_id: number; sum_id: number };
+  const ftsData = sqlite
+    .prepare("SELECT COALESCE(MAX(id), 0) AS max_block FROM job_postings_fts_data")
+    .get() as { max_block: number };
+  const profilePart = profile ? `${profile.updated_at}:${profile.rlen}:${profile.dlen}` : "none";
+  return `${profilePart}|${docs.cnt}:${docs.max_u}:${docs.slen}|${fts.cnt}:${fts.max_id}:${fts.sum_id}:${ftsData.max_block}`;
+}
+
+export function getCachedScoringContext(db: AppDatabase): ScoringContext {
+  const sqlite = (db as unknown as { $client?: SqliteDatabase }).$client;
+  const cacheTarget: object = sqlite ?? db;
+  const key = scoringCacheKey(db);
+  if (key !== null) {
+    const cached = scoringCacheByDb.get(cacheTarget);
+    if (cached && cached.key === key) {
+      return cached.context;
+    }
+  }
+  const candidate = readCandidateSignals(db);
+  const context: ScoringContext = {
+    candidate,
+    relevance: readRelevancePercentiles(db, candidate.relevanceQuery),
+  };
+  if (key !== null) {
+    scoringCacheByDb.set(cacheTarget, { key, context });
+  }
+  return context;
+}
+
+export function optimizePostingFtsIfFragmented(sqlite: SqliteDatabase): boolean {
+  const rowCount =
+    (
+      sqlite.prepare("SELECT COUNT(*) AS cnt FROM job_postings_fts_docsize").get() as
+        | { cnt: number }
+        | undefined
+    )?.cnt ?? 0;
+  const blockCount =
+    (
+      sqlite.prepare("SELECT COUNT(*) AS cnt FROM job_postings_fts_data").get() as
+        | { cnt: number }
+        | undefined
+    )?.cnt ?? 0;
+  const segmentCount =
+    (
+      sqlite.prepare("SELECT COUNT(DISTINCT segid) AS cnt FROM job_postings_fts_idx").get() as
+        | { cnt: number }
+        | undefined
+    )?.cnt ?? 0;
+  if (segmentCount <= 4 && blockCount <= Math.max(256, rowCount * 3)) {
+    return false;
+  }
+  sqlite.exec("INSERT INTO job_postings_fts(job_postings_fts) VALUES('optimize')");
+  return true;
 }
 
 /** Tags a posting's title and body against the dictionary. */
