@@ -8,7 +8,7 @@
   },
   "scripts": {
     "release": "node scripts/release.mjs",
-    "dev": "pnpm --parallel --filter @nightswatch/server --filter @nightswatch/web run dev",
+    "dev": "pnpm --filter @nightswatch/shared run build && pnpm --filter @nightswatch/form-driver run build && pnpm --parallel --filter @nightswatch/server --filter @nightswatch/web run dev",
     "build": "pnpm --filter @nightswatch/shared run build && pnpm --filter @nightswatch/form-driver run build && pnpm --filter @nightswatch/web run build && pnpm --filter @nightswatch/server run build && pnpm --filter @nightswatch/extension run build && pnpm --filter @nightswatch/desktop run build",
     "desktop": "pnpm run build && pnpm --filter @nightswatch/desktop run start",
     "desktop:pack": "pnpm run build && pnpm --filter @nightswatch/desktop run package",
