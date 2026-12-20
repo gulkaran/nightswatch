@@ -32,7 +32,12 @@ export function json(body: unknown, status = 200): Response {
 
 export function urlToSurt(rawUrl: string): string {
   const url = new URL(rawUrl);
-  const host = url.hostname.toLowerCase().split(".").reverse().join(",");
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/^www\./, "")
+    .split(".")
+    .reverse()
+    .join(",");
   return `${host})${url.pathname}${url.search}`;
 }
 

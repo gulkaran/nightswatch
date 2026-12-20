@@ -20,11 +20,29 @@ export const AtsSourceIdSchema = z.enum([
   "icims",
   "jobvite",
   "jazzhr",
+  "bamboohr",
+  "breezyhr",
+  "pinpoint",
+  "dover",
+  "yc",
 ]);
 export type AtsSourceId = z.infer<typeof AtsSourceIdSchema>;
 
 /** Single-company career sites, each polled as one boardless board. */
-export const CompanySourceIdSchema = z.enum(["amazon", "google", "apple", "ibm", "uber", "meta"]);
+export const CompanySourceIdSchema = z.enum([
+  "amazon",
+  "google",
+  "apple",
+  "ibm",
+  "uber",
+  "meta",
+  "microsoft",
+  "netflix",
+  "tesla",
+  "bloomberg",
+  "intuit",
+  "ea",
+]);
 export type CompanySourceId = z.infer<typeof CompanySourceIdSchema>;
 
 export const SourceIdSchema = z.enum([
@@ -141,6 +159,41 @@ export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Obj
     boardless: false,
     submitMode: "assisted",
   },
+  bamboohr: {
+    id: "bamboohr",
+    label: "BambooHR",
+    kind: "ats",
+    boardless: false,
+    submitMode: "assisted",
+  },
+  breezyhr: {
+    id: "breezyhr",
+    label: "Breezy HR",
+    kind: "ats",
+    boardless: false,
+    submitMode: "assisted",
+  },
+  pinpoint: {
+    id: "pinpoint",
+    label: "Pinpoint",
+    kind: "ats",
+    boardless: false,
+    submitMode: "assisted",
+  },
+  dover: {
+    id: "dover",
+    label: "Dover",
+    kind: "ats",
+    boardless: false,
+    submitMode: "assisted",
+  },
+  yc: {
+    id: "yc",
+    label: "YC Work at a Startup",
+    kind: "ats",
+    boardless: false,
+    submitMode: "assisted",
+  },
   amazon: {
     id: "amazon",
     label: "Amazon",
@@ -179,6 +232,48 @@ export const SOURCE_REGISTRY: Readonly<Record<SourceId, SourceDescriptor>> = Obj
   meta: {
     id: "meta",
     label: "Meta",
+    kind: "company",
+    boardless: true,
+    submitMode: "assisted",
+  },
+  microsoft: {
+    id: "microsoft",
+    label: "Microsoft",
+    kind: "company",
+    boardless: true,
+    submitMode: "assisted",
+  },
+  netflix: {
+    id: "netflix",
+    label: "Netflix",
+    kind: "company",
+    boardless: true,
+    submitMode: "assisted",
+  },
+  tesla: {
+    id: "tesla",
+    label: "Tesla",
+    kind: "company",
+    boardless: true,
+    submitMode: "assisted",
+  },
+  bloomberg: {
+    id: "bloomberg",
+    label: "Bloomberg",
+    kind: "company",
+    boardless: true,
+    submitMode: "assisted",
+  },
+  intuit: {
+    id: "intuit",
+    label: "Intuit",
+    kind: "company",
+    boardless: true,
+    submitMode: "assisted",
+  },
+  ea: {
+    id: "ea",
+    label: "Electronic Arts",
     kind: "company",
     boardless: true,
     submitMode: "assisted",

@@ -5,13 +5,18 @@ import {
   type SourceId,
   companyBoardToken,
 } from "@nightswatch/shared";
-import { postingPath } from "@nightswatch/shared/submission-url";
+import { greenhousePortal, postingPath } from "@nightswatch/shared/submission-url";
 import type { CompanyJobUrl } from "./client.js";
 import { amazonJobUrl } from "./companies/amazon.js";
 import { appleJobUrl } from "./companies/apple.js";
+import { bloombergJobUrl, eaJobUrl } from "./companies/avature.js";
 import { googleJobUrl } from "./companies/google.js";
 import { ibmJobUrl } from "./companies/ibm.js";
+import { intuitJobUrl } from "./companies/intuit.js";
 import { metaJobUrl } from "./companies/meta.js";
+import { microsoftJobUrl } from "./companies/microsoft.js";
+import { netflixJobUrl } from "./companies/netflix.js";
+import { teslaJobUrl } from "./companies/tesla.js";
 import { uberJobUrl } from "./companies/uber.js";
 import { TENANTS } from "./tenants/index.js";
 
@@ -50,6 +55,12 @@ const COMPANY_JOB_URLS: Readonly<Record<CompanySourceId, CompanyJobUrl>> = Objec
   google: googleJobUrl,
   apple: appleJobUrl,
   ibm: ibmJobUrl,
+  microsoft: microsoftJobUrl,
+  tesla: teslaJobUrl,
+  bloomberg: bloombergJobUrl,
+  intuit: intuitJobUrl,
+  ea: eaJobUrl,
+  netflix: netflixJobUrl,
   uber: uberJobUrl,
   meta: metaJobUrl,
 });
@@ -156,6 +167,11 @@ export function parseJobUrl(rawUrl: string, lookupKnownBoard?: KnownBoardLookup)
 
   const host = parsed.hostname.toLowerCase();
   const segments = getPathSegments(parsed.pathname, rawUrl);
+
+  const portal = greenhousePortal(parsed);
+  if (portal?.externalId) {
+    return { source: "greenhouse", boardToken: portal.boardToken, externalId: portal.externalId };
+  }
 
   if (GREENHOUSE_HOSTS.has(host)) {
     return parseGreenhouseUrl(parsed, segments, rawUrl);

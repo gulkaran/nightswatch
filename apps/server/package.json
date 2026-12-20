@@ -30,6 +30,7 @@
     "@nightswatch/form-driver": "workspace:*",
     "@nightswatch/shared": "workspace:*",
     "better-sqlite3": "^11.9.1",
+    "csv-parse": "^6.2.1",
     "drizzle-orm": "^0.41.0",
     "hono": "^4.7.6",
     "impit": "^0.14.10",

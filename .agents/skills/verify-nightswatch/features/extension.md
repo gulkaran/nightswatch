@@ -65,7 +65,7 @@ node "$L" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday" \
 
 ### Live board sweep
 
-Use this standalone recipe for any of the 18 sources. It replaces the database copy and Prepare steps above. Run `pnpm run build` once from the repository root and use Node 24. Set `CHROMIUM` to Chrome for Testing if necessary. Each invocation creates its own Chrome profile, loopback port, migrated `onboarded` snapshot, paused daemon, prepared posting, test PDF and CLI doubles. The disposable profile includes phone `+14155550199` and LinkedIn `https://linkedin.com/in/alexrivera`. The script checks all three provider paths before it pairs through the options page.
+Use this standalone recipe for any supported source. It replaces the database copy and Prepare steps above. Run `pnpm run build` once from the repository root and use Node 24. Set `CHROMIUM` to Chrome for Testing if necessary. Each invocation creates its own Chrome profile, loopback port, migrated `onboarded` snapshot, paused daemon, prepared posting, test PDF and CLI doubles. The disposable profile includes phone `+14155550199` and LinkedIn `https://linkedin.com/in/alexrivera`. The script checks all three provider paths before it pairs through the options page.
 
 ```bash
 S=.agents/skills/verify-nightswatch/scripts

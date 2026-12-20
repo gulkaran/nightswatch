@@ -4,7 +4,7 @@ Nightswatch polls only the boards stored in the SQLite `boards` table. You can l
 
 ## Sub-features
 
-- `boards-starter` boots the onboarded scenario with 22 ATS boards and six company boards, all active.
+- `boards-starter` boots with 27 curated ATS boards, twelve company boards and the checked-in snapshot.
 - `boards-manage` lists boards with `GET /api/boards`, filtered by `q`, `status`, and `limit` with the match count in `total`. It adds a `manual` board with `POST /api/boards` from a source and token or from a board or job `url` (HTTP `201`, `409` for a case-insensitive duplicate, `400` for an unknown source or unsupported URL, or `404` when `company` is omitted and the live board does not exist). It sets `status` with `PATCH /api/boards/<id>` (HTTP `404` for an unknown ID).
 - `boards-summary` reports per-source `active`, `coolingDown`, `paused`, and `retired` counts and the latest harvest run with `GET /api/boards/summary`.
 - `boards-settings` shows the same counts in **Automation > Connections > Job boards**, adds a board by URL or token, searches the catalog, and pauses, resumes, retires, or restores a board from its row.
@@ -24,14 +24,14 @@ Nightswatch polls only the boards stored in the SQLite `boards` table. You can l
 Preconditions:
 
 - Build the workspace with `pnpm run build`.
-- Launch an isolated `onboarded` instance with `control-nightswatch.mjs launch --scenario onboarded --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
+- For a scoped scan, launch with the daemon already paused using `control-nightswatch.mjs launch --scenario ready-to-submit --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"`.
 - `control-nightswatch.mjs doctor --run-dir "$RUN_DIR"` exits `0` with `ok: true` and `schemaVersion >= 12`.
 - `$BASE_URL` holds the `baseUrl` value from `"$RUN_DIR/state.json"`.
 - The host can reach the public Greenhouse, Ashby, and Lever APIs.
 
-- **List the starter catalog.** Run `curl -fsS "$BASE_URL/api/boards" | tee "$EVIDENCE_DIR/boards-initial.json"`. The response has 28 boards, all `status: "active"` and `discoverySource: "seed"`.
-- **Narrow the catalog to 3 boards.** Pause every board except `board-greenhouse-stripe`, `board-ashby-linear`, and `board-lever-palantir`. Run `for id in $(node -e 'for (const b of JSON.parse(require("fs").readFileSync(process.argv[1])).boards) if (!["stripe","linear","palantir"].includes(b.boardToken)) console.log(b.id)' "$EVIDENCE_DIR/boards-initial.json"); do curl -fsS -o /dev/null -w "%{http_code} " -X PATCH -H "Content-Type: application/json" -d '{"status":"paused"}' "$BASE_URL/api/boards/$id"; done`. Each request prints `200`.
-- **Scan the active boards.** Run `curl -fsS -X POST "$BASE_URL/api/scan" | tee "$EVIDENCE_DIR/scan-1.json"`. The response has `isFirstSync: true`, `boardsPolled: 3`, `boardsCoolingDown: 0`, and `boardErrors: []`. A second `GET /api/boards` shows `consecutiveFailures: 0` and non-null `lastSuccessAt` and `lastPostingCount` on the 3 active boards.
+- **List the starter catalog.** Run `curl -fsS "$BASE_URL/api/boards" | tee "$EVIDENCE_DIR/boards-initial.json"`. Check that the response includes the curated and snapshot boards, all `status: "active"` and `discoverySource: "seed"`.
+- **Narrow the catalog to 3 boards.** Pause every board except `board-greenhouse-stripe`, `board-ashby-linear`, and `board-lever-palantir`. Run `for id in $(node -e 'for (const b of JSON.parse(require("fs").readFileSync(process.argv[1])).boards) if (!["stripe","linear","palantir"].includes(b.boardToken)) console.log(encodeURIComponent(b.id))' "$EVIDENCE_DIR/boards-initial.json"); do curl -fsS -o /dev/null -w "%{http_code} " -X PATCH -H "Content-Type: application/json" -d '{"status":"paused"}' "$BASE_URL/api/boards/$id"; done`. Each request prints `200`.
+- **Scan the active boards.** Run `curl -fsS -X POST "$BASE_URL/api/scan" | tee "$EVIDENCE_DIR/scan-1.json"`. The response has `boardsPolled: 3`, `boardsCoolingDown: 0`, and `boardErrors: []`. A second `GET /api/boards` shows `consecutiveFailures: 0` and non-null `lastSuccessAt` and `lastPostingCount` on the 3 active boards.
 - **Re-scan unchanged boards.** Run `curl -fsS -X POST "$BASE_URL/api/scan" | tee "$EVIDENCE_DIR/scan-2.json"`. The response has `discoveredCount: 0`, `createdApplicationIds: []`, and `existingCount` equal to `discoveredCount` from the first scan, unless the live boards changed in between.
 - **Add a missing board and confirm it cools down at once.** Run `curl -fsS -X POST -H "Content-Type: application/json" -d '{"source":"greenhouse","boardToken":"nightswatch-verify-missing-board","company":"Missing Board"}' "$BASE_URL/api/boards"` (HTTP `201`, `discoverySource: "manual"`). Repeat the same request with `"boardToken":"NIGHTSWATCH-VERIFY-MISSING-BOARD"` and expect HTTP `409`. Run `POST /api/scan` once. The response lists one `boardErrors` entry with `failureKind: "gone"` and `HTTP 404`. `GET /api/boards` then shows the board with `consecutiveFailures: 1`, `lastFailureKind: "gone"`, and `cooldownUntil` 24 hours after `lastPolledAt`.
 - **Confirm the cooldown skip.** Run `POST /api/scan` again. The response has `boardsPolled: 3`, `boardsCoolingDown: 1`, and `boardErrors: []`. In a browser, click **Scan now** on `/` and confirm the scan summary shows the `1 cooling down` badge.
@@ -45,4 +45,4 @@ Preconditions:
 - Cooldown expiry and the reset on the next success take 15 minutes to 24 hours live. Transient and rate-limited failures cannot be forced against the public APIs. `apps/server/src/pipeline/orchestrator.test.ts` and `apps/server/src/boards/health.test.ts` cover them. Report the live expiry check as not driven, with the reason.
 - `boardsCoolingDown` counts boards skipped at the start of the scan, so the scan that starts a cooldown still reports `0`.
 - Seed scenarios replace the whole `boards` table. `active-autopilot` pauses `board-lever-zoox` and gives `board-greenhouse-discord` 2 transient failures, so one more transient failure starts a 15 minute cooldown.
-- Board IDs are `board-<source>-<lowercased token>`. Unknown sources such as `workday` return HTTP `400`.
+- Board IDs are `board-<source>-<lowercased token>`. URL-encode the entire board ID for a PATCH, including any slashes in a Workday or Oracle token. Unknown sources return HTTP `400`.

@@ -9,6 +9,18 @@ export interface AtsFetchOptions {
   signal?: AbortSignal;
 }
 
+/** Keep each listing or detail request within its own deadline and the board's deadline. */
+export function withRequestTimeout(
+  options: AtsFetchOptions | undefined,
+  ms: number,
+): AtsFetchOptions {
+  const timeout = AbortSignal.timeout(ms);
+  return {
+    fetchImpl: options?.fetchImpl,
+    signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+  };
+}
+
 export interface FetchPostingParams {
   postingUrl?: URL;
   boardToken: string;
@@ -266,7 +278,15 @@ interface AtsRequest {
 }
 
 export function isEnterpriseThrottle(source: SourceId, status: number | null) {
-  return (source === "workday" || source === "oracle") && (status === 403 || status === 429);
+  return (
+    (status === 403 || status === 429) &&
+    (source === "workday" ||
+      source === "oracle" ||
+      source === "tesla" ||
+      source === "bloomberg" ||
+      source === "ea" ||
+      source === "intuit")
+  );
 }
 
 export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
@@ -303,7 +323,9 @@ export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
     }
     const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
     const wait = retryAfter ?? 1000 * 2 ** attempt;
-    if (isEnterpriseThrottle(params.source, status) && attempt < 2 && wait <= 30_000) {
+    // Tesla's 403 switches the adapter to the daily public feed immediately.
+    const retry = !(params.source === "tesla" && status === 403);
+    if (retry && isEnterpriseThrottle(params.source, status) && attempt < 2 && wait <= 30_000) {
       await delay(wait, undefined, { signal });
       continue;
     }

@@ -224,13 +224,13 @@ describe("parseJobUrl", () => {
 
   it("parses custom-domain Greenhouse embeds with ?gh_jid= when the board is in the catalog", () => {
     const lookup = (source: string, token: string) =>
-      source === "greenhouse" && token === "stripe" ? "stripe" : null;
-    expect(parseJobUrl("https://stripe.com/jobs/search?gh_jid=8257354", lookup)).toEqual({
+      source === "greenhouse" && token === "example" ? "example" : null;
+    expect(parseJobUrl("https://example.com/jobs/search?gh_jid=8257354", lookup)).toEqual({
       source: "greenhouse",
-      boardToken: "stripe",
+      boardToken: "example",
       externalId: "8257354",
     });
-    expect(() => parseJobUrl("https://stripe.com/jobs/search?gh_jid=8257354")).toThrow(
+    expect(() => parseJobUrl("https://example.com/jobs/search?gh_jid=8257354")).toThrow(
       UnsupportedJobUrlError,
     );
   });
@@ -287,6 +287,15 @@ describe("parsePostingRef", () => {
     ["icims", "careers-acme.icims.com/jobs/123/engineer/job"],
     ["jobvite", "jobs.jobvite.com/acme/job/ABC"],
     ["jazzhr", "acme.applytojob.com/apply/ABC/Developer"],
+    ["microsoft", "apply.careers.microsoft.com/careers/job/1234567"],
+    ["tesla", "tesla.avature.net/Careers/ApplicationMethods?jobId=224501"],
+    ["tesla", "www.tesla.com/en_CA/careers/search/job/software-engineer--266315"],
+    ["intuit", "jobs.intuit.com/job/toronto/software-developer-1/27595/104435986688"],
+    ["bloomberg", "bloomberg.avature.net/careers/JobDetail/Senior-Software-Engineer-BQuant/46578"],
+    ["bloomberg", "bloomberg.avature.net/careers/Login?jobId=46578"],
+    ["ea", "jobs.ea.com/en_US/careers/JobDetail/Software-Engineer/216024"],
+    ["ea", "jobs.ea.com/fr_CA/careers/ApplicationMethods?jobId=216024"],
+    ["netflix", "explore.jobs.netflix.net/careers/job/123456"],
     ["amazon", "www.amazon.jobs/en/jobs/117/engineer"],
     ["google", "www.google.com/about/careers/applications/jobs/results/118-engineer"],
     ["apple", "jobs.apple.com/en-us/details/200699209/engineer"],
