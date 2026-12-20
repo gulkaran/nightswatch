@@ -60,10 +60,11 @@ export async function saveCheckpoint(options: {
     `.${safeName}.${process.pid}.${Date.now()}.tmp`,
   );
 
-  const source = new Database(resolvedDbPath);
+  const source = new Database(resolvedDbPath, { readonly: true });
   try {
     source.pragma("busy_timeout = 5000");
-    await source.backup(tmpPath);
+    // VACUUM INTO takes one read snapshot in WAL mode without restarting on concurrent writers.
+    source.exec(`VACUUM INTO '${tmpPath.replaceAll("'", "''")}'`);
   } catch (error) {
     fs.rmSync(tmpPath, { force: true });
     throw error;

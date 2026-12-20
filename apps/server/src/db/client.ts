@@ -42,8 +42,26 @@ export function registerDatabaseFunctions(sqlite: SqliteDatabase): void {
   );
 }
 
+const TARGET_PAGE_SIZE = 16384;
+const COMPACT_FREELIST_THRESHOLD = 50_000;
+
 export interface OpenDatabaseOptions {
   seedStarterBoards?: boolean;
+  compact?: boolean;
+}
+
+export function compactDatabaseIfNeeded(sqlite: SqliteDatabase): boolean {
+  const pageSize = sqlite.pragma("page_size", { simple: true }) as number;
+  const freelistCount = sqlite.pragma("freelist_count", { simple: true }) as number;
+  if (pageSize >= TARGET_PAGE_SIZE && freelistCount <= COMPACT_FREELIST_THRESHOLD) {
+    return false;
+  }
+  // SQLite ignores page_size changes during VACUUM while WAL is active.
+  sqlite.pragma("journal_mode = DELETE");
+  sqlite.pragma(`page_size = ${TARGET_PAGE_SIZE}`);
+  sqlite.exec("VACUUM");
+  sqlite.pragma("journal_mode = WAL");
+  return true;
 }
 
 export function openDatabase(dbPath: string, options: OpenDatabaseOptions = {}): DatabaseHandle {
@@ -53,6 +71,10 @@ export function openDatabase(dbPath: string, options: OpenDatabaseOptions = {}):
 
   const sqlite = new Database(dbPath);
   if (dbPath !== ":memory:") {
+    const pageCount = sqlite.pragma("page_count", { simple: true }) as number;
+    if (pageCount === 0) {
+      sqlite.pragma(`page_size = ${TARGET_PAGE_SIZE}`);
+    }
     sqlite.pragma("journal_mode = WAL");
     sqlite.pragma("synchronous = NORMAL");
     sqlite.pragma("cache_size = -131072");
@@ -65,6 +87,9 @@ export function openDatabase(dbPath: string, options: OpenDatabaseOptions = {}):
 
   const db = drizzle(sqlite, { schema });
   applyMigrations(db);
+  if (dbPath !== ":memory:" && (options.compact ?? true)) {
+    compactDatabaseIfNeeded(sqlite);
+  }
   if (options.seedStarterBoards ?? true) {
     ensureStarterBoards(db);
   }

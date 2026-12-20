@@ -344,15 +344,13 @@ export function recordBoardPoll(
 }
 
 /**
- * External IDs of open postings with a readable body. Adapters skip detail
- * requests for these. Empty-body rows stay out of the set until the retry window passes.
- * External IDs are unique per source, so the set is loaded once per source per poll run.
+ * External IDs of open postings with a readable body, skipped postings (whose descriptions may
+ * be omitted on baseline), or empty-body rows past the retry window.
  */
 export function loadSeenExternalIds(db: AppDatabase, source: SourceId, now: Date): Set<string> {
   const retryCutoff = new Date(now.getTime() - HYDRATION_RETRY_WINDOW_MS).toISOString();
   const sqlite = (db as unknown as { $client?: SqliteDatabase }).$client;
   if (sqlite) {
-    // Use raw .pluck() to skip per-row object allocation across 100k-400k external IDs.
     const hydrated = sqlite
       .prepare<[string], string>(
         "SELECT external_id FROM job_postings WHERE source = ? AND closed_at IS NULL AND has_description = 1",
@@ -360,54 +358,43 @@ export function loadSeenExternalIds(db: AppDatabase, source: SourceId, now: Date
       .pluck()
       .all(source);
     const seen = new Set<string>(hydrated);
-    const staleEmpty = sqlite
+    const skippedOrStale = sqlite
       .prepare<[string, string], string>(
-        "SELECT external_id FROM job_postings WHERE source = ? AND closed_at IS NULL AND has_description = 0 AND discovered_at <= ?",
+        "SELECT external_id FROM job_postings WHERE source = ? AND closed_at IS NULL AND has_description = 0 AND (filter_verdict = 'skipped' OR discovered_at <= ?)",
       )
       .pluck()
       .all(source, retryCutoff);
-    for (const id of staleEmpty) {
+    for (const id of skippedOrStale) {
       seen.add(id);
     }
     return seen;
   }
 
   const seen = new Set<string>();
-  const hydratedRows = db
+  const rows = db
     .select({ externalId: jobPostings.externalId })
     .from(jobPostings)
     .where(
       and(
         eq(jobPostings.source, source),
         isNull(jobPostings.closedAt),
-        eq(jobPostings.hasDescription, true),
+        or(
+          eq(jobPostings.hasDescription, true),
+          eq(jobPostings.filterVerdict, "skipped"),
+          lte(jobPostings.discoveredAt, retryCutoff),
+        ),
       ),
     )
     .all();
-  for (const row of hydratedRows) {
-    seen.add(row.externalId);
-  }
-  const staleEmptyRows = db
-    .select({ externalId: jobPostings.externalId })
-    .from(jobPostings)
-    .where(
-      and(
-        eq(jobPostings.source, source),
-        isNull(jobPostings.closedAt),
-        eq(jobPostings.hasDescription, false),
-        lte(jobPostings.discoveredAt, retryCutoff),
-      ),
-    )
-    .all();
-  for (const row of staleEmptyRows) {
+  for (const row of rows) {
     seen.add(row.externalId);
   }
   return seen;
 }
 
 /**
- * External IDs of open postings for one board that have a readable body (or passed the retry
- * window). Index-only scan via `idx_job_postings_board_open`.
+ * External IDs of open postings for one board that have a readable body, were skipped, or
+ * passed the retry window. Index-only scan via `idx_job_postings_board_open`.
  */
 export function loadSeenExternalIdsForBoard(
   db: AppDatabase,
@@ -419,7 +406,7 @@ export function loadSeenExternalIdsForBoard(
   if (sqlite) {
     const rows = sqlite
       .prepare<[string, string], string>(
-        "SELECT external_id FROM job_postings WHERE board_id = ? AND closed_at IS NULL AND (has_description = 1 OR discovered_at <= ?)",
+        "SELECT external_id FROM job_postings WHERE board_id = ? AND closed_at IS NULL AND (has_description = 1 OR filter_verdict = 'skipped' OR discovered_at <= ?)",
       )
       .pluck()
       .all(boardId, retryCutoff);
@@ -432,7 +419,11 @@ export function loadSeenExternalIdsForBoard(
       and(
         eq(jobPostings.boardId, boardId),
         isNull(jobPostings.closedAt),
-        or(eq(jobPostings.hasDescription, true), lte(jobPostings.discoveredAt, retryCutoff)),
+        or(
+          eq(jobPostings.hasDescription, true),
+          eq(jobPostings.filterVerdict, "skipped"),
+          lte(jobPostings.discoveredAt, retryCutoff),
+        ),
       ),
     )
     .all();
@@ -450,7 +441,7 @@ export function loadUnlinkedSeenExternalIds(
   if (sqlite) {
     const rows = sqlite
       .prepare<[string, string], string>(
-        "SELECT external_id FROM job_postings WHERE source = ? AND board_id IS NULL AND closed_at IS NULL AND (has_description = 1 OR discovered_at <= ?)",
+        "SELECT external_id FROM job_postings WHERE source = ? AND board_id IS NULL AND closed_at IS NULL AND (has_description = 1 OR filter_verdict = 'skipped' OR discovered_at <= ?)",
       )
       .pluck()
       .all(source, retryCutoff);
@@ -464,7 +455,11 @@ export function loadUnlinkedSeenExternalIds(
         eq(jobPostings.source, source),
         isNull(jobPostings.boardId),
         isNull(jobPostings.closedAt),
-        or(eq(jobPostings.hasDescription, true), lte(jobPostings.discoveredAt, retryCutoff)),
+        or(
+          eq(jobPostings.hasDescription, true),
+          eq(jobPostings.filterVerdict, "skipped"),
+          lte(jobPostings.discoveredAt, retryCutoff),
+        ),
       ),
     )
     .all();

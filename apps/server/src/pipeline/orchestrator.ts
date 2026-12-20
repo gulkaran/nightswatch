@@ -60,6 +60,7 @@ import { usageRecorder } from "../usage/record.js";
 import { EXPERIENCE_PARSER_VERSION, postingExperience } from "./experience.js";
 import { type KeywordExtractionResult, extractKeywordsForPosting } from "./extract-keywords.js";
 import {
+  EXPERIENCE_REASON_PREFIX,
   type FilterEvaluation,
   type FilterablePosting,
   compilePostingFilter,
@@ -464,6 +465,13 @@ function ingestNormalizedPostingSync(
   const filterDurationMs = Math.max(0, Math.round(performance.now() - filterStartMs));
   const filterEndIso = new Date(Math.max(Date.now(), Date.parse(filterStartIso))).toISOString();
 
+  const baselined = input.baselined ?? false;
+  const isExperienceSkip = filterResult.reason?.startsWith(EXPERIENCE_REASON_PREFIX) === true;
+  const omitSkippedBaselinePayload =
+    baselined && filterResult.verdict === "skipped" && input.indexOnly && !isExperienceSkip;
+  const storedDescription = omitSkippedBaselinePayload ? "" : input.posting.description;
+  const storedFilterReason = omitSkippedBaselinePayload ? null : filterResult.reason;
+
   const postingId = makeId("job");
   insertPostingWithDescription(
     input.db,
@@ -480,7 +488,7 @@ function ingestNormalizedPostingSync(
       salaryRange: input.posting.salaryRange,
       url: input.posting.url,
       filterVerdict: filterResult.verdict,
-      filterReason: filterResult.reason,
+      filterReason: storedFilterReason,
       ...experience,
       keywordSpansJson: "[]",
       // Passed postings are tagged now, so every finding is scorable the moment it lands.
@@ -493,9 +501,9 @@ function ingestNormalizedPostingSync(
       publishedAt: input.posting.publishedAt,
       discoveredAt,
       missingSince: null,
-      baselined: input.baselined ?? false,
+      baselined,
     },
-    input.posting.description,
+    storedDescription,
     { hasApplication: !input.indexOnly, inTransaction: input.inTransaction },
   );
 
@@ -1018,6 +1026,80 @@ export function ensureApplicationForPosting(input: {
     updatedAt: now,
   });
   return { applicationId, created: true };
+}
+
+/**
+ * Ensures a posting's description is stored locally. When a baselined skipped posting was stored
+ * without its body, fetches the live posting from its ATS URL and persists the description.
+ */
+export async function ensurePostingDescription(input: {
+  db: AppDatabase;
+  postingId: string;
+  fetchImpl?: typeof fetch;
+}): Promise<string> {
+  const row = input.db
+    .select({
+      id: jobPostings.id,
+      url: jobPostings.url,
+      title: jobPostings.title,
+      hasDescription: jobPostings.hasDescription,
+      filterVerdict: jobPostings.filterVerdict,
+      baselined: jobPostings.baselined,
+      skillTagsVersion: jobPostings.skillTagsVersion,
+    })
+    .from(jobPostings)
+    .where(eq(jobPostings.id, input.postingId))
+    .get();
+  if (!row) {
+    return "";
+  }
+  if (row.hasDescription) {
+    return getPostingDescription(input.db, row.id);
+  }
+
+  const fetched = await fetchPostingByUrl(row.url, {
+    fetchImpl: input.fetchImpl,
+    findBoard: (source, token) => findBoard(input.db, source, token),
+  });
+  const description = fetched.posting.description;
+  if (description.length === 0) {
+    return "";
+  }
+
+  const experience = postingExperience(description);
+  input.db.transaction(() => {
+    upsertPostingDescription(input.db, row.id, description);
+    const hasApp =
+      input.db
+        .select({ id: applications.id })
+        .from(applications)
+        .where(eq(applications.jobPostingId, row.id))
+        .get() !== undefined;
+    input.db
+      .update(jobPostings)
+      .set({
+        hasDescription: true,
+        ...experience,
+        ...(row.filterVerdict === "passed" && row.skillTagsVersion !== SKILL_TAGGER_VERSION
+          ? {
+              skillTagsJson: JSON.stringify(tagPostingSkills({ title: row.title, description })),
+              skillTagsVersion: SKILL_TAGGER_VERSION,
+            }
+          : {}),
+      })
+      .where(eq(jobPostings.id, row.id))
+      .run();
+    syncPostingFts(input.db, {
+      postingId: row.id,
+      title: row.title,
+      description,
+      filterVerdict: row.filterVerdict,
+      baselined: row.baselined,
+      hasApplication: hasApp,
+    });
+  });
+
+  return description;
 }
 
 export async function ingestJobByUrl(input: {

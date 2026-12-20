@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { addBoard, applyBoardSafetyNets, findBoard, setBoardStatus } from "../boards/repo.js";
 import type { AppDatabase } from "../db/client.js";
 import { getApplicationDetail, listApplications } from "../db/queries.js";
-import { applications, boards, jobPostings, traceSteps } from "../db/schema.js";
+import { applications, boards, jobPostings, tailoredResumes, traceSteps } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { runBoardPoll } from "../pipeline/orchestrator.js";
 import { updateAppSettings } from "../settings/index.js";
@@ -459,6 +459,86 @@ describe("publish dates", () => {
 
       await poll([101]);
       expect(posting(handle.db, "101")?.publishedAt).toBe("2026-04-15T18:00:00.000Z");
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+describe("retention protection for manually tailored filtered applications", () => {
+  it("preserves an expired filtered application that has a tailored resume while deleting unworked filtered ones", () => {
+    const handle = openTestDatabase();
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
+      const now = new Date("2026-12-20T00:00:00.000Z");
+      const oldClosed = new Date(now.getTime() - 30 * DAY_MS).toISOString();
+
+      handle.db
+        .insert(jobPostings)
+        .values({
+          id: "job-tailored-filtered",
+          source: "greenhouse",
+          boardId: null,
+          externalId: "tailored-filtered-1",
+          company: "Anthropic",
+          title: "Research Engineer",
+          location: "San Francisco, CA",
+          remotePolicy: "Hybrid",
+          url: "https://boards.greenhouse.io/anthropic/jobs/1",
+          filterVerdict: "skipped",
+          filterReason: "Title mismatch",
+          keywordSpansJson: "[]",
+          discoveredAt: oldClosed,
+          closedAt: oldClosed,
+          closedReason: "unseen",
+          baselined: true,
+        })
+        .run();
+      handle.db
+        .insert(applications)
+        .values({
+          id: "app-tailored-filtered",
+          jobPostingId: "job-tailored-filtered",
+          status: "filtered",
+          createdAt: oldClosed,
+          updatedAt: oldClosed,
+        })
+        .run();
+      handle.db
+        .insert(tailoredResumes)
+        .values({
+          id: "res-tailored-filtered",
+          applicationId: "app-tailored-filtered",
+          latexSource: "\\documentclass{article}",
+          pdfPath: "resumes/app-tailored-filtered/resume.pdf",
+          diffHunksJson: "[]",
+          updatedAt: oldClosed,
+        })
+        .run();
+
+      const deleted = deleteExpiredPostings(handle.db, 7, now);
+      expect(deleted).toBeGreaterThanOrEqual(1);
+      expect(
+        handle.db
+          .select()
+          .from(applications)
+          .where(eq(applications.id, "app-tailored-filtered"))
+          .get(),
+      ).toBeDefined();
+      expect(
+        handle.db
+          .select()
+          .from(jobPostings)
+          .where(eq(jobPostings.id, "job-tailored-filtered"))
+          .get(),
+      ).toBeDefined();
+      expect(
+        handle.db
+          .select()
+          .from(applications)
+          .where(eq(applications.id, "app-figma-ios-lead"))
+          .get(),
+      ).toBeUndefined();
     } finally {
       handle.close();
     }
