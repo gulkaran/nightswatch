@@ -196,6 +196,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/applications/<id>/tailor` runs agentic Tectonic resume tailoring, persists `tailored_resumes` and `trace_steps`, emits `application.updated`, and returns HTTP `409` on read-only applications.
 - `POST $BASE_URL/api/applications/<id>/resume/chat` takes `expectedUpdatedAt` from `tailoredResume.updatedAt` and returns the committed turn and resume. See [Resume Composer](features/resume-composer.md).
 - `GET $BASE_URL/api/applications/<id>/resume.pdf` serves the persisted tailored PDF (`application/pdf`) or HTTP `404` when absent.
+- `POST $BASE_URL/api/applications/<id>/resume/reveal` shows that PDF in Finder and returns HTTP `204`, HTTP `404` when absent, or HTTP `403` unless `GET /api/health` reports `revealFiles: true` (server on macOS, loopback TCP peer).
 - `PATCH $BASE_URL/api/applications/<id>/fields/<fieldKey>` saves `{"value": <AnswerValue> | null}` as the user's answer, recomputes `needsInputReason`, emits an `application.updated` SSE event, and returns HTTP `400` for a value the field can't hold and `409` on read-only applications.
 - `GET $BASE_URL/api/knowledge/search?q=<query>` queries the SQLite FTS5 `knowledge_docs_fts` index.
 - `GET $BASE_URL/api/providers` reports installed subscription CLI providers (`codex`, `claude`, `agy`).

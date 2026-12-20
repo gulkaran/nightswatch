@@ -7,7 +7,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { API_ENDPOINTS, fetchTailorTrace, queryKeys, tailorApplicationResume } from "@/lib/api";
+import {
+  API_ENDPOINTS,
+  fetchHealth,
+  fetchTailorTrace,
+  queryKeys,
+  revealApplicationResume,
+  tailorApplicationResume,
+} from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useApplicationDetail } from "@/routes/ApplicationLayout";
 import type { ResumeChatTurn, TailorTraceSnapshot } from "@nightswatch/shared";
@@ -103,6 +110,15 @@ export function ResumeSection() {
     },
   });
 
+  // Whether the server shares this Mac, checked once per page load.
+  const revealFiles =
+    useQuery({
+      queryKey: queryKeys.health,
+      queryFn: () => fetchHealth(),
+      staleTime: Number.POSITIVE_INFINITY,
+    }).data?.revealFiles ?? false;
+  const revealMutation = useMutation({ mutationFn: (id: string) => revealApplicationResume(id) });
+
   const liveTrace = traceQuery.data?.trace ?? null;
   const isTailoringRunning = tailorMutation.isPending || liveTrace?.status === "running";
 
@@ -147,8 +163,6 @@ export function ResumeSection() {
 
   const showLiveTrace = isTailoringRunning || (activeTrace?.status === "failed" && !tailoredResume);
   const view = activeTab === "trace" && !activeTrace ? "diff" : activeTab;
-  const pdfPath = tailoredResume?.pdfPath;
-  const desktop = window.nightswatchDesktop;
   const traceShowsFailureBanner =
     (showLiveTrace || view === "trace") &&
     activeTrace?.status === "failed" &&
@@ -249,8 +263,12 @@ export function ResumeSection() {
                 onChange={setDiffAgainst}
               />
             ) : null}
-            {view === "pdf" && pdfPath && desktop?.revealFile ? (
-              <Button variant="outline" size="sm" onClick={() => desktop.revealFile?.(pdfPath)}>
+            {view === "pdf" && tailoredResume?.pdfPath && revealFiles ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => revealMutation.mutate(application.id)}
+              >
                 <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                 Show in Finder
               </Button>

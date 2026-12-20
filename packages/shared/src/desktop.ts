@@ -28,6 +28,4 @@ export interface NightswatchDesktop {
   installUpdate(): Promise<void>;
   setAttention(snapshot: AttentionSnapshot): void;
   onOpenApplication(callback: (id: string) => void): () => void;
-  /** Present only in a window on the app's own local server, where resume files are on this Mac. */
-  revealFile?(path: string): void;
 }

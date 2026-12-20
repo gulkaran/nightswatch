@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AttentionSnapshotSchema, type UpdateState } from "@nightswatch/shared";
@@ -16,11 +15,10 @@ import { createAttention } from "./attention";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
 import { createGithubUpdates, createUpdates, updateMode } from "./updates";
-import { focusWindow, navigation, partition, revealablePath } from "./window";
+import { focusWindow, navigation, partition } from "./window";
 
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
 const file = join(app.getPath("userData"), "connection.json");
-const resumes = join(app.getPath("userData"), "data", "resumes");
 let quitting = false;
 let current: BrowserWindow | undefined;
 
@@ -39,7 +37,7 @@ const updates =
     ? createGithubUpdates(app.getVersion(), publishUpdate, shell.openExternal)
     : createUpdates(mode === "signed" ? autoUpdater : undefined, publishUpdate, stopLocal);
 
-function show(origin: string | null, { local = false, error = false } = {}) {
+function show(origin: string | null, error = false) {
   const win = new BrowserWindow({
     width: origin ? 1280 : 520,
     height: origin ? 840 : 480,
@@ -52,13 +50,7 @@ function show(origin: string | null, { local = false, error = false } = {}) {
       nodeIntegration: false,
       preload: join(__dirname, "preload.js"),
       ...(origin
-        ? {
-            partition: partition(origin),
-            additionalArguments: [
-              `--nightswatch-origin=${origin}`,
-              ...(local ? ["--nightswatch-local"] : []),
-            ],
-          }
+        ? { partition: partition(origin), additionalArguments: [`--nightswatch-origin=${origin}`] }
         : {}),
     },
   });
@@ -103,13 +95,6 @@ function show(origin: string | null, { local = false, error = false } = {}) {
       const snapshot = AttentionSnapshotSchema.safeParse(input);
       if (snapshot.success) attention.update(snapshot.data);
     });
-    if (local) {
-      contents.ipc.on("reveal-file", (event, input: unknown) => {
-        if (!authorized(event)) return;
-        const target = revealablePath(resumes, input);
-        if (target && existsSync(target)) shell.showItemInFolder(target);
-      });
-    }
     win.once("closed", attention.reset);
   }
   win.on("close", (event) => {
@@ -164,7 +149,7 @@ function stopLocal() {
 
 async function changeServer(error = false) {
   await stopLocal();
-  show(null, { error });
+  show(null, error);
 }
 
 async function openConnection(next: Connection) {
@@ -188,7 +173,7 @@ async function openConnection(next: Connection) {
   owned = { controller, server };
   try {
     const { origin } = await server;
-    if (!controller.signal.aborted) show(origin, { local: true });
+    if (!controller.signal.aborted) show(origin);
   } catch {
     if (!controller.signal.aborted) await changeServer(true);
   }

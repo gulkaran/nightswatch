@@ -35,12 +35,5 @@ if (process.isMainFrame && location.protocol === "file:") {
         ipcRenderer.off("open-application", listener);
       };
     },
-    ...(process.argv.includes("--nightswatch-local")
-      ? {
-          revealFile(path: string) {
-            ipcRenderer.send("reveal-file", path);
-          },
-        }
-      : {}),
   } satisfies NightswatchDesktop);
 }
