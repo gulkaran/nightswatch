@@ -91,7 +91,7 @@ describe("experience audit", () => {
             email: "alex@example.com",
             location: "SF",
             summary: "",
-            workAuthorization: "Authorized",
+            workAuthorization: "yes",
             targetRolesJson: "[]",
             discoveryRulesJson,
             detailsJson: JSON.stringify({ yearsExperience: 2 }),

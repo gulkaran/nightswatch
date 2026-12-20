@@ -11,6 +11,8 @@ import {
   UNRESOLVED_ANSWER,
   type YesNoUnknown,
   bestMatchingOption,
+  countriesInLocation,
+  knownCityFor,
   locationQueries,
   normalizeLabel,
   parsePhoneForRegion,
@@ -118,8 +120,8 @@ function containsWord(haystack: string, word: string): boolean {
   return ` ${haystack} `.includes(` ${word} `);
 }
 
-/** The country a free-text place names, by country name or by a province or state suffix. */
-export function regionForLocation(location: string): string | null {
+/** The country a free-text place names, by country name, state/province, known city, or fallback. */
+export function regionForLocation(location: string, fallbackCountry?: string): string | null {
   const parts = location.split(",").map((part) => normalizeLabel(part));
   const last = parts.at(-1) ?? "";
   for (const country of COUNTRIES) {
@@ -131,16 +133,31 @@ export function regionForLocation(location: string): string | null {
     }
   }
   const subdivision = subdivisionNamed(last);
-  // A state's full name can be a country's too ("Tbilisi, Georgia"), so only a code says US.
-  if (subdivision?.country === "US" && last !== normalizeLabel(subdivision.code)) {
-    return null;
+  // "Georgia" can also name the country ("Tbilisi, Georgia"), so guard that full name.
+  if (
+    subdivision &&
+    !(
+      subdivision.code === "GA" &&
+      last === "georgia" &&
+      parts.length >= 2 &&
+      knownCityFor(parts[0] ?? "")?.country !== "US"
+    )
+  ) {
+    return subdivision.country;
   }
-  return subdivision?.country ?? null;
+  const knownCity = knownCityFor(parts[0] ?? location);
+  if (knownCity) {
+    return knownCity.country;
+  }
+  if (fallbackCountry) {
+    return countryForValue(fallbackCountry)?.region ?? null;
+  }
+  return null;
 }
 
-/** The single country a question asks about, or null when it names none or several. */
-function countryInLabel(label: string, options?: { includeDemonyms?: boolean }): Country | null {
-  const named = COUNTRIES.filter((country) => {
+/** All countries named in a question label. */
+function countriesInLabel(label: string, options?: { includeDemonyms?: boolean }): Country[] {
+  return COUNTRIES.filter((country) => {
     if (country.names.some((name) => name !== "ca" && containsWord(label, name))) {
       return true;
     }
@@ -149,6 +166,11 @@ function countryInLabel(label: string, options?: { includeDemonyms?: boolean }):
     }
     return false;
   });
+}
+
+/** The single country a question asks about, or null when it names none or several. */
+function countryInLabel(label: string, options?: { includeDemonyms?: boolean }): Country | null {
+  const named = countriesInLabel(label, options);
   return named.length === 1 ? (named[0] ?? null) : null;
 }
 
@@ -185,7 +207,7 @@ const DECLINE_PATTERN =
   /decline|prefer not|don t wish|do not wish|choose not|not wish to|rather not|not to (answer|disclose|say|self identify|identify)/;
 
 const EEO_PATTERN =
-  /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latinx|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
+  /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latinx|latine|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
 
 const RACE_OPTION =
   /^(?:(?:south |east |south east |southeast )?asian|white|caucasian|black(?: or african american)?|african american|american indian or alaska native|native hawaiian or (?:other )?pacific islander|two or more races|middle eastern or north african)$/;
@@ -271,7 +293,7 @@ const CITIZENSHIP_COUNTRY_PATTERN =
 const SPONSORSHIP_PATTERN = /\b(sponsor|sponsorship|visa)\b/;
 
 const RESIDENCE_PATTERN =
-  /\b(reside|residing|residence|resident|currently (located|based|living|live)|where (do|are) you (currently )?(live|living|located|based)|which (country|state|province|city) (do|are) you (currently )?(live|living|reside|residing|located|based)|home address|mailing address|street address)\b/;
+  /\b(reside|residing|residence|resident|currently (located|based|living|live)|are you (?:currently )?(located|based|living|residing)|do you (?:currently )?(live|reside)|planning to work from|where (do|are) you (currently )?(live|living|located|based)|which (country|state|province|city) (do|are) you (currently )?(live|living|reside|residing|located|based)|home address|mailing address|street address)\b/;
 
 const SENSITIVE_PATTERNS = [
   EEO_PATTERN,
@@ -319,22 +341,47 @@ function sponsorshipNeed(label: string, profile: CandidateProfile): boolean | nu
   return parts.includes(true) ? true : parts.includes(null) ? null : false;
 }
 
+function evaluateCountryAuth(
+  countries: readonly Country[],
+  profile: CandidateProfile,
+  anyMatch: boolean,
+): boolean | null {
+  if (countries.length === 0) return null;
+  const results = countries.map((country) =>
+    isAuthorizedIn(profile, country) ? true : isUnauthorizedIn(profile, country) ? false : null,
+  );
+  if (anyMatch) {
+    if (results.includes(true)) return true;
+    if (results.every((result) => result === false)) return false;
+    return null;
+  }
+  if (results.every((result) => result === true)) return true;
+  if (results.includes(false)) return false;
+  return null;
+}
+
 /**
  * True when the profile lists the country as authorized, false when explicitly listed as
  * unauthorized (and not authorized), and null for unlisted countries. Never a guessed no.
  */
-function authorizedFor(label: string, profile: CandidateProfile): boolean | null {
-  const country = countryInLabel(label);
-  if (!country) {
-    return null;
+function authorizedFor(
+  label: string,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): boolean | null {
+  const labelCountries = countriesInLabel(label);
+  if (labelCountries.length > 0) {
+    const anyMatch = labelCountries.length > 1 && /\b(or|either|any|one of)\b/.test(label);
+    return evaluateCountryAuth(labelCountries, profile, anyMatch);
   }
-  if (isAuthorizedIn(profile, country)) {
-    return true;
+  if (/\b(previous|above|selected)\b/.test(label)) {
+    return evaluateCountryAuth(posting?.priorCountries ?? [], profile, false);
   }
-  if (isUnauthorizedIn(profile, country)) {
-    return false;
+  const postingCountries = posting?.location ? countriesInLocation(posting.location) : [];
+  if (postingCountries.length > 0) {
+    return evaluateCountryAuth(postingCountries, profile, false);
   }
-  return null;
+  return yesNoKnown(profile.workAuthorization);
 }
 
 function countryAnswer(field: FormField, rawCountry: string): ProfilePlan {
@@ -399,6 +446,7 @@ function authorizationAnswer(
   field: FormField,
   label: string,
   profile: CandidateProfile,
+  posting?: PostingContext,
 ): ProfilePlan {
   const asksAuthorization = WORK_AUTHORIZATION_PATTERN.test(label);
   const asksSponsorship = SPONSORSHIP_PATTERN.test(label);
@@ -409,7 +457,7 @@ function authorizationAnswer(
   if (asksAuthorization && asksSponsorship && /\bwithout\b/.test(label)) {
     // "Authorized to work in the US without sponsorship?" is yes only when both hold.
     const needs = sponsorshipNeed(label, profile);
-    const authorized = authorizedFor(label, profile);
+    const authorized = authorizedFor(label, profile, posting);
     yes =
       needs === true || authorized === false
         ? false
@@ -426,7 +474,20 @@ function authorizationAnswer(
     // Two questions in one label, with no single yes or no.
     yes = null;
   } else {
-    yes = authorizedFor(label, profile);
+    yes = authorizedFor(label, profile, posting);
+    if (RESIDENCE_PATTERN.test(label) && !/\boutside\b/.test(label)) {
+      const labelCountries = countriesInLabel(label);
+      if (labelCountries.length > 0) {
+        const region = regionForLocation(profile.location, profile.address?.country);
+        const resides = region === null ? null : labelCountries.some((c) => c.region === region);
+        yes =
+          yes === false || resides === false
+            ? false
+            : yes === true && resides === true
+              ? true
+              : null;
+      }
+    }
   }
   return (yes === null ? null : yesNoAnswer(field, yes)) ?? UNRESOLVED;
 }
@@ -474,7 +535,9 @@ const ETHNICITY_MATCHERS: Record<
     (l) => /\basian\b/.test(l) && !/\b(south|east|southeast|south east)\b/.test(l),
     (l) => /\basian\b/.test(l),
   ],
-  hispanic_latino: [(l) => /\b(hispanic|latino|latinx)\b/.test(l) && !/\bnot hispanic\b/.test(l)],
+  hispanic_latino: [
+    (l) => /\b(hispanic|latino|latinx|latine)\b/.test(l) && !/\bnot hispanic\b/.test(l),
+  ],
   black_african_american: [(l) => /\b(black|african american)\b/.test(l)],
   white: [(l) => /\b(white|caucasian)\b/.test(l)],
   american_indian_alaska_native: [(l) => /\b(american indian|alaska native|indigenous)\b/.test(l)],
@@ -484,9 +547,19 @@ const ETHNICITY_MATCHERS: Record<
 };
 
 const STATUS_MATCHERS: Record<
-  "veteran" | "disability" | "lgbtq",
+  "hispanic_latino" | "veteran" | "disability" | "lgbtq",
   Record<"yes" | "no", readonly OptionMatcher[]>
 > = {
+  hispanic_latino: {
+    yes: [
+      (l) => l === "yes" || l.startsWith("yes "),
+      (l) => /\b(hispanic|latino|latinx|latine)\b/.test(l) && !/\b(not|non|no)\b/.test(l),
+    ],
+    no: [
+      (l) => l === "no" || l.startsWith("no "),
+      (l) => /\b(not|non)\b.*\b(hispanic|latino|latinx|latine)\b/.test(l),
+    ],
+  },
   veteran: {
     yes: [
       (l) =>
@@ -520,7 +593,7 @@ function isYesNoChoice(field: FormField): boolean {
 
 function classifyEeoDimension(field: FormField): EeoDimension | null {
   if (
-    mentions(field, /\b(hispanic|latino|latinx)\b/) &&
+    mentions(field, /\b(hispanic|latino|latinx|latine)\b/) &&
     (field.kind === "boolean" || !mentions(field, /\b(race|racial)\b/) || isYesNoChoice(field))
   ) {
     return "hispanic_latino";
@@ -557,12 +630,27 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
   }
 
   if (dimension === "hispanic_latino") {
-    if (demographics.ethnicity === "unset" || demographics.ethnicity === "decline") {
+    const status = demographics.hispanicLatino ?? "unset";
+    if (status === "unset" || status === "decline") {
       return eeoDeclineOrBlank(field);
     }
-    return (
-      yesNoAnswer(field, demographics.ethnicity === "hispanic_latino") ?? eeoDeclineOrBlank(field)
-    );
+    if (field.kind === "boolean") {
+      return fromProfile({ kind: "boolean", value: status === "yes" });
+    }
+    if (
+      (field.kind === "single_choice" || field.kind === "multi_choice") &&
+      field.options.mode === "search"
+    ) {
+      return fromProfile({
+        kind: "search_choice",
+        query: status === "yes" ? "Yes" : "No",
+        accept: status === "yes" ? ["Yes", "Hispanic or Latino"] : ["No", "Not Hispanic or Latino"],
+      });
+    }
+    const option = pickOptionByLayers(field, STATUS_MATCHERS.hispanic_latino[status]);
+    return option
+      ? fromProfile({ kind: "choice", optionIds: [option.id] })
+      : eeoDeclineOrBlank(field);
   }
 
   if (dimension === "gender") {
@@ -576,10 +664,14 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
   }
 
   if (dimension === "ethnicity") {
-    if (demographics.ethnicity === "unset" || demographics.ethnicity === "decline") {
+    const effectiveEthnicity =
+      demographics.ethnicity === "unset" && demographics.hispanicLatino === "yes"
+        ? "hispanic_latino"
+        : demographics.ethnicity;
+    if (effectiveEthnicity === "unset" || effectiveEthnicity === "decline") {
       return eeoDeclineOrBlank(field);
     }
-    const option = pickOptionByLayers(field, ETHNICITY_MATCHERS[demographics.ethnicity]);
+    const option = pickOptionByLayers(field, ETHNICITY_MATCHERS[effectiveEthnicity]);
     return option
       ? fromProfile({ kind: "choice", optionIds: [option.id] })
       : eeoDeclineOrBlank(field);
@@ -604,20 +696,19 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
 }
 
 function residenceAnswer(field: FormField, label: string, profile: CandidateProfile): ProfilePlan {
-  const region = regionForLocation(profile.location);
-  const country = countryInLabel(label);
-  if (country) {
-    if (region === null) {
+  const region = regionForLocation(profile.location, profile.address?.country);
+  const countries = countriesInLabel(label);
+  if (countries.length > 0) {
+    if (region === null || /\boutside\b/.test(label)) {
       return UNRESOLVED;
     }
+    const inListed = countries.some((country) => country.region === region);
     if (field.kind === "text") {
-      // "If located in the US, in what city do you reside?" only has an answer inside the US.
-      return region === country.region
-        ? fromProfile({ kind: "text", text: profile.location })
-        : UNRESOLVED;
+      // "If located in the US, in what city do you reside?" only has an answer inside the listed countries.
+      return inListed ? fromProfile({ kind: "text", text: profile.location }) : UNRESOLVED;
     }
-    // "Do you currently reside in the US?"
-    return yesNoAnswer(field, region === country.region) ?? UNRESOLVED;
+    // "Do you currently reside in the US?" or "located in Canada or the US?"
+    return yesNoAnswer(field, inListed) ?? UNRESOLVED;
   }
   if (
     field.kind === "single_choice" &&
@@ -755,9 +846,11 @@ function consentAnswer(field: FormField, label: string): ProfilePlan | null {
   return null;
 }
 
-interface SalaryContext {
+interface PostingContext {
   salaryRange?: string | null;
   description?: string;
+  location?: string | null;
+  priorCountries?: readonly Country[];
 }
 
 function salaryMidpoint(input: string | null | undefined): number | null {
@@ -783,7 +876,7 @@ function salaryMidpoint(input: string | null | undefined): number | null {
 function salaryAnswer(
   field: FormField,
   profile: CandidateProfile,
-  posting?: SalaryContext,
+  posting?: PostingContext,
 ): ProfilePlan {
   const amount =
     salaryMidpoint(posting?.salaryRange) ??
@@ -802,7 +895,12 @@ function salaryAnswer(
   return DRAFT;
 }
 
-type Rule = (field: FormField, label: string, profile: CandidateProfile) => ProfilePlan | null;
+type Rule = (
+  field: FormField,
+  label: string,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+) => ProfilePlan | null;
 
 /** Profile rules in order. The first that recognizes a field decides it. */
 const RULES: readonly Rule[] = [
@@ -878,9 +976,9 @@ const RULES: readonly Rule[] = [
     PASSPORT_COUNTRY_PATTERN.test(label) && (profile.citizenship ?? "").trim().length > 0
       ? countryAnswer(field, profile.citizenship)
       : null,
-  (field, label, profile) =>
+  (field, label, profile, posting) =>
     WORK_AUTHORIZATION_PATTERN.test(label) || SPONSORSHIP_PATTERN.test(label)
-      ? authorizationAnswer(field, label, profile)
+      ? authorizationAnswer(field, label, profile, posting)
       : null,
   (field, label, profile) =>
     /^(current )?country( region)?$/.test(label) || RESIDENCE_PATTERN.test(label)
@@ -904,7 +1002,7 @@ const RULES: readonly Rule[] = [
 export function planProfileAnswer(
   field: FormField,
   profile: CandidateProfile,
-  posting?: SalaryContext,
+  posting?: PostingContext,
 ): ProfilePlan {
   if (isGovernmentIdField(field)) return UNRESOLVED;
   const label = normalizeLabel(field.label);
@@ -914,7 +1012,7 @@ export function planProfileAnswer(
   if (consent) return consent;
   if (mentions(field, SALARY_PATTERN)) return salaryAnswer(field, profile, posting);
   for (const rule of RULES) {
-    const plan = rule(field, label, profile);
+    const plan = rule(field, label, profile, posting);
     if (plan) {
       if (plan.kind === "draft" && isSensitiveField(field)) {
         return UNRESOLVED;

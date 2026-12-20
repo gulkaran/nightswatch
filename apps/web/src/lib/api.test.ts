@@ -416,7 +416,7 @@ describe("API boundary validation", () => {
       fullName: "Jordan Lee",
       email: "jordan@example.com",
       location: "San Francisco, CA",
-      workAuthorization: "US Citizen",
+      workAuthorization: "yes" as const,
       skills: ["TypeScript", "React"],
       targetRoles: ["Staff Frontend Engineer"],
       discoveryRules: {
@@ -443,7 +443,7 @@ describe("API boundary validation", () => {
         summary: "Staff engineer",
         yearsExperience: 8,
         salaryCurrency: "USD",
-        workAuthorization: "US Citizen",
+        workAuthorization: "yes",
         authorizedCountries: ["US"],
         sponsorshipNow: "no",
         sponsorshipLater: "no",
@@ -616,7 +616,7 @@ describe("API boundary validation", () => {
             email: "not-an-email",
             location: "",
             summary: "",
-            workAuthorization: "",
+            workAuthorization: "yes",
             targetRoles: [],
             discoveryRules: {
               targetRoles: [],

@@ -1759,7 +1759,7 @@ describe("HTTP API & SSE", () => {
             summary: "Senior full-stack engineer focused on TypeScript and distributed systems.",
             yearsExperience: 6,
             salaryCurrency: "USD",
-            workAuthorization: "US Citizen",
+            workAuthorization: "yes",
             authorizedCountries: ["United States", "Canada"],
             sponsorshipNow: "no",
             sponsorshipLater: "no",

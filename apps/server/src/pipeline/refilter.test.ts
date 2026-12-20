@@ -717,7 +717,7 @@ function insertProfile(
       email: "alex@example.com",
       location: "San Francisco, CA",
       summary: "",
-      workAuthorization: "Authorized",
+      workAuthorization: "yes",
       targetRolesJson: "[]",
       discoveryRulesJson: JSON.stringify(rules),
       detailsJson: "{}",

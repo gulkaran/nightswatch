@@ -166,16 +166,19 @@ export function ExperienceLogisticsStep({
 
       <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <label htmlFor="onboard-work-auth" className="block text-sm font-medium text-foreground">
-            Work authorization
+          <label
+            htmlFor="onboard-citizenship"
+            className="block text-sm font-medium text-foreground"
+          >
+            Citizenship / Passport country
           </label>
           <Input
-            id="onboard-work-auth"
+            id="onboard-citizenship"
             variant="glass"
             size="lg"
-            value={form.workAuthorization}
-            onChange={(event) => onChange({ workAuthorization: event.target.value })}
-            placeholder="Authorized to work without sponsorship"
+            value={form.citizenship}
+            onChange={(event) => onChange({ citizenship: event.target.value })}
+            placeholder="Canada"
           />
         </div>
 
@@ -193,23 +196,6 @@ export function ExperienceLogisticsStep({
           />
         </div>
 
-        <div className="space-y-1.5 sm:col-span-2">
-          <label
-            htmlFor="onboard-citizenship"
-            className="block text-sm font-medium text-foreground"
-          >
-            Citizenship / Passport country
-          </label>
-          <Input
-            id="onboard-citizenship"
-            variant="glass"
-            size="lg"
-            value={form.citizenship}
-            onChange={(event) => onChange({ citizenship: event.target.value })}
-            placeholder="Canada"
-          />
-        </div>
-
         <div className="sm:col-span-2">
           <TagPillInput
             id="onboard-auth-countries"
@@ -223,7 +209,19 @@ export function ExperienceLogisticsStep({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <SegmentedBar
+          label="Authorized to work?"
+          value={form.workAuthorization}
+          options={YES_NO_OPTIONS}
+          onChange={(next) => onChange({ workAuthorization: next })}
+        />
+        <SegmentedBar
+          label="Willing to relocate?"
+          value={form.willingToRelocate}
+          options={YES_NO_OPTIONS}
+          onChange={(next) => onChange({ willingToRelocate: next })}
+        />
         <SegmentedBar
           label="Sponsorship now?"
           value={form.sponsorshipNow}
@@ -235,12 +233,6 @@ export function ExperienceLogisticsStep({
           value={form.sponsorshipLater}
           options={YES_NO_OPTIONS}
           onChange={(next) => onChange({ sponsorshipLater: next })}
-        />
-        <SegmentedBar
-          label="Willing to relocate?"
-          value={form.willingToRelocate}
-          options={YES_NO_OPTIONS}
-          onChange={(next) => onChange({ willingToRelocate: next })}
         />
       </div>
 
@@ -254,6 +246,41 @@ export function ExperienceLogisticsStep({
           </p>
         </div>
         <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="onboard-eeo-hispanic"
+              className="block text-sm font-medium text-foreground"
+            >
+              Are you Hispanic/Latino?
+            </label>
+            <div className="relative">
+              <select
+                id="onboard-eeo-hispanic"
+                aria-label="Are you Hispanic/Latino?"
+                value={form.demographics.hispanicLatino}
+                onChange={(event) =>
+                  onChange({
+                    demographics: {
+                      ...form.demographics,
+                      hispanicLatino: event.target.value as EeoStatus,
+                    },
+                  })
+                }
+                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                {EEO_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
           <div className="space-y-1.5">
             <label
               htmlFor="onboard-eeo-ethnicity"

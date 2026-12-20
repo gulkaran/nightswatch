@@ -77,6 +77,43 @@ describe("planProfileAnswer for a residence question", () => {
     });
   });
 
+  it("answers multi-country residence questions like Canada or the US", () => {
+    const canadaOrUs = staticChoiceField(
+      "question_39611712002",
+      "This role is open to candidates located in Canada or the US. Are you currently living in, and planning to work from, one of these countries?",
+      [
+        ["1", "Yes"],
+        ["0", "No"],
+      ],
+    );
+    expect(planProfileAnswer(canadaOrUs, profileWith({ location: "Toronto, ON" }))).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["1"] },
+        origin: "profile",
+      },
+    });
+    expect(
+      planProfileAnswer(canadaOrUs, profileWith({ location: "San Francisco, California" })),
+    ).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["1"] },
+        origin: "profile",
+      },
+    });
+    expect(planProfileAnswer(canadaOrUs, profileWith({ location: "London, UK" }))).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["0"] },
+        origin: "profile",
+      },
+    });
+  });
+
   it("never reads a country that shares a state's name as the US", () => {
     expect(planFor(residesInUs, "Tbilisi, Georgia")).toMatchObject({
       answer: { status: "unresolved" },
@@ -192,6 +229,7 @@ function profileWith(overrides: Partial<CandidateProfile>): CandidateProfile {
   return {
     location: "Toronto, ON",
     citizenship: "",
+    workAuthorization: "unknown",
     authorizedCountries: [],
     unauthorizedCountries: [],
     sponsorshipNow: "unknown",
@@ -199,6 +237,7 @@ function profileWith(overrides: Partial<CandidateProfile>): CandidateProfile {
     demographics: {
       gender: "unset",
       ethnicity: "unset",
+      hispanicLatino: "unset",
       veteranStatus: "unset",
       disabilityStatus: "unset",
       lgbtqStatus: "unset",
@@ -365,6 +404,71 @@ describe("planProfileAnswer for authorized and unauthorized countries", () => {
     });
   });
 
+  it("answers country-relative work authorization from posting location, prior country, or yes/no default", () => {
+    const thatCountryBool: FormField = {
+      key: "work_auth_bool",
+      label: "Do you have work authorization to work in that country?",
+      kind: "boolean",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const profile = profileWith({
+      workAuthorization: "yes",
+      authorizedCountries: ["United States", "Canada"],
+      unauthorizedCountries: ["United Kingdom"],
+    });
+
+    expect(
+      planProfileAnswer(thatCountryBool, profile, { location: "San Francisco" }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "boolean", value: true }, origin: "profile" },
+    });
+    expect(planProfileAnswer(thatCountryBool, profile, { location: "London, UK" })).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "boolean", value: false }, origin: "profile" },
+    });
+    expect(planProfileAnswer(thatCountryBool, profile, { location: "Berlin" })).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+    expect(planProfileAnswer(thatCountryBool, profile, { location: "Remote" })).toMatchObject({
+      kind: "decided",
+      answer: { status: "ready", value: { kind: "boolean", value: true }, origin: "profile" },
+    });
+
+    const previousResp = staticChoiceField(
+      "prev_auth",
+      "Are you authorized to work in the location(s) you selected in your previous response?",
+      [
+        ["yes", "Yes"],
+        ["no", "No"],
+      ],
+    );
+    expect(
+      planProfileAnswer(previousResp, profile, { location: "San Francisco", priorCountries: [] }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+    expect(
+      planProfileAnswer(previousResp, profile, {
+        location: "Berlin",
+        priorCountries: [
+          { region: "CA", displayName: "Canada", names: ["canada", "ca"], demonyms: ["canadian"] },
+        ],
+      }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["yes"] },
+        origin: "profile",
+      },
+    });
+  });
+
   it("prefers authorizedCountries if a country appears in both lists", () => {
     const profile = profileWith({
       authorizedCountries: ["United Kingdom"],
@@ -446,6 +550,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
           demographics: {
             gender: "male",
             ethnicity: "unset",
+            hispanicLatino: "unset",
             veteranStatus: "unset",
             disabilityStatus: "unset",
             lgbtqStatus: "unset",
@@ -463,6 +568,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
           demographics: {
             gender: "non_binary",
             ethnicity: "unset",
+            hispanicLatino: "unset",
             veteranStatus: "unset",
             disabilityStatus: "unset",
             lgbtqStatus: "unset",
@@ -484,6 +590,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
           demographics: {
             gender: "decline",
             ethnicity: "unset",
+            hispanicLatino: "unset",
             veteranStatus: "unset",
             disabilityStatus: "unset",
             lgbtqStatus: "unset",
@@ -500,6 +607,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
       demographics: {
         gender: "unset",
         ethnicity: "south_asian",
+        hispanicLatino: "no",
         veteranStatus: "unset",
         disabilityStatus: "unset",
         lgbtqStatus: "unset",
@@ -514,25 +622,40 @@ describe("planProfileAnswer for EEO / demographics", () => {
     });
   });
 
-  it("matches Hispanic/Latino on broad US EEO forms and derives Hispanic/Latino yes/no questions", () => {
+  it("answers dedicated Hispanic/Latino fields from demographics.hispanicLatino across static, search, and combined controls", () => {
     const hispanic = profileWith({
       demographics: {
         gender: "unset",
-        ethnicity: "hispanic_latino",
+        ethnicity: "unset",
+        hispanicLatino: "yes",
         veteranStatus: "unset",
         disabilityStatus: "unset",
         lgbtqStatus: "unset",
       },
     });
-    const southAsian = profileWith({
+    const nonHispanicSouthAsian = profileWith({
       demographics: {
         gender: "unset",
         ethnicity: "south_asian",
+        hispanicLatino: "no",
         veteranStatus: "unset",
         disabilityStatus: "unset",
         lgbtqStatus: "unset",
       },
     });
+    const hispanicSearch: FormField = {
+      key: "hispanic_ethnicity",
+      label: "Are you Hispanic/Latino?",
+      kind: "single_choice",
+      required: false,
+      source: "api",
+      options: { mode: "search" },
+    };
+    const hispanicDescriptive = staticChoiceField("hispanic_desc", "Hispanic or Latino", [
+      ["h", "Hispanic or Latino"],
+      ["nh", "Not Hispanic or Latino"],
+      ["d", "Decline to self-identify"],
+    ]);
 
     expect(planProfileAnswer(broadUsEthnicity, hispanic)).toMatchObject({
       answer: { status: "ready", value: { kind: "choice", optionIds: ["h"] }, origin: "profile" },
@@ -540,8 +663,22 @@ describe("planProfileAnswer for EEO / demographics", () => {
     expect(planProfileAnswer(hispanicYesNo, hispanic)).toMatchObject({
       answer: { status: "ready", value: { kind: "choice", optionIds: ["y"] }, origin: "profile" },
     });
-    expect(planProfileAnswer(hispanicYesNo, southAsian)).toMatchObject({
+    expect(planProfileAnswer(hispanicYesNo, nonHispanicSouthAsian)).toMatchObject({
       answer: { status: "ready", value: { kind: "choice", optionIds: ["n"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(hispanicDescriptive, nonHispanicSouthAsian)).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["nh"] }, origin: "profile" },
+    });
+    expect(planProfileAnswer(hispanicSearch, nonHispanicSouthAsian)).toMatchObject({
+      answer: {
+        status: "ready",
+        value: {
+          kind: "search_choice",
+          query: "No",
+          accept: ["No", "Not Hispanic or Latino"],
+        },
+        origin: "profile",
+      },
     });
     expect(planProfileAnswer(hispanicYesNo, profileWith({}))).toMatchObject({
       answer: { status: "ready", value: { kind: "choice", optionIds: ["d"] }, origin: "profile" },
@@ -553,6 +690,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
       demographics: {
         gender: "female",
         ethnicity: "white",
+        hispanicLatino: "no",
         veteranStatus: "no",
         disabilityStatus: "no",
         lgbtqStatus: "no",
@@ -562,6 +700,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
       demographics: {
         gender: "male",
         ethnicity: "hispanic_latino",
+        hispanicLatino: "yes",
         veteranStatus: "yes",
         disabilityStatus: "yes",
         lgbtqStatus: "yes",
@@ -647,6 +786,7 @@ describe("planProfileAnswer for EEO / demographics", () => {
       demographics: {
         gender: "non_binary",
         ethnicity: "unset",
+        hispanicLatino: "unset",
         veteranStatus: "unset",
         disabilityStatus: "unset",
         lgbtqStatus: "unset",

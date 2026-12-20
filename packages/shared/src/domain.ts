@@ -703,6 +703,7 @@ export type EeoStatus = z.infer<typeof EeoStatusSchema>;
 export const CandidateDemographicsSchema = z.object({
   gender: EeoGenderSchema.default("unset"),
   ethnicity: EeoEthnicitySchema.default("unset"),
+  hispanicLatino: EeoStatusSchema.default("unset"),
   veteranStatus: EeoStatusSchema.default("unset"),
   disabilityStatus: EeoStatusSchema.default("unset"),
   lgbtqStatus: EeoStatusSchema.default("unset"),
@@ -772,7 +773,7 @@ export const CandidateProfileSchema = z.object({
   yearsExperience: z.number().min(0).max(65).default(0),
   salaryCurrency: SalaryCurrencySchema.default("USD"),
   citizenship: z.string().default(""),
-  workAuthorization: z.string().min(1),
+  workAuthorization: YesNoUnknownSchema.default("unknown"),
   authorizedCountries: z.array(z.string().min(1)).default([]),
   unauthorizedCountries: z.array(z.string().min(1)).default([]),
   sponsorshipNow: YesNoUnknownSchema.default("unknown"),

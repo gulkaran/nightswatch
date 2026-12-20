@@ -101,17 +101,229 @@ export const COUNTRIES: readonly Country[] = [
   {
     region: "GB",
     displayName: "United Kingdom",
-    names: ["uk", "u k", "united kingdom", "great britain", "britain", "england"],
+    names: [
+      "uk",
+      "u k",
+      "united kingdom",
+      "great britain",
+      "britain",
+      "england",
+      "scotland",
+      "wales",
+    ],
     demonyms: ["british"],
   },
   { region: "IE", displayName: "Ireland", names: ["ireland"], demonyms: ["irish"] },
   { region: "AU", displayName: "Australia", names: ["australia"], demonyms: ["australian"] },
-  { region: "DE", displayName: "Germany", names: ["germany"], demonyms: ["german"] },
+  { region: "DE", displayName: "Germany", names: ["germany", "deutschland"], demonyms: ["german"] },
   { region: "FR", displayName: "France", names: ["france"], demonyms: ["french"] },
-  { region: "NL", displayName: "Netherlands", names: ["netherlands"], demonyms: ["dutch"] },
+  {
+    region: "NL",
+    displayName: "Netherlands",
+    names: ["netherlands", "holland"],
+    demonyms: ["dutch"],
+  },
   { region: "IN", displayName: "India", names: ["india"], demonyms: ["indian"] },
   { region: "SG", displayName: "Singapore", names: ["singapore"], demonyms: ["singaporean"] },
+  { region: "JP", displayName: "Japan", names: ["japan"], demonyms: ["japanese"] },
+  {
+    region: "KR",
+    displayName: "South Korea",
+    names: ["south korea", "korea"],
+    demonyms: ["korean"],
+  },
+  { region: "IL", displayName: "Israel", names: ["israel"], demonyms: ["israeli"] },
+  { region: "SE", displayName: "Sweden", names: ["sweden"], demonyms: ["swedish"] },
+  { region: "CH", displayName: "Switzerland", names: ["switzerland"], demonyms: ["swiss"] },
+  { region: "ES", displayName: "Spain", names: ["spain"], demonyms: ["spanish"] },
+  { region: "IT", displayName: "Italy", names: ["italy"], demonyms: ["italian"] },
+  { region: "PL", displayName: "Poland", names: ["poland"], demonyms: ["polish"] },
+  { region: "BR", displayName: "Brazil", names: ["brazil", "brasil"], demonyms: ["brazilian"] },
+  { region: "MX", displayName: "Mexico", names: ["mexico"], demonyms: ["mexican"] },
+  { region: "NZ", displayName: "New Zealand", names: ["new zealand"], demonyms: ["new zealander"] },
+  {
+    region: "AE",
+    displayName: "United Arab Emirates",
+    names: ["uae", "united arab emirates"],
+    demonyms: ["emirati"],
+  },
+  { region: "PT", displayName: "Portugal", names: ["portugal"], demonyms: ["portuguese"] },
+  { region: "AT", displayName: "Austria", names: ["austria"], demonyms: ["austrian"] },
+  { region: "BE", displayName: "Belgium", names: ["belgium"], demonyms: ["belgian"] },
+  { region: "DK", displayName: "Denmark", names: ["denmark"], demonyms: ["danish"] },
+  { region: "FI", displayName: "Finland", names: ["finland"], demonyms: ["finnish"] },
+  { region: "NO", displayName: "Norway", names: ["norway"], demonyms: ["norwegian"] },
+  {
+    region: "CZ",
+    displayName: "Czech Republic",
+    names: ["czech republic", "czechia"],
+    demonyms: ["czech"],
+  },
+  { region: "RO", displayName: "Romania", names: ["romania"], demonyms: ["romanian"] },
+  { region: "TW", displayName: "Taiwan", names: ["taiwan"], demonyms: ["taiwanese"] },
+  { region: "HK", displayName: "Hong Kong", names: ["hong kong"], demonyms: [] },
+  { region: "CN", displayName: "China", names: ["china"], demonyms: ["chinese"] },
+  {
+    region: "ZA",
+    displayName: "South Africa",
+    names: ["south africa"],
+    demonyms: ["south african"],
+  },
+  { region: "AR", displayName: "Argentina", names: ["argentina"], demonyms: ["argentine"] },
+  { region: "CO", displayName: "Colombia", names: ["colombia"], demonyms: ["colombian"] },
+  { region: "CL", displayName: "Chile", names: ["chile"], demonyms: ["chilean"] },
+  { region: "PH", displayName: "Philippines", names: ["philippines"], demonyms: ["filipino"] },
+  { region: "VN", displayName: "Vietnam", names: ["vietnam"], demonyms: ["vietnamese"] },
+  { region: "MY", displayName: "Malaysia", names: ["malaysia"], demonyms: ["malaysian"] },
+  { region: "ID", displayName: "Indonesia", names: ["indonesia"], demonyms: ["indonesian"] },
 ];
+
+interface KnownCity {
+  city: string;
+  subdivision?: string;
+  country: string;
+}
+
+const KNOWN_CITIES_LIST: readonly (KnownCity & { aliases: readonly string[] })[] = [
+  // United States
+  {
+    city: "San Francisco",
+    subdivision: "CA",
+    country: "US",
+    aliases: ["san francisco", "sf", "san francisco bay area", "bay area"],
+  },
+  { city: "Palo Alto", subdivision: "CA", country: "US", aliases: ["palo alto"] },
+  { city: "Mountain View", subdivision: "CA", country: "US", aliases: ["mountain view"] },
+  { city: "Menlo Park", subdivision: "CA", country: "US", aliases: ["menlo park"] },
+  { city: "Sunnyvale", subdivision: "CA", country: "US", aliases: ["sunnyvale"] },
+  { city: "Cupertino", subdivision: "CA", country: "US", aliases: ["cupertino"] },
+  { city: "San Jose", subdivision: "CA", country: "US", aliases: ["san jose"] },
+  { city: "Redwood City", subdivision: "CA", country: "US", aliases: ["redwood city"] },
+  { city: "San Mateo", subdivision: "CA", country: "US", aliases: ["san mateo"] },
+  { city: "Santa Clara", subdivision: "CA", country: "US", aliases: ["santa clara"] },
+  { city: "Oakland", subdivision: "CA", country: "US", aliases: ["oakland"] },
+  { city: "Berkeley", subdivision: "CA", country: "US", aliases: ["berkeley"] },
+  { city: "Irvine", subdivision: "CA", country: "US", aliases: ["irvine"] },
+  {
+    city: "Los Angeles",
+    subdivision: "CA",
+    country: "US",
+    aliases: ["los angeles", "la", "santa monica", "culver city", "playa vista"],
+  },
+  { city: "San Diego", subdivision: "CA", country: "US", aliases: ["san diego"] },
+  {
+    city: "New York",
+    subdivision: "NY",
+    country: "US",
+    aliases: ["new york", "new york city", "nyc", "manhattan", "brooklyn"],
+  },
+  { city: "Seattle", subdivision: "WA", country: "US", aliases: ["seattle"] },
+  { city: "Bellevue", subdivision: "WA", country: "US", aliases: ["bellevue"] },
+  { city: "Redmond", subdivision: "WA", country: "US", aliases: ["redmond"] },
+  { city: "Austin", subdivision: "TX", country: "US", aliases: ["austin"] },
+  { city: "Dallas", subdivision: "TX", country: "US", aliases: ["dallas"] },
+  { city: "Houston", subdivision: "TX", country: "US", aliases: ["houston"] },
+  { city: "Boston", subdivision: "MA", country: "US", aliases: ["boston"] },
+  { city: "Chicago", subdivision: "IL", country: "US", aliases: ["chicago"] },
+  { city: "Denver", subdivision: "CO", country: "US", aliases: ["denver"] },
+  { city: "Boulder", subdivision: "CO", country: "US", aliases: ["boulder"] },
+  { city: "Atlanta", subdivision: "GA", country: "US", aliases: ["atlanta"] },
+  { city: "Miami", subdivision: "FL", country: "US", aliases: ["miami"] },
+  {
+    city: "Washington",
+    subdivision: "DC",
+    country: "US",
+    aliases: ["washington dc", "washington d c", "dc", "district of columbia"],
+  },
+  { city: "Phoenix", subdivision: "AZ", country: "US", aliases: ["phoenix"] },
+  { city: "Scottsdale", subdivision: "AZ", country: "US", aliases: ["scottsdale"] },
+  { city: "Salt Lake City", subdivision: "UT", country: "US", aliases: ["salt lake city"] },
+  { city: "Minneapolis", subdivision: "MN", country: "US", aliases: ["minneapolis"] },
+  { city: "Philadelphia", subdivision: "PA", country: "US", aliases: ["philadelphia"] },
+  { city: "Pittsburgh", subdivision: "PA", country: "US", aliases: ["pittsburgh"] },
+  { city: "Detroit", subdivision: "MI", country: "US", aliases: ["detroit"] },
+  { city: "Raleigh", subdivision: "NC", country: "US", aliases: ["raleigh"] },
+  { city: "Durham", subdivision: "NC", country: "US", aliases: ["durham"] },
+  { city: "Charlotte", subdivision: "NC", country: "US", aliases: ["charlotte"] },
+  { city: "Nashville", subdivision: "TN", country: "US", aliases: ["nashville"] },
+  { city: "Jersey City", subdivision: "NJ", country: "US", aliases: ["jersey city"] },
+  { city: "Hoboken", subdivision: "NJ", country: "US", aliases: ["hoboken"] },
+  // Canada
+  {
+    city: "Toronto",
+    subdivision: "ON",
+    country: "CA",
+    aliases: ["toronto", "greater toronto area", "gta"],
+  },
+  { city: "Waterloo", subdivision: "ON", country: "CA", aliases: ["waterloo"] },
+  { city: "Kitchener", subdivision: "ON", country: "CA", aliases: ["kitchener"] },
+  { city: "Ottawa", subdivision: "ON", country: "CA", aliases: ["ottawa"] },
+  { city: "Mississauga", subdivision: "ON", country: "CA", aliases: ["mississauga"] },
+  { city: "Markham", subdivision: "ON", country: "CA", aliases: ["markham"] },
+  { city: "Vancouver", subdivision: "BC", country: "CA", aliases: ["vancouver"] },
+  { city: "Burnaby", subdivision: "BC", country: "CA", aliases: ["burnaby"] },
+  { city: "Montreal", subdivision: "QC", country: "CA", aliases: ["montreal", "montr al"] },
+  { city: "Calgary", subdivision: "AB", country: "CA", aliases: ["calgary"] },
+  { city: "Edmonton", subdivision: "AB", country: "CA", aliases: ["edmonton"] },
+  { city: "Winnipeg", subdivision: "MB", country: "CA", aliases: ["winnipeg"] },
+  { city: "Halifax", subdivision: "NS", country: "CA", aliases: ["halifax"] },
+  // International
+  { city: "London", country: "GB", aliases: ["london"] },
+  { city: "Manchester", country: "GB", aliases: ["manchester"] },
+  { city: "Edinburgh", country: "GB", aliases: ["edinburgh"] },
+  { city: "Dublin", country: "IE", aliases: ["dublin"] },
+  { city: "Berlin", country: "DE", aliases: ["berlin"] },
+  { city: "Munich", country: "DE", aliases: ["munich", "munchen"] },
+  { city: "Hamburg", country: "DE", aliases: ["hamburg"] },
+  { city: "Frankfurt", country: "DE", aliases: ["frankfurt"] },
+  { city: "Paris", country: "FR", aliases: ["paris"] },
+  { city: "Amsterdam", country: "NL", aliases: ["amsterdam"] },
+  { city: "Zurich", country: "CH", aliases: ["zurich"] },
+  { city: "Geneva", country: "CH", aliases: ["geneva"] },
+  { city: "Stockholm", country: "SE", aliases: ["stockholm"] },
+  { city: "Sydney", country: "AU", aliases: ["sydney"] },
+  { city: "Melbourne", country: "AU", aliases: ["melbourne"] },
+  { city: "Brisbane", country: "AU", aliases: ["brisbane"] },
+  { city: "Tokyo", country: "JP", aliases: ["tokyo"] },
+  { city: "Seoul", country: "KR", aliases: ["seoul"] },
+  { city: "Singapore", country: "SG", aliases: ["singapore"] },
+  { city: "Bengaluru", country: "IN", aliases: ["bengaluru", "bangalore"] },
+  { city: "Hyderabad", country: "IN", aliases: ["hyderabad"] },
+  { city: "Mumbai", country: "IN", aliases: ["mumbai"] },
+  { city: "Pune", country: "IN", aliases: ["pune"] },
+  { city: "Gurugram", country: "IN", aliases: ["gurugram", "gurgaon"] },
+  { city: "Tel Aviv", country: "IL", aliases: ["tel aviv"] },
+  { city: "Madrid", country: "ES", aliases: ["madrid"] },
+  { city: "Barcelona", country: "ES", aliases: ["barcelona"] },
+  { city: "Milan", country: "IT", aliases: ["milan", "milano"] },
+  { city: "Warsaw", country: "PL", aliases: ["warsaw"] },
+  { city: "Krakow", country: "PL", aliases: ["krakow"] },
+  { city: "Lisbon", country: "PT", aliases: ["lisbon"] },
+  { city: "Mexico City", country: "MX", aliases: ["mexico city", "cdmx"] },
+  { city: "Sao Paulo", country: "BR", aliases: ["sao paulo"] },
+  { city: "Auckland", country: "NZ", aliases: ["auckland"] },
+  { city: "Dubai", country: "AE", aliases: ["dubai"] },
+];
+
+const countriesByRegion = new Map(COUNTRIES.map((country) => [country.region, country] as const));
+const knownCitiesByAlias = new Map<string, KnownCity>();
+for (const entry of KNOWN_CITIES_LIST) {
+  for (const alias of entry.aliases) {
+    knownCitiesByAlias.set(alias, {
+      city: entry.city,
+      subdivision: entry.subdivision,
+      country: entry.country,
+    });
+  }
+}
+
+export function countryByRegion(region: string): Country | null {
+  return countriesByRegion.get(region.toUpperCase()) ?? null;
+}
+
+export function knownCityFor(value: string): KnownCity | null {
+  return knownCitiesByAlias.get(normalizeLabel(value)) ?? null;
+}
 
 const countryCodes = new Map(
   COUNTRIES.flatMap(({ region, names }) =>
@@ -123,6 +335,214 @@ const subdivisionCodes = new Map(
     [entry.code, entry.name].map((name) => [normalizeLabel(name), entry] as const),
   ),
 );
+
+const WORK_MODE_TOKEN_PATTERN =
+  /\b(?:remote|hybrid|on[-\s]?site|in[-\s]?office|in[-\s]?person|flexible|field|hq|headquarters|office)\b/gi;
+const REMOTE_ONLY_PATTERN =
+  /^(?:remote|anywhere|worldwide|global|distributed|work from home|wfh)(?:\s*[-–—:/]\s*(?:anywhere|worldwide|global))?$/i;
+
+function stripWorkModeDecorations(raw: string): string {
+  return raw
+    .replace(/\(([^)]*)\)/g, (_, inner: string) => {
+      const cleaned = inner.replace(WORK_MODE_TOKEN_PATTERN, " ").trim();
+      return cleaned.length > 0 ? `, ${cleaned}` : " ";
+    })
+    .replace(/^\s*(?:remote|hybrid|on[-\s]?site|in[-\s]?office)\s*[-–—:,/|]\s*/i, "")
+    .replace(/\s*[-–—:,/|]\s*(?:remote|hybrid|on[-\s]?site|in[-\s]?office)\s*$/i, "")
+    .replace(/\s+\b(?:hq|headquarters|field)\b\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function resolveCountryToken(token: string, allowCaAsCountry: boolean): Country | null {
+  const normalized = normalizeLabel(token);
+  if (!normalized || (!allowCaAsCountry && normalized === "ca")) {
+    return null;
+  }
+  const region = countryCodes.get(normalized);
+  return region ? (countriesByRegion.get(region) ?? null) : null;
+}
+
+/** Splits compound posting location strings into individual place entries. */
+export function splitLocationParts(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const primary = trimmed
+    .split(/[;|\n]+|\s+\/\s+|\s+or\s+/i)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const out: string[] = [];
+  for (const chunk of primary) {
+    // Handle comma-joined pairs like "San Francisco, CA, New York, NY" or "Remote, US, Remote, CA".
+    const commas = chunk
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (commas.length >= 4 && commas.length % 2 === 0) {
+      const pairsLookIndependent = commas.every((part, idx) =>
+        idx % 2 === 1
+          ? subdivisionNamed(part) !== null || resolveCountryToken(part, true) !== null
+          : subdivisionNamed(part) === null && resolveCountryToken(part, true) === null,
+      );
+      if (pairsLookIndependent) {
+        for (let i = 0; i < commas.length; i += 2) {
+          out.push(`${commas[i]}, ${commas[i + 1]}`);
+        }
+        continue;
+      }
+    }
+    out.push(chunk);
+  }
+  return out;
+}
+
+export interface ParsedLocationPart {
+  raw: string;
+  city: string | null;
+  subdivision: string | null;
+  country: string | null;
+  isRemoteOnly: boolean;
+}
+
+function titleCaseCity(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed === trimmed.toUpperCase() && trimmed.length > 2) {
+    return trimmed.toLowerCase().replace(/\b\p{L}/gu, (ch) => ch.toUpperCase());
+  }
+  return trimmed;
+}
+
+/** Parses one location part into normalized city, US/CA subdivision code, and ISO country region. */
+export function parseLocationPart(rawPart: string): ParsedLocationPart {
+  const trimmed = rawPart.trim();
+  if (!trimmed) {
+    return { raw: rawPart, city: null, subdivision: null, country: null, isRemoteOnly: false };
+  }
+  if (REMOTE_ONLY_PATTERN.test(trimmed)) {
+    return { raw: rawPart, city: null, subdivision: null, country: null, isRemoteOnly: true };
+  }
+
+  const cleaned = stripWorkModeDecorations(trimmed);
+  if (!cleaned || REMOTE_ONLY_PATTERN.test(cleaned)) {
+    return { raw: rawPart, city: null, subdivision: null, country: null, isRemoteOnly: true };
+  }
+
+  const segments = cleaned
+    .split(",")
+    .map((segment) => segment.replace(/^\s*(?:remote|hybrid|on[-\s]?site)\s+/i, "").trim())
+    .filter((segment) => segment.length > 0 && !REMOTE_ONLY_PATTERN.test(segment));
+
+  if (segments.length === 0) {
+    return { raw: rawPart, city: null, subdivision: null, country: null, isRemoteOnly: true };
+  }
+
+  let country: string | null = null;
+  let subdivision: string | null = null;
+
+  // Strip country from the tail first (disallowing bare "CA" on 2-part "City, CA" strings).
+  if (segments.length >= 1) {
+    const tail = segments[segments.length - 1] ?? "";
+    const matchedCountry = resolveCountryToken(tail, segments.length !== 2);
+    if (matchedCountry) {
+      country = matchedCountry.region;
+      segments.pop();
+    }
+  }
+
+  // Strip state / province from the new tail.
+  if (segments.length >= 1) {
+    const tail = segments[segments.length - 1] ?? "";
+    const matchedSub = subdivisionNamed(tail);
+    const tailNorm = normalizeLabel(tail);
+    const isAmbiguousGeorgia =
+      matchedSub?.code === "GA" &&
+      tailNorm === "georgia" &&
+      country !== "US" &&
+      segments.length >= 2 &&
+      knownCityFor(segments[0] ?? "")?.country !== "US";
+    if (matchedSub && !isAmbiguousGeorgia && (!country || country === matchedSub.country)) {
+      subdivision = matchedSub.code;
+      country = matchedSub.country;
+      segments.pop();
+    }
+  }
+
+  // Also check if a single remaining segment embeds a trailing state or country ("Toronto ON", "Austin TX").
+  if (segments.length === 1 && !subdivision && !country) {
+    const single = segments[0] ?? "";
+    const knownWhole = knownCityFor(single);
+    if (knownWhole) {
+      return {
+        raw: rawPart,
+        city: knownWhole.city,
+        subdivision: knownWhole.subdivision ?? null,
+        country: knownWhole.country,
+        isRemoteOnly: false,
+      };
+    }
+    const parts = placeParts(single);
+    if (parts && (parts.country || parts.region)) {
+      const cityCandidate = parts.city ? titleCaseCity(parts.city) : null;
+      const known = cityCandidate ? knownCityFor(cityCandidate) : null;
+      const resolvedCountry = parts.country ?? known?.country ?? null;
+      const resolvedSub =
+        parts.region ??
+        (known && known.country === resolvedCountry ? (known.subdivision ?? null) : null);
+      return {
+        raw: rawPart,
+        city: known && known.country === resolvedCountry ? known.city : cityCandidate,
+        subdivision: resolvedSub,
+        country: resolvedCountry,
+        isRemoteOnly: false,
+      };
+    }
+  }
+
+  let city: string | null = null;
+  if (segments.length > 0) {
+    const candidateRaw = segments[0] ?? "";
+    const candidateClean = candidateRaw
+      .replace(WORK_MODE_TOKEN_PATTERN, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (candidateClean) {
+      const known = knownCityFor(candidateClean);
+      if (
+        known &&
+        (!country || known.country === country) &&
+        (!subdivision || !known.subdivision || known.subdivision === subdivision)
+      ) {
+        city = known.city;
+        subdivision = subdivision ?? known.subdivision ?? null;
+        country = country ?? known.country;
+      } else {
+        city = titleCaseCity(candidateClean);
+      }
+    }
+  }
+
+  return { raw: rawPart, city, subdivision, country, isRemoteOnly: false };
+}
+
+export function parseLocationParts(raw: string): ParsedLocationPart[] {
+  return splitLocationParts(raw).map(parseLocationPart);
+}
+
+/** Distinct countries referenced anywhere in a posting location string (including known cities). */
+export function countriesInLocation(raw: string): Country[] {
+  const seen = new Set<string>();
+  const out: Country[] = [];
+  for (const part of parseLocationParts(raw)) {
+    if (!part.country || seen.has(part.country)) continue;
+    const country = countriesByRegion.get(part.country);
+    if (country) {
+      seen.add(part.country);
+      out.push(country);
+    }
+  }
+  return out;
+}
 
 /** Keep the whole city name. Only recognized geographic suffixes may be omitted or expanded. */
 function placeParts(text: string) {

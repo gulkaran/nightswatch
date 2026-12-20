@@ -131,7 +131,7 @@ function renderCandidateSummary(
     const profileLines = [
       `Candidate: ${profile.fullName} (${profile.location})`,
       `Summary: ${profile.summary.trim()}`,
-      `Work authorization: ${profile.workAuthorization.trim()}`,
+      `Work authorization: ${profile.workAuthorization}`,
     ];
     if (profile.targetRoles.length > 0) {
       profileLines.push(`Target roles: ${profile.targetRoles.join(", ")}`);

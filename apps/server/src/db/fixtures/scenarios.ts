@@ -39,6 +39,7 @@ import {
   type TraceStep,
   TraceStepSchema,
   UNRESOLVED_ANSWER,
+  YesNoUnknownSchema,
   applyResumeOps,
   carryResumeDiffReasons,
   diffResumeDocuments,
@@ -94,7 +95,7 @@ const CandidateProfileSeedSchema = z.object({
   email: z.string().email(),
   location: z.string().min(1),
   summary: z.string().min(1),
-  workAuthorization: z.string().min(1),
+  workAuthorization: YesNoUnknownSchema,
   /** Stored with the profile's details. Only the ready-to-submit candidate gives one. */
   phone: z.string().optional(),
   targetRoles: z.array(z.string().min(1)).min(1),
@@ -210,7 +211,7 @@ function createBaseProfile(): CandidateProfileSeed {
     location: "San Francisco, CA",
     summary:
       "Staff frontend and full-stack engineer specializing in TypeScript, React design systems, real-time collaborative workspaces, and high-throughput web platforms.",
-    workAuthorization: "Authorized to work in the United States without sponsorship",
+    workAuthorization: "yes",
     targetRoles: [
       "Staff Frontend Engineer",
       "Senior Product Engineer",

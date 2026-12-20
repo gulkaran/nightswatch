@@ -160,7 +160,7 @@ describe("Settings HTTP API", () => {
           fullName: "Alex Mercer",
           email: "alex@example.com",
           location: "San Francisco, CA",
-          workAuthorization: "US Citizen",
+          workAuthorization: "yes",
           skills: ["TypeScript", "SQLite"],
           education: [
             {
@@ -382,7 +382,7 @@ describe("Settings HTTP API", () => {
         fullName: "Alex Mercer",
         email: "alex@example.com",
         location: "San Francisco, CA",
-        workAuthorization: "US Citizen",
+        workAuthorization: "yes",
         skills: ["TypeScript", "PostgreSQL"],
         targetRoles: ["Backend Engineer"],
         discoveryRules: {

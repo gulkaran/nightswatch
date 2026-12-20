@@ -8,6 +8,7 @@ import type {
 export const DEFAULT_DEMOGRAPHICS: CandidateDemographics = {
   gender: "unset",
   ethnicity: "unset",
+  hispanicLatino: "unset",
   veteranStatus: "unset",
   disabilityStatus: "unset",
   lgbtqStatus: "unset",
