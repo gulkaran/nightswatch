@@ -13,7 +13,7 @@ Pair a private iMessage chat to receive recruiting alerts and ask Raven read-onl
 
 - Open **Settings > Notifications**. Choose **Set up Linq** or go directly to **Connections > Linq (iMessage)**.
 - Switch between **Already have an account** and **New to Linq**. **Enter API key** returns to the account tab and focuses **Linq API key**.
-- In **Agents > Model Routing** and **Agents > Prompts**, choose **Raven Assistant**.
+- In **Agents > Providers > Model routing**, pick a model for **Raven Assistant** and expand its row to edit the prompt.
 
 ## Driving it with control-nightswatch
 

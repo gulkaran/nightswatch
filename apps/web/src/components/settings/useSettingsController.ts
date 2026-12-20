@@ -29,7 +29,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { createProfileDraft } from "./ProfileDiscoveryPages";
-import type { PromptChange } from "./ProvidersRoutingPromptsPages";
+import type { PromptChange } from "./ProvidersSettingsPage";
 import { useAutosave } from "./useAutosave";
 
 export function applySettingsPatch(

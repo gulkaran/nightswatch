@@ -6,7 +6,7 @@ Mission Control is the home page at `/` where you review filter-passing postings
 
 - `mc-overview` loads daemon state, `logoVersion`, application lists, and scored `findings` from `/api/mission-control`, and renders **Needs Your Action** and, when it has rows, **Working** above **Recent Findings** (windowed to 50 rows initially with a **Show N more** button while search, filter, and sort cover all findings). Submitted applications live on `/submitted`. Mission Control boots with zero `/api/settings` requests and zero `pdf-*.js` chunk loads.
 - `mc-daemon-toggle` pauses and resumes the daemon via `PATCH /api/runtime`, emits `daemon.state_changed` over `/api/events`, and flips the composer button between **Pause** and **Resume**.
-- `mc-sidebar` toggles the left sidebar. It holds navigation only: **Mission Control** with the Needs Your Action count, **Submitted** with its count, **Gmail**, **Usage**, and the **Candidate**, **Agents**, and **Automation** settings groups.
+- `mc-sidebar` toggles the left sidebar. It holds navigation only: **Mission Control** with the Needs Your Action count, **Submitted** with its count, **Gmail**, and the **Candidate**, **Agents**, and **Automation** settings groups.
 - `mc-onboarding` displays the interactive 3-step **Onboarding setup** wizard when `onboarded` is `false` and persists setup via `POST /api/onboarding/complete`.
 - `mc-paste-url` ingests a single supported ATS or company posting URL via **Paste job URL** (`POST /api/jobs/ingest-url`) and rejects unsupported URLs.
 - `mc-dismiss` dismisses a finding from **Recent Findings** with an undo toast. See [Dismiss and Dismiss company](./dismiss.md).

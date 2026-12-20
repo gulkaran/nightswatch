@@ -207,7 +207,7 @@ import {
 } from "../submit/runs.js";
 import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { readPlans } from "../usage/plans.js";
-import { getProviderUsageMetrics, usageReport } from "../usage/report.js";
+import { usageReport } from "../usage/report.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
@@ -1584,7 +1584,6 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         : (getBaseResumeDoc(db) ?? onboardingResumeSourceAsDoc(db));
     const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
     const stories = listKnowledgeDocs(db, "story");
-    const providerUsage = getProviderUsageMetrics(db);
     const modelRoutes = listStageModelRoutes(db);
     const prompts = listStagePrompts(db);
 
@@ -1596,7 +1595,6 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         baseResume,
         supportingDocs,
         stories,
-        providerUsage,
         modelRoutes,
         prompts,
         ...getConnectionSecretsStatus(db),

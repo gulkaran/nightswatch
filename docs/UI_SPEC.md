@@ -44,7 +44,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - The sidebar has no search or filter.
 - **Needs your action** sits directly under **Mission Control** on every page of the expanded sidebar. It is a collapsible group styled like **Candidate**, with the waiting count in the warning tone. It lists the first three waiting applications by company logo and job title, with the logo of the provider that last worked on each, and a link to the rest in Mission Control. The collapsed sidebar hides it and shows the count on **Mission Control** instead.
 - **Plan headroom** sits at the bottom of the expanded sidebar with no card or background. It shows one line per enabled provider: its logo, a bar for the tightest plan window, and the share left. Below 20% the bar and share turn to the warning tone. Hovering shows the window and its reset time.
-- At the top, list **Mission Control** (`/`), **Submitted** (`/submitted`), **Gmail** (`/gmail`), and **Usage** (`/usage`). **Submitted** shows its count in a muted tone.
+- At the top, list **Mission Control** (`/`), **Submitted** (`/submitted`), and **Gmail** (`/gmail`). **Submitted** shows its count in a muted tone.
 - Below them, render the **Candidate**, **Agents**, and **Automation** groups. Each group header has an icon and a chevron, starts open, and collapses on click. Its pages hang off a guide line, and each opens its own page:
 
 | Group | Page | Route |
@@ -52,15 +52,17 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 | Candidate | Profile | `/candidate/profile` |
 | Candidate | Job Discovery | `/candidate/discovery` |
 | Agents | Providers | `/agents/providers` |
-| Agents | Model Routing | `/agents/model-routing` |
-| Agents | Prompts | `/agents/prompts` |
+| Agents | Usage | `/agents/usage` |
 | Automation | Schedules & Night Mode | `/automation/schedules` |
 | Automation | Connections | `/automation/connections` |
 
-- Settings pages show only the page name as their heading and save as you edit. Groups are separated by space and a heading, never by bordered cards or divider lines. Fields use the subtle input, a label sits above or beside each field, and actions are ghost buttons. Pages carry no explanatory captions.
-- Highlight the active row with the raised row surface. The collapsed sidebar shows one icon per top item and per group, and a group icon opens its first page.
+- Settings pages show only the page name as their heading and save as you edit. On sidebar pages, including **Usage**, each group sits in its own outlined card with no fill. **Providers** is wider than the other settings pages. In the Settings modal, groups are separated by space and a heading only. Fields use the subtle input, a label sits above or beside each field, and actions are ghost buttons. Pages carry no explanatory captions.
+- Highlight the active row with the raised row surface. The collapsed sidebar shows one icon per top item and per group, and a group icon opens its first page. Icon-only sidebar controls show their name in a tooltip to the right on hover or focus.
+- Hover highlights on list rows, such as findings and Gmail, change instantly with no color fade.
 - Render **Settings** in the bottom dock. It opens the Settings modal, which holds only **General**, **Appearance**, and **Notifications**. `Cmd+,` toggles it.
-- At `/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
+- **Providers** lists the providers, then **Model routing**: one row per stage with its model picker. Clicking a row expands that stage's system prompt in the Markdown editor, and a **Custom prompt** tag marks stages whose prompt differs from the default.
+- **Job boards** shows the first 5 matching boards in a bordered list, and **Show more** adds 20 at a time. The current rows stay on screen, dimmed, while a new search or page loads.
+- At `/agents/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
 - `/submitted` lists every submitted application, newest update first. Each row links to its application.
 
 ### Needs Your Input reasons

@@ -50,7 +50,7 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 dark:bg-black/70"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -63,7 +63,7 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
         aria-label="Settings"
         className="dialog-glass static m-0 flex h-[min(760px,86vh)] w-[min(980px,94vw)] max-w-none overflow-hidden rounded-2xl border border-border p-0 text-foreground"
       >
-        <aside className="flex w-[228px] shrink-0 flex-col border-r border-border bg-card/65">
+        <aside className="flex w-[228px] shrink-0 flex-col border-r border-border bg-muted/70 dark:bg-card/65">
           <nav aria-label="Settings sections" className="flex-1 space-y-0.5 overflow-y-auto p-2">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;

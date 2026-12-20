@@ -2,6 +2,7 @@ import { NightswatchLogo, NightswatchWordmark } from "@/components/brand/Nightsw
 import { Button } from "@/components/ui/button";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
+import { SidebarTooltip } from "./SidebarNav";
 
 export function SidebarHeader({
   collapsed,
@@ -11,16 +12,21 @@ export function SidebarHeader({
   onToggle: () => void;
 }) {
   const toggle = (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Toggle sidebar"
-      aria-expanded={!collapsed}
-      onClick={onToggle}
-      className="shrink-0"
+    <SidebarTooltip
+      label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+      side={collapsed ? "right" : "top"}
     >
-      <PanelLeft aria-hidden="true" />
-    </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Toggle sidebar"
+        aria-expanded={!collapsed}
+        onClick={onToggle}
+        className="shrink-0"
+      >
+        <PanelLeft aria-hidden="true" />
+      </Button>
+    </SidebarTooltip>
   );
 
   if (collapsed) {
@@ -29,13 +35,15 @@ export function SidebarHeader({
         <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-center">
           {toggle}
         </div>
-        <Link
-          to="/"
-          aria-label="nightswatch Mission Control"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-sidebar-foreground hover:bg-sidebar-row-hover"
-        >
-          <NightswatchLogo />
-        </Link>
+        <SidebarTooltip label="Mission Control">
+          <Link
+            to="/"
+            aria-label="nightswatch Mission Control"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-sidebar-foreground hover:bg-sidebar-row-hover"
+          >
+            <NightswatchLogo />
+          </Link>
+        </SidebarTooltip>
       </div>
     );
   }

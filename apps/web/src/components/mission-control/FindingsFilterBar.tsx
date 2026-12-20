@@ -111,7 +111,7 @@ function CheckboxIndicator({ checked }: { checked: boolean }) {
   return (
     <span
       className={cn(
-        "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+        "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border",
         checked
           ? "border-primary bg-primary text-primary-foreground"
           : "border-border bg-transparent text-transparent",
@@ -299,7 +299,7 @@ function AttributeValuePicker({
                       companies: toggleInList(filter.companies, item.value),
                     })
                   }
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent/80"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <CheckboxIndicator checked={checked} />
@@ -343,7 +343,7 @@ function AttributeValuePicker({
                       locations: toggleInList(filter.locations, item.value),
                     })
                   }
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent/80"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <CheckboxIndicator checked={checked} />
@@ -376,7 +376,7 @@ function AttributeValuePicker({
                       workModes: toggleInList(filter.workModes, item.value as WorkMode),
                     })
                   }
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent/80"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <CheckboxIndicator checked={checked} />
@@ -404,7 +404,7 @@ function AttributeValuePicker({
                     salary: checked ? null : (item.value as SalaryFilterOption),
                   })
                 }
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent/80"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <CheckboxIndicator checked={checked} />
@@ -431,7 +431,7 @@ function AttributeValuePicker({
                     minScore: checked ? null : (item.value as ScoreFilterOption),
                   })
                 }
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent/80"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <CheckboxIndicator checked={checked} />
@@ -451,10 +451,10 @@ function AttributeValuePicker({
 
 function triggerClass(active: boolean) {
   return cn(
-    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     active
       ? "border-border bg-accent/80 text-foreground"
-      : "border-border/80 bg-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+      : "border-border/80 bg-transparent text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
   );
 }
 
@@ -598,7 +598,7 @@ export function FindingsFilterButton({
                 type="button"
                 aria-label="Close filters"
                 onClick={closeMenu}
-                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-icon-muted transition-colors hover:bg-accent hover:text-foreground"
+                className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-icon-muted hover:bg-accent hover:text-foreground"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -639,7 +639,7 @@ export function FindingsFilterButton({
                       type="button"
                       role="menuitem"
                       onClick={() => setActiveAttribute(spec.key)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent/80"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-foreground hover:bg-foreground/[0.06]"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Icon className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
@@ -669,7 +669,7 @@ export function FindingsFilterButton({
                   <button
                     type="button"
                     onClick={() => setActiveAttribute(null)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-foreground hover:bg-accent"
                   >
                     <ArrowLeft className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
                     <Icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
@@ -679,7 +679,7 @@ export function FindingsFilterButton({
                     type="button"
                     aria-label="Close filters"
                     onClick={closeMenu}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-icon-muted transition-colors hover:bg-accent hover:text-foreground"
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-icon-muted hover:bg-accent hover:text-foreground"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -715,7 +715,7 @@ function FilterChip({
         type="button"
         aria-label={removeLabel}
         onClick={onRemove}
-        className="inline-flex shrink-0 cursor-pointer items-center justify-center border-l border-border/80 px-1.5 text-icon-muted transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex shrink-0 cursor-pointer items-center justify-center border-l border-border/80 px-1.5 text-icon-muted hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
@@ -760,7 +760,7 @@ function InteractiveFilterChip({
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
-          "inline-flex min-w-0 cursor-pointer items-center gap-1.5 border-l border-border/80 px-2.5 py-1 font-medium text-foreground transition-colors hover:bg-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "inline-flex min-w-0 cursor-pointer items-center gap-1.5 border-l border-border/80 px-2.5 py-1 font-medium text-foreground hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           open && "bg-accent/80",
         )}
       >
@@ -917,7 +917,7 @@ export function ActiveFilterChips({
       <button
         type="button"
         onClick={onClear}
-        className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         Clear
       </button>

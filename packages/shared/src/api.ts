@@ -30,7 +30,6 @@ import {
   PipelineStageSchema,
   PrepareJobSchema,
   PrepareJobStatusSchema,
-  ProviderUsageMetricSchema,
   RESUME_CHAT_INSTRUCTION_MAX_CHARS,
   RESUME_CHAT_MAX_ATTACHMENTS,
   ResumeChatAttachmentSchema,
@@ -583,7 +582,6 @@ export const SettingsResponseSchema = ConnectionSecretsResponseSchema.extend({
   baseResume: KnowledgeDocSchema.nullable(),
   supportingDocs: z.array(KnowledgeDocSchema).default([]),
   stories: z.array(KnowledgeDocSchema).default([]),
-  providerUsage: z.array(ProviderUsageMetricSchema).default([]),
   modelRoutes: z.array(StageModelRouteSchema).default([]),
   prompts: z.array(StagePromptEntrySchema).default([]),
 });

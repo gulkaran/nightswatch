@@ -60,13 +60,12 @@ const STATUS_VARIANTS: Record<
 };
 
 const GHOST_ROW_CLASS =
-  "group/row relative flex items-center gap-1 rounded-xl bg-transparent transition-colors hover:bg-accent/70 focus-within:bg-accent/50";
+  "group/row relative flex items-center gap-1 rounded-xl bg-transparent hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.04]";
 
 const ROW_MAIN_LINK_CLASS =
   "flex min-w-0 flex-1 items-center justify-between gap-4 py-2.5 pl-3 pr-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl";
 
-const REVEAL_ON_HOVER_CLASS =
-  "flex items-center opacity-0 transition-opacity duration-100 ease-out pointer-coarse:opacity-100";
+const REVEAL_ON_HOVER_CLASS = "flex items-center opacity-0 pointer-coarse:opacity-100";
 
 function scoreVariant(score: number): "matched" | "info" | "secondary" {
   if (score >= 75) return "matched";
@@ -255,7 +254,7 @@ export function ApplicationList({
                 className={cn(
                   "flex shrink-0 items-center gap-2.5",
                   showSubmit &&
-                    "transition-opacity duration-100 ease-out group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
+                    "group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
                 )}
               >
                 <Badge variant={STATUS_VARIANTS[item.status]}>{STATUS_LABELS[item.status]}</Badge>

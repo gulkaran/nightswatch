@@ -98,7 +98,10 @@ export function PlanHeadroomCard() {
             <ProviderIcon provider={provider} />
             <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-accent">
               <span
-                className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-primary/80")}
+                className={cn(
+                  "block h-full rounded-full transition-[width] duration-500 ease-out",
+                  low ? "bg-warning" : "bg-primary/80",
+                )}
                 style={{ width: `${limit.remainingPercent}%` }}
               />
             </span>
