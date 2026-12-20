@@ -132,7 +132,7 @@ describe("knowledge-repo", () => {
           email: "jordan@example.com",
           location: "Seattle, WA",
           summary: "Full-stack engineer focused on TypeScript systems.",
-          workAuthorization: "US Citizen",
+          workAuthorization: "yes",
           targetRolesJson: JSON.stringify(["Full-Stack Engineer"]),
           discoveryRulesJson: "{}",
           updatedAt: "2026-04-16T00:00:00.000Z",

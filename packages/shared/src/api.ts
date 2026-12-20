@@ -101,6 +101,26 @@ export const ApplicationDetailSchema = z.object({
   readOnly: z.boolean(),
   jobPosting: JobPostingSchema,
   tailoredResume: TailoredResumeSchema.nullable(),
+  /** Programmatic match score before vs after tailoring, when a tailored resume exists. */
+  resumeScore: z
+    .object({
+      before: z.number().int().min(0).max(100),
+      after: z.number().int().min(0).max(100),
+      beforeBreakdown: z.object({
+        skills: z.number(),
+        relevance: z.number(),
+        title: z.number(),
+        freshness: z.number(),
+      }),
+      afterBreakdown: z.object({
+        skills: z.number(),
+        relevance: z.number(),
+        title: z.number(),
+        freshness: z.number(),
+      }),
+    })
+    .nullable()
+    .default(null),
   /** Resume Composer turns on the tailored resume, oldest first. A full re-tailor clears them. */
   resumeChatTurns: z.array(ResumeChatTurnSchema),
   /** The application form's fields with their answers, in form order. */
@@ -209,6 +229,7 @@ export const FindingSchema = z.object({
   prepareStatus: PrepareJobStatusSchema.nullable(),
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
+  postingUrl: z.string().url().optional(),
   title: z.string().min(1),
   location: z.string(),
   remotePolicy: z.string(),
@@ -535,7 +556,7 @@ export const CompleteOnboardingRequestSchema = z.object({
     yearsExperience: z.number().min(0).max(65).default(0),
     salaryCurrency: SalaryCurrencySchema.default("USD"),
     citizenship: z.string().trim().default(""),
-    workAuthorization: z.string().trim().min(1),
+    workAuthorization: YesNoUnknownSchema.default("unknown"),
     authorizedCountries: z.array(z.string().trim().min(1)).default([]),
     unauthorizedCountries: z.array(z.string().trim().min(1)).default([]),
     sponsorshipNow: YesNoUnknownSchema.default("unknown"),
@@ -646,7 +667,7 @@ export const UpdateProfileSettingsRequestSchema = z.object({
   yearsExperience: z.number().min(0).max(65).default(0),
   salaryCurrency: SalaryCurrencySchema.default("USD"),
   citizenship: z.string().trim().default(""),
-  workAuthorization: z.string().trim().min(1),
+  workAuthorization: YesNoUnknownSchema.default("unknown"),
   authorizedCountries: z.array(z.string().trim().min(1)).default([]),
   unauthorizedCountries: z.array(z.string().trim().min(1)).default([]),
   sponsorshipNow: YesNoUnknownSchema.default("unknown"),

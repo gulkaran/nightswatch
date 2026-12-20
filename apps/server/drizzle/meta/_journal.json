@@ -267,6 +267,20 @@
       "when": 1740000037000,
       "tag": "0037_prune_baselined_skipped_descriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1740000038000,
+      "tag": "0038_work_auth_yes_no",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1740000039000,
+      "tag": "0039_cleanup_stale_logos",
+      "breakpoints": true
     }
   ]
 }

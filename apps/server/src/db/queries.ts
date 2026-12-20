@@ -51,11 +51,14 @@ import {
   getCachedScoringContext,
   parseSkillTagsJson,
   scoreFinding,
+  scoreResumeComparison,
 } from "../skills/match.js";
+import { locateProgrammaticSkillSpans } from "../skills/tagger.js";
 import { latestSubmitRun } from "../submit/runs.js";
 import { getProviderUsageMetrics } from "../usage/report.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
+import { getBaseResumeDoc } from "./knowledge-repo.js";
 import { getPostingDescription } from "./posting-storage.js";
 import { listResumeChatTurns } from "./resume-chat-repo.js";
 import {
@@ -418,6 +421,7 @@ function listFindings(
     url: row.url,
     ...FindingSchema.parse({
       ...row,
+      postingUrl: row.url,
       match: scoreFinding({
         company: row.company,
         title: row.title,
@@ -502,7 +506,7 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     allApps.filter((app) => getApplicationBucket(app) === bucket);
   const needsInput = inBucket("needs_input");
   const working = inBucket("working");
-  const submitted = inBucket("submitted");
+  const submitted = allApps.filter((app) => app.submittedAt !== null && app.dismissedAt === null);
   const active = inBucket("active");
 
   const lastVisited = runtime.lastVisitedAt;
@@ -649,16 +653,18 @@ export function getApplicationDetail(
   const prepare = prepareRow ? PrepareJobSchema.parse(prepareRow) : null;
   const submitRun = latestSubmitRun(db, applicationId);
 
+  const nowMs = Date.now();
+  const postingSkillTags = parseSkillTagsJson(appRow.posting.skillTagsJson);
   const { candidate, relevance } = getCachedScoringContext(db);
   const matchScore = scoreFinding({
     company: appRow.posting.company,
     title: appRow.posting.title,
-    skillTags: parseSkillTagsJson(appRow.posting.skillTagsJson),
+    skillTags: postingSkillTags,
     relevancePercentile: relevance.get(appRow.posting.id) ?? 0,
     publishedAt: appRow.posting.publishedAt,
     discoveredAt: appRow.posting.discoveredAt,
     candidate,
-    nowMs: Date.now(),
+    nowMs,
   }).score;
 
   const summary = ApplicationSummarySchema.parse({
@@ -681,6 +687,13 @@ export function getApplicationDetail(
     latestStep: getLatestStep(db, applicationId),
   });
 
+  const description = getPostingDescription(db, appRow.posting.id);
+  const persistedSpans = parseJsonArray(appRow.posting.keywordSpansJson, KeywordSpanSchema);
+  const keywordSpans =
+    persistedSpans.length > 0
+      ? persistedSpans
+      : locateProgrammaticSkillSpans(description, postingSkillTags);
+
   const jobPosting = JobPostingSchema.parse({
     id: appRow.posting.id,
     source: appRow.posting.source,
@@ -693,10 +706,10 @@ export function getApplicationDetail(
     remotePolicy: appRow.posting.remotePolicy,
     salaryRange: appRow.posting.salaryRange,
     url: appRow.posting.url,
-    description: getPostingDescription(db, appRow.posting.id),
+    description,
     filterVerdict: appRow.posting.filterVerdict,
     filterReason: appRow.posting.filterReason,
-    keywordSpans: parseJsonArray(appRow.posting.keywordSpansJson, KeywordSpanSchema),
+    keywordSpans,
     discoveredAt: appRow.posting.discoveredAt,
     missingSince: appRow.posting.missingSince,
     closure:
@@ -726,6 +739,29 @@ export function getApplicationDetail(
         updatedAt: resumeRow.updatedAt,
       })
     : null;
+
+  let resumeScore = null;
+  if (tailoredResume) {
+    const baseDocRaw = tailoredResume.baseResumeJson
+      ? null
+      : (getBaseResumeDoc(db)?.content ?? null);
+    const baseResumeDoc =
+      tailoredResume.baseResumeJson ?? (baseDocRaw ? tryParseResumeDocumentJson(baseDocRaw) : null);
+    resumeScore = scoreResumeComparison(db, {
+      postingId: appRow.posting.id,
+      company: appRow.posting.company,
+      title: appRow.posting.title,
+      skillTags: postingSkillTags,
+      publishedAt: appRow.posting.publishedAt,
+      discoveredAt: appRow.posting.discoveredAt,
+      targetRoles: candidate.targetRoles,
+      baseResumeDoc,
+      baseLatexSource: baseResumeDoc ? null : baseDocRaw,
+      tailoredResumeDoc: tailoredResume.resumeJson,
+      tailoredLatexSource: tailoredResume.latexSource,
+      nowMs,
+    });
+  }
 
   const stepRows = db
     .select()
@@ -771,6 +807,7 @@ export function getApplicationDetail(
     readOnly: isApplicationReadOnly(summary.status),
     jobPosting,
     tailoredResume,
+    resumeScore,
     resumeChatTurns: listResumeChatTurns(db, applicationId),
     fields: listApplicationFields(db, applicationId),
     prepare,

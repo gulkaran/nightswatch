@@ -79,7 +79,7 @@ export function createProfileDraft(profile: CandidateProfile | null): UpdateProf
     yearsExperience: profile?.yearsExperience ?? 0,
     salaryCurrency: profile?.salaryCurrency ?? "USD",
     citizenship: profile?.citizenship ?? "",
-    workAuthorization: profile?.workAuthorization ?? "Authorized to work",
+    workAuthorization: profile?.workAuthorization ?? "unknown",
     authorizedCountries: profile?.authorizedCountries ?? [],
     unauthorizedCountries: profile?.unauthorizedCountries ?? [],
     sponsorshipNow: profile?.sponsorshipNow ?? "unknown",
@@ -396,13 +396,12 @@ export function ProfileSettingsPage({
             className="w-60"
           />
         </SettingsRow>
-        <SettingsRow label="Work authorization">
-          <Input
-            variant="subtle"
-            aria-label="Work authorization"
-            value={draft.workAuthorization}
-            onChange={(event) => updateField("workAuthorization", event.target.value)}
-            className="w-60"
+        <SettingsRow label="Authorized to work">
+          <SettingsSelect
+            ariaLabel="Authorized to work"
+            value={draft.workAuthorization ?? "unknown"}
+            options={YES_NO_OPTIONS}
+            onChange={(value) => updateField("workAuthorization", value as YesNoUnknown)}
           />
         </SettingsRow>
         <SettingsRow label="Requires sponsorship now">
@@ -463,6 +462,14 @@ export function ProfileSettingsPage({
       </SettingsSection>
 
       <SettingsSection title="Demographics">
+        <SettingsRow label="Are you Hispanic/Latino?">
+          <SettingsSelect
+            ariaLabel="Are you Hispanic/Latino?"
+            value={draft.demographics?.hispanicLatino ?? "unset"}
+            options={EEO_STATUS_OPTIONS}
+            onChange={(value) => updateDemographics({ hispanicLatino: value as EeoStatus })}
+          />
+        </SettingsRow>
         <SettingsRow label="Race / Ethnicity">
           <SettingsSelect
             ariaLabel="Race / Ethnicity"

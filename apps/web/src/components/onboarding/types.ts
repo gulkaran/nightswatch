@@ -24,7 +24,7 @@ export interface ProfileFormState {
   targetLocations: string[];
   allowedRemotePolicies: RemotePolicyKind[];
   citizenship: string;
-  workAuthorization: string;
+  workAuthorization: YesNoUnknown;
   authorizedCountries: string[];
   unauthorizedCountries: string[];
   sponsorshipNow: YesNoUnknown;

@@ -43,7 +43,7 @@ describe("experience limit prefill", () => {
       fullName: "Jordan Lee",
       email: "jordan@example.com",
       location: "New York, NY",
-      workAuthorization: "US Citizen",
+      workAuthorization: "yes",
       targetRoles: ["Frontend Engineer"],
       discoveryRules: { targetRoles: ["Frontend Engineer"], maxRequiredExperienceYears: 9 },
       updatedAt: "2026-12-17T10:00:00Z",

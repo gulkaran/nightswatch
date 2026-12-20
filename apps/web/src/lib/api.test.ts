@@ -139,13 +139,13 @@ describe("buildHighlightSegments", () => {
     expect(buildHighlightSegments("", [])).toEqual([]);
   });
 
-  it("splits text into plain and matched/missing/stretch keyword segments with unique keys", () => {
+  it("splits text into plain and programmatic/extracted keyword segments with unique keys", () => {
     const text = "Build TypeScript systems with Rust and Kubernetes.";
     const spans: KeywordSpan[] = [
       {
         id: "k2",
         text: "Rust",
-        kind: "stretch",
+        kind: "programmatic",
         category: "technology",
         importance: "preferred",
         startOffset: 30,
@@ -154,7 +154,7 @@ describe("buildHighlightSegments", () => {
       {
         id: "k1",
         text: "TypeScript",
-        kind: "matched",
+        kind: "extracted",
         category: "technology",
         importance: "required",
         startOffset: 6,
@@ -163,7 +163,7 @@ describe("buildHighlightSegments", () => {
       {
         id: "k3",
         text: "Kubernetes",
-        kind: "missing",
+        kind: "extracted",
         category: "technology",
         importance: "implied",
         startOffset: 39,
@@ -183,7 +183,7 @@ describe("buildHighlightSegments", () => {
       {
         kind: "keyword",
         spanId: "k1",
-        matchKind: "matched",
+        matchKind: "extracted",
         category: "technology",
         importance: "required",
         text: "TypeScript",
@@ -192,7 +192,7 @@ describe("buildHighlightSegments", () => {
       {
         kind: "keyword",
         spanId: "k2",
-        matchKind: "stretch",
+        matchKind: "programmatic",
         category: "technology",
         importance: "preferred",
         text: "Rust",
@@ -201,7 +201,7 @@ describe("buildHighlightSegments", () => {
       {
         kind: "keyword",
         spanId: "k3",
-        matchKind: "missing",
+        matchKind: "extracted",
         category: "technology",
         importance: "implied",
         text: "Kubernetes",
@@ -216,7 +216,7 @@ describe("buildHighlightSegments", () => {
       {
         id: "s1",
         text: "React",
-        kind: "matched",
+        kind: "extracted",
         category: "technology",
         importance: "required",
         startOffset: 0,
@@ -225,7 +225,7 @@ describe("buildHighlightSegments", () => {
       {
         id: "s2",
         text: "act",
-        kind: "missing",
+        kind: "programmatic",
         category: "domain",
         importance: "implied",
         startOffset: 2,
@@ -234,7 +234,7 @@ describe("buildHighlightSegments", () => {
       {
         id: "s3",
         text: "Node",
-        kind: "stretch",
+        kind: "programmatic",
         category: "technology",
         importance: "preferred",
         startOffset: 32,
@@ -249,7 +249,7 @@ describe("buildHighlightSegments", () => {
       {
         kind: "keyword",
         spanId: "s1",
-        matchKind: "matched",
+        matchKind: "extracted",
         category: "technology",
         importance: "required",
         text: "React",
@@ -258,7 +258,7 @@ describe("buildHighlightSegments", () => {
       {
         kind: "keyword",
         spanId: "s3",
-        matchKind: "stretch",
+        matchKind: "programmatic",
         category: "technology",
         importance: "preferred",
         text: "Node",
@@ -344,6 +344,7 @@ describe("API boundary validation", () => {
         dismissedAt: null,
       },
       tailoredResume: null,
+      resumeScore: null,
       resumeChatTurns: [],
       fields: [],
       prepare: {
@@ -416,7 +417,7 @@ describe("API boundary validation", () => {
       fullName: "Jordan Lee",
       email: "jordan@example.com",
       location: "San Francisco, CA",
-      workAuthorization: "US Citizen",
+      workAuthorization: "yes" as const,
       skills: ["TypeScript", "React"],
       targetRoles: ["Staff Frontend Engineer"],
       discoveryRules: {
@@ -443,7 +444,7 @@ describe("API boundary validation", () => {
         summary: "Staff engineer",
         yearsExperience: 8,
         salaryCurrency: "USD",
-        workAuthorization: "US Citizen",
+        workAuthorization: "yes",
         authorizedCountries: ["US"],
         sponsorshipNow: "no",
         sponsorshipLater: "no",
@@ -616,7 +617,7 @@ describe("API boundary validation", () => {
             email: "not-an-email",
             location: "",
             summary: "",
-            workAuthorization: "",
+            workAuthorization: "yes",
             targetRoles: [],
             discoveryRules: {
               targetRoles: [],

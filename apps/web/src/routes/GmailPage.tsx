@@ -2,6 +2,7 @@ import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { SETTINGS_PAGE_PATHS } from "@/components/settings/settingsPages";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -17,22 +18,77 @@ import {
   type GmailFeed,
   type GmailMessage,
   type GmailReview,
+  formatRelativeTime,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { Ellipsis, Mail, RefreshCw, Settings } from "lucide-react";
-import { useState } from "react";
+import { Ellipsis, Mail, RefreshCw, Search, Settings } from "lucide-react";
+import { useMemo, useState } from "react";
 
-const labels: Record<GmailCategory, string> = {
-  confirmation: "Confirmation",
-  assessment: "Assessment",
+const CATEGORY_LABELS: Record<GmailCategory, string> = {
   interview: "Interview",
-  rejection: "Rejection",
+  assessment: "Assessment",
   offer: "Offer",
+  rejection: "Rejection",
+  confirmation: "Confirmation",
   unknown: "Other",
 };
 
-function ReviewForm({
+const CATEGORY_ORDER: readonly GmailCategory[] = [
+  "interview",
+  "assessment",
+  "offer",
+  "rejection",
+  "confirmation",
+  "unknown",
+];
+
+const CATEGORY_BADGE_VARIANTS: Record<
+  GmailCategory,
+  "info" | "stretch" | "matched" | "missing" | "secondary"
+> = {
+  interview: "info",
+  assessment: "stretch",
+  offer: "matched",
+  rejection: "missing",
+  confirmation: "secondary",
+  unknown: "secondary",
+};
+
+const UNLINKED_VALUE = "__unlinked__";
+
+function senderDisplayName(sender: string): string {
+  const display = sender.split("<")[0]?.trim().replace(/^"|"$/g, "");
+  return display && display.length > 0 ? display : sender;
+}
+
+function normalizeWords(value: string): string {
+  return ` ${value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()} `;
+}
+
+export function matchingApplicationsForMessage(
+  message: Pick<GmailMessage, "sender" | "subject" | "snippet" | "applicationId">,
+  applications: GmailFeed["applications"],
+): GmailFeed["applications"] {
+  const haystack = normalizeWords(`${message.sender} ${message.subject} ${message.snippet}`);
+  const senderDomain =
+    /(?:^|<)[^<>\s@]+@([\w.-]+)>?$/i.exec(message.sender)?.[1]?.toLowerCase() ?? "";
+
+  return applications.filter((app) => {
+    if (message.applicationId === app.id) return true;
+    const companyWords = normalizeWords(app.company);
+    if (companyWords.trim().length > 1 && haystack.includes(companyWords)) {
+      return true;
+    }
+    const slug = app.company.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return slug.length >= 3 && senderDomain.includes(slug);
+  });
+}
+
+function EditEmailForm({
   message,
   applications,
   onClose,
@@ -41,79 +97,110 @@ function ReviewForm({
   applications: GmailFeed["applications"];
   onClose: () => void;
 }) {
-  const [applicationId, setApplicationId] = useState(message.applicationId ?? "");
+  const matchedApps = useMemo(
+    () => matchingApplicationsForMessage(message, applications),
+    [message, applications],
+  );
+  const [showAllApps, setShowAllApps] = useState(false);
+  const [applicationId, setApplicationId] = useState(message.applicationId ?? UNLINKED_VALUE);
   const [category, setCategory] = useState(message.category);
   const client = useQueryClient();
-  const review = useMutation({
+  const update = useMutation({
     mutationFn: (input: GmailReview) => reviewGmail(message.id, input),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.gmail });
       onClose();
     },
   });
+
+  const visibleApps = showAllApps ? applications : matchedApps;
+  const hasMoreApps = !showAllApps && applications.length > matchedApps.length;
+
   return (
-    <div className="mt-3 space-y-2 rounded-lg bg-muted p-3">
+    <div className="mt-2 space-y-2.5 rounded-lg bg-muted p-3">
       <div className="space-y-1 wrap-anywhere text-xs text-muted-foreground">
         <p className="font-medium text-foreground">{message.subject || "(No subject)"}</p>
         <p>{message.sender}</p>
-        <p>{message.snippet}</p>
+        {message.snippet ? <p>{message.snippet}</p> : null}
       </div>
       <div className="grid grid-cols-1 gap-2 @lg:grid-cols-[minmax(0,1fr)_auto]">
-        <Select value={applicationId} onValueChange={setApplicationId} disabled={review.isPending}>
-          <SelectTrigger className="min-w-0 w-full" size="sm" aria-label="Application">
-            <SelectValue
-              placeholder={applications.length ? "Choose application" : "No submitted applications"}
-            />
-          </SelectTrigger>
-          <SelectContent>
-            {applications.map((app) => (
-              <SelectItem key={app.id} value={app.id}>
-                {app.company} · {app.title}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="min-w-0 space-y-1">
+          <Select
+            value={applicationId}
+            onValueChange={setApplicationId}
+            disabled={update.isPending}
+          >
+            <SelectTrigger className="min-w-0 w-full" size="sm" aria-label="Linked application">
+              <SelectValue placeholder="No linked application" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={UNLINKED_VALUE}>No linked application</SelectItem>
+              {visibleApps.map((app) => (
+                <SelectItem key={app.id} value={app.id}>
+                  {app.company} · {app.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {hasMoreApps ? (
+            <button
+              type="button"
+              onClick={() => setShowAllApps(true)}
+              className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
+            >
+              {matchedApps.length === 0
+                ? `No matching company jobs found · Show all ${applications.length} applications`
+                : `Show all ${applications.length} applications`}
+            </button>
+          ) : null}
+        </div>
         <Select
           value={category}
           onValueChange={(value) => setCategory(GmailCategorySchema.parse(value))}
-          disabled={review.isPending}
+          disabled={update.isPending}
         >
           <SelectTrigger className="min-w-0 w-full" size="sm" aria-label="Category">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {GmailCategorySchema.options.map((value) => (
+            {CATEGORY_ORDER.map((value) => (
               <SelectItem key={value} value={value}>
-                {labels[value]}
+                {CATEGORY_LABELS[value]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
-      {review.error && (
+      {update.error ? (
         <p role="alert" className="text-xs text-error-foreground">
-          {review.error.message}
+          {update.error.message}
         </p>
-      )}
+      ) : null}
       <div className="flex flex-wrap gap-1">
         <Button
           size="sm"
-          disabled={!applicationId || review.isPending}
-          onClick={() => review.mutate({ action: "link", applicationId, category })}
+          disabled={update.isPending}
+          onClick={() =>
+            update.mutate({
+              action: "link",
+              applicationId: applicationId === UNLINKED_VALUE ? null : applicationId,
+              category,
+            })
+          }
         >
           Save
         </Button>
-        <Button size="sm" variant="ghost" disabled={review.isPending} onClick={onClose}>
+        <Button size="sm" variant="ghost" disabled={update.isPending} onClick={onClose}>
           Cancel
         </Button>
         <div className="ml-auto">
           <Button
             size="sm"
             variant="ghost"
-            disabled={review.isPending}
-            onClick={() => review.mutate({ action: "dismiss" })}
+            disabled={update.isPending}
+            onClick={() => update.mutate({ action: "dismiss" })}
           >
-            Dismiss
+            Hide
           </Button>
         </div>
       </div>
@@ -125,125 +212,198 @@ function MessageList({
   feed,
   email,
   applicationId,
-}: { feed: GmailFeed; email: string; applicationId?: string }) {
-  const [reviewOnly, setReviewOnly] = useState(false);
+}: {
+  feed: GmailFeed;
+  email: string;
+  applicationId?: string;
+}) {
+  const [selectedCategory, setSelectedCategory] = useState<GmailCategory | "all">("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
-  const applications = new Map(feed.applications.map((app) => [app.id, app]));
-  const selected = applicationId && applications.get(applicationId);
-  const messages = applicationId
-    ? feed.messages.filter((message) => message.applicationId === applicationId)
-    : feed.messages;
-  const needsReview = messages.filter((message) => message.needsReview);
-  const visible = reviewOnly ? needsReview : messages;
+
+  const applications = useMemo(
+    () => new Map(feed.applications.map((app) => [app.id, app])),
+    [feed.applications],
+  );
+  const selected = applicationId ? applications.get(applicationId) : undefined;
+  const scopedMessages = useMemo(
+    () =>
+      applicationId
+        ? feed.messages.filter((message) => message.applicationId === applicationId)
+        : feed.messages,
+    [applicationId, feed.messages],
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<GmailCategory, number>();
+    for (const message of scopedMessages) {
+      counts.set(message.category, (counts.get(message.category) ?? 0) + 1);
+    }
+    return counts;
+  }, [scopedMessages]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      scopedMessages.filter((message) => {
+        if (selectedCategory !== "all" && message.category !== selectedCategory) {
+          return false;
+        }
+        if (normalizedQuery.length === 0) return true;
+        const app = message.applicationId ? applications.get(message.applicationId) : undefined;
+        const haystack =
+          `${message.sender} ${message.subject} ${message.snippet} ${app?.company ?? ""} ${app?.title ?? ""}`.toLowerCase();
+        return haystack.includes(normalizedQuery);
+      }),
+    [applications, normalizedQuery, scopedMessages, selectedCategory],
+  );
+
   return (
-    <section aria-label="Recruiting emails">
-      {applicationId && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+    <section aria-label="Recruiting emails" className="space-y-3">
+      {applicationId ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-medium">
             {selected ? `${selected.company} · ${selected.title}` : "Linked emails"}
           </span>
           <Link to="/gmail" search={{}} className="text-xs text-muted-foreground hover:underline">
-            Show all applications
+            Show all emails
           </Link>
         </div>
-      )}
-      <div className="flex gap-1 pb-2">
-        <Button
-          variant={!reviewOnly ? "secondary" : "ghost"}
-          size="sm"
-          aria-pressed={!reviewOnly}
-          onClick={() => setReviewOnly(false)}
-        >
-          All {messages.length}
-        </Button>
-        <Button
-          variant={reviewOnly ? "secondary" : "ghost"}
-          size="sm"
-          aria-pressed={reviewOnly}
-          onClick={() => setReviewOnly(true)}
-        >
-          Needs review {needsReview.length}
-        </Button>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            variant={selectedCategory === "all" ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={selectedCategory === "all"}
+            onClick={() => setSelectedCategory("all")}
+          >
+            All <span className="tabular-nums opacity-70">{scopedMessages.length}</span>
+          </Button>
+          {CATEGORY_ORDER.filter((cat) => (categoryCounts.get(cat) ?? 0) > 0).map((cat) => (
+            <Button
+              key={cat}
+              variant={selectedCategory === cat ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={selectedCategory === cat}
+              onClick={() => setSelectedCategory(cat)}
+            >
+              {CATEGORY_LABELS[cat]}{" "}
+              <span className="tabular-nums opacity-70">{categoryCounts.get(cat)}</span>
+            </Button>
+          ))}
+        </div>
+
+        <div className="w-full @md:w-56">
+          <Input
+            variant="subtle"
+            size="sm"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search emails…"
+            aria-label="Search emails"
+            startIcon={<Search className="size-3.5" />}
+          />
+        </div>
       </div>
-      {!visible.length && (
+
+      {visible.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
-          {reviewOnly
-            ? "No emails need review."
-            : applicationId
-              ? "No emails linked to this application."
-              : "No recruiting emails yet."}
+          {applicationId
+            ? "No emails linked to this application."
+            : normalizedQuery.length > 0 || selectedCategory !== "all"
+              ? "No matching job emails."
+              : "No job emails yet."}
         </p>
-      )}
-      <ul className="space-y-0.5">
-        {visible.map((message) => {
-          const app = message.applicationId && applications.get(message.applicationId);
-          const thread = BigInt(message.threadId).toString(16);
-          return (
-            <li key={message.id}>
-              <div className="flex items-center gap-2 rounded-xl py-2 pl-1 pr-1 text-[13px] hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.04] @lg:gap-3 @lg:pl-3">
-                {app ? (
-                  <Link
-                    to="/apps/$id"
-                    params={{ id: app.id }}
-                    title={`${app.company} · ${app.title}`}
-                    className="flex w-[34%] max-w-40 shrink-0 items-center gap-2 font-medium hover:underline @lg:gap-3"
+      ) : (
+        <ul className="space-y-0.5">
+          {visible.map((message) => {
+            const app = message.applicationId ? applications.get(message.applicationId) : undefined;
+            const thread = BigInt(message.threadId).toString(16);
+            const senderLabel = senderDisplayName(message.sender);
+            const isEditing = editing === message.id;
+
+            return (
+              <li key={message.id}>
+                <div className="group flex items-center gap-2 rounded-xl py-2 pl-1.5 pr-1 text-[13px] hover:bg-foreground/[0.06] focus-within:bg-foreground/[0.04] @lg:gap-3 @lg:pl-3">
+                  {app ? (
+                    <Link
+                      to="/apps/$id"
+                      params={{ id: app.id }}
+                      title={`${app.company} · ${app.title}`}
+                      className="flex w-[34%] max-w-44 shrink-0 items-center gap-2.5 font-medium hover:underline"
+                    >
+                      <CompanyAvatar
+                        company={app.company}
+                        logoUrl={app.companyLogoUrl}
+                        postingUrl={app.postingUrl}
+                        className="size-7 rounded-lg text-xs"
+                      />
+                      <span className="truncate">{app.company}</span>
+                    </Link>
+                  ) : (
+                    <div
+                      className="flex w-[34%] max-w-44 shrink-0 items-center gap-2.5 font-medium"
+                      title={message.sender}
+                    >
+                      <CompanyAvatar company={senderLabel} className="size-7 rounded-lg text-xs" />
+                      <span className="truncate">{senderLabel}</span>
+                    </div>
+                  )}
+
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${thread}`}
+                    className="min-w-0 flex-1 hover:underline"
+                    title={message.subject || "Open in Gmail"}
                   >
-                    <CompanyAvatar company={app.company} className="size-7 rounded-lg text-xs" />
-                    <span className="truncate">{app.company}</span>
-                  </Link>
-                ) : (
-                  <div
-                    className="flex w-[34%] max-w-40 shrink-0 items-center gap-2 font-medium @lg:gap-3"
-                    title={message.sender}
-                  >
-                    <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-sidebar-row-active text-icon-muted">
-                      <Mail className="size-4" aria-hidden="true" />
-                    </span>
-                    <span className="truncate">
-                      {message.sender.split("<")[0]?.trim().replace(/^"|"$/g, "") || message.sender}
+                    <div className="truncate font-medium text-foreground">
+                      {message.subject || "(No subject)"}
+                    </div>
+                    {message.snippet ? (
+                      <div className="truncate text-xs text-muted-foreground">
+                        {message.snippet}
+                      </div>
+                    ) : null}
+                  </a>
+
+                  <div className="hidden shrink-0 items-center gap-2 @md:flex">
+                    <Badge variant={CATEGORY_BADGE_VARIANTS[message.category]}>
+                      {CATEGORY_LABELS[message.category]}
+                    </Badge>
+                    <span className="min-w-10 text-right tabular-nums text-xs text-secondary-label">
+                      {formatRelativeTime(message.receivedAt)}
                     </span>
                   </div>
-                )}
-                <a
-                  target="_blank"
-                  rel="noreferrer"
-                  href={`https://mail.google.com/mail/?authuser=${encodeURIComponent(email)}#all/${thread}`}
-                  className="min-w-0 flex-1 truncate text-muted-foreground hover:text-foreground hover:underline"
-                  title={message.subject || "Open in Gmail"}
-                >
-                  {message.subject || "(No subject)"}
-                </a>
-                <div className="hidden @lg:block">
-                  <Badge variant={message.needsReview ? "stretch" : "secondary"}>
-                    {labels[message.category]}
-                  </Badge>
+
+                  <div className="flex shrink-0 justify-end">
+                    {!isEditing ? (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Edit ${message.subject || "email"}`}
+                        onClick={() => setEditing(message.id)}
+                      >
+                        <Ellipsis aria-hidden="true" className="size-4" />
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="flex shrink-0 justify-end @sm:w-16">
-                  {editing !== message.id && (
-                    <Button
-                      size="sm"
-                      variant={message.needsReview ? "outline" : "ghost"}
-                      onClick={() => setEditing(message.id)}
-                    >
-                      <span className="sr-only @sm:not-sr-only">
-                        {message.needsReview ? "Review" : "Edit"}
-                      </span>
-                      <Ellipsis aria-hidden="true" className="size-4 @sm:hidden" />
-                    </Button>
-                  )}
-                </div>
-              </div>
-              {editing === message.id && (
-                <ReviewForm
-                  message={message}
-                  applications={feed.applications}
-                  onClose={() => setEditing(null)}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
+
+                {isEditing ? (
+                  <EditEmailForm
+                    message={message}
+                    applications={feed.applications}
+                    onClose={() => setEditing(null)}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
@@ -277,7 +437,7 @@ export function GmailPage() {
     <div className="@container mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 sm:py-12">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[22px] font-semibold tracking-tight">Gmail</h1>
-        {configured && (
+        {configured ? (
           <div className="flex items-center gap-1">
             <Button
               variant="ghost"
@@ -293,17 +453,20 @@ export function GmailPage() {
               disabled={sync.isPending}
               onClick={() => sync.mutate()}
             >
-              <RefreshCw className="size-3.5" aria-hidden="true" />{" "}
+              <RefreshCw
+                className={sync.isPending ? "size-3.5 animate-spin" : "size-3.5"}
+                aria-hidden="true"
+              />{" "}
               {sync.isPending ? "Syncing…" : "Sync now"}
             </Button>
           </div>
-        )}
+        ) : null}
       </header>
-      {(error || gmail?.error) && (
+      {error || gmail?.error ? (
         <p role="alert" className="text-sm text-error-foreground">
           {error?.message ?? gmail?.error}
         </p>
-      )}
+      ) : null}
       {settings.isPending ? (
         <Skeleton className="h-32" />
       ) : !settings.data ? (
@@ -312,7 +475,7 @@ export function GmailPage() {
         <div className="flex flex-col items-center gap-3 rounded-xl border border-border py-12 px-4 text-center">
           <Mail className="size-6 text-icon-muted" aria-hidden="true" />
           <p className="text-sm">
-            Connect Gmail to see recruiting emails and update your applications.
+            Connect Gmail to see job emails and automatically update application status.
           </p>
           <Button size="sm" onClick={openConnections}>
             Connect Gmail

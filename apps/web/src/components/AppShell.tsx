@@ -14,7 +14,7 @@ import {
 } from "@/lib/api";
 import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Outlet, useNavigate } from "@tanstack/react-router";
+import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
 import { KeyRound, Lock } from "lucide-react";
 import { type FormEvent, Suspense, lazy, useCallback, useEffect, useState } from "react";
 
@@ -110,6 +110,7 @@ function AuthenticatedOnboarding({
 
 function AuthenticatedShell({ logoVersion }: { logoVersion: string | undefined }) {
   const navigate = useNavigate();
+  const router = useRouter();
   useEffect(
     () =>
       window.nightswatchDesktop?.onOpenApplication((id) => {
@@ -145,11 +146,26 @@ function AuthenticatedShell({ logoVersion }: { logoVersion: string | undefined }
         event.preventDefault();
         setSettingsMounted(true);
         setSettingsOpen((prev) => !prev);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const inEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable;
+      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !inEditable) {
+        if (event.key === "[") {
+          event.preventDefault();
+          router.history.back();
+        } else if (event.key === "]") {
+          event.preventDefault();
+          router.history.forward();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [router]);
 
   return (
     <LogoVersionContext.Provider value={logoVersion}>

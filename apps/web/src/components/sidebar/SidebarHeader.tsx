@@ -1,5 +1,6 @@
 import { NightswatchLogo, NightswatchWordmark } from "@/components/brand/NightswatchLogo";
 import { Button } from "@/components/ui/button";
+import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
 import { SidebarTooltip } from "./SidebarNav";
@@ -11,6 +12,8 @@ export function SidebarHeader({
   collapsed: boolean;
   onToggle: () => void;
 }) {
+  const { canGoBack, canGoForward, goBack, goForward } = useNavigationHistory();
+
   const toggle = (
     <SidebarTooltip
       label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -58,14 +61,29 @@ export function SidebarHeader({
       >
         <NightswatchWordmark />
       </Link>
-      {/* TODO: Wire back/forward to router history once in-app navigation history is tracked. */}
       <div className="flex shrink-0 items-center">
-        <Button variant="ghost" size="icon-sm" aria-label="Go back">
-          <ArrowLeft aria-hidden="true" />
-        </Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Go forward">
-          <ArrowRight aria-hidden="true" />
-        </Button>
+        <SidebarTooltip label="Back" side="bottom">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Go back"
+            disabled={!canGoBack}
+            onClick={goBack}
+          >
+            <ArrowLeft aria-hidden="true" />
+          </Button>
+        </SidebarTooltip>
+        <SidebarTooltip label="Forward" side="bottom">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Go forward"
+            disabled={!canGoForward}
+            onClick={goForward}
+          >
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        </SidebarTooltip>
       </div>
     </div>
   );

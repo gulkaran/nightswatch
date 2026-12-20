@@ -5,6 +5,7 @@ import {
   type CandidateProfile,
   type ChatMessage,
   type CliProvider,
+  type Country,
   type EvidenceCard,
   type FieldAnswer,
   type FormField,
@@ -13,9 +14,11 @@ import {
   type ReviseFieldRequest,
   UNRESOLVED_ANSWER,
   answerKindForField,
+  countriesInLocation,
   describeAnswerMismatch,
   extractResumePlainText,
   formatAnswerValue,
+  normalizeLabel,
   tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
@@ -190,7 +193,7 @@ function describeProfile(profile: CandidateProfile): string {
     `Summary: ${profile.summary}`,
     `Years of experience: ${profile.yearsExperience}`,
     `Citizenship: ${profile.citizenship || "not recorded"}`,
-    `Work authorization: ${profile.workAuthorization}`,
+    `Work authorization: ${profile.workAuthorization === "unknown" ? "not recorded" : profile.workAuthorization}`,
     `Authorized to work in: ${profile.authorizedCountries.join(", ") || "not recorded"}`,
     `Needs sponsorship now: ${profile.sponsorshipNow}; later: ${profile.sponsorshipLater}`,
     `Willing to relocate: ${profile.willingToRelocate}`,
@@ -334,25 +337,63 @@ function loadCandidateAndPosting(input: ApplicationInput) {
   };
 }
 
+function isLocationCountryField(field: FormField): boolean {
+  const label = normalizeLabel(field.label);
+  return /\b(location|country|office|city|region|reside|based)\b/.test(label);
+}
+
+function countriesFromAnsweredField(field: FormField, value: AnswerValue | null): Country[] {
+  if (!value) return [];
+  if (value.kind === "text") {
+    return countriesInLocation(value.text);
+  }
+  if (value.kind === "search_choice") {
+    return countriesInLocation(value.query);
+  }
+  if (value.kind === "choice" && field.options?.mode === "static") {
+    const selectedLabels = field.options.options
+      .filter((option) => value.optionIds.includes(option.id))
+      .map((option) => option.label);
+    const seen = new Set<string>();
+    const countries: Country[] = [];
+    for (const optionLabel of selectedLabels) {
+      for (const country of countriesInLocation(optionLabel)) {
+        if (!seen.has(country.region)) {
+          seen.add(country.region);
+          countries.push(country);
+        }
+      }
+    }
+    return countries;
+  }
+  return [];
+}
+
 export function resolveProfileAnswers(
   input: ApplicationInput & { fieldKeys?: readonly string[]; refreshProfile?: boolean },
 ) {
   const { profile, posting } = loadCandidateAndPosting(input);
   const fields = listApplicationFields(input.db, input.applicationId);
   const requested = input.fieldKeys ? new Set(input.fieldKeys) : null;
-  const targets = fields.filter((entry) =>
-    requested ? requested.has(entry.field.key) : entry.answer.origin === null,
-  );
 
   const decided = new Map<string, FieldAnswer>();
   const toDraft: FormField[] = [];
-  for (const { field, answer } of targets) {
-    if (input.refreshProfile && answer.origin === "user") continue;
-    const plan = planProfileAnswer(field, profile, posting);
-    if (plan.kind === "decided") {
-      decided.set(field.key, plan.answer);
-    } else if (!input.refreshProfile || answer.origin === null) {
-      toDraft.push(field);
+  let priorCountries: Country[] = [];
+
+  for (const { field, answer } of fields) {
+    const isTarget = requested ? requested.has(field.key) : answer.origin === null;
+    let effectiveValue = answer.value;
+    if (isTarget && !(input.refreshProfile && answer.origin === "user")) {
+      const plan = planProfileAnswer(field, profile, { ...posting, priorCountries });
+      if (plan.kind === "decided") {
+        decided.set(field.key, plan.answer);
+        effectiveValue = plan.answer.value;
+      } else if (!input.refreshProfile || answer.origin === null) {
+        toDraft.push(field);
+      }
+    }
+    if (isLocationCountryField(field)) {
+      priorCountries = countriesFromAnsweredField(field, effectiveValue);
     }
   }
   const now = new Date().toISOString();

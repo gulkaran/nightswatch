@@ -11,12 +11,8 @@ function getHighlightClass(kind: KeywordMatchKind): string {
   switch (kind) {
     case "extracted":
       return "rounded-[3px] border border-info/30 bg-info-surface px-1 py-0.5 text-info-foreground";
-    case "matched":
-      return "rounded-[3px] border border-success/30 bg-success-surface px-1 py-0.5 text-success-foreground";
-    case "missing":
-      return "rounded-[3px] border border-error/30 bg-error-surface px-1 py-0.5 text-error-foreground";
-    case "stretch":
-      return "rounded-[3px] border border-warning/30 bg-warning-surface px-1 py-0.5 text-warning-foreground";
+    case "programmatic":
+      return "rounded-[3px] border border-info/25 bg-info-surface/65 px-1 py-0.5 text-info-foreground";
     default: {
       const _exhaustive: never = kind;
       return _exhaustive;
@@ -36,7 +32,11 @@ function HighlightedText({ segments }: { segments: HighlightSegment[] }) {
             data-keyword-kind={segment.matchKind}
             data-keyword-category={segment.category}
             data-keyword-importance={segment.importance}
-            title={`Keyword (${segment.matchKind} · ${segment.category} · ${segment.importance})`}
+            title={
+              segment.matchKind === "programmatic"
+                ? "Programmatic skill match"
+                : `${segment.category} · ${segment.importance}`
+            }
             className={getHighlightClass(segment.matchKind)}
           >
             {segment.text}
@@ -55,38 +55,7 @@ export function JobPostingSection() {
     [jobPosting.description, jobPosting.keywordSpans],
   );
 
-  const counts = useMemo(() => {
-    let matched = 0;
-    let missing = 0;
-    let stretch = 0;
-    for (const span of jobPosting.keywordSpans) {
-      switch (span.kind) {
-        case "extracted":
-          break;
-        case "matched":
-          matched += 1;
-          break;
-        case "missing":
-          missing += 1;
-          break;
-        case "stretch":
-          stretch += 1;
-          break;
-        default: {
-          const _exhaustive: never = span.kind;
-          void _exhaustive;
-        }
-      }
-    }
-    return {
-      total: jobPosting.keywordSpans.length,
-      matched,
-      stretch,
-      missing,
-    };
-  }, [jobPosting.keywordSpans]);
-
-  const keywordTooltipText = `Matched: ${counts.matched}\nStretch: ${counts.stretch}\nMissing: ${counts.missing}`;
+  const keywordCount = jobPosting.keywordSpans.length;
 
   return (
     <article className="space-y-6 py-2">
@@ -109,30 +78,11 @@ export function JobPostingSection() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground empty:hidden">
           <JobMetadata location={jobPosting.location} salaryRange={jobPosting.salaryRange} />
 
-          {counts.total > 0 ? (
-            <span className="group relative inline-flex" title={keywordTooltipText}>
-              <Badge variant="info" className="cursor-default">
-                <span className="tabular-nums">{counts.total}</span>{" "}
-                {counts.total === 1 ? "keyword" : "keywords"}
-              </Badge>
-              <span
-                role="tooltip"
-                className="dropdown-glass pointer-events-none absolute top-full left-0 z-30 mt-1.5 min-w-[132px] rounded-lg px-2.5 py-2 text-2xs leading-relaxed text-foreground opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100"
-              >
-                <span className="flex items-center justify-between gap-4">
-                  <span className="text-success-foreground">Matched</span>
-                  <span className="tabular-nums font-medium">{counts.matched}</span>
-                </span>
-                <span className="flex items-center justify-between gap-4">
-                  <span className="text-warning-foreground">Stretch</span>
-                  <span className="tabular-nums font-medium">{counts.stretch}</span>
-                </span>
-                <span className="flex items-center justify-between gap-4">
-                  <span className="text-error-foreground">Missing</span>
-                  <span className="tabular-nums font-medium">{counts.missing}</span>
-                </span>
-              </span>
-            </span>
+          {keywordCount > 0 ? (
+            <Badge variant="info" className="cursor-default">
+              <span className="tabular-nums">{keywordCount}</span>{" "}
+              {keywordCount === 1 ? "keyword" : "keywords"}
+            </Badge>
           ) : null}
         </div>
       </header>

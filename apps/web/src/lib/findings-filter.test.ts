@@ -172,6 +172,85 @@ describe("filterFindings and extractFilterFacets", () => {
     ).toEqual(["apple-1"]);
   });
 
+  it("consolidates country and city location variants and splits multi-location postings", () => {
+    const canadaFindings: Finding[] = [
+      makeFinding({ postingId: "c1", location: "Vancouver, BC, Canada" }),
+      makeFinding({ postingId: "c2", location: "Canada" }),
+      makeFinding({ postingId: "c3", location: "Burnaby, BC, Canada" }),
+      makeFinding({ postingId: "c4", location: "Bedford, Canada" }),
+      makeFinding({ postingId: "c5", location: "Toronto, Canada" }),
+      makeFinding({ postingId: "c6", location: "Toronto, Ontario, Canada" }),
+      makeFinding({ postingId: "c7", location: "Toronto, ON (Hybrid)" }),
+      makeFinding({
+        postingId: "c8",
+        location: "Austin, Texas, United States; Santa Clara, CA, United States; Toronto, Canada",
+      }),
+      makeFinding({ postingId: "c9", location: "Calgary, Canada" }),
+      makeFinding({ postingId: "u1", location: "San Francisco, California" }),
+      makeFinding({ postingId: "u2", location: "SF" }),
+    ];
+
+    const facets = extractFilterFacets(canadaFindings);
+    const byLabel = new Map(facets.locations.map((f) => [f.label, f]));
+
+    expect(byLabel.get("Canada")).toMatchObject({ count: 9, kind: "country" });
+    expect(byLabel.get("Toronto, ON, Canada")).toMatchObject({ count: 4, kind: "city" });
+    expect(byLabel.has("Toronto, Canada")).toBe(false);
+    expect(byLabel.has("Toronto, Ontario, Canada")).toBe(false);
+    expect(byLabel.get("San Francisco, CA, United States")).toMatchObject({
+      count: 2,
+      kind: "city",
+    });
+    expect(facets.locations.some((f) => f.label.includes(";"))).toBe(false);
+
+    expect(
+      filterFindings(canadaFindings, { ...EMPTY_FINDINGS_FILTER, locations: ["Canada"] }).map(
+        (f) => f.postingId,
+      ),
+    ).toEqual(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]);
+
+    expect(
+      filterFindings(canadaFindings, {
+        ...EMPTY_FINDINGS_FILTER,
+        locations: ["Toronto, ON, Canada"],
+      }).map((f) => f.postingId),
+    ).toEqual(["c5", "c6", "c7", "c8"]);
+
+    expect(
+      filterFindings(canadaFindings, {
+        ...EMPTY_FINDINGS_FILTER,
+        locations: ["United States"],
+      }).map((f) => f.postingId),
+    ).toEqual(["c8", "u1", "u2"]);
+  });
+
+  it("handles street addresses ending in CA and country-prefixed field regions cleanly", () => {
+    const edgeFindings: Finding[] = [
+      makeFinding({ postingId: "sd", location: "7540 Metropolitan Dr, San Diego, CA" }),
+      makeFinding({
+        postingId: "field",
+        location:
+          "Canada - Ontario Field; Canada - Newfoundland Field; United States - Minnesota Field; United States - Field",
+      }),
+    ];
+
+    const facets = extractFilterFacets(edgeFindings);
+    const labels = facets.locations.map((f) => f.label);
+
+    expect(labels).toContain("San Diego, CA, United States");
+    expect(labels).toContain("Ontario, Canada");
+    expect(labels).toContain("Newfoundland and Labrador, Canada");
+    expect(labels).toContain("Minnesota, United States");
+    expect(labels.some((label) => /^canada,/i.test(label) || /metropolitan/i.test(label))).toBe(
+      false,
+    );
+    expect(
+      filterFindings(edgeFindings, { ...EMPTY_FINDINGS_FILTER, locations: ["Canada"] }).map(
+        (f) => f.postingId,
+      ),
+    ).toEqual(["field"]);
+  });
+
   it("extracts facet counts and counts active filters", () => {
     const facets = extractFilterFacets(sample);
     expect(facets.companies.map((c) => [c.value, c.count])).toEqual([

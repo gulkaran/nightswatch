@@ -8,10 +8,8 @@ import {
 } from "@nightswatch/shared";
 
 const KIND_PRIORITY: Record<KeywordMatchKind, number> = {
-  matched: 0,
-  stretch: 1,
-  missing: 2,
-  extracted: 3,
+  extracted: 0,
+  programmatic: 1,
 };
 
 const IMPORTANCE_PRIORITY: Record<KeywordImportance, number> = {

@@ -28,6 +28,7 @@ export function candidates(db: AppDatabase) {
       status: applications.status,
       submittedAt: applications.submittedAt,
       company: jobPostings.company,
+      companyLogoUrl: jobPostings.companyLogoUrl,
       title: jobPostings.title,
       url: jobPostings.url,
     })
@@ -41,6 +42,7 @@ export function candidates(db: AppDatabase) {
         ? [
             {
               ...row,
+              postingUrl: row.url,
               submittedAt: row.submittedAt,
               status: ApplicationStatusSchema.parse(row.status),
               domain: deriveCompanyDomain(row.company, row.url),
@@ -77,7 +79,6 @@ export function gmailFeed(db: AppDatabase) {
       ...message,
       applicationId: event.applicationId,
       category: event.category,
-      needsReview: event.decision === "review" || !event.applicationId,
     }))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
   return GmailFeedSchema.parse({ messages, applications: candidates(db) });
@@ -163,8 +164,10 @@ export function reviewMessage(db: AppDatabase, bus: EventBus, id: string, review
   const previous = history(db, accountKey(db)).latest.get(id);
   if (!previous || previous.event.decision === "dismiss") return false;
   const app =
-    review.action === "link" ? candidates(db).find((a) => a.id === review.applicationId) : null;
-  if (review.action === "link" && !app) return false;
+    review.action === "link" && review.applicationId
+      ? candidates(db).find((a) => a.id === review.applicationId)
+      : null;
+  if (review.action === "link" && review.applicationId && !app) return false;
   record(db, bus, (tx) => {
     tx.insert(gmailEvents)
       .values({
@@ -221,14 +224,13 @@ export function ingest(db: AppDatabase, bus: EventBus, account: string, incoming
       );
       const draft = gmailAlert({ messageId, sender, subject, snippet, category }, app);
       if (draft) enqueue(tx, draft);
-      const review =
-        !app || category === "unknown" || category === "rejection" || category === "offer";
+      const automatic = Boolean(app) && category !== "unknown";
       tx.insert(gmailEvents)
         .values({
           messageId: id,
           applicationId: app?.id ?? null,
           category,
-          decision: review ? "review" : "automatic",
+          decision: automatic ? "automatic" : "review",
           priorStatus: app?.status ?? null,
           createdAt: new Date().toISOString(),
         })

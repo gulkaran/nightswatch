@@ -456,7 +456,7 @@ export type PipelineStage = z.infer<typeof PipelineStageSchema>;
 export const StageStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "skipped"]);
 export type StageStatus = z.infer<typeof StageStatusSchema>;
 
-export const KeywordMatchKindSchema = z.enum(["extracted", "matched", "missing", "stretch"]);
+export const KeywordMatchKindSchema = z.enum(["programmatic", "extracted"]);
 export type KeywordMatchKind = z.infer<typeof KeywordMatchKindSchema>;
 
 export const KeywordCategorySchema = z.enum([
@@ -703,6 +703,7 @@ export type EeoStatus = z.infer<typeof EeoStatusSchema>;
 export const CandidateDemographicsSchema = z.object({
   gender: EeoGenderSchema.default("unset"),
   ethnicity: EeoEthnicitySchema.default("unset"),
+  hispanicLatino: EeoStatusSchema.default("unset"),
   veteranStatus: EeoStatusSchema.default("unset"),
   disabilityStatus: EeoStatusSchema.default("unset"),
   lgbtqStatus: EeoStatusSchema.default("unset"),
@@ -772,7 +773,7 @@ export const CandidateProfileSchema = z.object({
   yearsExperience: z.number().min(0).max(65).default(0),
   salaryCurrency: SalaryCurrencySchema.default("USD"),
   citizenship: z.string().default(""),
-  workAuthorization: z.string().min(1),
+  workAuthorization: YesNoUnknownSchema.default("unknown"),
   authorizedCountries: z.array(z.string().min(1)).default([]),
   unauthorizedCountries: z.array(z.string().min(1)).default([]),
   sponsorshipNow: YesNoUnknownSchema.default("unknown"),

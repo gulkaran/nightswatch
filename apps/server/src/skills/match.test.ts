@@ -13,6 +13,7 @@ import {
   readCandidateSignals,
   readRelevancePercentiles,
   scoreFinding,
+  scoreResumeComparison,
   tagPendingPostings,
   titleExactness,
 } from "./match.js";
@@ -217,7 +218,7 @@ describe("tagging and relevance", () => {
           email: "test@example.com",
           location: "Remote",
           summary: "",
-          workAuthorization: "US",
+          workAuthorization: "yes",
           targetRolesJson: JSON.stringify(["Software Engineer"]),
           detailsJson: JSON.stringify({ skills: ["Go", "Apache Kafka"] }),
           updatedAt: "2026-12-11T00:00:00.000Z",
@@ -255,7 +256,7 @@ describe("tagging and relevance", () => {
           email: "test@example.com",
           location: "Remote",
           summary: "",
-          workAuthorization: "US",
+          workAuthorization: "yes",
           targetRolesJson: JSON.stringify(["Software Engineer"]),
           detailsJson: JSON.stringify({ skills: ["Go"] }),
           updatedAt: "2026-12-11T00:00:00.000Z",
@@ -344,6 +345,101 @@ describe("tagging and relevance", () => {
       expect(ran).toBe(true);
       expect(segmentsAfter).toBe(1);
       expect(optimizePostingFtsIfFragmented(handle.sqlite)).toBe(false);
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+describe("scoreResumeComparison", () => {
+  it("computes higher programmatic score after tailored resume adds required posting skills", () => {
+    const handle = openTestDatabase();
+    try {
+      insertPosting(handle, {
+        id: "job-compare",
+        title: "Backend Software Engineer",
+        description:
+          "Build distributed systems with Go, PostgreSQL, Kubernetes, Kafka, and Terraform on AWS.",
+      });
+      const baseResumeDoc = {
+        header: { name: "Alex", phone: "555-0100", email: "a@example.com" },
+        experience: [
+          {
+            id: "exp-1",
+            company: "Acme",
+            location: "Toronto",
+            roles: [
+              {
+                id: "role-1",
+                title: "Software Engineer",
+                dates: "2023 - Present",
+                bullets: [{ id: "b-1", text: "Built backend APIs in Go." }],
+              },
+            ],
+          },
+        ],
+        projects: [],
+        education: [],
+        skills: [{ id: "sk-1", category: "Languages", items: ["Go"] }],
+      };
+      const tailoredResumeDoc = {
+        ...baseResumeDoc,
+        experience: [
+          {
+            id: "exp-1",
+            company: "Acme",
+            location: "Toronto",
+            roles: [
+              {
+                id: "role-1",
+                title: "Software Engineer",
+                dates: "2023 - Present",
+                bullets: [
+                  {
+                    id: "b-1",
+                    text: "Built distributed systems in Go with PostgreSQL, Kafka, Kubernetes, and Terraform on AWS.",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        skills: [
+          {
+            id: "sk-1",
+            category: "Backend & Infra",
+            items: ["Go", "PostgreSQL", "Kafka", "Kubernetes", "Terraform", "AWS"],
+          },
+        ],
+      };
+
+      const comparison = scoreResumeComparison(handle.db, {
+        postingId: "job-compare",
+        company: "Acme",
+        title: "Backend Software Engineer",
+        skillTags: [
+          "go",
+          "postgresql",
+          "kubernetes",
+          "kafka",
+          "terraform",
+          "aws",
+          "distributed-systems",
+        ],
+        publishedAt: "2026-12-10T00:00:00.000Z",
+        discoveredAt: "2026-12-10T00:00:00.000Z",
+        targetRoles: ["Software Engineer"],
+        baseResumeDoc,
+        tailoredResumeDoc,
+        tailoredLatexSource: "",
+        nowMs: Date.parse("2026-12-11T00:00:00.000Z"),
+      });
+
+      expect(comparison).not.toBeNull();
+      expect(comparison?.after).toBeGreaterThan(comparison?.before ?? 0);
+      expect(comparison?.afterBreakdown.skills).toBeGreaterThan(
+        comparison?.beforeBreakdown.skills ?? 0,
+      );
     } finally {
       handle.close();
     }

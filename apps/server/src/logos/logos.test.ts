@@ -152,30 +152,86 @@ describe("GET /api/logos/:domain", () => {
     expect(web.calls).toEqual(["https://logos.hunter.io/acme.dev", "https://acme.dev/favicon.ico"]);
   });
 
+  it("falls back to HTML link rel=icon when /favicon.ico returns 404", async () => {
+    const web = fakeWeb((url) => {
+      if (url.hostname === "acme.dev" && url.pathname === "/") {
+        return new Response(
+          '<html><head><link rel="icon" type="image/png" href="/images/icon-32.png" /></head></html>',
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      }
+      if (url.hostname === "acme.dev" && url.pathname === "/images/icon-32.png") {
+        return image(FAVICON_ICO, "image/png");
+      }
+      return hunterMiss();
+    });
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    await expectImage(await getLogo("acme.dev"), FAVICON_ICO, "image/png");
+  });
+
+  it("resolves Ashby board logo and declared publicWebsite fallback without guessing unrelated domains", async () => {
+    const web = fakeWeb((url) => {
+      if (url.hostname === "jobs.ashbyhq.com" && url.pathname === "/Clera") {
+        return new Response(
+          '<html><script>{"logoSquareImageUrl":"https://app.ashbyhq.com/api/images/clera.png","publicWebsite":"https://getclera.com/"}</script></html>',
+          { status: 200, headers: { "content-type": "text/html" } },
+        );
+      }
+      if (url.hostname === "app.ashbyhq.com" && url.pathname === "/api/images/clera.png") {
+        return image(LOGO_DEV_PNG, "image/png");
+      }
+      if (url.hostname === "jobs.ashbyhq.com" && url.pathname === "/StartupLab") {
+        return new Response(
+          '<html><script>{"publicWebsite":"https://startuplab.ai/"}</script></html>',
+          { status: 200, headers: { "content-type": "text/html" } },
+        );
+      }
+      if (url.hostname === "startuplab.ai" && url.pathname === "/favicon.ico") {
+        return image(FAVICON_ICO, "image/x-icon");
+      }
+      return hunterMiss();
+    });
+    const { handle, getLogo } = createHarness(web.fetchImpl);
+    handle.sqlite
+      .prepare(
+        `INSERT INTO boards (id, source, board_token, company, company_logo_url, status, discovery_source, created_at, updated_at)
+         VALUES
+           ('board-ashby-clera', 'ashby', 'Clera', 'Clera', NULL, 'active', 'seed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+           ('board-ashby-startuplab', 'ashby', 'StartupLab', 'StartupLab', NULL, 'active', 'seed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`,
+      )
+      .run();
+
+    await expectImage(await getLogo("clera.com"), LOGO_DEV_PNG, "image/png");
+    await expectImage(await getLogo("startuplab.com"), FAVICON_ICO, "image/x-icon");
+    expect((await getLogo("unknowncorp.com")).status).toBe(404);
+    expect(web.calls.some((call) => call.includes("getunknowncorp.com"))).toBe(false);
+  });
+
   it("rejects responses that are not usable raster images and remembers the miss", async () => {
     const web = fakeWeb((url) => {
       if (url.hostname === "logos.hunter.io") {
-        return url.pathname === "/html.com"
+        return url.pathname === "/html.dev"
           ? new Response("<html></html>", { headers: { "content-type": "text/html" } })
           : image(Buffer.alloc(600 * 1024), "image/png");
       }
-      return url.hostname === "html.com"
+      return url.hostname === "html.dev"
         ? new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } })
         : image(Buffer.alloc(0), "image/x-icon");
     });
     const { getLogo } = createHarness(web.fetchImpl);
 
-    expect((await getLogo("html.com")).status).toBe(404);
-    expect((await getLogo("huge.com")).status).toBe(404);
+    expect((await getLogo("html.dev")).status).toBe(404);
+    expect((await getLogo("huge.dev")).status).toBe(404);
     expect(web.calls).toEqual([
-      "https://logos.hunter.io/html.com",
-      "https://html.com/favicon.ico",
-      "https://logos.hunter.io/huge.com",
-      "https://huge.com/favicon.ico",
+      "https://logos.hunter.io/html.dev",
+      "https://html.dev/favicon.ico",
+      "https://logos.hunter.io/huge.dev",
+      "https://huge.dev/favicon.ico",
     ]);
 
-    expect((await getLogo("html.com")).status).toBe(404);
-    expect((await getLogo("huge.com")).status).toBe(404);
+    expect((await getLogo("html.dev")).status).toBe(404);
+    expect((await getLogo("huge.dev")).status).toBe(404);
     expect(web.calls).toHaveLength(4);
   });
 
@@ -191,12 +247,12 @@ describe("GET /api/logos/:domain", () => {
 
     const miss = await getLogo("missing.dev");
     expect(miss.status).toBe(404);
-    expect(miss.headers.get("cache-control")).toBe("private, max-age=300");
+    expect(miss.headers.get("cache-control")).toBe("private, max-age=86400");
 
     const cachedMiss = await getLogo("missing.dev?v=hunter");
     expect(cachedMiss.status).toBe(404);
-    expect(cachedMiss.headers.get("cache-control")).toBe("private, max-age=300");
-    expect(web.calls).toHaveLength(2);
+    expect(cachedMiss.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(web.calls).toHaveLength(3);
 
     await saveLogoDevKey("pk_live_key");
     const staleMiss = await getLogo("missing.dev?v=hunter");
@@ -343,13 +399,14 @@ describe("createLogoService cache lifetimes", () => {
     const { service, web, advanceDays } = createService(() => hunterMiss());
 
     expect(await service.get(stripe)).toBeNull();
-    expect(web.calls).toHaveLength(2);
+    const firstLookupCalls = web.calls.length;
+    expect(firstLookupCalls).toBeGreaterThan(0);
     advanceDays(6);
     expect(await service.get(stripe)).toBeNull();
-    expect(web.calls).toHaveLength(2);
+    expect(web.calls).toHaveLength(firstLookupCalls);
 
     advanceDays(2);
     await service.get(stripe);
-    expect(web.calls).toHaveLength(4);
+    expect(web.calls).toHaveLength(firstLookupCalls * 2);
   });
 });
