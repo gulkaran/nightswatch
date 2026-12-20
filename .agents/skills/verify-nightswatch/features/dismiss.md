@@ -9,7 +9,7 @@
 - `dismiss-restore` restores postings through `POST /api/postings/restore` with `{"postingIds":[...]}` and returns the ones that were dismissed.
 - `dismiss-submitted` returns HTTP `409` with `status` for a posting whose application is `submitted` or later.
 - `dismiss-sse` emits `postings.dismissal_changed` with the posting IDs and `dismissedAt`, or `dismissedAt: null` on restore. Open tabs refetch Mission Control and any open canvas.
-- `dismiss-keeps-preparation` keeps a dismissed application's row, status, form fields, and tailored resume. It leaves **Needs Your Action** and the sidebar, appears under `GET /api/applications?bucket=closed`, and its canvas shows a **Dismissed** badge.
+- `dismiss-keeps-preparation` keeps a dismissed application's row, status, form fields, and tailored resume. It leaves **Needs Your Action**, appears under `GET /api/applications?bucket=closed`, and its canvas shows a **Dismissed** badge.
 - `dismiss-retention` deletes an expired dismissed posting with no application like any other, and keeps a dismissed posting that has an application row.
 - `dismiss-ui` shows button `Dismiss <title>` on each finding row, on hover, focus, or a touch screen, and the undo toast.
 

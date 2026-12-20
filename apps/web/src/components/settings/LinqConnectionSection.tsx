@@ -20,6 +20,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, Copy, Download, KeyRound, Save, Terminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
+import { LINQ_CONNECTION_HASH } from "./settingsPages";
 
 const tabs = [
   { id: "account", label: "Already have an account", icon: KeyRound },
@@ -260,7 +261,7 @@ export function LinqConnectionSection({
   const line = linq.senderPhoneNumber;
   const error = secret.error?.message ?? test.error?.message ?? linq.error;
   return (
-    <div id="linq-connection" tabIndex={-1} className="outline-none">
+    <div id={LINQ_CONNECTION_HASH} tabIndex={-1} className="outline-none">
       <SettingsSection title="Linq (iMessage)">
         <div className="px-4 py-3">
           <SegmentedTabs label="Linq setup" tabs={tabs} value={tab} onChange={setTab} />

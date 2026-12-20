@@ -23,7 +23,7 @@ The Answers view at `/apps/<id>/answers` shows every captured form field with a 
 
 ## How to get to it (user POV)
 
-- Open an application from Mission Control or the sidebar and click **Answers** in the **Application sections** navigation rail.
+- Open an application from Mission Control and click **Answers** in the **Application sections** navigation rail.
 - Navigate directly to `/apps/<id>/answers`.
 
 ## Driving it with control-nightswatch

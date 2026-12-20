@@ -11,7 +11,7 @@ A posting closes when a healthy board stops listing it for 48 hours, when its bo
 - `lifecycle-safety-nets` closes postings of boards that are gone (`board_gone`), unreachable for 30 days (`board_unreachable`), or empty for 30 days (`feed_empty`).
 - `lifecycle-retention` deletes closed postings past the retention window together with their `filtered` applications, and keeps postings with any other application. A dismissed posting expires like any other posting with no application, and a dismissed posting with an application row stays.
 - `lifecycle-restrict` refuses a raw `DELETE` of a posting that still has an application, through the `RESTRICT` foreign key.
-- `lifecycle-ui` shows the **Posting closed** badge, the **This posting is no longer available** state, and the retention field in **Settings > Job Discovery**.
+- `lifecycle-ui` shows the **Posting closed** badge, the **This posting is no longer available** state, and the retention field in **Candidate > Job Discovery**.
 
 ## How to get to it (user POV)
 
@@ -20,7 +20,7 @@ A posting closes when a healthy board stops listing it for 48 hours, when its bo
 - Call `GET /api/applications/<id>` and read `jobPosting.missingSince` and `jobPosting.closure`.
 - Call `PATCH /api/settings` with `deleteClosedPostingsAfterDays` (1 to 365).
 - Open `/apps/<id>` for an application whose posting is closed or deleted.
-- Open **Settings**, choose **Job Discovery**, and use the spinbutton `Remove closed postings after N days`, then click **Save rules**.
+- Open **Candidate > Job Discovery** from the sidebar, and use the spinbutton `Remove closed postings after N days`, then click **Save rules**.
 
 ## Driving it with control-nightswatch
 
@@ -40,7 +40,7 @@ The `active-autopilot` seed carries three lifecycle states. `app-airbnb-staff-in
 - **Retire, then reopen.** Run `PATCH /api/boards/board-greenhouse-stripe` with `{"status":"retired"}`. `select closed_reason, count(*) from job_postings where board_id='board-greenhouse-stripe' group by closed_reason` shows every live posting as `board_retired`. Note the `applications` and `trace_steps` counts. Set the board back to `active` and scan again. The response has `discoveredCount: 0`, `createdApplicationIds: []`, and `reopenedCount` equal to the number of `board_retired` rows. The `applications` and `trace_steps` counts are unchanged.
 - **Confirm the restrict foreign key.** Run `sqlite3 "$RUN_DIR/data/nightswatch.sqlite" "PRAGMA foreign_keys=ON; DELETE FROM job_postings WHERE id='job-airbnb-staff-infra';"`. SQLite prints `FOREIGN KEY constraint failed`, and the row is still there.
 - **Check the canvas states.** Open `$BASE_URL/apps/app-stripe-staff-fe`. The header shows a **Posting closed** badge, titled with the close date, beside the status badge. Open `$BASE_URL/apps/app-figma-ios-lead`. The page shows **This posting is no longer available** after one `404` request, with no retry.
-- **Save the setting from the UI.** Open **Settings > Job Discovery**, type `5` into `Remove closed postings after N days`, and click **Save rules**. `GET /api/settings` reports `deleteClosedPostingsAfterDays: 5`.
+- **Save the setting from the UI.** Open **Candidate > Job Discovery**, type `5` into `Remove closed postings after N days`, and click **Save rules**. `GET /api/settings` reports `deleteClosedPostingsAfterDays: 5`.
 
 - **Age a closure for retention.** On disposable manual-review with the default seven days, run this fixture setup before the [scoped scan](../SKILL.md#scope-a-scan). The dismissed design posting has no application. SQLite requires both closure columns to be set or both NULL. Backdating only `closed_at` violates the CHECK.
 

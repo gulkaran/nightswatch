@@ -1,6 +1,6 @@
 # Extension pairing and the engine API
 
-The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Settings > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
+The browser extension talks to Nightswatch through the engine API under `/api/extension/`. You pair a browser from **Automation > Connections > Browser extension**. The section shows a one-time code, valid for 10 minutes, and the extension trades it for its own long-lived token. SQLite stores only the token's SHA-256 hash, and you can revoke each paired browser from the same section. With its token, the extension checks that its pairing still holds. It matches the tab it is on to a stored posting. It drafts answers for form fields the page shows but Prepare never captured. It downloads the tailored resume PDF. It marks the application submitted with the value each field held. Every engine route except pairing needs the extension token, even in `local` auth mode. Only a `chrome-extension://` origin gets CORS headers. A request from any web page origin is refused with HTTP `403`.
 
 ## Sub-features
 
@@ -35,11 +35,11 @@ The browser extension talks to Nightswatch through the engine API under `/api/ex
   - Any status other than `needs_input` or `submitted` returns HTTP `409`. An unknown id returns `404`.
 - `ext-direct`: through a loopback proxy, the code, pair and status responses include the direct `engineUrl`. See the [connection and confirmation fixtures](./extension.md#connection-and-confirmation-fixtures) for the browser check.
 - `ext-receipt`: a submitted request accepts `reports: []` and an optional `confirmationUrl`. SQLite stores its normalized URL without tracking parameters or fragments. A tab without a posting ID can match the stored receipt.
-- `ext-settings`: the **Browser extension** section in **Settings > Connections** shows the code, polls the list every 2 seconds while the code is showing, and hides the code once a new browser pairs or the code expires. Each paired browser gets a row reading `Paired <when>. Last used <when>.` with a **Revoke** button.
+- `ext-settings`: the **Browser extension** section in **Automation > Connections** shows the code, polls the list every 2 seconds while the code is showing, and hides the code once a new browser pairs or the code expires. Each paired browser gets a row reading `Paired <when>. Last used <when>.` with a **Revoke** button.
 
 ## How to get to it (user POV)
 
-- Open **Settings** from the sidebar dock and choose **Connections**. In **Browser extension**, click **Pair extension**. The code shows in `output` `Pairing code` with buttons **Copy pairing code** and **New code**. Each paired browser has a button named `Revoke <deviceName>`.
+- Open **Automation > Connections** from the sidebar. In **Browser extension**, click **Pair extension**. The code shows in `output` `Pairing code` with buttons **Copy pairing code** and **New code**. Each paired browser has a button named `Revoke <deviceName>`.
 - The extension in `apps/extension` calls these routes. Its recipe is `./extension.md`. Drive the routes directly with curl and an `Origin: chrome-extension://<32 letters a-p>` header.
 
 ## Driving it with control-nightswatch
@@ -60,7 +60,7 @@ The `manual-review` seed holds these applications:
 
 Steps:
 
-- **Show a code in Settings.** In the browser, open **Settings > Connections** and click **Pair extension**. Read the code from `output` `Pairing code`, and save a screenshot plus `ariaSnapshot()` of dialog `Settings`.
+- **Show a code in Settings.** In the browser, open **Automation > Connections** and click **Pair extension**. Read the code from `output` `Pairing code`, and save a screenshot plus `ariaSnapshot()` of the `main` region.
 - **Pair.** Run `curl -sS -i -X POST -H "Origin: $ORIGIN" -H "Content-Type: application/json" -d '{"code":"<code>","deviceName":"Chrome on verify"}' "$BASE_URL/api/extension/pair"`.
   - The response is HTTP `201` with `token` (`nwx_...`) and an `access-control-allow-origin` header that echoes `$ORIGIN`.
   - Within 2 seconds, the open Settings page hides the code and shows a row with button `Revoke Chrome on verify`.
@@ -94,7 +94,7 @@ Steps:
 - **Mark submitted.** Under `sse-probe`, POST `{"reports":[...]}` to `/api/extension/applications/app-acme-senior-swe/submitted`. Build the reports from the application's `fields`, add a page-only field such as `wd-pronouns`, and give `wd-why-acme` a different `observed` in the last report. End with a review-step report that lists every field as `missing` with `observed: null`.
   - The probe captures `application.updated` with `status: "submitted"`.
   - The re-read of `GET /api/applications/app-acme-senior-swe` shows `readOnly: true`, the last rendered value for `wd-why-acme` despite the review step, and `wd-pronouns` stored as a page field.
-  - `GET /api/mission-control` lists the app under `submitted`, and the sidebar drops it from Needs Your Input.
+  - `GET /api/mission-control` lists the app under `submitted`, and Mission Control drops it from **Needs Your Action**.
   - `PATCH .../fields/wd-why-acme` now returns HTTP `409`. Repeating the submit returns `200` with the same `submittedAt`.
 - **Show the guard.** Run each request and check the result.
   - `-H "Origin: https://careers.example.com"` with a valid token returns HTTP `403` with no `access-control-allow-origin`, on both `POST` and `OPTIONS`. `-H "Origin: $BASE_URL"` returns `403` too.

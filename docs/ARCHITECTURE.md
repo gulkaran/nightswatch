@@ -82,7 +82,7 @@ Board health follows one rule set, implemented in `apps/server/src/boards/health
 
 ## Common Crawl board harvester
 
-The harvester grows `boards` with live multi-tenant ATS boards found in Common Crawl's URL index. Common Crawl publishes monthly, so the harvester runs on demand from `pnpm run boards:harvest` or **Settings > Connections**, never inside the poll loop.
+The harvester grows `boards` with live multi-tenant ATS boards found in Common Crawl's URL index. Common Crawl publishes monthly, so the harvester runs on demand from `pnpm run boards:harvest` or **Automation > Connections**, never inside the poll loop.
 
 A harvest runs these steps for each source in turn.
 

@@ -1,59 +1,23 @@
+import { SETTINGS_PAGE_GROUPS } from "@/components/settings/settingsPages";
 import { fetchMissionControl, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { attentionSnapshot } from "@/lib/desktop";
-import type { ApplicationSummary } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import { ApplicationCardRow, ApplicationCompactRow } from "./ApplicationRow";
+import { useRouterState } from "@tanstack/react-router";
+import { ChartNoAxesColumn, LayoutGrid, Mail, Send } from "lucide-react";
+import { useEffect, useState } from "react";
 import { SidebarDock } from "./SidebarDock";
-import { SidebarGroup, SidebarList } from "./SidebarGroup";
 import { SidebarHeader } from "./SidebarHeader";
+import { SidebarNavCount, SidebarNavGroup, SidebarNavItem, SidebarNavSubItem } from "./SidebarNav";
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
-import {
-  EMPTY_SIDEBAR_FILTERS,
-  type SidebarFilterState,
-  SidebarSearch,
-  type SidebarStatusFacet,
-  countActiveSidebarFilters,
-} from "./SidebarSearch";
 
 const COLLAPSED_WIDTH = 56;
 
-export function matchesSidebarCriteria(
-  app: Pick<ApplicationSummary, "company" | "title" | "source">,
-  query: string,
-  filters: SidebarFilterState,
-  bucketStatus: SidebarStatusFacet,
-): boolean {
-  if (filters.statuses.length > 0 && !filters.statuses.includes(bucketStatus)) {
-    return false;
-  }
-  if (filters.source.length > 0 && !filters.source.includes(app.source)) {
-    return false;
-  }
-  if (filters.companies.length > 0 && !filters.companies.includes(app.company)) {
-    return false;
-  }
-  if (query.length > 0) {
-    const haystack = `${app.company} ${app.title} ${app.source}`.toLowerCase();
-    return haystack.includes(query);
-  }
-  return true;
-}
-
-export function AppSidebar({
-  onOpenSettings,
-}: {
-  onOpenSettings?: () => void;
-} = {}) {
+export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const navigate = useNavigate();
-  const gmailActive = pathname === "/gmail";
-  const usageActive = pathname === "/usage";
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
-    if (!usageActive && !gmailActive) return;
+    if (pathname === "/" || pathname.startsWith("/apps/")) return;
     const narrow = window.matchMedia("(max-width: 640px)");
     const collapseIfNarrow = () => {
       if (narrow.matches) setCollapsed(true);
@@ -61,56 +25,22 @@ export function AppSidebar({
     collapseIfNarrow();
     narrow.addEventListener("change", collapseIfNarrow);
     return () => narrow.removeEventListener("change", collapseIfNarrow);
-  }, [usageActive, gmailActive]);
+  }, [pathname]);
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
-  const [searchTerm, setSearchTerm] = useState("");
-  const [filters, setFilters] = useState<SidebarFilterState>(EMPTY_SIDEBAR_FILTERS);
 
   const missionQuery = useQuery({
     queryKey: queryKeys.missionControl,
     queryFn: () => fetchMissionControl(),
   });
 
-  const allNeedsInput = missionQuery.data?.needsInput;
+  const needsInput = missionQuery.data?.needsInput;
   useEffect(() => {
-    if (allNeedsInput) window.nightswatchDesktop?.setAttention(attentionSnapshot(allNeedsInput));
-  }, [allNeedsInput]);
+    if (needsInput) window.nightswatchDesktop?.setAttention(attentionSnapshot(needsInput));
+  }, [needsInput]);
 
-  const availableCompanies = useMemo(() => {
-    const data = missionQuery.data;
-    if (!data) {
-      return [];
-    }
-    const set = new Set<string>();
-    for (const app of [...data.needsInput, ...data.working, ...data.submitted]) {
-      set.add(app.company);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [missionQuery.data]);
-
-  const normalizedQuery = searchTerm.trim().toLowerCase();
-  const hasActiveFilter = normalizedQuery.length > 0 || countActiveSidebarFilters(filters) > 0;
-
-  const { needsInput, working, submitted } = useMemo(() => {
-    const data = missionQuery.data;
-    return {
-      needsInput: (data?.needsInput ?? []).filter((app) =>
-        matchesSidebarCriteria(app, normalizedQuery, filters, "needs_input"),
-      ),
-      working: (data?.working ?? []).filter((app) =>
-        matchesSidebarCriteria(app, normalizedQuery, filters, "working"),
-      ),
-      submitted: (data?.submitted ?? []).filter((app) =>
-        matchesSidebarCriteria(app, normalizedQuery, filters, "submitted"),
-      ),
-    };
-  }, [missionQuery.data, normalizedQuery, filters]);
-
-  const activeAppId = useMemo(() => {
-    const match = /^\/apps\/([^/]+)/.exec(pathname);
-    return match?.[1] ? decodeURIComponent(match[1]) : null;
-  }, [pathname]);
+  const needsInputCount = needsInput?.length ?? 0;
+  const submittedCount = missionQuery.data?.submitted.length ?? 0;
 
   return (
     <aside
@@ -124,76 +54,74 @@ export function AppSidebar({
     >
       <SidebarHeader collapsed={collapsed} onToggle={() => setCollapsed((prev) => !prev)} />
 
-      {collapsed ? (
-        <div className="flex-1" />
-      ) : (
-        <>
-          <div className="pt-1 pb-2">
-            <SidebarSearch
-              value={searchTerm}
-              onChange={setSearchTerm}
-              filters={filters}
-              onFiltersChange={setFilters}
-              availableCompanies={availableCompanies}
-            />
-          </div>
+      <nav
+        aria-label="Primary"
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pt-1 pb-2",
+          collapsed ? "items-center px-0" : "px-2",
+        )}
+      >
+        <div className={cn("flex flex-col gap-0.5", collapsed && "items-center")}>
+          <SidebarNavItem
+            to="/"
+            icon={LayoutGrid}
+            label="Mission Control"
+            active={pathname === "/"}
+            collapsed={collapsed}
+            trailing={
+              needsInputCount > 0 ? (
+                <SidebarNavCount value={needsInputCount} tone="attention" />
+              ) : undefined
+            }
+          />
+          <SidebarNavItem
+            to="/submitted"
+            icon={Send}
+            label="Submitted"
+            active={pathname === "/submitted"}
+            collapsed={collapsed}
+            trailing={submittedCount > 0 ? <SidebarNavCount value={submittedCount} /> : undefined}
+          />
+          <SidebarNavItem
+            to="/gmail"
+            icon={Mail}
+            label="Gmail"
+            active={pathname === "/gmail"}
+            collapsed={collapsed}
+          />
+          <SidebarNavItem
+            to="/usage"
+            icon={ChartNoAxesColumn}
+            label="Usage"
+            active={pathname === "/usage"}
+            collapsed={collapsed}
+          />
+        </div>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2">
-            <section aria-label="Needs your input">
-              {needsInput.length > 0 ? (
-                <SidebarList>
-                  {needsInput.map((app) => (
-                    <ApplicationCardRow
-                      key={app.id}
-                      application={app}
-                      active={activeAppId === app.id}
-                    />
-                  ))}
-                </SidebarList>
-              ) : hasActiveFilter ? (
-                <p className="px-2.5 py-1.5 text-xs text-sidebar-muted-foreground">
-                  No matching applications
-                </p>
-              ) : null}
-            </section>
+        <div className={cn("flex flex-col gap-1", collapsed && "items-center gap-0.5")}>
+          {SETTINGS_PAGE_GROUPS.map((group) => (
+            <SidebarNavGroup
+              key={group.id}
+              label={group.label}
+              icon={group.icon}
+              collapsed={collapsed}
+              active={group.pages.some((page) => page.to === pathname)}
+              firstPage={group.pages[0]?.to ?? "/"}
+            >
+              {group.pages.map((page) => (
+                <SidebarNavSubItem
+                  key={page.id}
+                  to={page.to}
+                  label={page.label}
+                  active={page.to === pathname}
+                />
+              ))}
+            </SidebarNavGroup>
+          ))}
+        </div>
+      </nav>
 
-            <div className="mt-auto flex flex-col gap-1">
-              <SidebarGroup label="Working" ariaLabel="Working applications" count={working.length}>
-                {working.map((app) => (
-                  <ApplicationCardRow
-                    key={app.id}
-                    application={app}
-                    active={activeAppId === app.id}
-                  />
-                ))}
-              </SidebarGroup>
-              <SidebarGroup
-                label="Submitted"
-                ariaLabel="Submitted applications"
-                count={submitted.length}
-                defaultOpen={false}
-              >
-                {submitted.map((app) => (
-                  <ApplicationCompactRow
-                    key={app.id}
-                    application={app}
-                    active={activeAppId === app.id}
-                  />
-                ))}
-              </SidebarGroup>
-            </div>
-          </div>
-        </>
-      )}
-
-      <SidebarDock
-        collapsed={collapsed}
-        onOpenSettings={onOpenSettings}
-        gmailActive={gmailActive}
-        onOpenGmail={() => void navigate({ to: "/gmail" })}
-        usageActive={usageActive}
-        onOpenUsage={() => void navigate({ to: "/usage" })}
-      />
+      <SidebarDock collapsed={collapsed} onOpenSettings={onOpenSettings} />
 
       {collapsed ? null : (
         <SidebarResizeHandle

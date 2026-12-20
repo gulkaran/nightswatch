@@ -13,7 +13,7 @@ The application canvas displays one job application across three routes (`/apps/
 ## How to get to it (user POV)
 
 - Click a row under **Needs Your Action** or **Recent Findings** on Mission Control (`/`). A finding with no application gets one on click.
-- Click an application link in the left sidebar under **Needs your input**, **Working applications**, or **Submitted applications**.
+- Click an application row on Mission Control under **Needs Your Action** or **Working**, or on `/submitted`.
 - Navigate directly to `/apps/<id>`, `/apps/<id>/resume`, or `/apps/<id>/answers`.
 
 ## Driving it with control-nightswatch

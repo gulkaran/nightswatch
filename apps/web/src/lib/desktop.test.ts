@@ -1,4 +1,3 @@
-import { matchesSidebarCriteria } from "@/components/sidebar/AppSidebar";
 import { expect, it } from "vitest";
 import { attentionSnapshot } from "./desktop";
 
@@ -21,29 +20,4 @@ it("counts assisted postings and blockers without calling them ready", () => {
       { ...application, id: "missing", needsInputReason: "unresolved_fields" },
     ]),
   ).toEqual({ count: 5, ready: [{ id: "ramp", company: "Ramp", title: "Engineer" }] });
-});
-
-it("includes ready rows hidden by the sidebar company filter", () => {
-  const needsInput = [
-    application,
-    {
-      ...application,
-      id: "other",
-      company: "Other",
-      needsInputReason: "unresolved_fields" as const,
-    },
-  ];
-  const visible = needsInput.filter((app) =>
-    matchesSidebarCriteria(
-      app,
-      "",
-      { companies: ["Other"], statuses: [], source: [] },
-      "needs_input",
-    ),
-  );
-  expect(visible.map((app) => app.id)).toEqual(["other"]);
-  expect(attentionSnapshot(needsInput)).toEqual({
-    count: 2,
-    ready: [{ id: "ramp", company: "Ramp", title: "Engineer" }],
-  });
 });

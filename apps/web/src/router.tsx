@@ -1,7 +1,10 @@
 import { AppShell } from "@/components/AppShell";
+import { SETTINGS_PAGE_PATHS, type SettingsPageId } from "@/components/settings/settingsPages";
 import { ApplicationLayout } from "@/routes/ApplicationLayout";
 import { GmailPage } from "@/routes/GmailPage";
 import { MissionControlPage } from "@/routes/MissionControlPage";
+import { SettingsSectionPage } from "@/routes/SettingsSectionPage";
+import { SubmittedPage } from "@/routes/SubmittedPage";
 import { UsagePage } from "@/routes/UsagePage";
 import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 
@@ -33,6 +36,32 @@ const usageRoute = createRoute({
   component: UsagePage,
 });
 
+const submittedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/submitted",
+  component: SubmittedPage,
+});
+
+function settingsRoute<Id extends SettingsPageId>(pageId: Id) {
+  return createRoute({
+    getParentRoute: () => rootRoute,
+    path: SETTINGS_PAGE_PATHS[pageId],
+    component: function SettingsRouteComponent() {
+      return <SettingsSectionPage pageId={pageId} />;
+    },
+  });
+}
+
+const settingsRoutes = [
+  settingsRoute("profile"),
+  settingsRoute("discovery"),
+  settingsRoute("providers"),
+  settingsRoute("model_routing"),
+  settingsRoute("prompts"),
+  settingsRoute("schedules"),
+  settingsRoute("connections"),
+] as const;
+
 const applicationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/apps/$id",
@@ -61,6 +90,8 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   usageRoute,
   gmailRoute,
+  submittedRoute,
+  ...settingsRoutes,
   applicationRoute.addChildren([
     applicationPostingRoute,
     applicationResumeRoute,

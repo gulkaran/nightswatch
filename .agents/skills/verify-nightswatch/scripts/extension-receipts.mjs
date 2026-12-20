@@ -106,8 +106,8 @@ async function pair() {
   const app = await context.newPage();
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: proxyUrl });
   await app.goto(proxyUrl);
-  for (const label of ["Settings", "Connections", "Pair extension"])
-    await button(app, label).click();
+  await app.getByRole("link", { name: "Connections", exact: true }).click();
+  await button(app, "Pair extension").click();
   const address = app.getByRole("status", { name: "Nightswatch address" });
   assert.equal(await address.innerText(), baseUrl);
   const code = await app.getByRole("status", { name: "Pairing code" }).innerText();
@@ -116,7 +116,7 @@ async function pair() {
   assert.equal(await app.evaluate(() => navigator.clipboard.readText()), baseUrl);
   await address.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await app.mouse.move(0, 0);
-  const dialog = app.getByRole("dialog", { name: "Settings" });
+  const dialog = app.getByRole("main");
   fs.writeFileSync(path.join(out, "settings.yml"), await dialog.ariaSnapshot());
   const section = dialog
     .locator("section")

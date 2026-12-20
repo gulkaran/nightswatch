@@ -77,8 +77,7 @@ try {
     page.on("request", (request) => {
       if (request.url() === url && request.method() === "PUT") writes.push(request.postDataJSON());
     });
-    await button("Settings").click();
-    await role("navigation", "Settings sections").getByRole("button", { name: "Prompts" }).click();
+    await role("link", "Prompts").click();
     await button("Raven Assistant").click();
     const draft = "You are Raven. Reply in one sentence.";
     const editor = role("textbox", "Raven Assistant system prompt");
@@ -132,12 +131,7 @@ try {
       throw new Error("Raven prompt did not reset");
   } else if (action === "autosave") {
     if (scenario !== "manual-review") throw new Error("Autosave requires manual-review");
-    const profile = async () => {
-      await button("Settings").click();
-      await role("navigation", "Settings sections")
-        .getByRole("button", { name: "Profile", exact: true })
-        .click();
-    };
+    const profile = () => role("link", "Profile").click();
     await profile();
     await button("Add education").click();
     const address = role("textbox", "Street address");
@@ -152,8 +146,8 @@ try {
     const flushed = page.waitForResponse(
       (r) => r.url() === `${baseUrl}/api/settings/profile` && r.request().method() === "PATCH",
     );
-    await button("Close settings").click();
-    if (!(await flushed).ok()) throw new Error("Close failed to flush profile");
+    await page.getByRole("link", { name: /^Mission Control/ }).click();
+    if (!(await flushed).ok()) throw new Error("Leaving the page failed to flush profile");
     await page.reload();
     await profile();
     if (
@@ -162,10 +156,14 @@ try {
     )
       throw new Error("Profile changes lost");
   } else if (action === "settings") {
-    await button("Settings").click();
-    await role("navigation", "Settings sections")
-      .getByRole("button", { name, exact: true })
-      .click();
+    if (["General", "Appearance", "Notifications"].includes(name)) {
+      await button("Settings").click();
+      await role("navigation", "Settings sections")
+        .getByRole("button", { name, exact: true })
+        .click();
+    } else {
+      await role("link", name).click();
+    }
     if (toggle === "Auto Prepare") {
       const control = role("switch", toggle);
       if (await control.isChecked()) throw new Error("Start with Auto Prepare off");
@@ -177,13 +175,12 @@ try {
   } else if (action === "sections") {
     const main = page.getByRole("main");
     const needs = main.getByRole("button", { name: /^Needs Your Action 3$/ });
-    const submitted = main.getByRole("button", { name: /^Submitted 1$/ });
     const application = main.getByRole("link", { name: /Design Engineer.*Vercel/ });
     const findings = role("textbox", "Search recent findings");
     await needs.waitFor();
     if (
       (await needs.getAttribute("aria-expanded")) !== "true" ||
-      (await submitted.getAttribute("aria-expanded")) !== "false" ||
+      (await main.getByRole("button", { name: /^Submitted\b/ }).count()) !== 0 ||
       (await application.count()) !== 0
     )
       throw new Error("Unexpected initial sections");
@@ -192,12 +189,12 @@ try {
     await needs.press("Enter");
     if ((await needs.getAttribute("aria-expanded")) !== "false")
       throw new Error("Action list stayed open");
-    await submitted.click();
+    await page.getByRole("link", { name: /^Submitted/ }).click();
+    await page.waitForURL(`${baseUrl}/submitted`);
     await application.hover();
     if (await main.getByRole("button", { name: "Dismiss Design Engineer", exact: true }).count())
       throw new Error("Submitted application can be dismissed");
-    await findings.waitFor();
-    await capture("expanded");
+    await capture("submitted");
     await application.click();
     await page.waitForURL(`${baseUrl}/apps/app-vercel-design-eng`);
     await page.getByRole("button", { name: /^Trace\b/ }).waitFor();

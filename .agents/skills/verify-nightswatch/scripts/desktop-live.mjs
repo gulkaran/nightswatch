@@ -131,10 +131,6 @@ try {
   await expectMain(({ app }) => app.dock.getBadge() === "3");
   assert.equal(await app.evaluate(() => globalThis.alerts.length), 0);
   assert.equal(await update(page).count(), 0);
-  await page.getByRole("searchbox", { name: "Search applications" }).fill("zzznomatches");
-  await page.getByText("No matching applications").first().waitFor();
-  await capture(page, "filtered");
-  assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), "3");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await expectMain(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isVisible());
   const url = `${baseUrl}/api/applications/app-ramp-senior-fe`;
@@ -237,7 +233,7 @@ try {
     await download.click();
     await unsigned.getByRole("button", { name: "Toggle sidebar" }).click();
     await unsigned
-      .getByRole("searchbox", { name: "Search applications" })
+      .getByRole("button", { name: "Candidate", exact: true })
       .waitFor({ state: name === "github" ? "hidden" : "visible" });
   }
   assert.deepEqual(await app.evaluate(() => globalThis.opened), [dmg, dmg]);
@@ -282,7 +278,7 @@ try {
   assert.equal(await button.innerText(), "Update");
   await capture(local, "ready");
   await local.getByRole("button", { name: "Toggle sidebar" }).click();
-  await local.getByRole("searchbox", { name: "Search applications" }).waitFor({ state: "hidden" });
+  await local.getByRole("button", { name: "Candidate", exact: true }).waitFor({ state: "hidden" });
   assert.equal(await button.innerText(), "");
   await capture(local, "collapsed");
   await button.click();

@@ -5,9 +5,9 @@ import {
   FindingsFilterButton,
   FindingsSortControls,
 } from "@/components/mission-control/FindingsFilterBar";
-import { describeApplicationStatus } from "@/components/sidebar/ApplicationRow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { describeApplicationStatus } from "@/lib/application-status";
 import { cn } from "@/lib/cn";
 import {
   EMPTY_FINDINGS_FILTER,
@@ -143,19 +143,18 @@ function SubmitSlot({ item }: { item: ApplicationSummary }) {
   );
 }
 
+const SECTION_TITLES = { needsInput: "Needs Your Action", working: "Working" } as const;
+
 type ApplicationSectionProps = { items: readonly ApplicationSummary[] } & (
   | { kind: "needsInput"; onDismiss: (item: ApplicationSummary) => void }
-  | { kind: "submitted"; onDismiss?: never }
+  | { kind: "working"; onDismiss?: never }
 );
 
+/** Collapsible Mission Control section around an {@link ApplicationList}. */
 export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectionProps) {
   const needsAction = kind === "needsInput";
-  const [open, setOpen] = useState(needsAction);
+  const [open, setOpen] = useState(true);
   const contentId = useId();
-  const sortedItems = useMemo(
-    () => [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [items],
-  );
 
   return (
     <section>
@@ -167,7 +166,7 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
           onClick={() => setOpen((prev) => !prev)}
           className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {needsAction ? "Needs Your Action" : "Submitted"}
+          {SECTION_TITLES[kind]}
           <Badge variant={needsAction && items.length > 0 ? "stretch" : "secondary"}>
             <span className="tabular-nums">{items.length}</span>
           </Badge>
@@ -190,71 +189,96 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
         )}
       >
         <div className="overflow-hidden">
-          <ul className="mt-2.5 space-y-0.5 empty:hidden">
-            {sortedItems.map((item) => {
-              const showSubmit = needsAction && nextApplicationAction(item) === "submit";
-              return (
-                <li key={item.id} className={GHOST_ROW_CLASS}>
-                  <Link
-                    to="/apps/$id"
-                    params={{ id: item.id }}
-                    className={cn(ROW_MAIN_LINK_CLASS, "focus-visible:ring-inset")}
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <CompanyAvatar
-                        company={item.company}
-                        logoUrl={item.companyLogoUrl}
-                        className="h-7 w-7 shrink-0 rounded-lg text-xs"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium text-foreground">
-                          {item.title}
-                        </div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          <span>{item.company}</span>
-                          <span className="mx-1.5 opacity-50">·</span>
-                          <span>
-                            {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className={cn(
-                        "flex shrink-0 items-center gap-2.5",
-                        showSubmit &&
-                          "transition-opacity duration-100 ease-out group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
-                      )}
-                    >
-                      <Badge variant={STATUS_VARIANTS[item.status]}>
-                        {STATUS_LABELS[item.status]}
-                      </Badge>
-                      <ScoreBadge score={item.matchScore} />
-                      <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
-                        {formatRelativeTime(item.updatedAt)}
-                      </span>
-                      {!needsAction && (
-                        <ArrowUpRight
-                          aria-hidden="true"
-                          className="ml-2 mr-1.5 h-4 w-4 text-icon-muted group-hover/row:text-foreground group-focus-within/row:text-foreground motion-safe:transition-transform motion-safe:duration-100 motion-safe:ease-out motion-safe:group-hover/row:translate-x-0.5 motion-safe:group-hover/row:-translate-y-0.5 motion-safe:group-focus-within/row:translate-x-0.5 motion-safe:group-focus-within/row:-translate-y-0.5"
-                        />
-                      )}
-                    </div>
-                  </Link>
-                  {showSubmit ? <SubmitSlot item={item} /> : null}
-                  {onDismiss && (
-                    <DismissRowButton
-                      label={`Dismiss ${item.title}`}
-                      onClick={() => onDismiss(item)}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          <ApplicationList
+            items={items}
+            needsAction={needsAction}
+            onDismiss={onDismiss}
+            className="mt-2.5"
+          />
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * Application rows, newest update first. Each row links to its application. Rows that need
+ * action reveal their next step on hover; the rest show an arrow.
+ */
+export function ApplicationList({
+  items,
+  needsAction = false,
+  onDismiss,
+  className,
+}: {
+  items: readonly ApplicationSummary[];
+  needsAction?: boolean;
+  onDismiss?: (item: ApplicationSummary) => void;
+  className?: string;
+}) {
+  const sortedItems = useMemo(
+    () => [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [items],
+  );
+
+  return (
+    <ul className={cn("space-y-0.5 empty:hidden", className)}>
+      {sortedItems.map((item) => {
+        const showSubmit = needsAction && nextApplicationAction(item) === "submit";
+        return (
+          <li key={item.id} className={GHOST_ROW_CLASS}>
+            <Link
+              to="/apps/$id"
+              params={{ id: item.id }}
+              className={cn(ROW_MAIN_LINK_CLASS, "focus-visible:ring-inset")}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <CompanyAvatar
+                  company={item.company}
+                  logoUrl={item.companyLogoUrl}
+                  className="h-7 w-7 shrink-0 rounded-lg text-xs"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-medium text-foreground">
+                    {item.title}
+                  </div>
+                  <div className="truncate text-xs text-muted-foreground">
+                    <span>{item.company}</span>
+                    <span className="mx-1.5 opacity-50">·</span>
+                    <span>
+                      {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div
+                className={cn(
+                  "flex shrink-0 items-center gap-2.5",
+                  showSubmit &&
+                    "transition-opacity duration-100 ease-out group-focus-within/row:opacity-0 group-hover/row:opacity-0 pointer-coarse:opacity-0",
+                )}
+              >
+                <Badge variant={STATUS_VARIANTS[item.status]}>{STATUS_LABELS[item.status]}</Badge>
+                <ScoreBadge score={item.matchScore} />
+                <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
+                  {formatRelativeTime(item.updatedAt)}
+                </span>
+                {!needsAction && (
+                  <ArrowUpRight
+                    aria-hidden="true"
+                    className="ml-2 mr-1.5 h-4 w-4 text-icon-muted group-hover/row:text-foreground group-focus-within/row:text-foreground motion-safe:transition-transform motion-safe:duration-100 motion-safe:ease-out motion-safe:group-hover/row:translate-x-0.5 motion-safe:group-hover/row:-translate-y-0.5 motion-safe:group-focus-within/row:translate-x-0.5 motion-safe:group-focus-within/row:-translate-y-0.5"
+                  />
+                )}
+              </div>
+            </Link>
+            {showSubmit ? <SubmitSlot item={item} /> : null}
+            {onDismiss && (
+              <DismissRowButton label={`Dismiss ${item.title}`} onClick={() => onDismiss(item)} />
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

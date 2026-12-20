@@ -36,7 +36,7 @@ Prepare never submits anything.
 - `prepare-auto`: a poll after first sync queues each new passing posting while Auto Prepare is on and reports them in `queuedPrepareIds`. With Auto Prepare off, nothing is queued.
 - `prepare-ui` shows the job state in two places:
   - The canvas **Application context** card has button **Prepare** or **Prepare again**, with the last error.
-  - The sidebar **Working** group shows **Queued to prepare**, then the running stage (such as **Tailoring resume**), or **Prepare failed**.
+  - The Mission Control **Working** section shows **Queued to prepare**, then the running stage (such as **Tailoring resume**), or **Prepare failed**.
 
 ## How to get to it (user POV)
 
@@ -87,7 +87,7 @@ Steps:
   - With `autoPrepare: false`, `POST /api/scan` reports `discoveredCount: 3`, `passedCount: 3`, `createdApplicationIds: []`, and `queuedPrepareIds: []`. `select count(*) from prepare_jobs` prints `0`.
   - Delete three postings from another board, then run `PATCH /api/settings` with `{"autoPrepare":true}`. Scan again with the scan as an `sse-probe` trigger.
   - `queuedPrepareIds` lists three ids, and the probe shows an `application.updated` frame for each.
-  - `GET /api/mission-control`, read right after, shows two of the ids with `prepareStatus: "running"` and one with `"queued"`. All three then fail at `extract_keywords` with `CLI binary "<provider>" is not installed`, and the sidebar reads **Prepare failed**.
+  - `GET /api/mission-control`, read right after, shows two of the ids with `prepareStatus: "running"` and one with `"queued"`. All three then fail at `extract_keywords` with `CLI binary "<provider>" is not installed`, and Mission Control **Working** reads **Prepare failed**.
 
 - **Observe the first provider invocation.** Launch ready-to-submit with the [provider probe](../SKILL.md#count-provider-attempts) and both automation switches off. Ingest a new live Greenhouse posting that passes filters, for example `curl -fsS -X POST -H 'Content-Type: application/json' -d '{"url":"https://job-boards.greenhouse.io/brex/jobs/8815495002"}' "$BASE_URL/api/jobs/ingest-url"`. Check `GET /api/mission-control` for its title and null prepare status. Require `test ! -s "$EVIDENCE_DIR/probe/calls.log"` before Prepare. Run the [web driver](../SKILL.md#local-playwright-drivers) with `prepare "Senior Software Engineer, Backend (Product Engineering)" "Brex, 1 role"`, substituting the current title and company label. Require HTTP 202, then a nonempty log and a failed `extract_keywords` step with the probe error in the application detail. Retries can add lines. A prefilled seed can reuse all stages and makes a poor positive control.
 
