@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   ApplicationDetailSchema,
   ApplicationFieldSchema,
@@ -1039,13 +1040,19 @@ describe("HTTP API & SSE", () => {
         method: "POST",
       });
       expect(first.status).toBe(201);
-      const { applicationId } = OpenFindingResponseSchema.parse(await first.json());
+      const opened = OpenFindingResponseSchema.parse(await first.json());
+      const { applicationId } = opened;
+      expect(opened.detail.application.id).toBe(applicationId);
+      expect(opened.detail.jobPosting.id).toBe(postingId);
+      expect(opened.detail.jobPosting.description).toBe("Build TypeScript services.");
 
       const again = await app.request(`/api/postings/${postingId}/application`, {
         method: "POST",
       });
       expect(again.status).toBe(200);
-      expect(OpenFindingResponseSchema.parse(await again.json()).applicationId).toBe(applicationId);
+      const reopened = OpenFindingResponseSchema.parse(await again.json());
+      expect(reopened.applicationId).toBe(applicationId);
+      expect(reopened.detail.application.id).toBe(applicationId);
 
       const finding = await readFinding();
       expect(finding?.applicationId).toBe(applicationId);
@@ -2246,6 +2253,133 @@ describe("Resume Composer turns", () => {
       expect(two.endsWith("## New Instruction\nShorten the design system bullet.")).toBe(true);
     } finally {
       await h.close();
+    }
+  });
+
+  it("reports logoVersion on Mission Control and reflects secret changes", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    try {
+      const before = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(before.logoVersion).toBe("hunter");
+
+      const save = await app.request("/api/connections/secrets/logo_dev", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: "pk_test_123" }),
+      });
+      expect(save.status).toBe(200);
+
+      const afterSave = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(afterSave.logoVersion).not.toBe("hunter");
+
+      const clear = await app.request("/api/connections/secrets/logo_dev", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: null }),
+      });
+      expect(clear.status).toBe(200);
+
+      const afterClear = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(afterClear.logoVersion).toBe("hunter");
+    } finally {
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("returns 404 on /tailor/trace for unknown applications and 200 for existing ones", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    try {
+      const missing = await app.request("/api/applications/does-not-exist/tailor/trace");
+      expect(missing.status).toBe(404);
+
+      const existing = await app.request("/api/applications/app-stripe-staff-fe/tailor/trace");
+      expect(existing.status).toBe(200);
+      const parsed = TailorTraceResponseSchema.parse(await existing.json());
+      expect(parsed).toHaveProperty("trace");
+    } finally {
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("sets immutable caching on hashed static assets and no-cache on index.html", async () => {
+    const webDistDir = createTempDir();
+    fs.mkdirSync(path.join(webDistDir, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(webDistDir, "index.html"), "<!doctype html><html></html>");
+    fs.writeFileSync(path.join(webDistDir, "assets", "app-abc123.js"), "console.log('ok');");
+
+    const { app, handle } = createTestHarness({ scenario: "onboarded", webDistDir });
+    try {
+      const asset = await app.request("/assets/app-abc123.js");
+      expect(asset.status).toBe(200);
+      expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+
+      const root = await app.request("/");
+      expect(root.status).toBe(200);
+      expect(root.headers.get("cache-control")).toBe("no-cache");
+
+      const spaRoute = await app.request("/apps/app-123/resume");
+      expect(spaRoute.status).toBe(200);
+      expect(spaRoute.headers.get("cache-control")).toBe("no-cache");
+    } finally {
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("compresses large API JSON for remote peers while leaving loopback and SSE uncompressed", async () => {
+    const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
+    const lan = { incoming: { socket: { remoteAddress: "192.168.1.20" } } };
+    const local = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+    try {
+      const remoteBr = await app.request(
+        "/api/mission-control",
+        { headers: { "accept-encoding": "gzip, br" } },
+        lan,
+      );
+      expect(remoteBr.status).toBe(200);
+      expect(remoteBr.headers.get("content-encoding")).toBe("br");
+      expect(remoteBr.headers.get("vary")).toBe("Accept-Encoding");
+      const brJson = JSON.parse(
+        zlib.brotliDecompressSync(Buffer.from(await remoteBr.arrayBuffer())).toString("utf8"),
+      );
+      MissionControlResponseSchema.parse(brJson);
+
+      const remoteGzip = await app.request(
+        "/api/mission-control",
+        { headers: { "accept-encoding": "gzip" } },
+        lan,
+      );
+      expect(remoteGzip.headers.get("content-encoding")).toBe("gzip");
+      const gzJson = JSON.parse(
+        zlib.gunzipSync(Buffer.from(await remoteGzip.arrayBuffer())).toString("utf8"),
+      );
+      MissionControlResponseSchema.parse(gzJson);
+
+      const loopback = await app.request(
+        "/api/mission-control",
+        { headers: { "accept-encoding": "gzip, br" } },
+        local,
+      );
+      expect(loopback.headers.get("content-encoding")).toBeNull();
+
+      const sse = await app.request(
+        "/api/events",
+        { headers: { "accept-encoding": "gzip, br" } },
+        lan,
+      );
+      expect(sse.headers.get("content-encoding")).toBeNull();
+      await sse.body?.cancel();
+    } finally {
+      await app.drainQueues();
+      handle.close();
     }
   });
 });

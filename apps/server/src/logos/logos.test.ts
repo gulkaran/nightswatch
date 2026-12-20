@@ -179,6 +179,36 @@ describe("GET /api/logos/:domain", () => {
     expect(web.calls).toHaveLength(4);
   });
 
+  it("caches remembered 404 misses in HTTP responses, while marking unreachable and stale-version misses no-store", async () => {
+    let unreachable = false;
+    const web = fakeWeb(() => {
+      if (unreachable) {
+        throw new TypeError("fetch failed");
+      }
+      return hunterMiss();
+    });
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+
+    const miss = await getLogo("missing.dev");
+    expect(miss.status).toBe(404);
+    expect(miss.headers.get("cache-control")).toBe("private, max-age=300");
+
+    const cachedMiss = await getLogo("missing.dev?v=hunter");
+    expect(cachedMiss.status).toBe(404);
+    expect(cachedMiss.headers.get("cache-control")).toBe("private, max-age=300");
+    expect(web.calls).toHaveLength(2);
+
+    await saveLogoDevKey("pk_live_key");
+    const staleMiss = await getLogo("missing.dev?v=hunter");
+    expect(staleMiss.status).toBe(404);
+    expect(staleMiss.headers.get("cache-control")).toBe("no-store");
+
+    unreachable = true;
+    const offline = await getLogo("offline.dev");
+    expect(offline.status).toBe(404);
+    expect(offline.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("does not remember a miss when no provider could be reached", async () => {
     let online = false;
     const web = fakeWeb((url) => {

@@ -259,6 +259,7 @@ describe("API schemas", () => {
     const valid = MissionControlResponseSchema.parse({
       onboarded: true,
       daemonState: "running",
+      logoVersion: "hunter",
       lastVisitedAt: NOW,
       sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
       activity: {

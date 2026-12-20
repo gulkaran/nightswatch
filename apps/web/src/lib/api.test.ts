@@ -96,6 +96,7 @@ function makeMissionControlResponse(
   return {
     onboarded: true,
     daemonState: "running",
+    logoVersion: "hunter",
     lastVisitedAt: "2026-12-04T20:00:00Z",
     sinceLastVisited: { submitted: 2, needsInput: 1, matched: 5 },
     activity: {

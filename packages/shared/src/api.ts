@@ -225,6 +225,7 @@ export type Finding = z.infer<typeof FindingSchema>;
 export const MissionControlResponseSchema = z.object({
   onboarded: z.boolean(),
   daemonState: DaemonStateSchema,
+  logoVersion: z.string().min(1),
   lastVisitedAt: z.string().datetime({ offset: true }).nullable(),
   sinceLastVisited: SinceLastVisitedSchema,
   activity: MissionControlActivitySchema,
@@ -262,6 +263,7 @@ export type IngestJobUrlResponse = z.infer<typeof IngestJobUrlResponseSchema>;
 
 export const OpenFindingResponseSchema = z.object({
   applicationId: z.string().min(1),
+  detail: ApplicationDetailSchema,
 });
 export type OpenFindingResponse = z.infer<typeof OpenFindingResponseSchema>;
 

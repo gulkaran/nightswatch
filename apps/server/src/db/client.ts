@@ -7,7 +7,7 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { z } from "zod";
 import { ensureStarterBoards } from "../boards/repo.js";
 import { backfillExperienceRequirements } from "../pipeline/refilter.js";
-import { tagPendingPostings } from "../skills/match.js";
+import { optimizePostingFtsIfFragmented, tagPendingPostings } from "../skills/match.js";
 import { compressDescription } from "./posting-storage.js";
 import { schema } from "./schema.js";
 
@@ -71,6 +71,9 @@ export function openDatabase(dbPath: string, options: OpenDatabaseOptions = {}):
   // Before tagging, so postings the backfill newly skips are not tagged for nothing.
   backfillExperienceRequirements(db);
   tagPendingPostings(db);
+  if (dbPath !== ":memory:") {
+    optimizePostingFtsIfFragmented(sqlite);
+  }
 
   let closed = false;
   const close = () => {
