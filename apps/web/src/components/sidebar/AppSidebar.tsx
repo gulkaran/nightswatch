@@ -62,9 +62,14 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           // above page headers.
           "sticky top-0 z-30 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
           !resizing && "transition-[width] duration-100 ease-out",
-          collapsed && "border-r border-sidebar-border",
         )}
       >
+        {collapsed ? (
+          <span
+            aria-hidden="true"
+            className="titlebar-below pointer-events-none absolute inset-y-0 right-0 w-px bg-sidebar-border"
+          />
+        ) : null}
         <SidebarHeader collapsed={collapsed} onToggle={() => setCollapsed((prev) => !prev)} />
 
         <nav

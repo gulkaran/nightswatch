@@ -1,4 +1,5 @@
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { AgentLaunchRow } from "@/components/onboarding/AgentLaunchRow";
 import { ExperienceLogisticsStep } from "@/components/onboarding/ExperienceLogisticsStep";
 import { JobPreferencesStep } from "@/components/onboarding/JobPreferencesStep";
 import { OnboardingAgentCard } from "@/components/onboarding/OnboardingAgentCard";
@@ -34,7 +35,7 @@ import {
   defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
@@ -48,7 +49,7 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   2: {
     title: "Upload your resume",
-    subtitle: "Pick a model, then we'll convert it to LaTeX and research your public links.",
+    subtitle: "Next, agents convert it to LaTeX and research your public links.",
   },
   3: {
     title: "Your personal info",
@@ -132,7 +133,9 @@ export function OnboardingFlow({
   const [step, setStep] = useState<OnboardingStep>(1);
   // The furthest step reached, so the progress dashes can jump back and forth.
   const [furthestStep, setFurthestStep] = useState<OnboardingStep>(1);
-  const [pickedAgentModel, setPickedAgentModel] = useState<AgentModelChoice | null>(null);
+  const [pickedAgentModels, setPickedAgentModels] = useState<
+    Record<OnboardingAgentKind, AgentModelChoice | null>
+  >({ resume_conversion: null, resume_research: null });
   const [hydrated, setHydrated] = useState(false);
   const [profileForm, setProfileForm] = useState<ProfileFormState>(DEFAULT_PROFILE_FORM);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -216,7 +219,11 @@ export function OnboardingFlow({
   const baseResume = onboardingQuery.data?.baseResume ?? null;
   const supportingDocs = onboardingQuery.data?.supportingDocs ?? [];
   const agents = onboardingQuery.data?.agents ?? { conversion: null, research: null };
-  const agentModel = resolveAgentModel(providers, pickedAgentModel);
+  const agentModels: Record<OnboardingAgentKind, AgentModelChoice | null> = {
+    resume_conversion: resolveAgentModel(providers, pickedAgentModels.resume_conversion),
+    resume_research: resolveAgentModel(providers, pickedAgentModels.resume_research),
+  };
+  const agentsLaunched = Boolean(agents.conversion || agents.research);
 
   const anyAgentRunning =
     agents.conversion?.status === "queued" ||
@@ -288,11 +295,21 @@ export function OnboardingFlow({
     });
   }, [agents.research]);
 
+  // Each agent starts on its own model, so each kind is its own start request.
   const startAgentsMutation = useMutation({
-    mutationFn: (input: { kinds?: OnboardingAgentKind[]; force?: boolean }) =>
-      startOnboardingAgents({ ...input, ...agentModel }),
+    mutationFn: async (input: { kinds: OnboardingAgentKind[]; force?: boolean }) => {
+      let latest = agents;
+      for (const kind of input.kinds) {
+        latest = await startOnboardingAgents({
+          kinds: [kind],
+          force: input.force,
+          ...agentModels[kind],
+        });
+      }
+      return latest;
+    },
     onMutate: (input) => {
-      if (input.kinds && input.kinds.length === 1) {
+      if (input.force && input.kinds.length === 1) {
         setRetryingKind(input.kinds[0] ?? null);
       }
     },
@@ -580,7 +597,11 @@ export function OnboardingFlow({
       if (!validateResumeStep()) {
         return;
       }
-      startAgentsMutation.mutate({});
+    }
+    // Before the agents run, the primary action on this step starts them.
+    if (step === 3 && !agentsLaunched) {
+      startAgentsMutation.mutate({ kinds: ["resume_conversion", "resume_research"] });
+      return;
     }
     // While the agents work, the form is hidden; it's checked again before finishing.
     if (step === 3 && !waitingForAgents && !validatePersonalInfoStep()) {
@@ -616,12 +637,33 @@ export function OnboardingFlow({
   };
 
   const copy =
-    step === 3 && waitingForAgents
+    step === 3 && !agentsLaunched
       ? {
-          title: "Preparing your profile",
-          subtitle: "Converting your resume to LaTeX and researching your public links.",
+          title: "Prepare your profile",
+          subtitle: "Choose the model each agent runs on, then start them.",
         }
-      : STEP_COPY[step];
+      : step === 3 && waitingForAgents
+        ? {
+            title: "Preparing your profile",
+            subtitle: "Converting your resume to LaTeX and researching your public links.",
+          }
+        : STEP_COPY[step];
+
+  const agentModelPicker = (kind: OnboardingAgentKind, title: string) => {
+    const model = agentModels[kind];
+    return model ? (
+      <ModelPickerPopover
+        ariaLabel={`Model for ${title}`}
+        value={{ ...model, thinkingLevel: "medium" }}
+        providers={providers}
+        showThinkingLevel={false}
+        onChange={({ provider, model: id }) =>
+          setPickedAgentModels((prev) => ({ ...prev, [kind]: { provider, model: id } }))
+        }
+        onToggleFavorite={handleToggleFavoriteModel}
+      />
+    ) : null;
+  };
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-6 py-8 text-foreground">
@@ -720,29 +762,48 @@ export function OnboardingFlow({
               uploadErrorPulse={resumeErrorPulse}
               onUploadFile={(file) => resumeUploadMutation.mutate(file)}
               onDeleteResume={() => resumeDeleteMutation.mutate()}
-              agentModelPicker={
-                agentModel ? (
-                  <ModelPickerPopover
-                    ariaLabel="Model for setup agents"
-                    value={{ ...agentModel, thinkingLevel: "medium" }}
-                    providers={providers}
-                    showThinkingLevel={false}
-                    onChange={({ provider, model }) => setPickedAgentModel({ provider, model })}
-                    onToggleFavorite={handleToggleFavoriteModel}
-                  />
-                ) : null
-              }
             />
           ) : null}
 
           {step === 3 ? (
             <div className="space-y-4">
-              {agents.conversion || agents.research ? (
+              {!agentsLaunched ? (
+                <section aria-label="Setup agents" className="space-y-2.5">
+                  {(
+                    [
+                      [
+                        "resume_conversion",
+                        "Convert resume to LaTeX",
+                        "Rebuilds your resume in the LaTeX template and checks it compiles.",
+                      ],
+                      [
+                        "resume_research",
+                        "Research online profiles",
+                        "Reads your GitHub, LinkedIn and site to fill in your profile.",
+                      ],
+                    ] as const
+                  ).map(([kind, title, description]) => (
+                    <AgentLaunchRow
+                      key={kind}
+                      title={title}
+                      description={description}
+                      model={agentModels[kind]}
+                      providers={providers}
+                      onModelChange={(next) =>
+                        setPickedAgentModels((prev) => ({ ...prev, [kind]: next }))
+                      }
+                      onToggleFavorite={handleToggleFavoriteModel}
+                    />
+                  ))}
+                </section>
+              ) : null}
+              {agentsLaunched ? (
                 <section aria-label="Onboarding background agents" className="space-y-2.5">
                   {agents.conversion ? (
                     <OnboardingAgentCard
                       run={agents.conversion}
                       isRetrying={retryingKind === "resume_conversion"}
+                      modelPicker={agentModelPicker("resume_conversion", agents.conversion.title)}
                       onRetry={() =>
                         startAgentsMutation.mutate({
                           kinds: ["resume_conversion"],
@@ -755,6 +816,7 @@ export function OnboardingFlow({
                     <OnboardingAgentCard
                       run={agents.research}
                       isRetrying={retryingKind === "resume_research"}
+                      modelPicker={agentModelPicker("resume_research", agents.research.title)}
                       onRetry={() =>
                         startAgentsMutation.mutate({
                           kinds: ["resume_research"],
@@ -766,7 +828,7 @@ export function OnboardingFlow({
                 </section>
               ) : null}
 
-              {!waitingForAgents ? (
+              {agentsLaunched && !waitingForAgents ? (
                 <div className="thinking-step-enter">
                   <PersonalInfoStep
                     form={profileForm}
@@ -827,7 +889,7 @@ export function OnboardingFlow({
         {/* Compact footer navigation that stays in the same spot on every step */}
         <div className="mt-4 flex items-center justify-between gap-3">
           {step > 1 ? (
-            <Button variant="ghost" onClick={handleBack}>
+            <Button variant="ghost" size="lg" onClick={handleBack}>
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               Back
             </Button>
@@ -835,13 +897,28 @@ export function OnboardingFlow({
             <span />
           )}
 
-          {step < TOTAL_STEPS ? (
-            <Button onClick={handleContinue}>
+          {step === 3 && !agentsLaunched ? (
+            <Button
+              size="lg"
+              className="min-w-36"
+              disabled={startAgentsMutation.isPending}
+              onClick={handleContinue}
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              Start agents
+            </Button>
+          ) : step < TOTAL_STEPS ? (
+            <Button size="lg" className="min-w-36" onClick={handleContinue}>
               Continue
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           ) : (
-            <Button disabled={completeMutation.isPending} onClick={handleFinish}>
+            <Button
+              size="lg"
+              className="min-w-36"
+              disabled={completeMutation.isPending}
+              onClick={handleFinish}
+            >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
               {completeMutation.isPending ? "Saving setup..." : "Finish setup"}
             </Button>

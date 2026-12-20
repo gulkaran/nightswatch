@@ -736,7 +736,7 @@
 }
 
 :root[data-titlebar="inset"] {
-  --titlebar-traffic-lights-width: 80px;
+  --titlebar-traffic-lights-width: 90px;
 }
 
 :root[data-titlebar="inset"] .titlebar-drag-region {
@@ -769,8 +769,13 @@
   padding-left: var(--titlebar-traffic-lights-width);
 }
 
-/* With the sidebar collapsed, its toggle sits after the traffic lights (80px + 28px), past
-   the 56px rail, so a page's top bar starts 12px after it. */
+/* With the sidebar collapsed, its 28px toggle sits after the traffic lights, past the 56px
+   rail, so a page's top bar starts 12px after it. */
 :root[data-titlebar="inset"][data-sidebar="collapsed"] .titlebar-collapsed-inset {
-  padding-left: 64px;
+  padding-left: calc(var(--titlebar-traffic-lights-width) + 28px + 12px - 56px);
+}
+
+/* The traffic lights sit on an unbroken title row, so vertical dividers start below it. */
+:root[data-titlebar="inset"] .titlebar-below {
+  top: var(--workspace-topbar-height);
 }

@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 import { formatAgentElapsed } from "@/lib/format-elapsed";
 import type { OnboardingAgentRun, OnboardingAgentSource } from "@nightswatch/shared";
 import { AlertCircle, Check, ChevronDown, RotateCcw, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 const INITIAL_VISIBLE_SOURCES = 4;
 
@@ -85,6 +85,8 @@ export interface OnboardingAgentCardProps {
   defaultExpanded?: boolean;
   isRetrying?: boolean;
   onRetry?: () => void;
+  /** Picks the model a retry or re-run uses, shown beside that button. */
+  modelPicker?: ReactNode;
 }
 
 export function OnboardingAgentCard({
@@ -92,6 +94,7 @@ export function OnboardingAgentCard({
   defaultExpanded = false,
   isRetrying = false,
   onRetry,
+  modelPicker = null,
 }: OnboardingAgentCardProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [showAllSources, setShowAllSources] = useState(false);
@@ -322,6 +325,7 @@ export function OnboardingAgentCard({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
+                  {onRetry ? modelPicker : null}
                   {onRetry ? (
                     <Button variant="ghost" size="sm" disabled={isRetrying} onClick={onRetry}>
                       <RotateCcw className="h-3 w-3" aria-hidden="true" />
@@ -355,10 +359,13 @@ export function OnboardingAgentCard({
                   </div>
                 </div>
                 {onRetry ? (
-                  <Button variant="outline" size="sm" disabled={isRetrying} onClick={onRetry}>
-                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                    Retry
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {modelPicker}
+                    <Button variant="outline" size="sm" disabled={isRetrying} onClick={onRetry}>
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      Retry
+                    </Button>
+                  </div>
                 ) : null}
               </div>
             ) : null}
