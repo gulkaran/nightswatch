@@ -93,7 +93,7 @@ export function ExperienceLogisticsStep({
     CURRENCY_OPTIONS.find((item) => item.code === form.salaryCurrency) ?? CURRENCY_OPTIONS[0];
 
   return (
-    <div className="space-y-5 rounded-xl context-glass p-6">
+    <div className="space-y-5">
       <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <label htmlFor="onboard-yoe" className="block text-sm font-medium text-foreground">
@@ -104,7 +104,7 @@ export function ExperienceLogisticsStep({
             type="number"
             min={0}
             max={65}
-            variant="glass"
+            variant="subtle"
             size="lg"
             value={form.yearsExperienceText}
             onChange={(event) => onChange(withYearsExperienceText(event.target.value))}
@@ -174,7 +174,7 @@ export function ExperienceLogisticsStep({
           </label>
           <Input
             id="onboard-citizenship"
-            variant="glass"
+            variant="subtle"
             size="lg"
             value={form.citizenship}
             onChange={(event) => onChange({ citizenship: event.target.value })}
@@ -188,7 +188,7 @@ export function ExperienceLogisticsStep({
           </label>
           <Input
             id="onboard-notice"
-            variant="glass"
+            variant="subtle"
             size="lg"
             value={form.noticePeriod}
             onChange={(event) => onChange({ noticePeriod: event.target.value })}
@@ -198,6 +198,7 @@ export function ExperienceLogisticsStep({
 
         <div className="sm:col-span-2">
           <TagPillInput
+            variant="subtle"
             id="onboard-auth-countries"
             label="Authorized countries"
             hint="Enter to add"

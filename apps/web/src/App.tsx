@@ -15,6 +15,8 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      {/* Drags the macOS window by its top edge; hidden everywhere else. */}
+      <div aria-hidden="true" className="titlebar-drag-region" />
       <RouterProvider router={router} />
     </QueryClientProvider>
   );

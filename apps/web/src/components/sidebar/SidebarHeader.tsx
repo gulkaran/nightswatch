@@ -1,5 +1,7 @@
 import { NightswatchLogo, NightswatchWordmark } from "@/components/brand/NightswatchLogo";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/cn";
+import { insetTitleBar } from "@/lib/desktop";
 import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "lucide-react";
@@ -35,7 +37,14 @@ export function SidebarHeader({
   if (collapsed) {
     return (
       <div className="flex flex-col items-center">
-        <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-center">
+        {/* The macOS traffic lights take the top row of the rail. */}
+        {insetTitleBar ? <div aria-hidden="true" className="h-9 shrink-0" /> : null}
+        <div
+          className={cn(
+            "flex shrink-0 items-center justify-center",
+            insetTitleBar ? "h-10" : "h-[var(--workspace-topbar-height)]",
+          )}
+        >
           {toggle}
         </div>
         <SidebarTooltip label="Mission Control">
@@ -52,7 +61,7 @@ export function SidebarHeader({
   }
 
   return (
-    <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 px-2">
+    <div className="titlebar-inset flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 px-2">
       {toggle}
       <Link
         to="/"

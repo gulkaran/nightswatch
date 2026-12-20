@@ -36,6 +36,7 @@ it.each([true, false])("opens the unsigned download (collapsed %s)", async (coll
   const root = createRoot(container);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.nightswatchDesktop = {
+    titleBar: "native",
     getUpdateState: async () => ({ kind: "available", version: "1.10.0" }),
     onUpdateState: () => () => {},
     installUpdate,

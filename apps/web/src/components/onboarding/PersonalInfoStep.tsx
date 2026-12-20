@@ -1,6 +1,49 @@
+import { SocialIcon, type SocialNetwork } from "@/components/brand/SocialIcon";
 import type { ProfileFormState } from "@/components/onboarding/types";
+import { SettingsField, SettingsFieldGrid } from "@/components/settings/SettingsPrimitives";
 import { Input } from "@/components/ui/input";
+import { Globe } from "lucide-react";
 
+type ContactKey =
+  | "fullName"
+  | "email"
+  | "phone"
+  | "location"
+  | "linkedin"
+  | "github"
+  | "twitter"
+  | "website";
+
+const CONTACT_FIELDS: readonly {
+  key: ContactKey;
+  label: string;
+  placeholder: string;
+  type: "text" | "email" | "tel" | "url";
+  network?: SocialNetwork;
+}[] = [
+  { key: "fullName", label: "Full name", placeholder: "Alex Rivera", type: "text" },
+  { key: "email", label: "Email", placeholder: "alex@example.com", type: "email" },
+  { key: "phone", label: "Phone", placeholder: "+1 (415) 555-0199", type: "tel" },
+  { key: "location", label: "Current location", placeholder: "Toronto, ON", type: "text" },
+  {
+    key: "linkedin",
+    label: "LinkedIn",
+    placeholder: "https://linkedin.com/in/...",
+    type: "url",
+    network: "linkedin",
+  },
+  {
+    key: "github",
+    label: "GitHub",
+    placeholder: "https://github.com/...",
+    type: "url",
+    network: "github",
+  },
+  { key: "twitter", label: "X", placeholder: "https://x.com/...", type: "url", network: "x" },
+  { key: "website", label: "Website / Portfolio", placeholder: "https://...", type: "url" },
+];
+
+/** Contact details, laid out like Settings > Profile so onboarding and settings read the same. */
 export function PersonalInfoStep({
   form,
   onChange,
@@ -9,126 +52,31 @@ export function PersonalInfoStep({
   onChange: (patch: Partial<ProfileFormState>) => void;
 }) {
   return (
-    <div className="rounded-xl context-glass p-6">
-      <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-full-name" className="block text-sm font-medium text-foreground">
-            Full name
-          </label>
+    <SettingsFieldGrid>
+      {CONTACT_FIELDS.map(({ key, label, placeholder, type, network }) => (
+        <SettingsField
+          key={key}
+          label={label}
+          htmlFor={`onboard-${key}`}
+          icon={
+            network ? (
+              <SocialIcon network={network} />
+            ) : key === "website" ? (
+              <Globe className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            ) : undefined
+          }
+        >
           <Input
-            id="onboard-full-name"
-            variant="glass"
+            id={`onboard-${key}`}
+            type={type}
+            variant="subtle"
             size="lg"
-            value={form.fullName}
-            onChange={(event) => onChange({ fullName: event.target.value })}
-            placeholder="Alex Rivera"
+            value={form[key]}
+            onChange={(event) => onChange({ [key]: event.target.value })}
+            placeholder={placeholder}
           />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-email" className="block text-sm font-medium text-foreground">
-            Email
-          </label>
-          <Input
-            id="onboard-email"
-            type="email"
-            variant="glass"
-            size="lg"
-            value={form.email}
-            onChange={(event) => onChange({ email: event.target.value })}
-            placeholder="alex@example.com"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-phone" className="block text-sm font-medium text-foreground">
-            Phone
-          </label>
-          <Input
-            id="onboard-phone"
-            type="tel"
-            variant="glass"
-            size="lg"
-            value={form.phone}
-            onChange={(event) => onChange({ phone: event.target.value })}
-            placeholder="+1 (415) 555-0199"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-location" className="block text-sm font-medium text-foreground">
-            Current location
-          </label>
-          <Input
-            id="onboard-location"
-            variant="glass"
-            size="lg"
-            value={form.location}
-            onChange={(event) => onChange({ location: event.target.value })}
-            placeholder="Toronto, ON"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-linkedin" className="block text-sm font-medium text-foreground">
-            LinkedIn
-          </label>
-          <Input
-            id="onboard-linkedin"
-            type="url"
-            variant="glass"
-            size="lg"
-            value={form.linkedin}
-            onChange={(event) => onChange({ linkedin: event.target.value })}
-            placeholder="https://linkedin.com/in/..."
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-github" className="block text-sm font-medium text-foreground">
-            GitHub
-          </label>
-          <Input
-            id="onboard-github"
-            type="url"
-            variant="glass"
-            size="lg"
-            value={form.github}
-            onChange={(event) => onChange({ github: event.target.value })}
-            placeholder="https://github.com/..."
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-twitter" className="block text-sm font-medium text-foreground">
-            X
-          </label>
-          <Input
-            id="onboard-twitter"
-            type="url"
-            variant="glass"
-            size="lg"
-            value={form.twitter}
-            onChange={(event) => onChange({ twitter: event.target.value })}
-            placeholder="https://x.com/..."
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-website" className="block text-sm font-medium text-foreground">
-            Website / Portfolio
-          </label>
-          <Input
-            id="onboard-website"
-            type="url"
-            variant="glass"
-            size="lg"
-            value={form.website}
-            onChange={(event) => onChange({ website: event.target.value })}
-            placeholder="https://..."
-          />
-        </div>
-      </div>
-    </div>
+        </SettingsField>
+      ))}
+    </SettingsFieldGrid>
   );
 }

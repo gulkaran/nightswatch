@@ -6,7 +6,9 @@ import { PersonalInfoStep } from "@/components/onboarding/PersonalInfoStep";
 import { ProvidersStep } from "@/components/onboarding/ProvidersStep";
 import { ResumeStep } from "@/components/onboarding/ResumeStep";
 import { SupportingDocsStep } from "@/components/onboarding/SupportingDocsStep";
+import { type AgentModelChoice, resolveAgentModel } from "@/components/onboarding/agent-model";
 import type { ProfileFormState } from "@/components/onboarding/types";
+import { ModelPickerPopover } from "@/components/settings/ModelPickerPopover";
 import { Button } from "@/components/ui/button";
 import {
   completeOnboarding,
@@ -32,7 +34,7 @@ import {
   defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
@@ -46,7 +48,7 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   2: {
     title: "Upload your resume",
-    subtitle: "We'll convert it to LaTeX and research your public links once you continue.",
+    subtitle: "Pick a model, then we'll convert it to LaTeX and research your public links.",
   },
   3: {
     title: "Your personal info",
@@ -128,6 +130,9 @@ export function OnboardingFlow({
   const queryClient = useQueryClient();
 
   const [step, setStep] = useState<OnboardingStep>(1);
+  // The furthest step reached, so the progress dashes can jump back and forth.
+  const [furthestStep, setFurthestStep] = useState<OnboardingStep>(1);
+  const [pickedAgentModel, setPickedAgentModel] = useState<AgentModelChoice | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [profileForm, setProfileForm] = useState<ProfileFormState>(DEFAULT_PROFILE_FORM);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -211,6 +216,7 @@ export function OnboardingFlow({
   const baseResume = onboardingQuery.data?.baseResume ?? null;
   const supportingDocs = onboardingQuery.data?.supportingDocs ?? [];
   const agents = onboardingQuery.data?.agents ?? { conversion: null, research: null };
+  const agentModel = resolveAgentModel(providers, pickedAgentModel);
 
   const anyAgentRunning =
     agents.conversion?.status === "queued" ||
@@ -284,7 +290,7 @@ export function OnboardingFlow({
 
   const startAgentsMutation = useMutation({
     mutationFn: (input: { kinds?: OnboardingAgentKind[]; force?: boolean }) =>
-      startOnboardingAgents(input),
+      startOnboardingAgents({ ...input, ...agentModel }),
     onMutate: (input) => {
       if (input.kinds && input.kinds.length === 1) {
         setRetryingKind(input.kinds[0] ?? null);
@@ -561,6 +567,14 @@ export function OnboardingFlow({
     return true;
   };
 
+  const waitingForAgents = anyAgentRunning || startAgentsMutation.isPending;
+
+  const goToStep = (next: OnboardingStep) => {
+    setValidationError(null);
+    setStep(next);
+    setFurthestStep((prev) => (next > prev ? next : prev));
+  };
+
   const handleContinue = () => {
     if (step === 2) {
       if (!validateResumeStep()) {
@@ -568,21 +582,29 @@ export function OnboardingFlow({
       }
       startAgentsMutation.mutate({});
     }
-    if (step === 3) {
-      if (waitingForAgents) {
-        return;
-      }
-      if (!validatePersonalInfoStep()) {
-        return;
-      }
+    // While the agents work, the form is hidden; it's checked again before finishing.
+    if (step === 3 && !waitingForAgents && !validatePersonalInfoStep()) {
+      return;
     }
-    setValidationError(null);
-    setStep((prev) => (prev < TOTAL_STEPS ? ((prev + 1) as OnboardingStep) : prev));
+    if (step < TOTAL_STEPS) {
+      goToStep((step + 1) as OnboardingStep);
+    }
+  };
+
+  const handleBack = () => {
+    if (step > 1) {
+      goToStep((step - 1) as OnboardingStep);
+    }
   };
 
   const handleFinish = () => {
     if (!validateResumeStep()) {
       setStep(2);
+      return;
+    }
+    if (waitingForAgents) {
+      setStep(3);
+      setValidationError("Your profile is still being prepared. Finish once the agents are done.");
       return;
     }
     if (!validatePersonalInfoStep()) {
@@ -592,8 +614,6 @@ export function OnboardingFlow({
     setValidationError(null);
     completeMutation.mutate();
   };
-
-  const waitingForAgents = anyAgentRunning || startAgentsMutation.isPending;
 
   const copy =
     step === 3 && waitingForAgents
@@ -605,8 +625,8 @@ export function OnboardingFlow({
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-6 py-8 text-foreground">
-      {/* Subtle brand mark anchored top-left */}
-      <div className="fixed top-5 left-6 flex items-center gap-2">
+      {/* Brand mark in the top bar, after the traffic lights in the macOS app */}
+      <div className="titlebar-inset fixed top-0 left-0 flex h-[var(--workspace-topbar-height)] items-center gap-2 px-6">
         <NightswatchLogo className="h-6 w-6" />
         <span className="text-sm font-semibold tracking-tight lowercase text-foreground">
           nightswatch
@@ -614,26 +634,58 @@ export function OnboardingFlow({
       </div>
 
       <section aria-label="Onboarding setup" className="flex w-full max-w-3xl flex-col">
-        {/* Horizontal dash progress indicator (non-clickable) */}
-        <div
+        {/* Step progress: arrows step back and forth, dashes jump to any step already reached */}
+        <nav
           aria-label={`Step ${step} of ${TOTAL_STEPS}`}
-          className="mb-6 flex items-center justify-center gap-1.5"
+          className="mb-6 flex items-center justify-center gap-1"
         >
-          {Array.from({ length: TOTAL_STEPS }, (_, index) => {
-            const dashStep = index + 1;
-            const filled = dashStep <= step;
-            return (
-              <span
-                key={dashStep}
-                aria-hidden="true"
-                className={cn(
-                  "h-0.5 w-6 rounded-full transition-colors",
-                  filled ? "bg-foreground" : "bg-border",
-                )}
-              />
-            );
-          })}
-        </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Previous step"
+            disabled={step === 1}
+            onClick={handleBack}
+          >
+            <ChevronLeft aria-hidden="true" />
+          </Button>
+          <div className="flex items-center">
+            {Array.from({ length: TOTAL_STEPS }, (_, index) => {
+              const dashStep = (index + 1) as OnboardingStep;
+              const reachable = dashStep <= furthestStep;
+              return (
+                <button
+                  key={dashStep}
+                  type="button"
+                  aria-label={`Go to step ${dashStep}: ${STEP_COPY[dashStep].title}`}
+                  aria-current={dashStep === step ? "step" : undefined}
+                  disabled={!reachable}
+                  onClick={() => goToStep(dashStep)}
+                  className="group flex h-7 cursor-pointer items-center px-[3px] disabled:cursor-default"
+                >
+                  <span
+                    className={cn(
+                      "h-0.5 w-6 rounded-full transition-colors",
+                      dashStep <= step
+                        ? "bg-foreground"
+                        : reachable
+                          ? "bg-muted-foreground/50 group-hover:bg-muted-foreground"
+                          : "bg-border",
+                    )}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Next step"
+            disabled={step === TOTAL_STEPS}
+            onClick={handleContinue}
+          >
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </nav>
 
         {/* Centered step heading */}
         <header className="mb-7 space-y-1.5 text-center">
@@ -668,6 +720,18 @@ export function OnboardingFlow({
               uploadErrorPulse={resumeErrorPulse}
               onUploadFile={(file) => resumeUploadMutation.mutate(file)}
               onDeleteResume={() => resumeDeleteMutation.mutate()}
+              agentModelPicker={
+                agentModel ? (
+                  <ModelPickerPopover
+                    ariaLabel="Model for setup agents"
+                    value={{ ...agentModel, thinkingLevel: "medium" }}
+                    providers={providers}
+                    showThinkingLevel={false}
+                    onChange={({ provider, model }) => setPickedAgentModel({ provider, model })}
+                    onToggleFavorite={handleToggleFavoriteModel}
+                  />
+                ) : null
+              }
             />
           ) : null}
 
@@ -760,46 +824,25 @@ export function OnboardingFlow({
           ) : null}
         </div>
 
-        {/* Fixed-position footer navigation */}
-        <div className="mt-4 flex items-center gap-3">
+        {/* Compact footer navigation that stays in the same spot on every step */}
+        <div className="mt-4 flex items-center justify-between gap-3">
           {step > 1 ? (
-            <Button
-              variant="ghost"
-              size="lg"
-              onClick={() => {
-                setValidationError(null);
-                setStep((prev) => (prev > 1 ? ((prev - 1) as OnboardingStep) : prev));
-              }}
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <Button variant="ghost" onClick={handleBack}>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               Back
             </Button>
-          ) : null}
+          ) : (
+            <span />
+          )}
 
           {step < TOTAL_STEPS ? (
-            <Button
-              size="lg"
-              className="flex-1"
-              disabled={step === 3 && waitingForAgents}
-              onClick={handleContinue}
-            >
-              {step === 3 && waitingForAgents ? (
-                "Waiting for agents..."
-              ) : (
-                <>
-                  Continue
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </>
-              )}
+            <Button onClick={handleContinue}>
+              Continue
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           ) : (
-            <Button
-              size="lg"
-              className="flex-1"
-              disabled={completeMutation.isPending}
-              onClick={handleFinish}
-            >
-              <Check className="h-4 w-4" aria-hidden="true" />
+            <Button disabled={completeMutation.isPending} onClick={handleFinish}>
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
               {completeMutation.isPending ? "Saving setup..." : "Finish setup"}
             </Button>
           )}

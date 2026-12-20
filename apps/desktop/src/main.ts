@@ -20,6 +20,8 @@ import { focusWindow, navigation, partition } from "./window";
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
 const file = join(app.getPath("userData"), "connection.json");
 let quitting = false;
+// Centers the traffic lights in the web app's 52px sidebar header.
+const TRAFFIC_LIGHTS = { x: 18, y: 19 };
 let current: BrowserWindow | undefined;
 
 function publishUpdate(state: UpdateState) {
@@ -44,6 +46,9 @@ function show(origin: string | null, error = false) {
     minWidth: 440,
     minHeight: 360,
     title: "Nightswatch",
+    ...(origin && process.platform === "darwin"
+      ? { titleBarStyle: "hidden" as const, trafficLightPosition: TRAFFIC_LIGHTS }
+      : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,

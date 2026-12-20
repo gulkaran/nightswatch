@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/attachment";
 import { MagneticDropzone, formatUploadSuccessMessage } from "@/components/ui/magnetic-dropzone";
 import type { KnowledgeDoc } from "@nightswatch/shared";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 const RESUME_ACCEPT = ".pdf,.docx,.tex,.txt,.md,.markdown,application/pdf,text/plain";
 const RESUME_EXTENSIONS = [".pdf", ".docx", ".tex", ".txt", ".md", ".markdown"] as const;
@@ -23,6 +23,8 @@ export interface ResumeStepProps {
   uploadErrorPulse?: number;
   onUploadFile: (file: File) => void;
   onDeleteResume?: () => void;
+  /** Chooses the model the conversion and research agents run on, or null when none is ready. */
+  agentModelPicker?: ReactNode;
 }
 
 export function ResumeStep({
@@ -34,6 +36,7 @@ export function ResumeStep({
   uploadErrorPulse = 0,
   onUploadFile,
   onDeleteResume,
+  agentModelPicker = null,
 }: ResumeStepProps) {
   const [pendingFileName, setPendingFileName] = useState<string | null>(null);
   const [fileSizesByName, setFileSizesByName] = useState<Record<string, number>>({});
@@ -113,6 +116,17 @@ export function ResumeStep({
           </Attachment>
         </div>
       ) : null}
+
+      <div className="flex items-center justify-center gap-1 text-[13px] text-muted-foreground">
+        {agentModelPicker ? (
+          <>
+            <span>Setup agents run on</span>
+            {agentModelPicker}
+          </>
+        ) : (
+          <span>Sign in to a provider in step 1 to run the setup agents.</span>
+        )}
+      </div>
     </div>
   );
 }

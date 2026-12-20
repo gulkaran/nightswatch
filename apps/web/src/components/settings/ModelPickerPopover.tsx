@@ -96,6 +96,7 @@ export function ModelPickerPopover({
   disabled = false,
   placement = "below",
   ariaLabel,
+  showThinkingLevel = true,
   onChange,
   onToggleFavorite,
 }: {
@@ -105,6 +106,8 @@ export function ModelPickerPopover({
   /** Which side of the trigger the popover opens on. */
   placement?: "above" | "below";
   ariaLabel: string;
+  /** Hide the thinking level for runs that use the model's default effort. */
+  showThinkingLevel?: boolean;
   onChange: (next: ModelPickerValue) => void;
   onToggleFavorite?: (provider: CliProvider, modelId: string) => void;
 }) {
@@ -251,7 +254,9 @@ export function ModelPickerPopover({
       >
         <ProviderIcon provider={value.provider} className="h-3.5 w-3.5" />
         <span className="max-w-[160px] truncate">{currentModelLabel}</span>
-        <span className="text-muted-foreground">{formatThinkingLevel(value.thinkingLevel)}</span>
+        {showThinkingLevel ? (
+          <span className="text-muted-foreground">{formatThinkingLevel(value.thinkingLevel)}</span>
+        ) : null}
         <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
       </button>
 
@@ -259,8 +264,9 @@ export function ModelPickerPopover({
         <div
           aria-label="Choose model and thinking level"
           className={cn(
-            "absolute right-0 z-50 flex w-[460px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl",
+            "absolute right-0 z-50 flex max-w-[92vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl",
             placement === "above" ? "bottom-full mb-1.5" : "top-full mt-1.5",
+            showThinkingLevel ? "w-[460px]" : "w-[340px]",
           )}
         >
           {/* Leftmost provider icon rail */}
@@ -329,7 +335,12 @@ export function ModelPickerPopover({
           </div>
 
           {/* Middle model search & list */}
-          <div className="flex min-w-0 flex-1 flex-col border-r border-border">
+          <div
+            className={cn(
+              "flex min-w-0 flex-1 flex-col",
+              showThinkingLevel && "border-r border-border",
+            )}
+          >
             <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
@@ -387,6 +398,9 @@ export function ModelPickerPopover({
                               model: item.id,
                               thinkingLevel: nextThinkingLevel,
                             });
+                            if (!showThinkingLevel) {
+                              setOpen(false);
+                            }
                           }}
                           className={cn(
                             "flex min-w-0 flex-1 items-center gap-2 text-left",
@@ -432,7 +446,7 @@ export function ModelPickerPopover({
           </div>
 
           {/* Right thinking level pane */}
-          <div className="flex w-36 shrink-0 flex-col">
+          <div className={cn("flex w-36 shrink-0 flex-col", !showThinkingLevel && "hidden")}>
             <div className="flex h-9 shrink-0 items-center border-b border-border px-3 text-2xs">
               <span className="whitespace-nowrap font-medium text-muted-foreground">
                 Thinking Level

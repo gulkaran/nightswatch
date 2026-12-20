@@ -25,9 +25,10 @@ export function JobPreferencesStep({
   };
 
   return (
-    <div className="space-y-5 rounded-xl context-glass p-6">
+    <div className="space-y-5">
       <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
         <TagPillInput
+          variant="subtle"
           id="onboard-target-roles"
           label="Target roles"
           hint="Enter to add"
@@ -38,6 +39,7 @@ export function JobPreferencesStep({
         />
 
         <TagPillInput
+          variant="subtle"
           id="onboard-excluded-keywords"
           label="Excluded title keywords"
           hint="Enter to add"
@@ -48,6 +50,7 @@ export function JobPreferencesStep({
         />
 
         <TagPillInput
+          variant="subtle"
           id="onboard-required-seniority"
           label="Required seniority (optional)"
           hint="Enter to add"
@@ -58,6 +61,7 @@ export function JobPreferencesStep({
         />
 
         <TagPillInput
+          variant="subtle"
           id="onboard-target-locations"
           label="Target locations"
           hint="Enter to add"
