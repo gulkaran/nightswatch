@@ -2,7 +2,7 @@ import { SETTINGS_PAGE_GROUPS } from "@/components/settings/settingsPages";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { fetchMissionControl, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { attentionSnapshot, insetTitleBar } from "@/lib/desktop";
+import { attentionSnapshot } from "@/lib/desktop";
 import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { LayoutGrid, Mail, Send } from "lucide-react";
@@ -13,8 +13,7 @@ import { SidebarNavCount, SidebarNavGroup, SidebarNavItem, SidebarNavSubItem } f
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { NeedsActionGroup, PlanHeadroomCard } from "./SidebarWidgets";
 
-// The macOS rail is wider so the window's traffic lights fit above its icons.
-const COLLAPSED_WIDTH = insetTitleBar ? 76 : 56;
+const COLLAPSED_WIDTH = 56;
 
 export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -29,6 +28,14 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
     narrow.addEventListener("change", collapseIfNarrow);
     return () => narrow.removeEventListener("change", collapseIfNarrow);
   }, [pathname]);
+  // Lets page headers clear the sidebar toggle, which sits in the title row when collapsed.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.sidebar = collapsed ? "collapsed" : "expanded";
+    return () => {
+      delete root.dataset.sidebar;
+    };
+  }, [collapsed]);
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useSidebarWidth();
 
@@ -51,7 +58,9 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         data-app-sidebar=""
         style={{ width: collapsed ? COLLAPSED_WIDTH : width }}
         className={cn(
-          "sticky top-0 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
+          // z-30 keeps the collapsed toggle, which sits over the page in the macOS title row,
+          // above page headers.
+          "sticky top-0 z-30 flex h-screen shrink-0 flex-col bg-sidebar text-sidebar-foreground",
           !resizing && "transition-[width] duration-100 ease-out",
           collapsed && "border-r border-sidebar-border",
         )}

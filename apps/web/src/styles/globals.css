@@ -768,3 +768,9 @@
 :root[data-titlebar="inset"] .titlebar-inset {
   padding-left: var(--titlebar-traffic-lights-width);
 }
+
+/* With the sidebar collapsed, its toggle sits after the traffic lights (80px + 28px), past
+   the 56px rail, so a page's top bar starts 12px after it. */
+:root[data-titlebar="inset"][data-sidebar="collapsed"] .titlebar-collapsed-inset {
+  padding-left: 64px;
+}

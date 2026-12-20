@@ -362,7 +362,7 @@ export function ApplicationLayout() {
   return (
     <ApplicationDetailContext.Provider value={detail}>
       <div className="flex h-screen flex-col overflow-hidden">
-        <header className="z-20 flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/90 px-6 backdrop-blur-xs">
+        <header className="titlebar-collapsed-inset z-20 flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/90 px-6 backdrop-blur-xs">
           <nav
             aria-label="Breadcrumb"
             className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm"

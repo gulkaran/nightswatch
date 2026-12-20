@@ -1,6 +1,5 @@
 import { NightswatchLogo, NightswatchWordmark } from "@/components/brand/NightswatchLogo";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/cn";
 import { insetTitleBar } from "@/lib/desktop";
 import { useNavigationHistory } from "@/lib/use-navigation-history";
 import { Link } from "@tanstack/react-router";
@@ -19,7 +18,7 @@ export function SidebarHeader({
   const toggle = (
     <SidebarTooltip
       label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-      side={collapsed ? "right" : "top"}
+      side={collapsed && !insetTitleBar ? "right" : "bottom"}
     >
       <Button
         variant="ghost"
@@ -34,17 +33,22 @@ export function SidebarHeader({
     </SidebarTooltip>
   );
 
+  if (collapsed && insetTitleBar) {
+    // In the macOS app the toggle stays in the title row, right after the traffic lights,
+    // and the rail below keeps only its icons.
+    return (
+      <div className="h-[var(--workspace-topbar-height)] shrink-0">
+        <div className="fixed top-0 left-[var(--titlebar-traffic-lights-width)] z-30 flex h-[var(--workspace-topbar-height)] items-center">
+          {toggle}
+        </div>
+      </div>
+    );
+  }
+
   if (collapsed) {
     return (
       <div className="flex flex-col items-center">
-        {/* The macOS traffic lights take the top row of the rail. */}
-        {insetTitleBar ? <div aria-hidden="true" className="h-9 shrink-0" /> : null}
-        <div
-          className={cn(
-            "flex shrink-0 items-center justify-center",
-            insetTitleBar ? "h-10" : "h-[var(--workspace-topbar-height)]",
-          )}
-        >
+        <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-center">
           {toggle}
         </div>
         <SidebarTooltip label="Mission Control">
