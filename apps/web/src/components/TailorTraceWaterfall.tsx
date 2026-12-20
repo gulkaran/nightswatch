@@ -2,42 +2,14 @@ import { ProviderIcon } from "@/components/brand/ProviderIcon";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
+import { describeTraceSpan, formatTraceDuration } from "@/lib/trace-span-display";
 import type { TailorTraceSnapshot, TailorTraceSpan } from "@nightswatch/shared";
-import {
-  AlertCircle,
-  ChevronDown,
-  ChevronRight,
-  FileCheck2,
-  FileText,
-  GitFork,
-  Pencil,
-  Search,
-  Terminal,
-  Wrench,
-  X,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, GitFork, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export interface TailorTraceWaterfallProps {
   trace: TailorTraceSnapshot;
   className?: string;
-}
-
-function formatDuration(ms: number): string {
-  const clamped = Math.max(0, ms);
-  if (clamped < 1000) {
-    return `${Math.round(clamped)}ms`;
-  }
-  const seconds = clamped / 1000;
-  if (seconds < 10) {
-    return `${seconds.toFixed(1)}s`;
-  }
-  if (seconds < 60) {
-    return `${Math.round(seconds)}s`;
-  }
-  const mins = Math.floor(seconds / 60);
-  const remSecs = Math.round(seconds % 60);
-  return `${mins}m ${String(remSecs).padStart(2, "0")}s`;
 }
 
 function formatAxisTick(ms: number): string {
@@ -99,67 +71,22 @@ function SpanIcon({
   span: TailorTraceSpan;
   provider: TailorTraceSnapshot["provider"];
 }) {
-  if (span.kind === "llm") {
-    return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-info-surface text-info-foreground">
-        <ProviderIcon provider={provider} className="h-3 w-3" />
-      </span>
-    );
-  }
-  if (span.kind === "validate") {
-    return (
-      <span
-        className={cn(
-          "flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px]",
-          span.status === "failed"
-            ? "bg-error-surface text-error-foreground"
-            : "bg-success-surface text-success-foreground",
-        )}
-      >
-        <FileCheck2 className="h-3 w-3" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (span.kind === "error") {
-    return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-error-surface text-error-foreground">
-        <AlertCircle className="h-3 w-3" aria-hidden="true" />
-      </span>
-    );
-  }
-
-  const lower = span.name.toLowerCase();
-  if (lower.includes("read")) {
-    return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-muted text-muted-foreground">
-        <FileText className="h-3 w-3" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (lower.includes("edit") || lower.includes("write") || lower.includes("file")) {
-    return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-muted text-muted-foreground">
-        <Pencil className="h-3 w-3" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (lower.includes("bash") || lower.includes("shell") || lower.includes("run_command")) {
-    return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-muted text-muted-foreground">
-        <Terminal className="h-3 w-3" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (lower.includes("grep") || lower.includes("glob") || lower.includes("search")) {
-    return (
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-muted text-muted-foreground">
-        <Search className="h-3 w-3" aria-hidden="true" />
-      </span>
-    );
-  }
+  const { glyph } = describeTraceSpan(span);
+  const tone =
+    span.kind === "llm"
+      ? "bg-info-surface text-info-foreground"
+      : span.kind === "error" || (span.kind === "validate" && span.status === "failed")
+        ? "bg-error-surface text-error-foreground"
+        : span.kind === "validate"
+          ? "bg-success-surface text-success-foreground"
+          : "bg-muted text-muted-foreground";
   return (
-    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-muted text-muted-foreground">
-      <Wrench className="h-3 w-3" aria-hidden="true" />
+    <span className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px]", tone)}>
+      {glyph.kind === "provider" ? (
+        <ProviderIcon provider={provider} className="h-3 w-3" />
+      ) : (
+        <glyph.Icon className="h-3 w-3" aria-hidden="true" />
+      )}
     </span>
   );
 }
@@ -331,7 +258,7 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
         <div className="px-4 py-3">
           <div className="text-2xs font-medium text-muted-foreground">Duration</div>
           <div className="mt-1 text-lg font-semibold tracking-tight text-foreground tabular-nums">
-            {formatDuration(liveDurationMs)}
+            {formatTraceDuration(liveDurationMs)}
           </div>
         </div>
         <div
@@ -486,7 +413,7 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
                 className="absolute z-10 ml-2 whitespace-nowrap text-2xs font-medium text-muted-foreground tabular-nums"
                 style={{ left: `${Math.min(playheadPercent, 84)}%` }}
               >
-                {formatDuration(liveDurationMs)}
+                {formatTraceDuration(liveDurationMs)}
               </span>
             </div>
           </div>
@@ -571,7 +498,7 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
                           className="absolute z-10 ml-2 flex items-center gap-1.5 whitespace-nowrap text-2xs text-muted-foreground tabular-nums"
                           style={{ left: `${labelLeftPct}%` }}
                         >
-                          <span>{formatDuration(span.durationMs)}</span>
+                          <span>{formatTraceDuration(span.durationMs)}</span>
                           {isSlowest ? (
                             <span className="rounded bg-warning-surface px-1 py-0.5 text-3xs font-medium text-warning-foreground">
                               Slowest
@@ -588,13 +515,13 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
                         <span>
                           Offset:{" "}
                           <strong className="font-medium text-foreground tabular-nums">
-                            {formatDuration(span.startedAtMs)}
+                            {formatTraceDuration(span.startedAtMs)}
                           </strong>
                         </span>
                         <span>
                           Duration:{" "}
                           <strong className="font-medium text-foreground tabular-nums">
-                            {formatDuration(span.durationMs)}
+                            {formatTraceDuration(span.durationMs)}
                           </strong>
                         </span>
                         {span.inputTokens !== null || span.outputTokens !== null ? (
@@ -644,10 +571,10 @@ export function TailorTraceWaterfall({ trace, className }: TailorTraceWaterfallP
               <span>Streaming live agent trace…</span>
             </>
           ) : trace.status === "succeeded" ? (
-            <span>Finished in {formatDuration(trace.durationMs)}</span>
+            <span>Finished in {formatTraceDuration(trace.durationMs)}</span>
           ) : (
             <span className="text-error-foreground">
-              Failed after {formatDuration(trace.durationMs)}
+              Failed after {formatTraceDuration(trace.durationMs)}
             </span>
           )}
         </div>

@@ -13,14 +13,12 @@ import {
 } from "@/components/ui/attachment";
 import { fetchProvidersHealth, fetchSettings, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { formatAgentElapsed } from "@/lib/format-elapsed";
 import { countOf } from "@/lib/plural";
 import {
   RESUME_CHAT_INSTRUCTION_MAX_CHARS,
   RESUME_CHAT_MAX_ATTACHMENTS,
   type ResumeChatAttachment,
   type ResumeChatTurn,
-  type TailorTraceSnapshot,
 } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, ArrowUp, ChevronDown, Paperclip } from "lucide-react";
@@ -32,6 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ThinkingState } from "./ThinkingState";
 import {
   ATTACHMENT_EXTENSIONS,
   type ComposerState,
@@ -42,7 +41,6 @@ import {
 import { useResumeComposer } from "./use-resume-composer";
 
 const MAX_TEXTAREA_HEIGHT_PX = 148;
-const VISIBLE_SPANS = 4;
 
 export interface ResumeComposerProps {
   applicationId: string;
@@ -395,51 +393,6 @@ function InstructionBubble({
         <p className="max-w-[85%] truncate text-2xs text-muted-foreground">
           {attachments.map((attachment) => attachment.name).join(", ")}
         </p>
-      ) : null}
-    </div>
-  );
-}
-
-function ThinkingState({
-  startedAt,
-  trace,
-}: {
-  startedAt: number;
-  trace: TailorTraceSnapshot | null;
-}) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const interval = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(interval);
-  }, []);
-  const spans = trace?.spans.slice(-VISIBLE_SPANS) ?? [];
-
-  return (
-    <div aria-live="polite" className="space-y-1.5">
-      <div className="flex items-center gap-2 text-[13px] tabular-nums">
-        <ThinkingGridIcon state="working" />
-        <span className="thinking-shimmer font-medium">
-          Working for {formatAgentElapsed(nowMs - startedAt)}
-        </span>
-      </div>
-      {spans.length > 0 ? (
-        <ol className="space-y-1 border-l border-border pl-3 ml-1.5">
-          {spans.map((span) => (
-            <li
-              key={span.id}
-              className={cn(
-                "thinking-step-enter truncate text-xs leading-5",
-                span.status === "running"
-                  ? "thinking-shimmer font-medium"
-                  : span.status === "failed"
-                    ? "text-error-foreground"
-                    : "text-muted-foreground",
-              )}
-            >
-              {span.name}
-            </li>
-          ))}
-        </ol>
       ) : null}
     </div>
   );
