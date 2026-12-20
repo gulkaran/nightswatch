@@ -320,7 +320,10 @@ function AttributeValuePicker({
         ) : attribute === "location" ? (
           (() => {
             const visible = facets.locations.filter(
-              (item) => query.length === 0 || item.label.toLowerCase().includes(query),
+              (item) =>
+                query.length === 0 ||
+                item.label.toLowerCase().includes(query) ||
+                item.searchText.includes(query),
             );
             if (visible.length === 0) {
               return (
@@ -348,6 +351,11 @@ function AttributeValuePicker({
                   <span className="flex min-w-0 items-center gap-2">
                     <CheckboxIndicator checked={checked} />
                     <span className="truncate">{item.label}</span>
+                    {item.kind === "country" ? (
+                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                        Country
+                      </span>
+                    ) : null}
                   </span>
                   <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
                     {item.count}

@@ -507,17 +507,22 @@ export function parseLocationPart(rawPart: string): ParsedLocationPart {
       .replace(/\s+/g, " ")
       .trim();
     if (candidateClean) {
-      const known = knownCityFor(candidateClean);
-      if (
-        known &&
-        (!country || known.country === country) &&
-        (!subdivision || !known.subdivision || known.subdivision === subdivision)
-      ) {
-        city = known.city;
-        subdivision = subdivision ?? known.subdivision ?? null;
-        country = country ?? known.country;
+      const candidateAsCountry = resolveCountryToken(candidateClean, true);
+      if (candidateAsCountry && (!country || candidateAsCountry.region === country)) {
+        country = candidateAsCountry.region;
       } else {
-        city = titleCaseCity(candidateClean);
+        const known = knownCityFor(candidateClean);
+        if (
+          known &&
+          (!country || known.country === country) &&
+          (!subdivision || !known.subdivision || known.subdivision === subdivision)
+        ) {
+          city = known.city;
+          subdivision = subdivision ?? known.subdivision ?? null;
+          country = country ?? known.country;
+        } else {
+          city = titleCaseCity(candidateClean);
+        }
       }
     }
   }
@@ -537,11 +542,164 @@ export function countriesInLocation(raw: string): Country[] {
     if (!part.country || seen.has(part.country)) continue;
     const country = countriesByRegion.get(part.country);
     if (country) {
-      seen.add(part.country);
+      seen.add(country.region);
       out.push(country);
     }
   }
   return out;
+}
+
+export type LocationFacetKind = "country" | "region" | "city" | "remote";
+
+export interface NormalizedLocationFacet {
+  /** Stable deduplication key (e.g. `country:CA`, `city:toronto|CA`, `remote`). */
+  key: string;
+  /** Canonical display label shown in the Location filter and chip. */
+  label: string;
+  kind: LocationFacetKind;
+  /** Lowercased search terms (label + state/province name + country aliases). */
+  searchText: string;
+  /** Whether a city facet already carries a subdivision code (used to prefer richer labels). */
+  hasSubdivision?: boolean;
+}
+
+const subdivisionByCodeAndCountry = new Map<string, Subdivision>(
+  SUBDIVISIONS.map((entry) => [`${entry.country}:${entry.code}`, entry]),
+);
+
+function buildSearchText(parts: readonly (string | null | undefined)[]): string {
+  return parts
+    .filter((p): p is string => Boolean(p && p.trim().length > 0))
+    .join(" ")
+    .toLowerCase();
+}
+
+/**
+ * Normalizes a raw ATS posting location string into consolidated, hierarchical location facets:
+ * each posting maps to its country(ies) (e.g. "Canada" encompassing all Canadian cities) plus
+ * canonical city/region entries (e.g. "Toronto, Canada" and "Toronto, Ontario, Canada" both map
+ * to "Toronto, ON, Canada").
+ */
+export function extractNormalizedLocationFacets(raw: string): NormalizedLocationFacet[] {
+  const parts = parseLocationParts(raw);
+  if (parts.length === 0) return [];
+
+  const facets = new Map<string, NormalizedLocationFacet>();
+  let sawGeographic = false;
+  let sawRemoteOnly = false;
+
+  for (const part of parts) {
+    if (part.isRemoteOnly) {
+      sawRemoteOnly = true;
+      continue;
+    }
+
+    const country = part.country ? (countriesByRegion.get(part.country) ?? null) : null;
+    const subdivision =
+      part.country && part.subdivision
+        ? (subdivisionByCodeAndCountry.get(`${part.country}:${part.subdivision}`) ?? null)
+        : null;
+
+    if (country) {
+      sawGeographic = true;
+      const countryKey = `country:${country.region}`;
+      if (!facets.has(countryKey)) {
+        facets.set(countryKey, {
+          key: countryKey,
+          label: country.displayName,
+          kind: "country",
+          searchText: buildSearchText([country.displayName, ...country.names]),
+        });
+      }
+    }
+
+    if (part.city) {
+      sawGeographic = true;
+      const cityKey = `city:${normalizeLabel(part.city)}|${country?.region ?? subdivision?.country ?? ""}`;
+      const labelParts = [part.city];
+      if (subdivision) labelParts.push(subdivision.code);
+      if (country) labelParts.push(country.displayName);
+      const label = labelParts.join(", ");
+      const searchText = buildSearchText([
+        label,
+        part.city,
+        subdivision?.code,
+        subdivision?.name,
+        country?.displayName,
+        ...(country?.names ?? []),
+      ]);
+      const existing = facets.get(cityKey);
+      if (!existing || (!existing.hasSubdivision && Boolean(subdivision))) {
+        facets.set(cityKey, {
+          key: cityKey,
+          label,
+          kind: "city",
+          searchText,
+          hasSubdivision: Boolean(subdivision),
+        });
+      }
+    } else if (subdivision && country) {
+      sawGeographic = true;
+      const regionKey = `region:${subdivision.code}|${country.region}`;
+      if (!facets.has(regionKey)) {
+        const label = `${subdivision.name}, ${country.displayName}`;
+        facets.set(regionKey, {
+          key: regionKey,
+          label,
+          kind: "region",
+          searchText: buildSearchText([
+            label,
+            subdivision.code,
+            subdivision.name,
+            country.displayName,
+            ...country.names,
+          ]),
+        });
+      }
+    } else if (!country) {
+      const fallback = stripWorkModeDecorations(part.raw);
+      if (fallback.length > 0 && !REMOTE_ONLY_PATTERN.test(fallback)) {
+        sawGeographic = true;
+        const rawKey = `raw:${normalizeLabel(fallback)}`;
+        if (!facets.has(rawKey)) {
+          facets.set(rawKey, {
+            key: rawKey,
+            label: fallback,
+            kind: "city",
+            searchText: fallback.toLowerCase(),
+          });
+        }
+      }
+    }
+  }
+
+  if (!sawGeographic && sawRemoteOnly) {
+    facets.set("remote", {
+      key: "remote",
+      label: "Remote",
+      kind: "remote",
+      searchText: "remote anywhere worldwide global",
+    });
+  }
+
+  return [...facets.values()];
+}
+
+/**
+ * Canonical match keys for a single selected location filter value (such as "Canada",
+ * "Toronto, ON, Canada", or legacy "New York, NY") so filtering stays inclusive and consistent.
+ */
+export function locationFilterMatchKeys(filterValue: string): string[] {
+  const facets = extractNormalizedLocationFacets(filterValue);
+  if (facets.length === 0) {
+    const trimmed = normalizeLabel(filterValue);
+    return trimmed ? [`raw:${trimmed}`] : [];
+  }
+  const cityOrRegion = facets.filter((f) => f.kind === "city" || f.kind === "region");
+  if (cityOrRegion.length > 0) {
+    return cityOrRegion.map((f) => f.key);
+  }
+  return facets.map((f) => f.key);
 }
 
 /** Keep the whole city name. Only recognized geographic suffixes may be omitted or expanded. */

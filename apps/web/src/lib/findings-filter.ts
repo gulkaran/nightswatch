@@ -1,4 +1,9 @@
-import type { Finding } from "@nightswatch/shared";
+import {
+  type Finding,
+  type LocationFacetKind,
+  extractNormalizedLocationFacets,
+  locationFilterMatchKeys,
+} from "@nightswatch/shared";
 
 export type WorkMode = "Remote" | "Hybrid" | "On-site";
 
@@ -154,7 +159,10 @@ export function filterFindings(
   filter: FindingsFilterState,
 ): Finding[] {
   const companySet = filter.companies.length > 0 ? new Set(filter.companies) : null;
-  const locationSet = filter.locations.length > 0 ? new Set(filter.locations) : null;
+  const locationKeySet =
+    filter.locations.length > 0
+      ? new Set(filter.locations.flatMap((value) => locationFilterMatchKeys(value)))
+      : null;
   const workModeSet = filter.workModes.length > 0 ? new Set(filter.workModes) : null;
   const query = filter.query.trim().toLowerCase();
 
@@ -162,8 +170,11 @@ export function filterFindings(
     if (companySet && !companySet.has(finding.company)) {
       return false;
     }
-    if (locationSet && !locationSet.has(finding.location.trim())) {
-      return false;
+    if (locationKeySet) {
+      const postingKeys = extractNormalizedLocationFacets(finding.location).map((f) => f.key);
+      if (!postingKeys.some((key) => locationKeySet.has(key))) {
+        return false;
+      }
     }
     if (workModeSet) {
       const mode = normalizeWorkMode(finding.remotePolicy, finding.location);
@@ -199,9 +210,17 @@ export interface CountFacet<T extends string = string> {
   count: number;
 }
 
+export interface LocationFacet {
+  value: string;
+  label: string;
+  count: number;
+  kind: LocationFacetKind;
+  searchText: string;
+}
+
 export interface FindingsFacets {
   companies: CompanyFacet[];
-  locations: CountFacet[];
+  locations: LocationFacet[];
   workModes: CountFacet<WorkMode>[];
   salaries: CountFacet<SalaryFilterOption>[];
   scores: CountFacet<ScoreFilterOption>[];
@@ -209,7 +228,16 @@ export interface FindingsFacets {
 
 export function extractFilterFacets(findings: readonly Finding[]): FindingsFacets {
   const companyMap = new Map<string, CompanyFacet>();
-  const locationMap = new Map<string, number>();
+  const locationMap = new Map<
+    string,
+    {
+      label: string;
+      kind: LocationFacetKind;
+      searchText: string;
+      count: number;
+      hasSubdivision: boolean;
+    }
+  >();
   const workModeMap = new Map<WorkMode, number>();
   const salaryCounts = new Array<number>(SALARY_FILTER_OPTIONS.length).fill(0);
   const scoreCounts = new Array<number>(SCORE_FILTER_OPTIONS.length).fill(0);
@@ -227,9 +255,25 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
       });
     }
 
-    const loc = finding.location.trim();
-    if (loc.length > 0) {
-      locationMap.set(loc, (locationMap.get(loc) ?? 0) + 1);
+    const postingFacets = extractNormalizedLocationFacets(finding.location);
+    for (const facet of postingFacets) {
+      const existing = locationMap.get(facet.key);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.hasSubdivision && facet.hasSubdivision) {
+          existing.label = facet.label;
+          existing.searchText = facet.searchText;
+          existing.hasSubdivision = true;
+        }
+      } else {
+        locationMap.set(facet.key, {
+          label: facet.label,
+          kind: facet.kind,
+          searchText: facet.searchText,
+          count: 1,
+          hasSubdivision: Boolean(facet.hasSubdivision),
+        });
+      }
     }
 
     const mode = normalizeWorkMode(finding.remotePolicy, finding.location);
@@ -262,9 +306,20 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
     (a, b) => b.count - a.count || a.value.localeCompare(b.value),
   );
 
-  const locations = [...locationMap.entries()]
-    .map(([value, count]) => ({ value, label: value, count }))
-    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+  const locations: LocationFacet[] = [...locationMap.values()]
+    .map(({ label, kind, searchText, count }) => ({
+      value: label,
+      label,
+      kind,
+      searchText,
+      count,
+    }))
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.kind === "country" && b.kind !== "country") return -1;
+      if (b.kind === "country" && a.kind !== "country") return 1;
+      return a.label.localeCompare(b.label);
+    });
 
   const workModes = WORK_MODE_ORDER.map((value) => ({
     value,
