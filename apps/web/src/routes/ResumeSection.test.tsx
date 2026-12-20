@@ -130,6 +130,14 @@ function detail(options: {
           updatedAt: NOW,
         }
       : null,
+    resumeScore: options.tailored
+      ? {
+          before: 65,
+          after: 81,
+          beforeBreakdown: { skills: 20, relevance: 15, title: 15, freshness: 15 },
+          afterBreakdown: { skills: 32, relevance: 19, title: 15, freshness: 15 },
+        }
+      : null,
     resumeChatTurns: options.turns ?? [],
     fields: [],
     prepare,
@@ -436,6 +444,19 @@ it("refetches application detail when a succeeded trace lands without observing 
       expect(view.button("PDF")).toBeDefined();
     });
     expect(view.container.textContent).not.toContain("No tailored resume has been generated");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("shows the programmatic tailoring score delta beside the Tailored Resume header", async () => {
+  const fetchMock = vi.fn(async () => new Promise<Response>(() => {}));
+  const view = await mountResume([detail({ tailored: true })], fetchMock);
+  try {
+    expect(view.container.textContent).toContain("Tailored Resume");
+    expect(view.container.textContent).toContain("65");
+    expect(view.container.textContent).toContain("81");
+    expect(view.container.textContent).toContain("(+16)");
   } finally {
     view.unmount();
   }

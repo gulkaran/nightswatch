@@ -31,7 +31,7 @@ describe("formatPostingBlocks", () => {
       {
         id: "k2",
         text: "Go",
-        kind: "matched",
+        kind: "programmatic",
         category: "technology",
         importance: "required",
         startOffset: goStart,

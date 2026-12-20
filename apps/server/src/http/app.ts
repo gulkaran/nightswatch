@@ -1270,7 +1270,10 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
           // Proceed with existing metadata if the live posting is no longer reachable.
         }
       }
-      if (detail.jobPosting.keywordSpans.length === 0) {
+      const hasExtractedKeywords = detail.jobPosting.keywordSpans.some(
+        (span) => span.kind === "extracted",
+      );
+      if (!hasExtractedKeywords) {
         await runKeywordExtractionForApplication({
           db,
           eventBus,

@@ -939,7 +939,10 @@ describe("HTTP API & SSE", () => {
       expect(ingestRes.status).toBe(201);
       const ingested = IngestJobUrlResponseSchema.parse(await ingestRes.json());
       const appId = ingested.detail.application.id;
-      expect(ingested.detail.jobPosting.keywordSpans).toHaveLength(0);
+      expect(ingested.detail.jobPosting.keywordSpans.length).toBeGreaterThan(0);
+      expect(ingested.detail.jobPosting.keywordSpans.every((s) => s.kind === "programmatic")).toBe(
+        true,
+      );
 
       const tailorRes = await app.request(`/api/applications/${appId}/tailor`, {
         method: "POST",

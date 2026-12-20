@@ -134,7 +134,7 @@ describe("KeywordSpanSchema", () => {
     const parsed = KeywordSpanSchema.parse({
       id: "kw-1",
       text: "TypeScript",
-      kind: "matched",
+      kind: "extracted",
       category: "technology",
       importance: "required",
       startOffset: 0,
@@ -144,7 +144,7 @@ describe("KeywordSpanSchema", () => {
     expect(parsed).toEqual({
       id: "kw-1",
       text: "TypeScript",
-      kind: "matched",
+      kind: "extracted",
       category: "technology",
       importance: "required",
       startOffset: 0,
@@ -157,7 +157,7 @@ describe("KeywordSpanSchema", () => {
       KeywordSpanSchema.safeParse({
         id: "kw-neg",
         text: "Go",
-        kind: "missing",
+        kind: "extracted",
         category: "technology",
         importance: "required",
         startOffset: -1,
@@ -169,7 +169,7 @@ describe("KeywordSpanSchema", () => {
       KeywordSpanSchema.safeParse({
         id: "kw-equal",
         text: "Go",
-        kind: "missing",
+        kind: "programmatic",
         category: "technology",
         importance: "required",
         startOffset: 5,
@@ -181,7 +181,7 @@ describe("KeywordSpanSchema", () => {
       KeywordSpanSchema.safeParse({
         id: "kw-inverted",
         text: "Go",
-        kind: "stretch",
+        kind: "extracted",
         category: "technology",
         importance: "preferred",
         startOffset: 12,

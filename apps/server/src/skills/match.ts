@@ -4,6 +4,8 @@
  */
 import {
   type FindingMatch,
+  type MatchBreakdown,
+  type ResumeDocument,
   type SkillTag,
   extractResumePlainText,
   tryParseResumeDocumentJson,
@@ -332,5 +334,128 @@ export function scoreFinding(input: {
     breakdown,
     matchedSkills: toSkillTags(matched),
     missingSkills: toSkillTags(missing),
+  };
+}
+
+function stripLatexToPlainText(latex: string): string {
+  return latex
+    .replace(/%.*$/gm, " ")
+    .replace(/\\[a-zA-Z]+\*?(?:\[[^\]]*\])?/g, " ")
+    .replace(/[{}]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function signalsFromResume(
+  doc: ResumeDocument | null,
+  latexSource: string | null,
+  targetRoles: readonly string[],
+): CandidateSignals | null {
+  const skills = new Set<string>();
+  const texts: string[] = [...targetRoles];
+
+  if (doc) {
+    const plain = extractResumePlainText(doc);
+    texts.push(plain);
+    for (const tag of parseSkills(plain, { resumeAcronyms: true })) {
+      skills.add(tag);
+    }
+    for (const group of doc.skills) {
+      for (const entry of group.items) {
+        texts.push(entry);
+        const canonical = canonicalizeSkill(entry);
+        if (canonical !== null) skills.add(canonical);
+        for (const tag of parseSkills(entry, { skillList: true, resumeAcronyms: true })) {
+          skills.add(tag);
+        }
+      }
+    }
+  } else if (latexSource && latexSource.trim().length > 0) {
+    const plain = stripLatexToPlainText(latexSource);
+    texts.push(plain);
+    for (const tag of parseSkills(plain, { resumeAcronyms: true })) {
+      skills.add(tag);
+    }
+  } else {
+    return null;
+  }
+
+  return {
+    skills,
+    targetRoles,
+    relevanceQuery: relevanceQuery(texts),
+  };
+}
+
+export interface ResumeScoreComparison {
+  before: number;
+  after: number;
+  beforeBreakdown: MatchBreakdown;
+  afterBreakdown: MatchBreakdown;
+}
+
+/** Programmatically compares a base resume against a tailored resume for one posting. */
+export function scoreResumeComparison(
+  db: AppDatabase,
+  input: {
+    postingId: string;
+    company: string;
+    title: string;
+    skillTags: readonly string[];
+    publishedAt: string | null;
+    discoveredAt: string;
+    targetRoles: readonly string[];
+    baseResumeDoc: ResumeDocument | null;
+    baseLatexSource?: string | null;
+    tailoredResumeDoc: ResumeDocument | null;
+    tailoredLatexSource: string | null;
+    nowMs: number;
+  },
+): ResumeScoreComparison | null {
+  const beforeCandidate = signalsFromResume(
+    input.baseResumeDoc,
+    input.baseLatexSource ?? null,
+    input.targetRoles,
+  );
+  const afterCandidate = signalsFromResume(
+    input.tailoredResumeDoc,
+    input.tailoredLatexSource,
+    input.targetRoles,
+  );
+  if (!beforeCandidate || !afterCandidate) {
+    return null;
+  }
+
+  const beforeRelevance =
+    readRelevancePercentiles(db, beforeCandidate.relevanceQuery).get(input.postingId) ?? 0;
+  const afterRelevance =
+    readRelevancePercentiles(db, afterCandidate.relevanceQuery).get(input.postingId) ?? 0;
+
+  const beforeMatch = scoreFinding({
+    company: input.company,
+    title: input.title,
+    skillTags: input.skillTags,
+    relevancePercentile: beforeRelevance,
+    publishedAt: input.publishedAt,
+    discoveredAt: input.discoveredAt,
+    candidate: beforeCandidate,
+    nowMs: input.nowMs,
+  });
+  const afterMatch = scoreFinding({
+    company: input.company,
+    title: input.title,
+    skillTags: input.skillTags,
+    relevancePercentile: afterRelevance,
+    publishedAt: input.publishedAt,
+    discoveredAt: input.discoveredAt,
+    candidate: afterCandidate,
+    nowMs: input.nowMs,
+  });
+
+  return {
+    before: beforeMatch.score,
+    after: afterMatch.score,
+    beforeBreakdown: beforeMatch.breakdown,
+    afterBreakdown: afterMatch.breakdown,
   };
 }

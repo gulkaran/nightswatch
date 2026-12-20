@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canonicalizeSkill, isCompetency, parseSkills, skillLabel, stripMarkup } from "./tagger.js";
+import {
+  canonicalizeSkill,
+  isCompetency,
+  locateProgrammaticSkillSpans,
+  parseSkills,
+  skillLabel,
+  stripMarkup,
+} from "./tagger.js";
 
 describe("parseSkills", () => {
   it("resolves aliases to one canonical", () => {
@@ -64,5 +71,18 @@ describe("labels and competencies", () => {
   it("excludes vendors from competencies", () => {
     expect(isCompetency("openai")).toBe(false);
     expect(isCompetency("python")).toBe(true);
+  });
+});
+
+describe("locateProgrammaticSkillSpans", () => {
+  it("highlights programmatic skill matches with verbatim offsets and skips URLs and lowercase proper nouns", () => {
+    const description =
+      "We react fast while building TypeScript, Postgres, and k8s services. See https://example.com/kubernetes for more.";
+    const spans = locateProgrammaticSkillSpans(description);
+    expect(spans.map((s) => s.text)).toEqual(["TypeScript", "Postgres", "k8s"]);
+    expect(spans.every((s) => s.kind === "programmatic")).toBe(true);
+    for (const span of spans) {
+      expect(description.slice(span.startOffset, span.endOffset)).toBe(span.text);
+    }
   });
 });

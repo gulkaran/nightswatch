@@ -101,6 +101,26 @@ export const ApplicationDetailSchema = z.object({
   readOnly: z.boolean(),
   jobPosting: JobPostingSchema,
   tailoredResume: TailoredResumeSchema.nullable(),
+  /** Programmatic match score before vs after tailoring, when a tailored resume exists. */
+  resumeScore: z
+    .object({
+      before: z.number().int().min(0).max(100),
+      after: z.number().int().min(0).max(100),
+      beforeBreakdown: z.object({
+        skills: z.number(),
+        relevance: z.number(),
+        title: z.number(),
+        freshness: z.number(),
+      }),
+      afterBreakdown: z.object({
+        skills: z.number(),
+        relevance: z.number(),
+        title: z.number(),
+        freshness: z.number(),
+      }),
+    })
+    .nullable()
+    .default(null),
   /** Resume Composer turns on the tailored resume, oldest first. A full re-tailor clears them. */
   resumeChatTurns: z.array(ResumeChatTurnSchema),
   /** The application form's fields with their answers, in form order. */

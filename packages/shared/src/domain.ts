@@ -456,7 +456,7 @@ export type PipelineStage = z.infer<typeof PipelineStageSchema>;
 export const StageStatusSchema = z.enum(["pending", "running", "succeeded", "failed", "skipped"]);
 export type StageStatus = z.infer<typeof StageStatusSchema>;
 
-export const KeywordMatchKindSchema = z.enum(["extracted", "matched", "missing", "stretch"]);
+export const KeywordMatchKindSchema = z.enum(["programmatic", "extracted"]);
 export type KeywordMatchKind = z.infer<typeof KeywordMatchKindSchema>;
 
 export const KeywordCategorySchema = z.enum([

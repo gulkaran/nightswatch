@@ -9,6 +9,7 @@
  * phrase gates, category-scoped acronyms, cased context phrases, language-work titles, and the
  * industrial API mask.
  */
+import { type KeywordSpan, KeywordSpanSchema } from "@nightswatch/shared";
 import { FREEHIRE_DICTIONARY } from "./freehire-dictionary.js";
 
 /**
@@ -259,4 +260,189 @@ export function skillLabel(canonical: string): string {
     .split("-")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
+}
+
+interface CanonicalSurfaces {
+  acronyms: string[];
+  phrases: { pattern: RegExp | null; token: string }[];
+  words: { token: string; requiresCapital: boolean }[];
+}
+
+let surfacesByCanonical: Map<string, CanonicalSurfaces> | null = null;
+
+function getSurfacesByCanonical(): Map<string, CanonicalSurfaces> {
+  if (surfacesByCanonical) return surfacesByCanonical;
+  const map = new Map<string, CanonicalSurfaces>();
+  const ensure = (canonical: string): CanonicalSurfaces => {
+    let entry = map.get(canonical);
+    if (!entry) {
+      entry = { acronyms: [], phrases: [], words: [] };
+      map.set(canonical, entry);
+    }
+    return entry;
+  };
+  for (const [surface, canonical] of sharedAcronyms) {
+    ensure(canonical).acronyms.push(surface);
+  }
+  for (const matcher of phraseMatchers) {
+    ensure(matcher.canonical).phrases.push({
+      pattern: matcher.pattern ? new RegExp(matcher.pattern.source, "gi") : null,
+      token: matcher.token,
+    });
+  }
+  for (const [token, canonical] of wordAliases) {
+    ensure(canonical).words.push({
+      token,
+      requiresCapital: ambiguousWords.has(token) && properNounWords.has(token),
+    });
+  }
+  surfacesByCanonical = map;
+  return map;
+}
+
+function maskedUrlRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  for (const match of text.matchAll(URL)) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  return ranges;
+}
+
+function insideRanges(start: number, end: number, ranges: readonly [number, number][]): boolean {
+  return ranges.some(([rStart, rEnd]) => start < rEnd && rStart < end);
+}
+
+function findFirstMatchInRaw(
+  raw: string,
+  lower: string,
+  surfaces: CanonicalSurfaces,
+  urlRanges: readonly [number, number][],
+): { startOffset: number; endOffset: number } | null {
+  let best: { startOffset: number; endOffset: number } | null = null;
+  const consider = (start: number, end: number) => {
+    if (end <= start || insideRanges(start, end, urlRanges)) return;
+    if (
+      !best ||
+      start < best.startOffset ||
+      (start === best.startOffset && end - start > best.endOffset - best.startOffset)
+    ) {
+      best = { startOffset: start, endOffset: end };
+    }
+  };
+
+  for (const surface of surfaces.acronyms) {
+    for (let from = raw.indexOf(surface); from !== -1; from = raw.indexOf(surface, from + 1)) {
+      const end = from + surface.length;
+      if (unicodeBoundary(raw, from, end)) {
+        consider(from, end);
+        break;
+      }
+    }
+  }
+
+  for (const phrase of surfaces.phrases) {
+    if (phrase.pattern === null) {
+      for (
+        let from = lower.indexOf(phrase.token);
+        from !== -1;
+        from = lower.indexOf(phrase.token, from + 1)
+      ) {
+        const end = from + phrase.token.length;
+        if (techTermBoundary(lower, from, end)) {
+          consider(from, end);
+          break;
+        }
+      }
+    } else {
+      phrase.pattern.lastIndex = 0;
+      for (const match of raw.matchAll(phrase.pattern)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (techTermBoundary(raw, start, end)) {
+          consider(start, end);
+          break;
+        }
+      }
+    }
+  }
+
+  for (const word of surfaces.words) {
+    for (
+      let from = lower.indexOf(word.token);
+      from !== -1;
+      from = lower.indexOf(word.token, from + 1)
+    ) {
+      const end = from + word.token.length;
+      if (!unicodeBoundary(lower, from, end)) continue;
+      if (word.requiresCapital) {
+        const rawSlice = raw.slice(from, end);
+        if (rawSlice === word.token) continue;
+      }
+      consider(from, end);
+      break;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Locates the first verbatim occurrence of each programmatically matched skill in a raw job
+ * description so postings have immediate highlights before LLM keyword extraction runs.
+ */
+export function locateProgrammaticSkillSpans(
+  description: string,
+  skillTags?: readonly string[],
+): KeywordSpan[] {
+  if (description.trim().length === 0) return [];
+  const tags =
+    skillTags && skillTags.length > 0
+      ? skillTags.filter(isCompetency)
+      : parseSkills(description).filter(isCompetency);
+  if (tags.length === 0) return [];
+
+  const index = getSurfacesByCanonical();
+  const lower = description.toLowerCase();
+  const urlRanges = maskedUrlRanges(description);
+
+  const candidates: Array<{ startOffset: number; endOffset: number; text: string }> = [];
+  for (const slug of tags) {
+    const surfaces = index.get(slug);
+    if (!surfaces) continue;
+    const range = findFirstMatchInRaw(description, lower, surfaces, urlRanges);
+    if (!range) continue;
+    const text = description.slice(range.startOffset, range.endOffset);
+    if (text.length === 0) continue;
+    candidates.push({ ...range, text });
+  }
+
+  candidates.sort(
+    (a, b) =>
+      b.endOffset - b.startOffset - (a.endOffset - a.startOffset) || a.startOffset - b.startOffset,
+  );
+  const selected: typeof candidates = [];
+  for (const candidate of candidates) {
+    if (
+      selected.some(
+        (existing) =>
+          existing.startOffset < candidate.endOffset && candidate.startOffset < existing.endOffset,
+      )
+    ) {
+      continue;
+    }
+    selected.push(candidate);
+  }
+  selected.sort((a, b) => a.startOffset - b.startOffset || a.endOffset - b.endOffset);
+
+  return selected.map((span, idx) =>
+    KeywordSpanSchema.parse({
+      id: `prog-${idx + 1}`,
+      text: span.text,
+      kind: "programmatic",
+      category: "technology",
+      importance: "implied",
+      startOffset: span.startOffset,
+      endOffset: span.endOffset,
+    }),
+  );
 }

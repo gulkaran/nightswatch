@@ -178,9 +178,14 @@ describe("Phase 1A pipeline orchestrator", () => {
         throw new Error("Expected Senior Product Engineer application to be created");
       }
 
-      // Ingest runs only deterministic work. LLM keywords wait for Tailor.
+      // Ingest runs only deterministic work (programmatic highlights). LLM keywords wait for Tailor.
       const detail = getApplicationDetail(handle.db, passedApp.id);
-      expect(detail?.jobPosting.keywordSpans).toEqual([]);
+      expect(detail?.jobPosting.keywordSpans.map((s) => s.text)).toEqual([
+        "TypeScript",
+        "React",
+        "GraphQL",
+      ]);
+      expect(detail?.jobPosting.keywordSpans.every((s) => s.kind === "programmatic")).toBe(true);
       expect(detail?.traceSteps.map((s) => `${s.stage}:${s.status}`)).toEqual([
         "discover:succeeded",
         "filter:succeeded",
@@ -229,7 +234,10 @@ describe("Phase 1A pipeline orchestrator", () => {
 
       expect(first.created).toBe(true);
       expect(first.detail.application.status).toBe("working");
-      expect(first.detail.jobPosting.keywordSpans).toHaveLength(0);
+      expect(first.detail.jobPosting.keywordSpans.length).toBeGreaterThan(0);
+      expect(first.detail.jobPosting.keywordSpans.every((s) => s.kind === "programmatic")).toBe(
+        true,
+      );
       expect(published).toContain("application.updated");
 
       const second = await ingestJobByUrl({
