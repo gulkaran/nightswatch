@@ -5,7 +5,7 @@
  */
 
 /** Raise this when a rule changes. Postings parsed by another version are parsed again. */
-export const EXPERIENCE_PARSER_VERSION = "1";
+export const EXPERIENCE_PARSER_VERSION = "2";
 
 export interface ExperienceRequirement {
   /** The smallest number of years that clears the requirement. Months count as fractions. */
@@ -72,7 +72,7 @@ const LABEL_PATTERN = new RegExp(
 );
 
 const DEGREE_WORD =
-  "(?:ph\\.?\\s?d\\.?|doctorate|master'?s?|master’s|ms|ma|mba|bachelor'?s?|bachelor’s|bachelors|bs|ba|associate'?s?|associate’s|as\\/aa|hs|high school)";
+  "(?:ph\\.?\\s?d\\.?|doctorate|master'?s?|master’s|ms|ma|mba|bachelor'?s?|bachelor’s|bachelors|baccalaureate|bs|ba|associate'?s?|associate’s|as\\/aa|hs|high school)";
 
 /**
  * Shapes that only state a requirement as one branch of a list of alternatives, so they count
@@ -122,7 +122,8 @@ const DEGREE_LEVELS: ReadonlyArray<{ level: string; pattern: RegExp }> = [
   },
   {
     level: "bachelor",
-    pattern: /\b(?:bachelor'?s?|bachelor’s|bachelors|b\.s\.|b\.a\.|bs|ba)(?!\w|\.\w)/gi,
+    pattern:
+      /\b(?:bachelor'?s?|bachelor’s|bachelors|baccalaureate|b\.s\.|b\.a\.|bs|ba)(?!\w|\.\w)/gi,
   },
   { level: "associate", pattern: /\b(?:associate'?s?|associate’s|as\/aa)(?![\w])/gi },
   { level: "high_school", pattern: /\b(?:high school|hs|ged)\b/gi },
@@ -171,8 +172,8 @@ const AFTER_GUARDS: readonly RegExp[] = [
   /^\s*\)?\s*:/,
   /^\s*(?:of\s+)?(?:(?!experience\b)[\w-]+\s+){0,2}?(?:employment|service|tenure|vesting|vested|vest|cliff|residency)\b/i,
   /^\s*of\s+(?:(?!experience\b)[\w-]+\s+){1,3}(?:data|history|audio|records)\b\s*(?:[,.;)]|$)/i,
-  // Length of a degree, program, contract, or plan: `4-year degree`, `1 year contract`.
-  /^\s*\)?\s*(?:of\s+)?(?:(?!(?:experience|work|with|and|plus|or|for|in|as|a|an|the)\b)[\w'’.-]+\s+){0,3}?(?:degree|diploma|college|university|program|programme|coursework|course|school|apprenticeship|bootcamp|study|studies|education(?!\s+(?:and\/or|or|and)\b)|contract|term|lease|warranty|period|options?|window|plan|roadmap|horizon|vision|rotation|commitment|engagement|assignment)\b/i,
+  // Length of a degree, program, contract, or plan: `4-year degree`, `1 year contract`, `5 years' post-secondary education or relevant work experience`.
+  /^\s*['’]?\s*\)?\s*(?:of\s+)?(?:(?!(?:experience|work|with|and|plus|or|for|in|as|a|an|the)\b)[\w'’.-]+\s+){0,3}?(?:degree|diploma|college|university|program|programme|coursework|course|school|apprenticeship|bootcamp|study|studies|education|contract|term|lease|warranty|period|options?|window|plan|roadmap|horizon|vision|rotation|commitment|engagement|assignment)\b/i,
   /^\s*in\s+(?:orbit|business|operation)\b/i,
   /^\s*work\s+(?:period|year|week|schedule)\b/i,
   /^\s*if\b/i,
@@ -204,7 +205,8 @@ const SUBSTITUTION_AFTER =
  * `Bachelor's degree or 5 years`. A Master's or PhD offered instead of years is the reverse
  * swap, so it does not count.
  */
-const BASE_DEGREE = /\b(?:degree|diploma|bachelor\S*|ged|associate'?s|b\.?s|b\.?a)\b/i;
+const BASE_DEGREE =
+  /\b(?:degree|diploma|bachelor\S*|baccalaureate|ged|associate'?s|b\.?s|b\.?a)\b/i;
 const ADVANCED_DEGREE = /\b(?:master\S*|ph\.?\s?d\.?|doctor\S*|advanced|graduate)\s*(?:degree)?/gi;
 /** An `or` that swaps a degree for years, or years for a degree. */
 const DEGREE_SWAP_BREAK = new RegExp(
@@ -228,12 +230,12 @@ const PREFERRED_SENTENCE_START =
  * `3 years' experience with 1 year of leadership`.
  */
 const NESTED_BEFORE =
-  /\b(?:including|incl\.?|of which|of those|of these|which includes)\b|^[\s'’]*(?:of\s+)?(?:[\w-]+\s+){0,2}?experience\s+with\s+(?:at least\s+)?$/i;
+  /\b(?:including|incl\.?|of which|of those|of these|which includes)\b|\bto include\s+(?:(?:at least|a minimum of|minimum(?: of)?|over|more than)\s+)?$|^[\s'’]*(?:of\s+)?(?:[\w-]+\s+){0,2}?experience\s+with\s+(?:at least\s+)?$/i;
 const NESTED_AFTER = /^\s*(?:of which|of those|of these)\b/i;
 
 /** `or 5+ years` and `or a Master's degree`: the sentence lists alternatives. */
 const DISJUNCTION_PATTERN = new RegExp(
-  `\\bor\\b[\\s(]*(?:(?:an?|the|with|a minimum of|minimum|min\\.?|at least|relevant|equivalent)\\s+)*(?:\\d|(?:${WORD})\\b|ph\\.?\\s?d|doctor|master|bachelor|associate|high school|hs\\b|advanced degree|b\\.?s\\b|m\\.?s\\b|b\\.?a\\b|m\\.?a\\b)`,
+  `\\bor\\b[\\s(]*(?:(?:an?|the|with|a minimum of|minimum|min\\.?|at least|relevant|equivalent)\\s+)*(?:\\d|(?:${WORD})\\b|ph\\.?\\s?d|doctor|master|bachelor|baccalaureate|associate|high school|hs\\b|advanced degree|b\\.?s\\b|m\\.?s\\b|b\\.?a\\b|m\\.?a\\b)`,
   "i",
 );
 const SLASH_ALTERNATIVE = /^\s*(?:\([^()]*\))?\s*\/\s*$/;
@@ -499,7 +501,7 @@ function listsAlternatives(sentence: string, mentions: readonly Mention[], gates
 }
 
 /** The years one sentence requires, or null when it states no candidate floor. */
-function sentenceRequirement(sentence: string): Gate | null {
+function sentenceRequirement(sentence: string, inAlternativeChain = false): Gate | null {
   if (SENTENCE_GUARDS.some((guard) => guard.test(sentence))) return null;
   if (PREFERRED_SENTENCE_START.test(sentence)) return null;
   const mentions = findMentions(sentence);
@@ -508,10 +510,11 @@ function sentenceRequirement(sentence: string): Gate | null {
     .map((_, index) => gateFor(sentence, mentions, index))
     .filter((gate): gate is Gate => gate !== null && !insteadOfDegree.has(gate.at));
   const alternatives = listsAlternatives(sentence, mentions, gates);
+  const allowBranch = alternatives || inAlternativeChain;
   // Alternatives take the easiest path. Requirements joined by `and` must all hold.
   let best: Gate | null = null;
   for (const gate of gates) {
-    if (gate.branchOnly && !alternatives) continue;
+    if (gate.branchOnly && !allowBranch) continue;
     if (best === null || (alternatives ? gate.years < best.years : gate.years > best.years)) {
       best = gate;
     }
@@ -547,7 +550,12 @@ function splitSentences(line: string): string[] {
         .slice(start, index)
         .match(/([\w.]+)$/)?.[1]
         ?.toLowerCase() ?? "";
-    if (ABBREVIATIONS.has(word) || /^(?:[a-z]\.)+[a-z]?$/.test(word) || /^[a-z]$/.test(word)) {
+    if (
+      (start === 0 && /^\s*\d+$/.test(line.slice(0, index))) ||
+      ABBREVIATIONS.has(word) ||
+      /^(?:[a-z]\.)+[a-z]?$/.test(word) ||
+      /^[a-z]$/.test(word)
+    ) {
       continue;
     }
     sentences.push(line.slice(start, index + 1));
@@ -567,6 +575,14 @@ function headingSection(line: string): Section | null {
   for (const { pattern, section } of SECTION_HEADINGS) {
     if (pattern.test(trimmed)) return section;
   }
+  if (
+    ALTERNATIVE_LINE.test(trimmed) ||
+    TRAILING_ALTERNATIVE.test(trimmed) ||
+    BASE_DEGREE.test(trimmed) ||
+    ZERO_EXPERIENCE_HINT.test(trimmed)
+  ) {
+    return null;
+  }
   return "required";
 }
 
@@ -580,13 +596,55 @@ function evidenceFor(sentence: string, at: number): string {
 
 /** A line that opens with `OR` or `Alternatively` offers an alternative to the line before it. */
 const ALTERNATIVE_LINE = /^\W*(?:or|alternatively)\b/i;
+/** A standalone `OR` or `Alternatively` line connecting adjacent alternative branches. */
+const STANDALONE_ALTERNATIVE = /^\W*(?:or|alternatively)\W*$/i;
+/**
+ * A line ending with a disjunction (`; or`, `, or`, `experience OR`), excluding `, OR` after a
+ * capitalized city name like `Beaverton, OR`.
+ */
+const TRAILING_ALTERNATIVE =
+  /(?:;\s*(?:or|OR|Or)|,\s*or|(?:^|\s)[a-z]{2,},\s*OR|[\w)"”]\s+(?:or|OR))\s*,?\s*$/;
+/** Matches `with no ... experience` / `without ... experience` without needing a years unit. */
+const ZERO_EXPERIENCE_HINT =
+  /\b(?:with|and)\s+(?:no|zero|0)\s+(?:(?:prior|previous|additional|relevant|related|professional|work|industry)\s+){0,3}experience\b|\bwithout\s+(?:(?:prior|previous|additional|relevant|professional)\s+)?experience\b/i;
+/** A bare lowercase `or` with no punctuation before it can be a wrapped phrase (`Math or\nrelated`). */
+const BARE_LOWERCASE_OR_END = /[^\s,;]\s+or\s*$/;
+/** Any standalone experience-unit word, excluding degree durations like `4-year` or `four-year`. */
+const EXPERIENCE_UNIT_WORD = /\b(?:years?|yrs?|months?|mos)\b/i;
 
-function lineRequirement(line: string): ExperienceRequirement | null {
+interface LineEntry {
+  requirement: ExperienceRequirement | null;
+  degreeOnly: boolean;
+}
+
+function isBaseDegreeOnly(text: string, hasRequirement: boolean): boolean {
+  if (hasRequirement) return false;
+  if (SUBSTITUTION_AFTER.test(text) || SUBSTITUTION_BEFORE.test(text)) return false;
+  const withoutDegreeLength = text.replace(/\b(?:\d+|two|three|four)\s*-\s*year\b/gi, " ");
+  if (EXPERIENCE_UNIT_WORD.test(withoutDegreeLength)) return false;
+  return BASE_DEGREE.test(text.replace(ADVANCED_DEGREE, " "));
+}
+
+function sentenceToRequirement(
+  sentence: string,
+  inAlternativeChain: boolean,
+): ExperienceRequirement | null {
+  if (!UNIT_HINT.test(sentence) && !(inAlternativeChain && ZERO_EXPERIENCE_HINT.test(sentence))) {
+    return null;
+  }
+  const gate = sentenceRequirement(sentence, inAlternativeChain);
+  return gate ? { minYears: gate.years, evidence: evidenceFor(sentence, gate.at) } : null;
+}
+
+function maxRequirement(
+  sentences: readonly string[],
+  inAlternativeChain: boolean,
+): ExperienceRequirement | null {
   let best: ExperienceRequirement | null = null;
-  for (const sentence of splitSentences(line)) {
-    const requirement = sentenceRequirement(sentence);
-    if (requirement && (best === null || requirement.years > best.minYears)) {
-      best = { minYears: requirement.years, evidence: evidenceFor(sentence, requirement.at) };
+  for (const sentence of sentences) {
+    const requirement = sentenceToRequirement(sentence, inAlternativeChain);
+    if (requirement && (best === null || requirement.minYears > best.minYears)) {
+      best = requirement;
     }
   }
   return best;
@@ -594,32 +652,86 @@ function lineRequirement(line: string): ExperienceRequirement | null {
 
 /**
  * The years of experience a description requires, or null when it states none. Inside one
- * sentence, and between a line and an `OR` line right after it, alternatives take the
- * minimum. Across other sentences and bullets, the maximum holds.
+ * sentence, and across lines connected by `OR` / `Alternatively` or a trailing `or`, alternatives
+ * take the minimum. Across other sentences and bullets, the maximum holds.
  */
 export function parseExperienceRequirement(description: string): ExperienceRequirement | null {
   let section: Section = "required";
-  const lines: (ExperienceRequirement | null)[] = [];
+  let pendingAlternative: "explicit" | "soft" | null = null;
+  const entries: LineEntry[] = [];
   for (const rawLine of description.split(/\r?\n/)) {
     const line = normalizeLine(rawLine);
     if (line.trim().length === 0) continue;
+    if (STANDALONE_ALTERNATIVE.test(line)) {
+      if (section === "required" && entries.length > 0) pendingAlternative = "explicit";
+      continue;
+    }
     const heading = headingSection(line);
     if (heading !== null) {
       section = heading;
-      lines.push(null);
+      pendingAlternative = null;
+      entries.push({ requirement: null, degreeOnly: false });
       continue;
     }
-    const requirement =
-      section === "required" && UNIT_HINT.test(line) ? lineRequirement(line) : null;
-    const previous = lines.at(-1);
-    if (ALTERNATIVE_LINE.test(line) && requirement && previous) {
-      lines[lines.length - 1] = requirement.minYears < previous.minYears ? requirement : previous;
+    if (section !== "required") {
+      pendingAlternative = null;
+      entries.push({ requirement: null, degreeOnly: false });
+      continue;
+    }
+
+    const wrappedContinuation =
+      pendingAlternative === "soft" && /^[a-z]/.test(line.trim()) && !ALTERNATIVE_LINE.test(line);
+    const isAlternative =
+      ALTERNATIVE_LINE.test(line) || (pendingAlternative !== null && !wrappedContinuation);
+    const endsWithAlternative = TRAILING_ALTERNATIVE.test(line);
+    pendingAlternative = endsWithAlternative
+      ? BARE_LOWERCASE_OR_END.test(line)
+        ? "soft"
+        : "explicit"
+      : null;
+
+    const inAlternativeChain = isAlternative || endsWithAlternative;
+    const sentences = splitSentences(line);
+    const firstSentence = sentences[0] ?? "";
+    const firstReq = sentenceToRequirement(firstSentence, inAlternativeChain);
+    const firstDegreeOnly = isBaseDegreeOnly(firstSentence, firstReq !== null);
+
+    const previous = entries.at(-1);
+    const canMergeWithPrevious =
+      isAlternative &&
+      previous !== undefined &&
+      (previous.requirement !== null || previous.degreeOnly);
+
+    if (canMergeWithPrevious && firstReq === null && !firstDegreeOnly) {
+      // First sentence of the alternative stated no floor (e.g. "equivalent combination");
+      // keep the prior branch and evaluate any follow-on sentences as normal requirements.
+      const restReq = maxRequirement(sentences.slice(1), false);
+      if (restReq !== null) entries.push({ requirement: restReq, degreeOnly: false });
+      continue;
+    }
+
+    const lineReq =
+      firstReq !== null || sentences.length > 1
+        ? maxRequirement(sentences, inAlternativeChain)
+        : null;
+    const degreeOnly = lineReq === null && firstDegreeOnly;
+
+    if (canMergeWithPrevious) {
+      if (previous.degreeOnly || degreeOnly) {
+        entries[entries.length - 1] = { requirement: null, degreeOnly: true };
+      } else if (previous.requirement !== null && lineReq !== null) {
+        entries[entries.length - 1] = {
+          requirement:
+            lineReq.minYears < previous.requirement.minYears ? lineReq : previous.requirement,
+          degreeOnly: false,
+        };
+      }
     } else {
-      lines.push(requirement);
+      entries.push({ requirement: lineReq, degreeOnly });
     }
   }
   let best: ExperienceRequirement | null = null;
-  for (const requirement of lines) {
+  for (const { requirement } of entries) {
     if (requirement && (best === null || requirement.minYears > best.minYears)) best = requirement;
   }
   return best;

@@ -116,35 +116,74 @@ const US_CITIES = [
   "redwood city",
   "oakland",
   "berkeley",
+  "cupertino",
+  "santa clara",
+  "emeryville",
   "los angeles",
   "san diego",
   "irvine",
   "santa monica",
+  "el segundo",
+  "sacramento",
   "seattle",
   "bellevue",
   "redmond",
   "portland",
+  "boise",
   "nyc",
   "brooklyn",
   "manhattan",
+  "jersey city",
   "boston",
   "chicago",
   "austin",
   "dallas",
   "houston",
+  "plano",
+  "san antonio",
+  "fort worth",
   "denver",
   "boulder",
   "atlanta",
   "miami",
+  "tampa",
+  "orlando",
+  "boca raton",
   "philadelphia",
   "pittsburgh",
   "salt lake city",
   "phoenix",
+  "scottsdale",
+  "tucson",
+  "las vegas",
+  "albuquerque",
   "minneapolis",
+  "st paul",
+  "saint paul",
   "detroit",
+  "ann arbor",
+  "milwaukee",
+  "indianapolis",
+  "columbus",
+  "cleveland",
+  "cincinnati",
+  "kansas city",
+  "st louis",
+  "saint louis",
+  "omaha",
   "raleigh",
   "durham",
+  "charlotte",
   "nashville",
+  "memphis",
+  "louisville",
+  "new orleans",
+  "oklahoma city",
+  "tulsa",
+  "reston",
+  "mclean",
+  "bethesda",
+  "honolulu",
 ];
 
 const CANADIAN_CITIES = [
@@ -164,6 +203,17 @@ const US_STATE_CODES = new Set(
   ),
 );
 const CANADIAN_PROVINCE_CODES = new Set("ON QC BC AB MB SK NS NB NL PE YT NU NT".split(" "));
+
+/**
+ * US state and Canadian province codes that are also ISO 3166-1 alpha-2 country codes
+ * outside North America (for example IN=India, DE=Germany, NL=Netherlands, PA=Panama).
+ * As a leading `XX - ...` prefix, these require a known US or Canadian city.
+ */
+const ISO_FOREIGN_PREFIX_CODES = new Set(
+  "AL AR AZ CO DE GA ID IL IN KY LA MA MD ME MN MO MS MT NC NE NL PA PE SC SD TN VA YT NU".split(
+    " ",
+  ),
+);
 
 /** Phrases that name the US only to exclude it, as in "Remote (non-US)". */
 const EXCLUDES_US_TERMS = ["non us", "outside us", "outside the us", "outside of the us", "ex us"];
@@ -402,32 +452,167 @@ function splitParts(location: string): string[] {
 
 type Country = "US" | "CA";
 
+const US_CITY_SET = new Set(US_CITIES);
+const CANADIAN_CITY_SET = new Set(CANADIAN_CITIES);
+const US_STATE_SET = new Set(US_STATES.filter((state) => state !== "georgia"));
+const CANADIAN_PROVINCE_SET = new Set(CANADIAN_PROVINCES);
+
+function stripOfficeWrappers(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:(?:local|corporate)\s+)?(?:office|hq)\s*[-–:]\s*/i, "")
+    .replace(/\s*\([^)]*\)\s*$/i, "")
+    .replace(/\s+(?:(?:corporate|main|engineering)\s+)?(?:office|hq|headquarters|campus)$/i, "")
+    .replace(/\s+(?:office|hq)$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function lookupCityCountry(raw: string): Country | undefined {
+  const base = stripOfficeWrappers(raw);
+  if (US_CITY_SET.has(base)) return "US";
+  if (CANADIAN_CITY_SET.has(base)) return "CA";
+  const metro = base
+    .replace(/^greater\s+/i, "")
+    .replace(/\s*[-–]\s*greater\s+area$/i, "")
+    .replace(/\s+(?:metro(?:politan)?\s+)?area$/i, "")
+    .trim();
+  if (US_CITY_SET.has(metro)) return "US";
+  if (CANADIAN_CITY_SET.has(metro)) return "CA";
+  return undefined;
+}
+
+function countryFromRegionCode(
+  code: string,
+  preceding: string,
+  normalizedPlace: string,
+): Country | undefined {
+  if (!US_STATE_CODES.has(code) && !CANADIAN_PROVINCE_CODES.has(code)) return undefined;
+  const city = preceding.replace(/[,\s]+$/, "").toLowerCase();
+  if (code === "ON" && city === "london") return "CA";
+  if (mentionsAny(normalizedPlace, FOREIGN)) return undefined;
+  return US_STATE_CODES.has(code) ? "US" : "CA";
+}
+
+function countryFromStateOrProvinceName(candidate: string): Country | undefined {
+  const lowered = candidate.trim().toLowerCase();
+  if (CANADIAN_PROVINCE_SET.has(lowered)) return "CA";
+  if (US_STATE_SET.has(lowered)) return "US";
+  return undefined;
+}
+
 function countryForPart(part: string): Country | undefined {
   const place = part
     .trim()
+    .replace(/\b([A-Za-z])\./g, "$1")
     .replace(/\s*\((?:hybrid|on-?site|remote)\)$/i, "")
-    .replace(/^remote[ (:-]+(.+?)\)?$/i, "$1");
+    .replace(/\s*[-–]\s*(?:hybrid|on-?site|remote)$/i, "")
+    .replace(/^remote[ (:-]+(.+?)\)?$/i, "$1")
+    .trim();
+  if (place.length === 0) return undefined;
+
+  const normalized = normalize(place);
   const comma = place.lastIndexOf(",");
   const region = place.slice(comma + 1).trim();
   if (region === "CAN") return "CA";
 
-  const code = place.match(/[,\s]([A-Z]{2})$/)?.[1];
-  if (code && (US_STATE_CODES.has(code) || CANADIAN_PROVINCE_CODES.has(code))) {
-    const city = place
+  // Leading `STATE - City` / `PROVINCE - City` / `CA - Province - City` prefixes.
+  const prefix = place.match(/^([A-Z]{2})\s*[-–:]\s*(.+)$/);
+  if (prefix) {
+    const [, code = "", rest = ""] = prefix;
+    const normalizedRest = normalize(rest);
+    const headRaw = rest.split(/[,(–~-]/)[0] ?? "";
+    const cityHead = stripOfficeWrappers(headRaw);
+    const cityCountry = lookupCityCountry(headRaw);
+    if (code === "CA") {
+      const secondCode = rest.match(/^([A-Z]{2})(?:$|[-–,\s])/)?.[1];
+      if (
+        (secondCode !== undefined && CANADIAN_PROVINCE_CODES.has(secondCode)) ||
+        CANADIAN_PROVINCE_SET.has(cityHead) ||
+        cityCountry === "CA"
+      ) {
+        return "CA";
+      }
+      if (!mentionsAny(normalizedRest, FOREIGN) && cityCountry === "US") {
+        return "US";
+      }
+      return undefined;
+    }
+    if (US_STATE_CODES.has(code) || CANADIAN_PROVINCE_CODES.has(code)) {
+      if (code === "ON" && cityHead === "london") return "CA";
+      if (mentionsAny(normalizedRest, FOREIGN)) return undefined;
+      if (ISO_FOREIGN_PREFIX_CODES.has(code)) {
+        if (US_STATE_CODES.has(code) && cityCountry === "US") return "US";
+        if (CANADIAN_PROVINCE_CODES.has(code) && cityCountry === "CA") return "CA";
+        return undefined;
+      }
+      return US_STATE_CODES.has(code) ? "US" : "CA";
+    }
+  }
+
+  // Comma-delimited region code, e.g. "Boise, ID - Main Site", "Waterloo, ON - Hybrid",
+  // "Washington, DC Metro Area", or "Robot Ranch (Austin, TX)".
+  if (comma >= 0) {
+    const segments = place.split(",");
+    for (let i = 1; i < segments.length; i += 1) {
+      const segment = (segments[i] ?? "").trim();
+      const code = segment.match(/^([A-Z]{2})(?:$|[\s\-–)0-9])/)?.[1];
+      if (code) {
+        const beforeCode = (segments[i - 1] ?? "").trim().replace(/^.*\(/, "").trim();
+        if (code === "CA" && CANADIAN_PROVINCE_CODES.has(beforeCode)) return "CA";
+        if (beforeCode.length < 2) continue;
+        const matched = countryFromRegionCode(code, beforeCode, normalized);
+        if (matched !== undefined) return matched;
+      }
+    }
+  }
+
+  // Trailing region code without a comma before the code, e.g. "Boston MA",
+  // "Washington DC", or "100 New Millennium Way, Bldg 2, Durham NC".
+  const trailingCode = region.match(/\s([A-Z]{2})$/)?.[1];
+  if (trailingCode) {
+    const city = region
       .slice(0, -2)
       .replace(/[,\s]+$/, "")
       .toLowerCase();
-    if (comma < 0 && !US_CITIES.includes(city) && !CANADIAN_CITIES.includes(city)) return undefined;
-    if (code === "ON" && city === "london") return "CA";
-    if (mentionsAny(normalize(place), FOREIGN)) return undefined;
-    return US_STATE_CODES.has(code) ? "US" : "CA";
+    if (
+      US_CITY_SET.has(city) ||
+      CANADIAN_CITY_SET.has(city) ||
+      (trailingCode === "DC" && city === "washington")
+    ) {
+      const matched = countryFromRegionCode(trailingCode, city, normalized);
+      if (matched !== undefined) return matched;
+    }
   }
 
-  const name = region.toLowerCase().replace(/ hq$/, "");
-  if (CANADIAN_PROVINCES.includes(name)) return "CA";
-  if (US_STATES.includes(name) && name !== "georgia") return "US";
-  if (comma < 0 && US_CITIES.includes(name)) return "US";
-  if (comma < 0 && CANADIAN_CITIES.includes(name)) return "CA";
+  if (mentionsAny(normalized, FOREIGN)) return undefined;
+
+  // Full US state or Canadian province name: "Raleigh, North Carolina",
+  // "Sunnyvale, California - HQ", "Washington - Seattle Campus", "Burlington Massachusetts".
+  const regionName = region.split(/\s*[-–(]/)[0] ?? "";
+  const byRegion = countryFromStateOrProvinceName(regionName);
+  if (byRegion !== undefined) return byRegion;
+
+  const leadingSegment = place.split(/\s*[-–]\s*/)[0] ?? "";
+  if (leadingSegment.length < place.length) {
+    const byLead = countryFromStateOrProvinceName(leadingSegment);
+    if (byLead !== undefined) return byLead;
+  }
+
+  if (comma < 0) {
+    for (const province of CANADIAN_PROVINCE_SET) {
+      if (normalized.endsWith(` ${province} `)) return "CA";
+    }
+    for (const state of US_STATE_SET) {
+      if (normalized.endsWith(` ${state} `)) return "US";
+    }
+  }
+
+  if (comma < 0) {
+    return lookupCityCountry(place);
+  }
+
   return undefined;
 }
 
