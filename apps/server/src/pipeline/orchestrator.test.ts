@@ -26,6 +26,7 @@ import type { StructuredProviderRunner } from "../providers/index.js";
 import { resetStagePrompt, updateAppSettings, upsertStagePrompt } from "../settings/index.js";
 import { EXPERIENCE_PARSER_VERSION } from "./experience.js";
 import {
+  ensurePostingDescription,
   ingestJobByUrl,
   runBoardPoll,
   runKeywordExtractionForApplication,
@@ -1116,6 +1117,77 @@ describe("board catalog polling", () => {
       expect(listActiveBoardPollTimes(handle.db, now)).toEqual([
         { source: "greenhouse", lastPolledAt: null },
       ]);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("omits descriptions for baselined skipped postings without re-fetching them, and lazy-hydrates on demand", async () => {
+    const handle = openTestDatabase();
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
+      useOnlyBoards(handle.db, [STRIPE_BOARD]);
+      updateAppSettings(handle.db, { autoPrepare: false });
+
+      const skippedJob = {
+        ...stripeJob(701),
+        title: "Account Executive",
+        content: "<p>Lead enterprise account strategy.</p>",
+      };
+      const detailUrl = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/701?content=true";
+      const { fetchImpl, calls } = createCountingFetch({
+        [STRIPE_LISTING_URL]: { jobs: [stripeJob(700), skippedJob] },
+        [detailUrl]: skippedJob,
+      });
+
+      const first = await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      expect(first.discoveredCount).toBe(2);
+
+      const skippedRow = handle.db
+        .select()
+        .from(jobPostings)
+        .where(eq(jobPostings.externalId, "701"))
+        .get();
+      const passedRow = handle.db
+        .select()
+        .from(jobPostings)
+        .where(eq(jobPostings.externalId, "700"))
+        .get();
+      if (!skippedRow || !passedRow) throw new Error("expected both postings");
+
+      expect(skippedRow.hasDescription).toBe(false);
+      expect(skippedRow.filterReason).toBeNull();
+      expect(getPostingDescription(handle.db, skippedRow.id)).toBe("");
+      expect(passedRow.hasDescription).toBe(true);
+      expect(getPostingDescription(handle.db, passedRow.id)).toContain("TypeScript");
+
+      const second = await runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
+      expect(second.discoveredCount).toBe(0);
+      expect(second.existingCount).toBe(2);
+      expect(
+        handle.db.select().from(jobPostings).where(eq(jobPostings.id, skippedRow.id)).get()
+          ?.hasDescription,
+      ).toBe(false);
+
+      const hydrated = await ensurePostingDescription({
+        db: handle.db,
+        postingId: skippedRow.id,
+        fetchImpl,
+      });
+      expect(hydrated).toContain("Lead enterprise account strategy.");
+      expect(calls.filter((u) => u === detailUrl)).toHaveLength(1);
+      expect(
+        handle.db.select().from(jobPostings).where(eq(jobPostings.id, skippedRow.id)).get()
+          ?.hasDescription,
+      ).toBe(true);
+
+      const cached = await ensurePostingDescription({
+        db: handle.db,
+        postingId: skippedRow.id,
+        fetchImpl,
+      });
+      expect(cached).toContain("Lead enterprise account strategy.");
+      expect(calls.filter((u) => u === detailUrl)).toHaveLength(1);
     } finally {
       handle.close();
     }

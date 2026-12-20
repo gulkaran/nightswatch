@@ -11,7 +11,12 @@ import { compilePostingFilter } from "../pipeline/filter.js";
 import { backfillExperienceRequirements } from "../pipeline/refilter.js";
 import { getAppSettings } from "../settings/index.js";
 import { listCheckpoints, restoreCheckpoint, saveCheckpoint } from "./checkpoint.js";
-import { getSchemaVersion, openDatabase, registerDatabaseFunctions } from "./client.js";
+import {
+  compactDatabaseIfNeeded,
+  getSchemaVersion,
+  openDatabase,
+  registerDatabaseFunctions,
+} from "./client.js";
 import { updateFieldAnswerByUser } from "./fields-repo.js";
 import { getCandidateProfile } from "./knowledge-repo.js";
 import { searchKnowledgeDocs } from "./knowledge-search.js";
@@ -582,5 +587,104 @@ describe("SQLite checkpoints", () => {
         name: "nested/name",
       }),
     ).toThrow(/Invalid checkpoint name/);
+  });
+
+  it("initializes fresh file databases with 16 KB pages and compacts legacy 4 KB databases on open", () => {
+    const tmpDir = createTempDir();
+    const freshPath = path.join(tmpDir, "fresh.sqlite");
+    const fresh = openDatabase(freshPath, { seedStarterBoards: false });
+    try {
+      expect(fresh.sqlite.pragma("page_size", { simple: true })).toBe(16384);
+      expect(fresh.sqlite.pragma("journal_mode", { simple: true })).toBe("wal");
+      expect(compactDatabaseIfNeeded(fresh.sqlite)).toBe(false);
+    } finally {
+      fresh.close();
+    }
+
+    const legacyPath = path.join(tmpDir, "legacy.sqlite");
+    const legacySqlite = new Database(legacyPath);
+    try {
+      legacySqlite.pragma("page_size = 4096");
+      legacySqlite.pragma("journal_mode = WAL");
+      legacySqlite.pragma("foreign_keys = ON");
+      registerDatabaseFunctions(legacySqlite);
+      const dir = resolveMigrationsFolder();
+      for (const file of fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".sql") && name < "0037")
+        .sort()) {
+        legacySqlite.exec(fs.readFileSync(path.join(dir, file), "utf8"));
+      }
+      legacySqlite.exec(
+        "CREATE TABLE IF NOT EXISTS __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)",
+      );
+      const journal = JSON.parse(
+        fs.readFileSync(path.join(dir, "meta", "_journal.json"), "utf8"),
+      ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+      const insertMig = legacySqlite.prepare(
+        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+      );
+      for (const entry of journal.entries.filter((e) => e.idx < 37)) {
+        insertMig.run(entry.tag, entry.when);
+      }
+
+      const now = "2026-12-01T00:00:00.000Z";
+      const insertJob = legacySqlite.prepare(
+        `INSERT INTO job_postings (
+          id, source, external_id, company, title, location, remote_policy, url,
+          filter_verdict, filter_reason, keyword_spans_json, discovered_at, baselined, has_description
+        ) VALUES (?, 'greenhouse', ?, 'Acme', ?, 'Remote', 'Remote', 'https://example.com/j', ?, ?, '[]', ?, ?, 1)`,
+      );
+      const insertDesc = legacySqlite.prepare(
+        "INSERT INTO job_posting_descriptions (posting_id, description_zstd) VALUES (?, zstd_compress(?))",
+      );
+      insertJob.run("j-prune", "1", "Sales", "skipped", "Title mismatch", now, 1);
+      insertDesc.run("j-prune", "Sales description that should be pruned.");
+      insertJob.run("j-exp", "2", "Staff SWE", "skipped", "Requires 8+ years", now, 1);
+      insertDesc.run("j-exp", "Requires 8+ years of backend engineering experience.");
+      legacySqlite
+        .prepare(
+          "UPDATE job_postings SET required_experience_years = 8, experience_parser_version = ? WHERE id = 'j-exp'",
+        )
+        .run(EXPERIENCE_PARSER_VERSION);
+      insertJob.run("j-live-skip", "3", "Sales", "skipped", "Title mismatch", now, 0);
+      insertDesc.run("j-live-skip", "Non-baselined skipped description kept.");
+      insertJob.run("j-app-skip", "4", "Research", "skipped", "Title mismatch", now, 1);
+      insertDesc.run("j-app-skip", "App-backed skipped description kept.");
+      legacySqlite
+        .prepare(
+          "INSERT INTO applications (id, job_posting_id, status, created_at, updated_at) VALUES ('app-keep', 'j-app-skip', 'filtered', ?, ?)",
+        )
+        .run(now, now);
+    } finally {
+      legacySqlite.close();
+    }
+
+    const upgraded = openDatabase(legacyPath, { seedStarterBoards: false });
+    try {
+      expect(upgraded.sqlite.pragma("page_size", { simple: true })).toBe(16384);
+      expect(upgraded.sqlite.pragma("journal_mode", { simple: true })).toBe("wal");
+
+      expect(getPostingDescription(upgraded.db, "j-prune")).toBe("");
+      expect(
+        upgraded.db.select().from(jobPostings).where(eq(jobPostings.id, "j-prune")).get(),
+      ).toMatchObject({ hasDescription: false, filterReason: null });
+
+      expect(getPostingDescription(upgraded.db, "j-exp")).toBe(
+        "Requires 8+ years of backend engineering experience.",
+      );
+      expect(
+        upgraded.db.select().from(jobPostings).where(eq(jobPostings.id, "j-exp")).get(),
+      ).toMatchObject({ hasDescription: true, filterReason: "Requires 8+ years" });
+
+      expect(getPostingDescription(upgraded.db, "j-live-skip")).toBe(
+        "Non-baselined skipped description kept.",
+      );
+      expect(getPostingDescription(upgraded.db, "j-app-skip")).toBe(
+        "App-backed skipped description kept.",
+      );
+    } finally {
+      upgraded.close();
+    }
   });
 });

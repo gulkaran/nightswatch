@@ -17,6 +17,7 @@ import { applications, boards, jobPostings, tailoredResumes } from "../db/schema
 import type { EventBus } from "../events/bus.js";
 import {
   ensureApplicationForPosting,
+  ensurePostingDescription,
   runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
 } from "../pipeline/orchestrator.js";
@@ -273,6 +274,13 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
   publishApplicationState(deps, applicationId);
 
   const initial = loadPreparable(deps.db, applicationId);
+  if (!initial.posting.hasDescription) {
+    await ensurePostingDescription({
+      db: deps.db,
+      postingId: initial.posting.id,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
   const capture = hasFormApi(SourceIdSchema.parse(initial.posting.source));
   if (capture) await captureForm(deps, applicationId, initial);
 

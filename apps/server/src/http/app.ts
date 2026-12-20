@@ -137,6 +137,7 @@ import { createOnboardingAgentsManager, type readResearchPage } from "../onboard
 import { discoveryRulesEqual } from "../pipeline/filter.js";
 import {
   ensureApplicationForPosting,
+  ensurePostingDescription,
   ingestJobByUrl,
   runKeywordExtractionForApplication,
   runResumeTailoringForApplication,
@@ -1080,13 +1081,19 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     return c.json(detail, 200);
   });
 
-  app.post("/api/postings/:id/application", (c) => {
+  app.post("/api/postings/:id/application", async (c) => {
+    const postingId = c.req.param("id");
     const ensured = ensureApplicationForPosting({
       db,
-      postingId: c.req.param("id"),
+      postingId,
     });
     if (!ensured) {
       return c.json({ error: "Posting not found" }, 404);
+    }
+    try {
+      await ensurePostingDescription({ db, postingId, fetchImpl: deps.fetchImpl });
+    } catch {
+      // Closed or unreachable ATS postings still open with their saved metadata.
     }
     const detail = getApplicationDetail(db, ensured.applicationId);
     if (!detail) {
@@ -1252,6 +1259,17 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     }
 
     try {
+      if (detail.jobPosting.description.length === 0) {
+        try {
+          await ensurePostingDescription({
+            db,
+            postingId: detail.jobPosting.id,
+            fetchImpl: deps.fetchImpl,
+          });
+        } catch {
+          // Proceed with existing metadata if the live posting is no longer reachable.
+        }
+      }
       if (detail.jobPosting.keywordSpans.length === 0) {
         await runKeywordExtractionForApplication({
           db,

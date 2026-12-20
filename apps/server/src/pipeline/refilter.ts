@@ -42,6 +42,7 @@ const REFILTER_COLUMNS = {
   filterVerdict: jobPostings.filterVerdict,
   filterReason: jobPostings.filterReason,
   skillTagsVersion: jobPostings.skillTagsVersion,
+  hasDescription: jobPostings.hasDescription,
   requiredExperienceYears: jobPostings.requiredExperienceYears,
   experienceParserVersion: jobPostings.experienceParserVersion,
 };
@@ -49,6 +50,7 @@ const REFILTER_COLUMNS = {
 interface RefilterRow extends FilterablePosting {
   id: string;
   baselined: boolean;
+  hasDescription: boolean;
   filterVerdict: string;
   filterReason: string | null;
   skillTagsVersion: string | null;
@@ -123,7 +125,11 @@ function decideRows(
     const othersPass =
       evaluation.verdict === "passed" ||
       evaluation.reason?.startsWith(EXPERIENCE_REASON_PREFIX) === true;
-    if (othersPass && row.experienceParserVersion !== EXPERIENCE_PARSER_VERSION) {
+    if (
+      othersPass &&
+      row.hasDescription &&
+      row.experienceParserVersion !== EXPERIENCE_PARSER_VERSION
+    ) {
       staleIds.push(row.id);
     }
   }
@@ -309,6 +315,7 @@ export function selectExperiencePending(db: AppDatabase) {
     .where(
       and(
         EXPERIENCE_DEPENDENT,
+        eq(jobPostings.hasDescription, true),
         sql`${jobPostings.experienceParserVersion} IS NOT ${EXPERIENCE_PARSER_VERSION}`,
       ),
     )

@@ -1,5 +1,17 @@
 import type { Board, PostingClosedReason, SourceId } from "@nightswatch/shared";
-import { and, eq, inArray, isNotNull, isNull, lt, ne, notExists, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { BoardPollOutcome } from "../ats/client.js";
 import type { AppDatabase } from "../db/client.js";
 import {
@@ -7,7 +19,7 @@ import {
   getPostingDescriptions,
   syncPostingFts,
 } from "../db/posting-storage.js";
-import { applications, jobPostings } from "../db/schema.js";
+import { applications, jobPostings, tailoredResumes } from "../db/schema.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -456,18 +468,25 @@ export function closeBoardPostings(
 
 /**
  * Hard deletes postings closed for longer than the retention window. Any application past
- * the filter stage protects its posting. A `filtered` application records only the filter
- * verdict, so it is deleted with its posting. The RESTRICT foreign key on
- * `applications.job_posting_id` backs this up: a posting with an application left cannot go.
+ * the filter stage, or any filtered application with a tailored resume, protects its posting.
+ * A filter-only application with no resume is deleted with its posting. The RESTRICT foreign
+ * key on `applications.job_posting_id` backs this up: a posting with an application left cannot go.
  */
 export function deleteExpiredPostings(db: AppDatabase, retentionDays: number, now: Date): number {
   const cutoff = new Date(now.getTime() - retentionDays * DAY_MS).toISOString();
   return db.transaction((tx) => {
+    const hasTailoredResume = tx
+      .select({ one: sql`1` })
+      .from(tailoredResumes)
+      .where(eq(tailoredResumes.applicationId, applications.id));
     const protectedByWork = tx
       .select({ one: sql`1` })
       .from(applications)
       .where(
-        and(eq(applications.jobPostingId, jobPostings.id), ne(applications.status, "filtered")),
+        and(
+          eq(applications.jobPostingId, jobPostings.id),
+          or(ne(applications.status, "filtered"), exists(hasTailoredResume)),
+        ),
       );
     const expiredUnprotected = tx
       .select({ id: jobPostings.id })
@@ -477,6 +496,7 @@ export function deleteExpiredPostings(db: AppDatabase, retentionDays: number, no
       .where(
         and(
           eq(applications.status, "filtered"),
+          notExists(hasTailoredResume),
           inArray(applications.jobPostingId, expiredUnprotected),
         ),
       )
