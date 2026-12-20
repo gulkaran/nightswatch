@@ -91,11 +91,12 @@ A harvest grows the catalog with boards found on the web. It reads Common Crawl'
 
 ## Sidebar
 
-The collapsible sidebar is navigation only. Mission Control is the one page that lists applications.
+The collapsible sidebar holds navigation and two status cards. Mission Control is the one page that lists all applications.
 
-- **Mission Control**, **Submitted**, **Gmail**, and **Usage** sit at the top. **Mission Control** shows how many applications need your action, and **Submitted** lists every application you have sent.
+- **Mission Control**, **Submitted**, **Gmail**, and **Usage** sit at the top. **Submitted** lists every application you have sent.
 - **Candidate** holds **Profile** and **Job Discovery**. **Agents** holds **Providers**, **Model Routing**, and **Prompts**. **Automation** holds **Schedules & Night Mode** and **Connections**. Each opens its own page and saves edits automatically.
 - **Settings** at the bottom opens a modal with **General**, **Appearance**, and **Notifications**.
+- **Needs your action**, directly under **Mission Control**, lists the first three applications waiting on you on every page. **Plan headroom** shows how much of each enabled provider's plan is left and warns when a window drops below 20%.
 
 ## Usage
 
@@ -143,7 +144,7 @@ Settings saves edits automatically. Connection credentials save when you leave t
 - **Providers** manages subscription CLIs (`codex`, `claude`, and `agy` OAuth) behind one provider interface. It displays install status, sign-in status, exact login commands, health checks, and token and run counts without dollar cost estimates. API keys and Ollama are excluded from the initial build.
 - **Stage Model Routing** assigns a provider, model, and reasoning effort to `extract_keywords`, `tailor_resume`, `draft_answers`, the two onboarding stages, and Raven (`assistant`).
 - **Prompts** displays and edits the system prompt for each stage, with a reset-to-default action.
-- **Connections** manages Gmail IMAP, Linq iMessage, job boards, company logos, the browser extension, and portfolio sources with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** shows whether logos come from logo.dev or the free Hunter API, and saves or clears a logo.dev publishable key. Saving, replacing, or clearing the key refreshes visible provider logos immediately. Other logos load on demand. Nightswatch never shows a saved key again. **Browser extension** issues pairing codes and lists paired browsers with **Revoke**.
+- **Connections** manages Gmail IMAP, Linq iMessage, the browser extension, company logos, and job boards, in that order, with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** saves or clears a logo.dev publishable key. Without one, logos come from the free Hunter API. Saving, replacing, or clearing the key refreshes visible provider logos immediately. Other logos load on demand. Nightswatch never shows a saved key again. **Browser extension** issues pairing codes and lists paired browsers with **Revoke**.
 - **Schedules & Night Mode** stores recurring work windows and one-time sessions, each with a name, days or a date, a start time, an end time, and a time zone. No server code reads the windows yet.
 
 ## Build order

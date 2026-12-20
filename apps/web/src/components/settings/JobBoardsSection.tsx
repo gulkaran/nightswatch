@@ -22,7 +22,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Radar } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { SettingsSelect } from "./SettingsPrimitives";
+import { SettingsSection, SettingsSelect } from "./SettingsPrimitives";
 
 const LIST_LIMIT = 50;
 const NUMBER = new Intl.NumberFormat("en-US");
@@ -74,12 +74,7 @@ function harvestTotals(run: BoardHarvestRun) {
 
 function HarvestStatus({ run }: { run: BoardHarvestRun | null }) {
   if (!run) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        No harvest yet. A harvest reads Common Crawl and probes each new board, which takes several
-        minutes.
-      </p>
-    );
+    return <p className="text-xs text-muted-foreground">No harvest yet</p>;
   }
   const totals = harvestTotals(run);
   const sourceErrors = run.reports.filter((report) => report.error !== null);
@@ -209,30 +204,22 @@ export function JobBoardsSection() {
   const total = boardsQuery.data?.total ?? 0;
 
   return (
-    <section className="space-y-2.5" aria-labelledby="job-boards-heading">
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h3 id="job-boards-heading" className="text-[13px] font-medium text-foreground">
-            Job boards
-          </h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Boards polled on every scan. A harvest finds more on Common Crawl and keeps those with
-            North America postings.
-          </p>
-        </div>
+    <SettingsSection
+      title="Job boards"
+      action={
         <Button
           size="sm"
-          variant="outline"
+          variant="ghost"
           disabled={harvestRunning || harvestMutation.isPending}
           onClick={() => harvestMutation.mutate()}
         >
           <Radar className="h-3.5 w-3.5" aria-hidden="true" />
           {harvestRunning ? "Harvesting..." : "Harvest boards"}
         </Button>
-      </div>
-
-      <div className="divide-y divide-border rounded-xl border border-border bg-card/60">
-        <div className="overflow-x-auto px-4 py-3">
+      }
+    >
+      <div className="flex flex-col gap-5">
+        <div className="overflow-x-auto py-1">
           <table className="w-full text-xs" aria-label="Board counts by source">
             <thead className="text-muted-foreground">
               <tr>
@@ -257,7 +244,7 @@ export function JobBoardsSection() {
           </table>
         </div>
 
-        <div className="space-y-1 px-4 py-3">
+        <div className="space-y-1">
           <HarvestStatus run={harvest} />
           {harvestMutation.error ? (
             <p className="text-xs text-error-foreground" role="alert">
@@ -266,14 +253,14 @@ export function JobBoardsSection() {
           ) : null}
         </div>
 
-        <form className="space-y-2 px-4 py-3" onSubmit={handleAdd}>
-          <label htmlFor="add-board" className="text-xs font-medium text-foreground">
+        <form className="space-y-1.5" onSubmit={handleAdd}>
+          <label htmlFor="add-board" className="block text-[13px] font-medium text-foreground">
             Add a board
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               id="add-board"
-              size="sm"
+              variant="subtle"
               value={newBoard}
               onChange={(event) => setNewBoard(event.target.value)}
               placeholder="https://jobs.ashbyhq.com/acme or a board token"
@@ -288,11 +275,12 @@ export function JobBoardsSection() {
             />
             <Button
               size="sm"
+              variant="ghost"
               type="submit"
               disabled={addMutation.isPending || newBoard.trim() === ""}
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              {addMutation.isPending ? "Adding..." : "Add board"}
+              {addMutation.isPending ? "Adding..." : "Add"}
             </Button>
           </div>
           {addMutation.error ? (
@@ -302,10 +290,10 @@ export function JobBoardsSection() {
           ) : null}
         </form>
 
-        <div className="space-y-2 px-4 py-3">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Input
-              size="sm"
+              variant="subtle"
               type="search"
               aria-label="Search boards"
               value={search}
@@ -320,11 +308,11 @@ export function JobBoardsSection() {
               onChange={(value) => setStatusFilter(value as "all" | BoardStatus)}
             />
           </div>
-          <ul className="divide-y divide-border" aria-label="Boards">
+          <ul className="flex flex-col" aria-label="Boards">
             {boards.map((board) => {
               const health = boardHealth(board);
               return (
-                <li key={board.id} className="flex items-center justify-between gap-3 py-2">
+                <li key={board.id} className="flex items-center justify-between gap-3 py-1.5">
                   <div className="min-w-0">
                     <div className="truncate text-[13px] text-foreground">{board.company}</div>
                     <div className="truncate text-2xs text-muted-foreground">
@@ -364,6 +352,6 @@ export function JobBoardsSection() {
           </p>
         </div>
       </div>
-    </section>
+    </SettingsSection>
   );
 }

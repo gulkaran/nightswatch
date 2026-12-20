@@ -1,6 +1,5 @@
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
 import { ProvidersStep } from "@/components/onboarding/ProvidersStep";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { STAGE_META } from "@/lib/stages";
@@ -45,14 +44,8 @@ export function ProvidersSettingsPage({
   onLogout: (provider: CliProvider) => void;
 }) {
   return (
-    <div className="space-y-6">
-      <section className="space-y-2">
-        <div>
-          <h3 className="text-[13px] font-medium text-foreground">Subscription CLIs</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Manage installed CLI providers, authentication status, and starred models.
-          </p>
-        </div>
+    <div className="space-y-10">
+      <section>
         <ProvidersStep
           providers={providers}
           isRefreshing={isRefreshing}
@@ -66,23 +59,23 @@ export function ProvidersSettingsPage({
         />
       </section>
 
-      <SettingsSection
-        title="Usage metrics"
-        description="Recorded pipeline runs and token counts across your local database."
-      >
+      <SettingsSection title="Usage">
         {usage.map((metric) => (
           <SettingsRow
             key={metric.provider}
-            label={PROVIDER_LABELS[metric.provider]}
-            description={`${formatNumber(metric.inputTokens)} input · ${formatNumber(metric.outputTokens)} output tokens`}
+            label={
+              <span className="flex items-center gap-2">
+                <ProviderIcon provider={metric.provider} className="h-4 w-4" />
+                {PROVIDER_LABELS[metric.provider]}
+              </span>
+            }
           >
-            <div className="flex items-center gap-4 text-xs tabular-nums">
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <ProviderIcon provider={metric.provider} className="h-3.5 w-3.5" />
-                <span>{formatNumber(metric.runs)} runs</span>
-              </div>
-              <Badge variant="secondary">{formatNumber(metric.totalTokens)} tokens</Badge>
-            </div>
+            <span
+              className="text-xs text-muted-foreground tabular-nums"
+              title={`${formatNumber(metric.inputTokens)} input · ${formatNumber(metric.outputTokens)} output tokens`}
+            >
+              {formatNumber(metric.runs)} runs · {formatNumber(metric.totalTokens)} tokens
+            </span>
           </SettingsRow>
         ))}
       </SettingsSection>
@@ -105,30 +98,25 @@ export function ModelRoutingSettingsPage({
   onToggleFavoriteModel: (provider: CliProvider, modelId: string) => void;
 }) {
   return (
-    <div className="space-y-6">
-      <SettingsSection
-        title="Stage model routing"
-        description="Assign a provider, model, and thinking level for each pipeline stage."
-      >
-        {routes.map((route) => {
-          const meta = STAGE_META[route.stage];
-          return (
-            <SettingsRow key={route.stage} label={meta.label} description={meta.description}>
-              <ModelPickerPopover
-                ariaLabel={`Select model for ${meta.label}`}
-                value={{
-                  provider: route.provider,
-                  model: route.model,
-                  thinkingLevel: route.thinkingLevel,
-                }}
-                providers={providers}
-                onChange={(next) => onUpdateRoute(route.stage, next)}
-                onToggleFavorite={onToggleFavoriteModel}
-              />
-            </SettingsRow>
-          );
-        })}
-      </SettingsSection>
+    <div className="flex flex-col gap-1">
+      {routes.map((route) => {
+        const meta = STAGE_META[route.stage];
+        return (
+          <SettingsRow key={route.stage} label={meta.label}>
+            <ModelPickerPopover
+              ariaLabel={`Select model for ${meta.label}`}
+              value={{
+                provider: route.provider,
+                model: route.model,
+                thinkingLevel: route.thinkingLevel,
+              }}
+              providers={providers}
+              onChange={(next) => onUpdateRoute(route.stage, next)}
+              onToggleFavorite={onToggleFavoriteModel}
+            />
+          </SettingsRow>
+        );
+      })}
     </div>
   );
 }
@@ -234,32 +222,28 @@ export function PromptsSettingsPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1">
         {prompts.map((item) => {
           const selected = item.stage === active.stage;
           return (
-            <button
+            <Button
               key={item.stage}
-              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={selected}
               onClick={() => handleSelectStage(item.stage)}
-              className={cn(
-                "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
-                selected
-                  ? "border-primary/50 bg-accent text-foreground"
-                  : "border-border bg-card/50 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-              )}
+              className={cn(selected && "bg-accent text-foreground")}
             >
-              <span>{STAGE_META[item.stage].label}</span>
+              {STAGE_META[item.stage].label}
               {item.isCustom ? (
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-label="Customized" />
               ) : null}
-            </button>
+            </Button>
           );
         })}
       </div>
 
-      <p className="text-xs text-muted-foreground">{STAGE_META[active.stage].description}</p>
-      <div className="overflow-hidden rounded-xl border border-border bg-card/60">
+      <div className="overflow-hidden rounded-xl border border-border">
         <PromptMarkdownEditor
           resetKey={active.stage}
           value={draft ?? activePrompt}

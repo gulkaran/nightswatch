@@ -74,13 +74,22 @@ export function ExtensionPairingSection() {
   return (
     <SettingsSection
       title="Browser extension"
-      description="Pair the Nightswatch Chrome extension to fill applications in your own browser. Each browser gets its own token, which you can revoke here."
+      icon={<Puzzle className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
+      action={
+        shown ? null : (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={codeMutation.isPending}
+            onClick={() => codeMutation.mutate()}
+          >
+            Pair extension
+          </Button>
+        )
+      }
     >
       {shown && (
-        <SettingsRow
-          label="Nightswatch address"
-          description="Use this engine URL in the extension."
-        >
+        <SettingsRow label="Nightswatch address">
           <output aria-label="Nightswatch address" className="break-all font-mono text-xs">
             {engineUrl}
           </output>
@@ -95,13 +104,10 @@ export function ExtensionPairingSection() {
         </SettingsRow>
       )}
       {shown ? (
-        <SettingsRow
-          label="Pairing code"
-          description={`Enter this code in the extension before ${formatTime(shown.expiresAt)}. It works once.`}
-        >
+        <SettingsRow label={`Pairing code, valid until ${formatTime(shown.expiresAt)}`}>
           <output
             aria-label="Pairing code"
-            className="rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-base tracking-[0.2em] text-foreground"
+            className="rounded-md bg-muted px-2.5 py-1 font-mono text-base tracking-[0.2em] text-foreground"
           >
             {shown.code}
           </output>
@@ -115,36 +121,26 @@ export function ExtensionPairingSection() {
           </Button>
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
             disabled={codeMutation.isPending}
             onClick={() => codeMutation.mutate()}
           >
             New code
           </Button>
         </SettingsRow>
-      ) : (
-        <SettingsRow
-          label="Pair a browser"
-          description="Shows a one-time code to enter in the extension. The code expires after 10 minutes."
-        >
-          <Button size="sm" disabled={codeMutation.isPending} onClick={() => codeMutation.mutate()}>
-            <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
-            Pair extension
-          </Button>
-        </SettingsRow>
-      )}
+      ) : extensions.length === 0 ? (
+        <p className="py-1 text-[13px] text-muted-foreground">No paired browsers</p>
+      ) : null}
 
       {extensions.map((extension) => (
-        <SettingsRow
-          key={extension.id}
-          label={extension.deviceName}
-          description={`Paired ${formatAgo(extension.pairedAt)}. ${
-            extension.lastUsedAt ? `Last used ${formatAgo(extension.lastUsedAt)}.` : "Not used yet."
-          }`}
-        >
+        <SettingsRow key={extension.id} label={extension.deviceName}>
+          <span className="text-xs text-muted-foreground">
+            {extension.lastUsedAt ? `Used ${formatAgo(extension.lastUsedAt)}` : "Never used"}
+          </span>
           <Button
             size="sm"
-            variant="destructive"
+            variant="ghost"
+            className="hover:text-error-foreground"
             aria-label={`Revoke ${extension.deviceName}`}
             disabled={revokeMutation.isPending}
             onClick={() => revokeMutation.mutate(extension.id)}
@@ -155,7 +151,7 @@ export function ExtensionPairingSection() {
       ))}
 
       {codeMutation.error || revokeMutation.error || extensionsQuery.error ? (
-        <p className="px-4 py-3 text-xs text-error-foreground" role="alert">
+        <p className="text-xs text-error-foreground" role="alert">
           {(codeMutation.error ?? revokeMutation.error ?? extensionsQuery.error)?.message}
         </p>
       ) : null}

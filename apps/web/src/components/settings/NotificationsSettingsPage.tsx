@@ -11,29 +11,13 @@ import { ArrowRight } from "lucide-react";
 import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
 const preferences = [
-  [
-    "applicationNeedsInput",
-    "Application needs your input",
-    "An application is waiting for an answer, approval or help getting past a blocker.",
-  ],
-  [
-    "gmailInterview",
-    "Interview",
-    "A recruiter invites you to interview or asks for your availability.",
-  ],
-  ["gmailOffer", "Possible offer", "An email mentions a job offer or offer details."],
-  [
-    "gmailAssessment",
-    "Assessment",
-    "You receive a test, coding challenge or take-home assignment.",
-  ],
-  ["gmailRejection", "Rejection", "An employer decides to move forward with other candidates."],
-  [
-    "gmailNeedsReview",
-    "Needs review",
-    "Nightswatch needs your help matching or classifying a recruiting email.",
-  ],
-] as const satisfies readonly [keyof AppSettings["notifications"], string, string][];
+  ["applicationNeedsInput", "Application needs your input"],
+  ["gmailInterview", "Interview"],
+  ["gmailOffer", "Possible offer"],
+  ["gmailAssessment", "Assessment"],
+  ["gmailRejection", "Rejection"],
+  ["gmailNeedsReview", "Needs review"],
+] as const satisfies readonly [keyof AppSettings["notifications"], string][];
 
 export function NotificationsSettingsPage({
   settings,
@@ -54,29 +38,29 @@ export function NotificationsSettingsPage({
   });
   const paired = linq.enabled && linq.chatId && linq.pairedAt;
   return (
-    <div className="space-y-6">
-      <SettingsSection
-        title="iMessage alerts"
-        description="Choose which application updates and Gmail messages Raven sends to your private chat."
-      >
+    <div className="space-y-8">
+      <SettingsSection title="iMessage alerts">
         {!paired || linq.status !== "connected" ? (
           <SettingsRow
             label={
-              linq.status === "error"
-                ? "Check your Linq connection"
-                : "Pair your phone to receive alerts"
+              linq.status === "error" ? (
+                <span className="text-error-foreground">
+                  {linq.error ?? "Check your Linq connection"}
+                </span>
+              ) : (
+                "Pair your phone to receive alerts"
+              )
             }
-            description={linq.error ?? "You can choose alerts now and connect Linq later."}
-            className="bg-muted/30 rounded-t-xl"
+            className="rounded-lg bg-muted/50 px-3"
           >
-            <Button variant="outline" size="sm" onClick={onOpenLinq}>
+            <Button variant="ghost" size="sm" onClick={onOpenLinq}>
               {paired ? "Open Linq" : "Set up Linq"}{" "}
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </SettingsRow>
         ) : null}
-        {preferences.map(([key, label, description]) => (
-          <SettingsRow key={key} label={label} description={description}>
+        {preferences.map(([key, label]) => (
+          <SettingsRow key={key} label={label}>
             <SettingsToggle
               checked={settings.notifications[key]}
               disabled={isSaving}
@@ -89,7 +73,14 @@ export function NotificationsSettingsPage({
       {recent.data?.notifications.length ? (
         <SettingsSection title="Recent notifications">
           {recent.data.notifications.slice(0, 5).map((item) => (
-            <SettingsRow key={item.id} label={item.title} description={item.error ?? undefined}>
+            <SettingsRow
+              key={item.id}
+              label={
+                <span title={item.error ?? undefined} className="block truncate">
+                  {item.title}
+                </span>
+              }
+            >
               <time dateTime={item.createdAt} className="text-xs text-muted-foreground">
                 {formatRelativeTime(item.createdAt)}
               </time>

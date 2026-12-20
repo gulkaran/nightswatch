@@ -41,8 +41,10 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 
 - Collapse or expand the sidebar without losing navigation context.
 - In the signed Mac app, show download progress at the right end of the sidebar dock. When ready, **Update** restarts the app. The collapsed dock uses icons with accessible labels. Keep the dock unchanged in browsers and when no update is pending.
-- The sidebar is navigation only. Mission Control is the single place that lists applications, so the sidebar never repeats application rows and has no search or filter.
-- At the top, list **Mission Control** (`/`), **Submitted** (`/submitted`), **Gmail** (`/gmail`), and **Usage** (`/usage`). **Mission Control** shows the **Needs Your Action** count in the warning tone, and **Submitted** shows its count in a muted tone.
+- The sidebar has no search or filter.
+- **Needs your action** sits directly under **Mission Control** on every page of the expanded sidebar. It is a collapsible group styled like **Candidate**, with the waiting count in the warning tone. It lists the first three waiting applications by company logo and job title, with the logo of the provider that last worked on each, and a link to the rest in Mission Control. The collapsed sidebar hides it and shows the count on **Mission Control** instead.
+- **Plan headroom** sits at the bottom of the expanded sidebar with no card or background. It shows one line per enabled provider: its logo, a bar for the tightest plan window, and the share left. Below 20% the bar and share turn to the warning tone. Hovering shows the window and its reset time.
+- At the top, list **Mission Control** (`/`), **Submitted** (`/submitted`), **Gmail** (`/gmail`), and **Usage** (`/usage`). **Submitted** shows its count in a muted tone.
 - Below them, render the **Candidate**, **Agents**, and **Automation** groups. Each group header has an icon and a chevron, starts open, and collapses on click. Its pages hang off a guide line, and each opens its own page:
 
 | Group | Page | Route |
@@ -55,6 +57,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 | Automation | Schedules & Night Mode | `/automation/schedules` |
 | Automation | Connections | `/automation/connections` |
 
+- Settings pages show only the page name as their heading and save as you edit. Groups are separated by space and a heading, never by bordered cards or divider lines. Fields use the subtle input, a label sits above or beside each field, and actions are ghost buttons. Pages carry no explanatory captions.
 - Highlight the active row with the raised row surface. The collapsed sidebar shows one icon per top item and per group, and a group icon opens its first page.
 - Render **Settings** in the bottom dock. It opens the Settings modal, which holds only **General**, **Appearance**, and **Notifications**. `Cmd+,` toggles it.
 - At `/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.

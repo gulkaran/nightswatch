@@ -361,7 +361,7 @@ export function RecentFindingsSection({
                 onChange={(event) => setFilter({ ...filter, query: event.target.value })}
                 placeholder="Search roles..."
                 aria-label="Search recent findings"
-                className="h-8 w-44 rounded-lg border border-border/80 bg-transparent py-1 pr-7 pl-8 text-xs text-foreground placeholder:text-placeholder transition-colors focus:w-56 focus:border-ring focus:outline-none sm:w-52"
+                className="h-8 w-44 rounded-lg border border-border/80 bg-transparent py-1 pr-7 pl-8 text-xs text-foreground placeholder:text-placeholder transition-colors focus:border-ring focus:outline-none sm:w-52"
               />
               {filter.query.length > 0 ? (
                 <button
