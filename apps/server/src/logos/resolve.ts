@@ -87,7 +87,6 @@ function rasterImageType(header: string | null): string | null {
   return mediaType.startsWith("image/") && mediaType !== "image/svg+xml" ? mediaType : null;
 }
 
-/** The body, or null when it is empty or larger than maxBytes. */
 async function readBoundedBytes(response: Response, maxBytes: number): Promise<Buffer | null> {
   if (response.body === null || Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
@@ -117,8 +116,6 @@ async function readPrefixText(response: Response, maxBytes: number): Promise<str
       size += Math.min(chunk.byteLength, remaining);
       if (size >= maxBytes) break;
     }
-  } catch {
-    // Ignore abort/close after cap.
   } finally {
     await response.body.cancel().catch(() => {});
   }
@@ -177,18 +174,15 @@ function parseIconLinksFromHtml(html: string, baseUrl: string): string[] {
     if (!href || href.startsWith("data:")) continue;
     const type = /\btype\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1]?.toLowerCase() ?? "";
     if (type.includes("svg") || /\.svg(?:[?#]|$)/i.test(href)) continue;
-    try {
-      const resolved = new URL(href, baseUrl).toString();
-      if (!isSafePublicHttpUrl(resolved)) continue;
-      const priority = rel.includes("apple-touch-icon")
-        ? 0
-        : type.includes("png") || /\.png(?:[?#]|$)/i.test(resolved)
-          ? 1
-          : 2;
-      candidates.push({ href: resolved, priority });
-    } catch {
-      // Ignore malformed icon URLs.
-    }
+    if (!URL.canParse(href, baseUrl)) continue;
+    const resolved = new URL(href, baseUrl).toString();
+    if (!isSafePublicHttpUrl(resolved)) continue;
+    const priority = rel.includes("apple-touch-icon")
+      ? 0
+      : type.includes("png") || /\.png(?:[?#]|$)/i.test(resolved)
+        ? 1
+        : 2;
+    candidates.push({ href: resolved, priority });
   }
   candidates.sort((a, b) => a.priority - b.priority);
   return [...new Set(candidates.map((c) => c.href))].slice(0, 3);
@@ -217,7 +211,7 @@ async function fetchHtmlFavicon(
       }
     }
   } catch {
-    // Ignore unreachable homepage HTML.
+    return null;
   }
   return null;
 }
@@ -271,7 +265,7 @@ export async function extractAshbyBoardBrand(
           websiteDomain = domainResult.data;
         }
       } catch {
-        // Ignore malformed website URL.
+        websiteDomain = null;
       }
     }
     return { logoUrl, websiteDomain };

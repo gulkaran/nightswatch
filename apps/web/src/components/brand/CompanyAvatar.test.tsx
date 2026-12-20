@@ -58,7 +58,6 @@ describe("CompanyAvatar caching", () => {
     expect(second.container.textContent).toBe("C");
     second.unmount();
 
-    // A new logoVersion invalidates the cached miss.
     const refreshed = mount(
       <LogoVersionContext.Provider value="v2">
         <CompanyAvatar company="Clera" />

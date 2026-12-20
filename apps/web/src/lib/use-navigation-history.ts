@@ -19,7 +19,6 @@ function browserCanGoForward(): boolean {
   return Boolean(nav?.canGoForward);
 }
 
-/** Tracks in-app back/forward availability across TanStack Router history transitions. */
 export function useNavigationHistory() {
   const router = useRouter();
   const [historyState, setHistoryState] = useState<NavigationHistoryState>(() => {

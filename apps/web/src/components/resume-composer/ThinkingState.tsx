@@ -8,10 +8,8 @@ import type { CliProvider, TailorTraceSnapshot, TailorTraceSpan } from "@nightsw
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 
-/** Steps shown before older ones fold under a `+N earlier steps` row. */
 export const VISIBLE_SPANS = 5;
 
-/** The live thinking state of a running composer turn: elapsed time and its trace steps. */
 export function ThinkingState({
   startedAt,
   trace,

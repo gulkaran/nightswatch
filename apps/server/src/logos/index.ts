@@ -116,6 +116,15 @@ export function createLogoService(deps: {
     return null;
   }
 
+  function startupAliasDomain(domain: LogoDomain): LogoDomain | null {
+    const bareComMatch = /^([a-z0-9-]{3,})\.com$/.exec(domain);
+    if (!bareComMatch?.[1] || bareComMatch[1].startsWith("get")) {
+      return null;
+    }
+    const parsed = LogoDomainSchema.safeParse(`get${bareComMatch[1]}.com`);
+    return parsed.success ? parsed.data : null;
+  }
+
   async function resolveWithFallbacks(domain: LogoDomain): Promise<LogoResolution> {
     const credentials = { logoDevKey: readLogoDevKey() };
     const primary = await resolveLogo(domain, credentials, fetchImpl);
@@ -126,15 +135,11 @@ export function createLogoService(deps: {
     if (ashby?.kind === "found") {
       return ashby;
     }
-    // Startups frequently host on get<name>.com when <name>.com is parked or missing.
-    const bareComMatch = /^([a-z0-9-]{3,})\.com$/.exec(domain);
-    if (bareComMatch?.[1] && !bareComMatch[1].startsWith("get")) {
-      const altParsed = LogoDomainSchema.safeParse(`get${bareComMatch[1]}.com`);
-      if (altParsed.success) {
-        const alt = await resolveLogo(altParsed.data, credentials, fetchImpl);
-        if (alt.kind === "found") {
-          return alt;
-        }
+    const aliasDomain = startupAliasDomain(domain);
+    if (aliasDomain) {
+      const alt = await resolveLogo(aliasDomain, credentials, fetchImpl);
+      if (alt.kind === "found") {
+        return alt;
       }
     }
     return primary;

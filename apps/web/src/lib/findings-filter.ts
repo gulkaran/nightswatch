@@ -3,6 +3,7 @@ import {
   type LocationFacetKind,
   extractNormalizedLocationFacets,
   locationFilterMatchKeys,
+  shouldPreferLocationFacet,
 } from "@nightswatch/shared";
 
 export type WorkMode = "Remote" | "Hybrid" | "On-site";
@@ -235,7 +236,7 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
       kind: LocationFacetKind;
       searchText: string;
       count: number;
-      hasSubdivision: boolean;
+      subdivision?: string;
     }
   >();
   const workModeMap = new Map<WorkMode, number>();
@@ -260,10 +261,10 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
       const existing = locationMap.get(facet.key);
       if (existing) {
         existing.count += 1;
-        if (!existing.hasSubdivision && facet.hasSubdivision) {
+        if (shouldPreferLocationFacet(existing, facet)) {
           existing.label = facet.label;
           existing.searchText = facet.searchText;
-          existing.hasSubdivision = true;
+          existing.subdivision = facet.subdivision;
         }
       } else {
         locationMap.set(facet.key, {
@@ -271,7 +272,7 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
           kind: facet.kind,
           searchText: facet.searchText,
           count: 1,
-          hasSubdivision: Boolean(facet.hasSubdivision),
+          ...(facet.subdivision ? { subdivision: facet.subdivision } : {}),
         });
       }
     }

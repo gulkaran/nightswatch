@@ -157,7 +157,6 @@ export function analyze(
     if (exactMatches.length === 1 && exactMatch && (!linkedId || exactMatch.id === linkedId)) {
       applicationId = exactMatch.id;
     } else if (exactMatches.length === 0 && !linkedId) {
-      // Fall back when the company clearly matches and the user has only one submitted role there.
       const companyMatches = candidates.filter((c) => {
         const fromEmployer = employer(domain, c);
         if (fromEmployer) return true;

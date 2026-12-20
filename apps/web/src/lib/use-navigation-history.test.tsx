@@ -94,7 +94,6 @@ describe("useNavigationHistory", () => {
     expect(backBtn()?.disabled).toBe(false);
     expect(forwardBtn()?.disabled).toBe(true);
 
-    // Going back then pushing a new route clears forward history.
     await act(async () => {
       backBtn()?.click();
       await router.load();

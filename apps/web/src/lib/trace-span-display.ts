@@ -11,14 +11,10 @@ import {
   Wrench,
 } from "lucide-react";
 
-/** How a trace span reads in a step list: its glyph, a human label, and its target. */
 export interface TraceSpanDisplay {
-  /** `provider` draws the run's provider mark; otherwise a Lucide icon. */
   glyph: { kind: "provider" } | { kind: "icon"; Icon: LucideIcon };
   label: string;
-  /** The span's target, such as a file, a command, an op count, or an error. */
   detail: string | null;
-  /** True when the detail is a path or command and reads best in monospace. */
   monoDetail: boolean;
 }
 
@@ -36,7 +32,6 @@ const SEARCH: ToolEntry = { label: "Search", Icon: Search, monoDetail: true };
 const FIND: ToolEntry = { label: "Find files", Icon: Search, monoDetail: true };
 const LIST: ToolEntry = { label: "List folder", Icon: FolderOpen, monoDetail: true };
 
-/** Tool names as the agentic runner emits them, keyed lowercase without any MCP prefix. */
 const TOOLS: Record<string, ToolEntry> = {
   read: READ,
   read_file: READ,
@@ -88,7 +83,6 @@ function resolveTool(name: string): ToolEntry | null {
   return null;
 }
 
-/** `web_fetch` or `webFetch` becomes `Web fetch`. */
 export function humanizeToolName(name: string): string {
   const words = stripMcpPrefix(name)
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -104,7 +98,6 @@ function cleanDetail(detail: string | null): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/** Maps a trace span to the glyph, label, and target a step list shows for it. */
 export function describeTraceSpan(span: TailorTraceSpan): TraceSpanDisplay {
   if (span.kind === "error" || span.name === "Error") {
     return {
@@ -140,7 +133,6 @@ export function describeTraceSpan(span: TailorTraceSpan): TraceSpanDisplay {
   };
 }
 
-/** Compact step duration: `340ms`, `1.2s`, `14s`, `2m 05s`. */
 export function formatTraceDuration(ms: number): string {
   const clamped = Math.max(0, ms);
   if (clamped < 1000) {

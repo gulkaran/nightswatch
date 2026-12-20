@@ -394,7 +394,6 @@ export interface ResumeScoreComparison {
   afterBreakdown: MatchBreakdown;
 }
 
-/** Programmatically compares a base resume against a tailored resume for one posting. */
 export function scoreResumeComparison(
   db: AppDatabase,
   input: {

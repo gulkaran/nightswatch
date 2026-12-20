@@ -12,6 +12,7 @@ import {
   type YesNoUnknown,
   bestMatchingOption,
   countriesInLocation,
+  isAmbiguousGeorgiaSubdivision,
   knownCityFor,
   locationQueries,
   normalizeLabel,
@@ -120,8 +121,7 @@ function containsWord(haystack: string, word: string): boolean {
   return ` ${haystack} `.includes(` ${word} `);
 }
 
-/** The country a free-text place names, by country name, state/province, known city, or fallback. */
-export function regionForLocation(location: string, fallbackCountry?: string): string | null {
+function regionForLocation(location: string, fallbackCountry?: string): string | null {
   const parts = location.split(",").map((part) => normalizeLabel(part));
   const last = parts.at(-1) ?? "";
   for (const country of COUNTRIES) {
@@ -133,16 +133,8 @@ export function regionForLocation(location: string, fallbackCountry?: string): s
     }
   }
   const subdivision = subdivisionNamed(last);
-  // "Georgia" can also name the country ("Tbilisi, Georgia"), so guard that full name.
-  if (
-    subdivision &&
-    !(
-      subdivision.code === "GA" &&
-      last === "georgia" &&
-      parts.length >= 2 &&
-      knownCityFor(parts[0] ?? "")?.country !== "US"
-    )
-  ) {
+  const precedingPlace = parts.length >= 2 ? (parts[0] ?? null) : null;
+  if (subdivision && !isAmbiguousGeorgiaSubdivision(subdivision, last, precedingPlace)) {
     return subdivision.country;
   }
   const knownCity = knownCityFor(parts[0] ?? location);
@@ -155,7 +147,6 @@ export function regionForLocation(location: string, fallbackCountry?: string): s
   return null;
 }
 
-/** All countries named in a question label. */
 function countriesInLabel(label: string, options?: { includeDemonyms?: boolean }): Country[] {
   return COUNTRIES.filter((country) => {
     if (country.names.some((name) => name !== "ca" && containsWord(label, name))) {
@@ -704,10 +695,8 @@ function residenceAnswer(field: FormField, label: string, profile: CandidateProf
     }
     const inListed = countries.some((country) => country.region === region);
     if (field.kind === "text") {
-      // "If located in the US, in what city do you reside?" only has an answer inside the listed countries.
       return inListed ? fromProfile({ kind: "text", text: profile.location }) : UNRESOLVED;
     }
-    // "Do you currently reside in the US?" or "located in Canada or the US?"
     return yesNoAnswer(field, inListed) ?? UNRESOLVED;
   }
   if (

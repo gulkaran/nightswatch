@@ -178,7 +178,6 @@ describe("Phase 1A pipeline orchestrator", () => {
         throw new Error("Expected Senior Product Engineer application to be created");
       }
 
-      // Ingest runs only deterministic work (programmatic highlights). LLM keywords wait for Tailor.
       const detail = getApplicationDetail(handle.db, passedApp.id);
       expect(detail?.jobPosting.keywordSpans.map((s) => s.text)).toEqual([
         "TypeScript",

@@ -1,6 +1,6 @@
 import { cn } from "@/lib/cn";
 import { buildCompanyLogoCandidates } from "@/lib/company-logo";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 
 export const LogoVersionContext = createContext<string | undefined>(undefined);
 
@@ -47,49 +47,50 @@ export function CompanyAvatar({
   const candidatesKey = candidates.join("\0");
   const initial = company.trim().charAt(0).toUpperCase() || "?";
 
-  const [state, setState] = useState<{ key: string; index: number; loadedSrc: string | null }>(
-    () => {
-      const index = firstUnfailedIndex(candidates);
-      const active = index >= 0 ? (candidates[index] ?? null) : null;
-      return {
-        key: candidatesKey,
-        index,
-        loadedSrc: active && logoStatusCache.get(active) === "loaded" ? active : null,
-      };
-    },
+  return (
+    <CompanyAvatarSurface
+      key={candidatesKey}
+      candidates={candidates}
+      initial={initial}
+      className={className}
+    />
   );
+}
 
-  // Sync synchronously during render when candidate list changes so cached misses never flash an <img>.
-  const activeIndex = state.key === candidatesKey ? state.index : firstUnfailedIndex(candidates);
-  const activeSrc = activeIndex >= 0 ? (candidates[activeIndex] ?? null) : null;
+function CompanyAvatarSurface({
+  candidates,
+  initial,
+  className,
+}: {
+  candidates: readonly string[];
+  initial: string;
+  className?: string;
+}) {
+  const [state, setState] = useState<{ index: number; loadedSrc: string | null }>(() => {
+    const index = firstUnfailedIndex(candidates);
+    const active = index >= 0 ? (candidates[index] ?? null) : null;
+    return {
+      index,
+      loadedSrc: active && logoStatusCache.get(active) === "loaded" ? active : null,
+    };
+  });
+
+  const activeSrc = state.index >= 0 ? (candidates[state.index] ?? null) : null;
   const cachedStatus = activeSrc ? logoStatusCache.get(activeSrc) : undefined;
   const isLoaded =
-    activeSrc !== null &&
-    (cachedStatus === "loaded" || (state.key === candidatesKey && state.loadedSrc === activeSrc));
-
-  useEffect(() => {
-    if (state.key !== candidatesKey) {
-      const index = firstUnfailedIndex(candidates);
-      const nextSrc = index >= 0 ? (candidates[index] ?? null) : null;
-      setState({
-        key: candidatesKey,
-        index,
-        loadedSrc: nextSrc && logoStatusCache.get(nextSrc) === "loaded" ? nextSrc : null,
-      });
-    }
-  }, [candidates, candidatesKey, state.key]);
+    activeSrc !== null && (cachedStatus === "loaded" || state.loadedSrc === activeSrc);
 
   const handleLoad = () => {
     if (!activeSrc) return;
     rememberLogoStatus(activeSrc, "loaded");
-    setState({ key: candidatesKey, index: activeIndex, loadedSrc: activeSrc });
+    setState({ index: state.index, loadedSrc: activeSrc });
   };
 
   const handleError = () => {
     if (!activeSrc) return;
     rememberLogoStatus(activeSrc, "failed");
     let nextIndex = -1;
-    for (let i = activeIndex + 1; i < candidates.length; i += 1) {
+    for (let i = state.index + 1; i < candidates.length; i += 1) {
       const candidate = candidates[i];
       if (candidate && logoStatusCache.get(candidate) !== "failed") {
         nextIndex = i;
@@ -98,7 +99,6 @@ export function CompanyAvatar({
     }
     const nextSrc = nextIndex >= 0 ? (candidates[nextIndex] ?? null) : null;
     setState({
-      key: candidatesKey,
       index: nextIndex,
       loadedSrc: nextSrc && logoStatusCache.get(nextSrc) === "loaded" ? nextSrc : null,
     });

@@ -69,7 +69,6 @@ function normalizeWords(value: string): string {
     .trim()} `;
 }
 
-/** Filters applied jobs down to those whose company appears in the email sender/subject/snippet. */
 export function matchingApplicationsForMessage(
   message: Pick<GmailMessage, "sender" | "subject" | "snippet" | "applicationId">,
   applications: GmailFeed["applications"],

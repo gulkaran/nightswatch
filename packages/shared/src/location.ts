@@ -5,6 +5,7 @@ interface Subdivision {
   code: string;
   name: string;
   country: "US" | "CA";
+  aliases?: readonly string[];
 }
 
 const SUBDIVISIONS: readonly Subdivision[] = [
@@ -60,14 +61,19 @@ const SUBDIVISIONS: readonly Subdivision[] = [
   { code: "WI", name: "Wisconsin", country: "US" },
   { code: "WY", name: "Wyoming", country: "US" },
   { code: "ON", name: "Ontario", country: "CA" },
-  { code: "QC", name: "Quebec", country: "CA" },
+  { code: "QC", name: "Quebec", country: "CA", aliases: ["qu bec"] },
   { code: "BC", name: "British Columbia", country: "CA" },
   { code: "AB", name: "Alberta", country: "CA" },
   { code: "MB", name: "Manitoba", country: "CA" },
   { code: "SK", name: "Saskatchewan", country: "CA" },
   { code: "NS", name: "Nova Scotia", country: "CA" },
   { code: "NB", name: "New Brunswick", country: "CA" },
-  { code: "NL", name: "Newfoundland and Labrador", country: "CA" },
+  {
+    code: "NL",
+    name: "Newfoundland and Labrador",
+    country: "CA",
+    aliases: ["Newfoundland"],
+  },
   { code: "PE", name: "Prince Edward Island", country: "CA" },
   { code: "YT", name: "Yukon", country: "CA" },
   { code: "NT", name: "Northwest Territories", country: "CA" },
@@ -185,7 +191,6 @@ interface KnownCity {
 }
 
 const KNOWN_CITIES_LIST: readonly (KnownCity & { aliases: readonly string[] })[] = [
-  // United States
   {
     city: "San Francisco",
     subdivision: "CA",
@@ -248,7 +253,6 @@ const KNOWN_CITIES_LIST: readonly (KnownCity & { aliases: readonly string[] })[]
   { city: "Nashville", subdivision: "TN", country: "US", aliases: ["nashville"] },
   { city: "Jersey City", subdivision: "NJ", country: "US", aliases: ["jersey city"] },
   { city: "Hoboken", subdivision: "NJ", country: "US", aliases: ["hoboken"] },
-  // Canada
   {
     city: "Toronto",
     subdivision: "ON",
@@ -267,7 +271,6 @@ const KNOWN_CITIES_LIST: readonly (KnownCity & { aliases: readonly string[] })[]
   { city: "Edmonton", subdivision: "AB", country: "CA", aliases: ["edmonton"] },
   { city: "Winnipeg", subdivision: "MB", country: "CA", aliases: ["winnipeg"] },
   { city: "Halifax", subdivision: "NS", country: "CA", aliases: ["halifax"] },
-  // International
   { city: "London", country: "GB", aliases: ["london"] },
   { city: "Manchester", country: "GB", aliases: ["manchester"] },
   { city: "Edinburgh", country: "GB", aliases: ["edinburgh"] },
@@ -332,9 +335,26 @@ const countryCodes = new Map(
 );
 const subdivisionCodes = new Map(
   SUBDIVISIONS.flatMap((entry) =>
-    [entry.code, entry.name].map((name) => [normalizeLabel(name), entry] as const),
+    [entry.code, entry.name, ...(entry.aliases ?? [])].map(
+      (name) => [normalizeLabel(name), entry] as const,
+    ),
   ),
 );
+
+export function isAmbiguousGeorgiaSubdivision(
+  subdivision: Subdivision,
+  rawToken: string,
+  precedingPlace: string | null,
+  explicitCountry?: string | null,
+): boolean {
+  return (
+    subdivision.code === "GA" &&
+    normalizeLabel(rawToken) === "georgia" &&
+    explicitCountry !== "US" &&
+    precedingPlace !== null &&
+    knownCityFor(precedingPlace)?.country !== "US"
+  );
+}
 
 const WORK_MODE_TOKEN_PATTERN =
   /\b(?:remote|hybrid|on[-\s]?site|in[-\s]?office|in[-\s]?person|flexible|field|hq|headquarters|office)\b/gi;
@@ -349,21 +369,24 @@ function stripWorkModeDecorations(raw: string): string {
     })
     .replace(/^\s*(?:remote|hybrid|on[-\s]?site|in[-\s]?office)\s*[-–—:,/|]\s*/i, "")
     .replace(/\s*[-–—:,/|]\s*(?:remote|hybrid|on[-\s]?site|in[-\s]?office)\s*$/i, "")
-    .replace(/\s+\b(?:hq|headquarters|field)\b\s*$/i, "")
+    .replace(/\s*[-–—:,/|]?\s*\b(?:hq|headquarters|field)\b\s*$/i, "")
+    .replace(/\s*[-–—:,/|]+\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function resolveCountryToken(token: string, allowCaAsCountry: boolean): Country | null {
+function resolveCountryToken(
+  token: string,
+  options: { allowAmbiguousCa: boolean },
+): Country | null {
   const normalized = normalizeLabel(token);
-  if (!normalized || (!allowCaAsCountry && normalized === "ca")) {
+  if (!normalized || (!options.allowAmbiguousCa && normalized === "ca")) {
     return null;
   }
   const region = countryCodes.get(normalized);
   return region ? (countriesByRegion.get(region) ?? null) : null;
 }
 
-/** Splits compound posting location strings into individual place entries. */
 export function splitLocationParts(raw: string): string[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -373,7 +396,6 @@ export function splitLocationParts(raw: string): string[] {
     .filter((part) => part.length > 0);
   const out: string[] = [];
   for (const chunk of primary) {
-    // Handle comma-joined pairs like "San Francisco, CA, New York, NY" or "Remote, US, Remote, CA".
     const commas = chunk
       .split(",")
       .map((p) => p.trim())
@@ -381,8 +403,10 @@ export function splitLocationParts(raw: string): string[] {
     if (commas.length >= 4 && commas.length % 2 === 0) {
       const pairsLookIndependent = commas.every((part, idx) =>
         idx % 2 === 1
-          ? subdivisionNamed(part) !== null || resolveCountryToken(part, true) !== null
-          : subdivisionNamed(part) === null && resolveCountryToken(part, true) === null,
+          ? subdivisionNamed(part) !== null ||
+            resolveCountryToken(part, { allowAmbiguousCa: true }) !== null
+          : subdivisionNamed(part) === null &&
+            resolveCountryToken(part, { allowAmbiguousCa: true }) === null,
       );
       if (pairsLookIndependent) {
         for (let i = 0; i < commas.length; i += 2) {
@@ -413,7 +437,105 @@ function titleCaseCity(value: string): string {
   return trimmed;
 }
 
-/** Parses one location part into normalized city, US/CA subdivision code, and ISO country region. */
+function stripTrailingCountry(segments: string[]): string | null {
+  if (segments.length === 0) return null;
+  const tail = segments[segments.length - 1] ?? "";
+  const previous = segments.length >= 2 ? (segments[segments.length - 2] ?? "") : null;
+  const previousImpliesCanada =
+    previous !== null &&
+    (subdivisionNamed(previous)?.country === "CA" || knownCityFor(previous)?.country === "CA");
+  const allowAmbiguousCa = segments.length === 1 || previousImpliesCanada;
+  const matchedCountry = resolveCountryToken(tail, { allowAmbiguousCa });
+  if (!matchedCountry) return null;
+  segments.pop();
+  return matchedCountry.region;
+}
+
+function stripTrailingSubdivision(
+  segments: string[],
+  country: string | null,
+): { subdivision: string; country: string } | null {
+  if (segments.length === 0) return null;
+  const tail = segments[segments.length - 1] ?? "";
+  const matchedSub = subdivisionNamed(tail);
+  if (!matchedSub) return null;
+  const precedingPlace = segments.length >= 2 ? (segments[0] ?? null) : null;
+  if (isAmbiguousGeorgiaSubdivision(matchedSub, tail, precedingPlace, country)) {
+    return null;
+  }
+  if (country && country !== matchedSub.country) return null;
+  segments.pop();
+  return { subdivision: matchedSub.code, country: matchedSub.country };
+}
+
+function parseSingleSegment(rawPart: string, single: string): ParsedLocationPart | null {
+  const knownWhole = knownCityFor(single);
+  if (knownWhole) {
+    return {
+      raw: rawPart,
+      city: knownWhole.city,
+      subdivision: knownWhole.subdivision ?? null,
+      country: knownWhole.country,
+      isRemoteOnly: false,
+    };
+  }
+
+  const dashMatch = /^(.+?)\s*[-–—]\s*(.+)$/.exec(single);
+  if (dashMatch?.[1] && dashMatch[2]) {
+    const leftCountry = resolveCountryToken(dashMatch[1], { allowAmbiguousCa: false });
+    if (leftCountry) {
+      const right = dashMatch[2].trim();
+      const rightSub = subdivisionNamed(right);
+      if (rightSub && rightSub.country === leftCountry.region) {
+        return {
+          raw: rawPart,
+          city: null,
+          subdivision: rightSub.code,
+          country: leftCountry.region,
+          isRemoteOnly: false,
+        };
+      }
+      const rightCity = knownCityFor(right);
+      if (rightCity && rightCity.country === leftCountry.region) {
+        return {
+          raw: rawPart,
+          city: rightCity.city,
+          subdivision: rightCity.subdivision ?? null,
+          country: leftCountry.region,
+          isRemoteOnly: false,
+        };
+      }
+    }
+  }
+
+  const parts = placeParts(single);
+  if (!parts || (!parts.country && !parts.region)) {
+    return null;
+  }
+  const cityIsCountry =
+    parts.city.length > 0 && resolveCountryToken(parts.city, { allowAmbiguousCa: true }) !== null;
+  const cityCandidate = parts.city && !cityIsCountry ? titleCaseCity(parts.city) : null;
+  const known = cityCandidate ? knownCityFor(cityCandidate) : null;
+  const resolvedCountry = parts.country ?? known?.country ?? null;
+  const resolvedSub =
+    parts.region ??
+    (known && known.country === resolvedCountry ? (known.subdivision ?? null) : null);
+  return {
+    raw: rawPart,
+    city: known && known.country === resolvedCountry ? known.city : cityCandidate,
+    subdivision: resolvedSub,
+    country: resolvedCountry,
+    isRemoteOnly: false,
+  };
+}
+
+function pickCitySegment(segments: readonly string[]): string {
+  if (segments.length >= 2 && /^\d+\s/.test(segments[0] ?? "")) {
+    return segments[segments.length - 1] ?? "";
+  }
+  return segments[0] ?? "";
+}
+
 export function parseLocationPart(rawPart: string): ParsedLocationPart {
   const trimmed = rawPart.trim();
   if (!trimmed) {
@@ -437,77 +559,30 @@ export function parseLocationPart(rawPart: string): ParsedLocationPart {
     return { raw: rawPart, city: null, subdivision: null, country: null, isRemoteOnly: true };
   }
 
-  let country: string | null = null;
+  let country = stripTrailingCountry(segments);
   let subdivision: string | null = null;
 
-  // Strip country from the tail first (disallowing bare "CA" on 2-part "City, CA" strings).
-  if (segments.length >= 1) {
-    const tail = segments[segments.length - 1] ?? "";
-    const matchedCountry = resolveCountryToken(tail, segments.length !== 2);
-    if (matchedCountry) {
-      country = matchedCountry.region;
-      segments.pop();
-    }
+  const matchedSub = stripTrailingSubdivision(segments, country);
+  if (matchedSub) {
+    subdivision = matchedSub.subdivision;
+    country = matchedSub.country;
   }
 
-  // Strip state / province from the new tail.
-  if (segments.length >= 1) {
-    const tail = segments[segments.length - 1] ?? "";
-    const matchedSub = subdivisionNamed(tail);
-    const tailNorm = normalizeLabel(tail);
-    const isAmbiguousGeorgia =
-      matchedSub?.code === "GA" &&
-      tailNorm === "georgia" &&
-      country !== "US" &&
-      segments.length >= 2 &&
-      knownCityFor(segments[0] ?? "")?.country !== "US";
-    if (matchedSub && !isAmbiguousGeorgia && (!country || country === matchedSub.country)) {
-      subdivision = matchedSub.code;
-      country = matchedSub.country;
-      segments.pop();
-    }
-  }
-
-  // Also check if a single remaining segment embeds a trailing state or country ("Toronto ON", "Austin TX").
   if (segments.length === 1 && !subdivision && !country) {
-    const single = segments[0] ?? "";
-    const knownWhole = knownCityFor(single);
-    if (knownWhole) {
-      return {
-        raw: rawPart,
-        city: knownWhole.city,
-        subdivision: knownWhole.subdivision ?? null,
-        country: knownWhole.country,
-        isRemoteOnly: false,
-      };
-    }
-    const parts = placeParts(single);
-    if (parts && (parts.country || parts.region)) {
-      const cityCandidate = parts.city ? titleCaseCity(parts.city) : null;
-      const known = cityCandidate ? knownCityFor(cityCandidate) : null;
-      const resolvedCountry = parts.country ?? known?.country ?? null;
-      const resolvedSub =
-        parts.region ??
-        (known && known.country === resolvedCountry ? (known.subdivision ?? null) : null);
-      return {
-        raw: rawPart,
-        city: known && known.country === resolvedCountry ? known.city : cityCandidate,
-        subdivision: resolvedSub,
-        country: resolvedCountry,
-        isRemoteOnly: false,
-      };
+    const parsedSingle = parseSingleSegment(rawPart, segments[0] ?? "");
+    if (parsedSingle) {
+      return parsedSingle;
     }
   }
 
   let city: string | null = null;
   if (segments.length > 0) {
-    const candidateRaw = segments[0] ?? "";
-    const candidateClean = candidateRaw
+    const candidateClean = pickCitySegment(segments)
       .replace(WORK_MODE_TOKEN_PATTERN, " ")
       .replace(/\s+/g, " ")
       .trim();
     if (candidateClean) {
-      const candidateAsCountry = resolveCountryToken(candidateClean, true);
+      const candidateAsCountry = resolveCountryToken(candidateClean, { allowAmbiguousCa: true });
       if (candidateAsCountry && (!country || candidateAsCountry.region === country)) {
         country = candidateAsCountry.region;
       } else {
@@ -554,13 +629,18 @@ export type LocationFacetKind = "country" | "region" | "city" | "remote";
 export interface NormalizedLocationFacet {
   /** Stable deduplication key (e.g. `country:CA`, `city:toronto|CA`, `remote`). */
   key: string;
-  /** Canonical display label shown in the Location filter and chip. */
   label: string;
   kind: LocationFacetKind;
   /** Lowercased search terms (label + state/province name + country aliases). */
   searchText: string;
-  /** Whether a city facet already carries a subdivision code (used to prefer richer labels). */
-  hasSubdivision?: boolean;
+  subdivision?: string;
+}
+
+export function shouldPreferLocationFacet(
+  existing: Pick<NormalizedLocationFacet, "subdivision">,
+  candidate: Pick<NormalizedLocationFacet, "subdivision">,
+): boolean {
+  return !existing.subdivision && Boolean(candidate.subdivision);
 }
 
 const subdivisionByCodeAndCountry = new Map<string, Subdivision>(
@@ -629,14 +709,15 @@ export function extractNormalizedLocationFacets(raw: string): NormalizedLocation
         ...(country?.names ?? []),
       ]);
       const existing = facets.get(cityKey);
-      if (!existing || (!existing.hasSubdivision && Boolean(subdivision))) {
-        facets.set(cityKey, {
-          key: cityKey,
-          label,
-          kind: "city",
-          searchText,
-          hasSubdivision: Boolean(subdivision),
-        });
+      const nextFacet: NormalizedLocationFacet = {
+        key: cityKey,
+        label,
+        kind: "city",
+        searchText,
+        ...(subdivision ? { subdivision: subdivision.code } : {}),
+      };
+      if (!existing || shouldPreferLocationFacet(existing, nextFacet)) {
+        facets.set(cityKey, nextFacet);
       }
     } else if (subdivision && country) {
       sawGeographic = true;

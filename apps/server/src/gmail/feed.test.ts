@@ -65,7 +65,6 @@ it("automatically marks a matched rejection as rejected and preserves independen
       category: "rejection",
     }),
   ).toBe(false);
-  // Unlinking restores prior status.
   expect(
     reviewMessage(db, bus, rejection.id, {
       action: "link",
@@ -74,7 +73,6 @@ it("automatically marks a matched rejection as rejected and preserves independen
     }),
   ).toBe(true);
   expect(status()).toBe("submitted");
-  // Re-linking applies rejected again; independent manual status changes stay respected.
   reviewMessage(db, bus, rejection.id, {
     action: "link",
     applicationId: appId,

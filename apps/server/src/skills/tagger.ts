@@ -386,10 +386,6 @@ function findFirstMatchInRaw(
   return best;
 }
 
-/**
- * Locates the first verbatim occurrence of each programmatically matched skill in a raw job
- * description so postings have immediate highlights before LLM keyword extraction runs.
- */
 export function locateProgrammaticSkillSpans(
   description: string,
   skillTags?: readonly string[],
