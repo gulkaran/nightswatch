@@ -190,37 +190,111 @@ function makeFormState(): ProfileFormState {
 }
 
 describe("onboarding step 4 & 5 preset integration", () => {
-  it("focuses target roles on Custom and reports experience limit touches on step 4", async () => {
-    const onChange = vi.fn();
-    const onExperienceLimitTouched = vi.fn();
+  async function renderStep(form: ProfileFormState, onChange = vi.fn()) {
     await act(async () => {
-      root.render(
-        <JobPreferencesStep
-          form={makeFormState()}
-          onChange={onChange}
-          onExperienceLimitTouched={onExperienceLimitTouched}
-        />,
-      );
+      root.render(<JobPreferencesStep form={form} onChange={onChange} />);
     });
+    return onChange;
+  }
 
-    expect(container.querySelector('input[type="range"]')).not.toBeNull();
-
-    const customButton = groupButtons("Role preset").find(
-      (button) => button.textContent === "Custom",
+  function profileToggle(): HTMLButtonElement {
+    const toggle = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Your filter profile"),
     );
-    await act(async () => {
-      customButton?.click();
-    });
-    expect(document.activeElement?.id).toBe("onboard-target-roles");
-    expect(onExperienceLimitTouched).not.toHaveBeenCalled();
+    if (!toggle) {
+      throw new Error("Missing filter profile toggle");
+    }
+    return toggle;
+  }
 
-    const midButton = groupButtons("Career level").find((button) =>
-      button.textContent?.startsWith("Mid-level"),
+  it("renders Role and Career level selectors with a unified pill cloud and no slider", async () => {
+    const form = makeFormState();
+    await renderStep(form);
+
+    expect(container.querySelector('input[type="range"]')).toBeNull();
+    const role = container.querySelector("#onboard-role-preset");
+    const level = container.querySelector("#onboard-career-level");
+    expect(role?.textContent).toContain("Software Engineering");
+    expect(level?.textContent).toContain("New Grad / Junior (0-2 yrs)");
+    expect(container.querySelector('label[for="onboard-role-preset"]')?.textContent).toBe("Role");
+    expect(container.querySelector('label[for="onboard-career-level"]')?.textContent).toBe(
+      "Career level",
     );
+
+    expect(profileToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(profileToggle().textContent).toContain(
+      `(${form.targetRoles.length} included, ${form.excludedKeywords.length} excluded)`,
+    );
+    expect(profileToggle().textContent).toContain("Up to 4 yrs");
+
+    const pills = Array.from(container.querySelectorAll<HTMLElement>("[data-pill]"));
+    expect(pills.map((pill) => pill.textContent)).toEqual([
+      ...form.targetRoles,
+      ...form.excludedKeywords,
+    ]);
+    expect(pills.every((pill) => pill.parentElement === pills[0]?.parentElement)).toBe(true);
+    const excluded = pills.filter((pill) => pill.dataset.pill === "excluded");
+    expect(excluded.every((pill) => pill.className.includes("line-through"))).toBe(true);
+    expect(pills.some((pill) => pill.querySelector("button"))).toBe(false);
+    expect(container.querySelector("#onboard-custom-roles")).toBeNull();
+
+    expect(container.textContent).toContain(
+      "We'll accept jobs requiring up to 4 years of experience. You can adjust roles, exclusions, and limits later in Settings.",
+    );
+  });
+
+  it("describes any experience level when the cap is null", async () => {
+    await renderStep({ ...makeFormState(), maxRequiredExperienceYears: null });
+
+    expect(profileToggle().textContent).toContain("Any experience");
+    expect(container.textContent).toContain(
+      "We'll accept jobs at any experience level. You can adjust roles, exclusions, and limits later in Settings.",
+    );
+  });
+
+  it("toggles the filter profile card", async () => {
+    await renderStep(makeFormState());
+
     await act(async () => {
-      midButton?.click();
+      profileToggle().click();
     });
-    expect(onExperienceLimitTouched).toHaveBeenCalledOnce();
+    expect(profileToggle().getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      profileToggle().click();
+    });
+    expect(profileToggle().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("adds and removes custom roles when no preset matches", async () => {
+    const form = { ...makeFormState(), targetRoles: [] };
+    const onChange = await renderStep(form);
+
+    expect(container.textContent).toContain("Add one or more job titles above.");
+    const input = container.querySelector<HTMLInputElement>("#onboard-custom-roles");
+    expect(input).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "Senior Security Engineer, senior security engineer");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const patch = onChange.mock.lastCall?.[0] as Partial<ProfileFormState>;
+    expect(patch.targetRoles).toEqual(["Senior Security Engineer"]);
+    expect(patch.excludedKeywords).not.toContain("Senior");
+
+    onChange.mockClear();
+    await renderStep({ ...form, ...patch }, onChange);
+    const remove = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Remove Senior Security Engineer"]',
+    );
+    expect(remove).not.toBeNull();
+    await act(async () => {
+      remove?.click();
+    });
+    expect(onChange).toHaveBeenCalledWith({ targetRoles: [] });
   });
 
   it("omits the slider on step 5 and preserves step 4 experience limit when requested", async () => {
