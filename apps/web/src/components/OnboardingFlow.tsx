@@ -57,7 +57,7 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   4: {
     title: "What roles are you targeting?",
-    subtitle: "Pick a role and level, then fine-tune roles, exclusions, and locations.",
+    subtitle: "Pick your role and level. You can fine-tune every filter later in Settings.",
   },
   5: {
     title: "Experience & logistics",
