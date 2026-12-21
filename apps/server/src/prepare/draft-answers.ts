@@ -217,12 +217,23 @@ function formatEvidenceCard(card: EvidenceCard): string {
   return lines.join("\n");
 }
 
-function parseExtractedKeywords(keywordSpansJson: string): string[] {
+function parseKeywordSpans(keywordSpansJson: string): {
+  extractedKeywords: string[];
+  hardKeywords: string[];
+} {
   try {
     const parsed = z.array(KeywordSpanSchema).safeParse(JSON.parse(keywordSpansJson));
-    return parsed.success ? parsed.data.map((span) => span.text) : [];
+    if (!parsed.success) {
+      return { extractedKeywords: [], hardKeywords: [] };
+    }
+    return {
+      extractedKeywords: parsed.data.map((span) => span.text),
+      hardKeywords: parsed.data
+        .filter((span) => span.category === "technology")
+        .map((span) => span.text),
+    };
   } catch {
-    return [];
+    return { extractedKeywords: [], hardKeywords: [] };
   }
 }
 
@@ -410,7 +421,7 @@ function answerContext(
 ) {
   const resume = loadApplicationResume(input.db, input.applicationId);
   const bank = ensureCandidateEvidenceBank(input.db);
-  const extractedKeywords = parseExtractedKeywords(posting.keywordSpansJson);
+  const { extractedKeywords, hardKeywords } = parseKeywordSpans(posting.keywordSpansJson);
   const evidenceCards = resume.doc
     ? matchEvidenceForJob({
         job: {
@@ -418,6 +429,7 @@ function answerContext(
           title: posting.title,
           description: posting.description,
           extractedKeywords,
+          hardKeywords,
         },
         baseResume: resume.doc,
         bank,
