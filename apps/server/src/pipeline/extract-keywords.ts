@@ -3,6 +3,7 @@ import {
   type ExtractedKeyword,
   ExtractedKeywordSchema,
   type KeywordSpan,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { locateKeywordSpans } from "./keyword-spans.js";
@@ -12,6 +13,7 @@ export interface KeywordProviderClient {
   runStructured<T>(request: {
     provider: CliProvider;
     model?: string;
+    thinkingLevel?: ThinkingLevel;
     systemPrompt: string;
     userPrompt: string;
     schema: z.ZodType<T, z.ZodTypeDef, unknown>;
@@ -38,6 +40,7 @@ export interface ExtractKeywordsForPostingInput {
   description: string;
   provider: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   promptOverride?: string;
   runner: KeywordProviderClient;
   timeoutMs?: number;
@@ -67,6 +70,7 @@ export async function extractKeywordsForPosting(
   const result = await input.runner.runStructured({
     provider: input.provider,
     ...(input.model !== undefined ? { model: input.model } : {}),
+    ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
     systemPrompt,
     userPrompt,
     schema: KeywordExtractionOutputSchema,

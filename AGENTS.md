@@ -18,6 +18,7 @@ Run all commands from the repository root using `pnpm` 12.26.0 on Node 24.
 - `pnpm run boards:harvest -- [greenhouse|ashby|lever ...] [--apply] [--limit <n>]` discovers boards on Common Crawl and probes each new one. Without `--apply` it is a dry run that writes no boards.
 - `pnpm run experience:audit -- [--db <path>] [--ceiling <years>] [--samples <n>] [--seed <n>]` opens SQLite read-only and prints how many open postings state a required years of experience, their distribution, how many the ceiling would skip, and evidence samples per bucket.
 - `pnpm run submit:dry-run -- <applicationId>` runs the Submit Runner on one application in headless Chrome up to the submit click, with every write refused, and prints the gate result and any CAPTCHA or sign-in it saw.
+- `pnpm run eval -- --stage tailor_resume|draft_answers|extract_keywords [--matrix "provider:model:thinking,..."] [--prompt-file <path>] [--dry-run] [--json] [--save-to-db]` runs deterministic evaluation suites in isolated temp directories with zero live-application mutation and prints a Pareto scorecard plus failure diagnostics.
 - `pnpm run db:migrate` applies Drizzle SQL migrations in `apps/server/drizzle`.
 - `pnpm run db:seed -- <scenario>` resets the database through Drizzle migrations and loads one typed fixture (`fresh`, `onboarded`, `active-autopilot`, `manual-review`, or `ready-to-submit`).
 - `pnpm run db:checkpoint -- save <name>` snapshots the current SQLite database into the data directory.

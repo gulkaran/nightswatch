@@ -1,0 +1,241 @@
+import { ResumeDiffSheet } from "@/components/ResumeDiffSheet";
+import { ResumePdfPreview } from "@/components/ResumePdfPreview";
+import { Badge } from "@/components/ui/badge";
+import { SegmentedTabs } from "@/components/ui/segmented-tabs";
+import { Skeleton } from "@/components/ui/skeleton";
+import { API_ENDPOINTS } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import { countOf } from "@/lib/plural";
+import { formatCompactTokens } from "@/lib/tokens";
+import {
+  type EvalArtifactOutput,
+  type EvalComparisonEntry,
+  type KeywordImportance,
+  formatAnswerValue,
+  scoreToLetterGrade,
+} from "@nightswatch/shared";
+import { ChevronDown, FileText, GitCompare, Trophy } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { GradePill, ModelLabel } from "../EvalPrimitives";
+import { CheckList } from "../RunsTable";
+import { formatDuration, formatScore, formatUsd } from "../eval-meta";
+
+function outputPills(output: EvalArtifactOutput | null): string[] {
+  switch (output?.stage) {
+    case "tailor_resume":
+      return [
+        `${output.metrics.pageCount}p`,
+        `${Math.round(output.metrics.fillPct)}% fill`,
+        countOf(output.validationAttempts, "try", "tries"),
+      ];
+    case "draft_answers":
+      return [`${output.draftedKeys.length}/${output.fields.length} resolved`];
+    case "extract_keywords":
+      return [`${output.spans.length} kw`, `${output.rawCount} raw`];
+    case undefined:
+      return [];
+  }
+}
+
+function Scorecard({ entry }: { entry: EvalComparisonEntry }) {
+  const [open, setOpen] = useState(false);
+  const score = entry.score;
+  if (!score) return null;
+  const pills = [...outputPills(entry.output), countOf(score.violations, "violation")];
+  return (
+    <div className="border-b border-border px-4 py-2.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Checks for ${entry.blindLabel}`}
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex w-full cursor-pointer items-center gap-2.5 text-left"
+      >
+        <span className="text-lg font-semibold tabular-nums">
+          {formatScore(score.overallScore)}
+        </span>
+        <GradePill grade={scoreToLetterGrade(score.overallScore)} className="size-7 text-xs" />
+        <span className="flex min-w-0 flex-1 flex-wrap gap-1">
+          {pills.map((pill) => (
+            <Badge key={pill} variant="secondary">
+              {pill}
+            </Badge>
+          ))}
+        </span>
+        <ChevronDown
+          className={cn(
+            "size-3.5 text-muted-foreground transition-transform",
+            open && "rotate-180",
+          )}
+          aria-hidden="true"
+        />
+      </button>
+      {open ? (
+        <div className="pt-2.5">
+          <CheckList checks={score.checks} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const IMPORTANCE_ORDER: readonly KeywordImportance[] = ["required", "preferred", "implied"];
+
+function EntryOutput({
+  comparisonId,
+  entry,
+}: { comparisonId: string; entry: EvalComparisonEntry }) {
+  const [view, setView] = useState<"diff" | "pdf">("diff");
+  const output = entry.output;
+  if (!output) return null;
+  switch (output.stage) {
+    case "tailor_resume":
+      return (
+        <div className="space-y-3">
+          <SegmentedTabs
+            label={`Resume view for ${entry.blindLabel}`}
+            value={view}
+            onChange={setView}
+            tabs={[
+              { id: "diff", label: "Diff", icon: GitCompare },
+              ...(entry.hasPdf ? [{ id: "pdf" as const, label: "PDF", icon: FileText }] : []),
+            ]}
+          />
+          {view === "pdf" && entry.hasPdf ? (
+            <ResumePdfPreview
+              pdfUrl={API_ENDPOINTS.evalComparisonEntryPdf(comparisonId, entry.id)}
+              versionKey={entry.id}
+              altPrefix={entry.blindLabel}
+            />
+          ) : (
+            <div className="text-[13px]">
+              <ResumeDiffSheet
+                baseResume={output.baseResume}
+                tailoredResume={output.tailoredResume}
+                diffHunks={output.diffHunks}
+              />
+            </div>
+          )}
+        </div>
+      );
+    case "draft_answers": {
+      const drafted = new Set(output.draftedKeys);
+      return (
+        <ol className="space-y-2">
+          {output.fields.map(({ field, answer }) => (
+            <li key={field.key} className="rounded-lg border border-border p-3">
+              <div className="text-xs font-medium text-muted-foreground">{field.label}</div>
+              <p
+                className={cn(
+                  "mt-1 whitespace-pre-wrap text-[13px]",
+                  !answer.value && "text-muted-foreground italic",
+                )}
+              >
+                {answer.value ? formatAnswerValue(field, answer.value) : "No answer"}
+              </p>
+              {!drafted.has(field.key) && answer.value ? (
+                <span className="mt-1 block text-2xs text-muted-foreground">From profile</span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      );
+    }
+    case "extract_keywords":
+      return (
+        <div className="space-y-3">
+          {IMPORTANCE_ORDER.map((importance) => {
+            const spans = output.spans.filter((span) => span.importance === importance);
+            if (spans.length === 0) return null;
+            return (
+              <section key={importance} aria-label={`${importance} keywords`}>
+                <h4 className="mb-1.5 text-xs font-medium capitalize text-muted-foreground">
+                  {importance} · {spans.length}
+                </h4>
+                <div className="flex flex-wrap gap-1">
+                  {spans.map((span) => (
+                    <Badge key={span.id} variant={importance === "required" ? "info" : "secondary"}>
+                      {span.text}
+                    </Badge>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      );
+  }
+}
+
+export function ArenaEntryCard({
+  comparisonId,
+  entry,
+  masked,
+  isWinner,
+  dimmed,
+  footer,
+}: {
+  comparisonId: string;
+  entry: EvalComparisonEntry;
+  masked: boolean;
+  isWinner: boolean;
+  dimmed: boolean;
+  footer: ReactNode;
+}) {
+  const named = !masked && entry.provider && entry.model;
+  const running = entry.status === "queued" || entry.status === "running";
+  return (
+    <article
+      aria-label={`Candidate ${entry.blindLabel}`}
+      className={cn(
+        "flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card",
+        isWinner ? "border-success ring-2 ring-success/25" : "border-border",
+        dimmed && "opacity-70",
+      )}
+    >
+      <header className="flex items-center gap-2 border-b border-border px-4 py-3">
+        {isWinner ? <Trophy className="size-4 text-success" aria-label="Winner" /> : null}
+        <div className="min-w-0 flex-1">
+          {named && entry.provider && entry.model ? (
+            <>
+              <ModelLabel
+                provider={entry.provider}
+                model={entry.model}
+                thinkingLevel={entry.thinkingLevel}
+                className="text-sm font-semibold"
+              />
+              <p className="truncate text-2xs text-muted-foreground tabular-nums">
+                Candidate {entry.blindLabel}
+                {entry.promptLabel ? ` · ${entry.promptLabel}` : ""} ·{" "}
+                {formatCompactTokens(entry.inputTokens + entry.outputTokens)} tokens ·{" "}
+                {formatUsd(entry.costUsd)} · {formatDuration(entry.durationMs)}
+              </p>
+            </>
+          ) : (
+            <h3 className="text-sm font-semibold">Candidate {entry.blindLabel}</h3>
+          )}
+        </div>
+        {running ? <Badge variant="info">Running</Badge> : null}
+      </header>
+      <Scorecard entry={entry} />
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {running ? (
+          <div className="space-y-2" aria-label="Running">
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+          </div>
+        ) : entry.status === "failed" ? (
+          <p className="rounded-md bg-error-surface px-2 py-1.5 text-xs text-error-foreground">
+            {entry.error ?? "This candidate failed."}
+          </p>
+        ) : (
+          <EntryOutput comparisonId={comparisonId} entry={entry} />
+        )}
+      </div>
+      <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5">
+        {footer}
+      </footer>
+    </article>
+  );
+}

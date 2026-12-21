@@ -328,16 +328,15 @@ export function resolveStageTarget(
   db: AppDatabase,
   stage: RoutableStage,
   overrides: { provider?: CliProvider; model?: string; thinkingLevel?: ThinkingLevel } = {},
-): { provider: CliProvider; model: string } {
+): { provider: CliProvider; model: string; thinkingLevel: ThinkingLevel } {
   const route = getStageModelRoute(db, stage);
   const provider = overrides.provider ?? route.provider;
   const model = overrides.model ?? route.model;
+  const thinkingLevel = overrides.thinkingLevel ?? route.thinkingLevel;
   return {
     provider,
-    model:
-      provider === "agy"
-        ? resolveAgyModelId(model, overrides.thinkingLevel ?? route.thinkingLevel)
-        : model,
+    model: provider === "agy" ? resolveAgyModelId(model, thinkingLevel) : model,
+    thinkingLevel,
   };
 }
 

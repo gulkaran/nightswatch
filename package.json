@@ -28,7 +28,8 @@
     "boards:snapshot": "pnpm --filter @nightswatch/server run boards:snapshot",
     "submit:dry-run": "pnpm --filter @nightswatch/server run submit:dry-run",
     "experience:audit": "pnpm --filter @nightswatch/server run experience:audit",
-    "skills:import": "pnpm --filter @nightswatch/server run skills:import"
+    "skills:import": "pnpm --filter @nightswatch/server run skills:import",
+    "eval": "pnpm --filter @nightswatch/server run eval"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

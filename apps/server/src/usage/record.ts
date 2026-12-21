@@ -23,7 +23,7 @@ const prices = new Map<string, [input: number, cached: number, output: number]>(
   ["claude-fable-5-2", [8, 0.2, 40]],
 ]);
 
-function estimateCost({ model, inputTokens, cachedInputTokens, outputTokens }: UsageEvent) {
+export function estimateCost({ model, inputTokens, cachedInputTokens, outputTokens }: UsageEvent) {
   const rates = model && prices.get(model.replace(AGY_THINKING_ID_SUFFIX_RE, ""));
   if (!rates || inputTokens === null || outputTokens === null) return null;
   const [input, cached, output] = rates;

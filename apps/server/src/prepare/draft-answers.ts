@@ -2,6 +2,8 @@ import {
   type AnswerValue,
   AnswerValueSchema,
   type ApplicationField,
+  ApplicationFieldSchema,
+  type CandidateEvidenceBank,
   type CandidateProfile,
   type ChatMessage,
   type CliProvider,
@@ -12,6 +14,7 @@ import {
   KeywordSpanSchema,
   type ResumeDocument,
   type ReviseFieldRequest,
+  type ThinkingLevel,
   UNRESOLVED_ANSWER,
   answerKindForField,
   countriesInLocation,
@@ -28,6 +31,7 @@ import { listApplicationFields, writeFieldAnswers } from "../db/fields-repo.js";
 import { getBaseResumeDoc, getCandidateProfile } from "../db/knowledge-repo.js";
 import { getPostingDescription } from "../db/posting-storage.js";
 import { applications, jobPostings, tailoredResumes } from "../db/schema.js";
+import { hashPrompt } from "../evals/scorers.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "../resume/evidence-matcher.js";
 import {
@@ -59,7 +63,7 @@ export interface DraftAnswersInput {
   fieldKeys?: readonly string[];
   allowCompanyResearch?: boolean;
   runner: StructuredProviderRunner;
-  target: { provider: CliProvider; model?: string };
+  target: { provider: CliProvider; model?: string; thinkingLevel?: ThinkingLevel };
   promptOverride?: string;
   timeoutMs?: number;
   maxRetries?: number;
@@ -291,22 +295,22 @@ function describeContext(input: {
     ? `\n\n## Company brief\n${input.companyBrief.trim()}`
     : "";
 
-  return `## Application form, in page order
-${input.fields.map((entry) => describeFieldForPrompt(entry, input.draftKeys.has(entry.field.key))).join("\n")}
-
-## Posting
-${input.posting.title} at ${input.posting.company} (${input.posting.location})
-Salary range: ${input.posting.salaryRange ?? "Not listed"}
-${input.posting.description.slice(0, POSTING_DESCRIPTION_CHARS)}${companyBrief}
-
-## Candidate profile
+  return `## Candidate profile
 ${describeProfile(input.profile)}
 
 ## Resume
 ${input.resume.trim() || "Not recorded."}
 
 ## Candidate evidence
-${evidenceSection}`;
+${evidenceSection}
+
+## Posting
+${input.posting.title} at ${input.posting.company} (${input.posting.location})
+Salary range: ${input.posting.salaryRange ?? "Not listed"}
+${input.posting.description.slice(0, POSTING_DESCRIPTION_CHARS)}${companyBrief}
+
+## Application form, in page order
+${input.fields.map((entry) => describeFieldForPrompt(entry, input.draftKeys.has(entry.field.key))).join("\n")}`;
 }
 
 /** Turns the model's reply for one field into a stored answer. */
@@ -500,9 +504,10 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
         })
       : null;
     const context = answerContext(input, { profile, posting }, draftKeys, companyBrief);
+    const systemPrompt = input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT;
     const result = await input.runner.runStructured({
       ...input.target,
-      systemPrompt: input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT,
+      systemPrompt,
       userPrompt: `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
 {"answers":[ ...one object per field, using the shapes listed under each field... ]}
 
@@ -519,6 +524,12 @@ ${context}`,
         toDraft.map((field) => [field.key, answerFromDraft(field, result.data.get(field.key))]),
       ),
       new Date().toISOString(),
+      {
+        draftProvider: result.provider,
+        draftModel: result.model ?? input.target.model ?? null,
+        draftThinkingLevel: input.target.thinkingLevel ?? null,
+        draftPromptHash: hashPrompt(systemPrompt),
+      },
     );
     run = {
       provider: result.provider,
@@ -530,6 +541,141 @@ ${context}`,
 
   return {
     fields: listApplicationFields(input.db, input.applicationId),
+    profileKeys,
+    draftedKeys: toDraft.map((field) => field.key),
+    run,
+  };
+}
+
+export interface DraftAnswersSnapshotInput {
+  applicationId: string;
+  fields: readonly FormField[];
+  profile: CandidateProfile;
+  resumeDoc: ResumeDocument | null;
+  resumePlainText: string;
+  evidenceBank: CandidateEvidenceBank;
+  companyBrief?: string | null;
+  posting: {
+    title: string;
+    company: string;
+    location: string;
+    salaryRange: string | null;
+    description: string;
+    extractedKeywords?: readonly string[];
+  };
+  runner: StructuredProviderRunner;
+  target: { provider: CliProvider; model?: string; thinkingLevel?: ThinkingLevel };
+  promptOverride?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
+export async function draftAnswersForSnapshot(
+  input: DraftAnswersSnapshotInput,
+): Promise<DraftAnswersResult> {
+  const now = new Date().toISOString();
+  const answersByKey = new Map<string, FieldAnswer>();
+  const profileKeys: string[] = [];
+  const toDraft: FormField[] = [];
+  let priorCountries: Country[] = [];
+
+  for (const field of input.fields) {
+    const plan = planProfileAnswer(field, input.profile, {
+      location: input.posting.location,
+      priorCountries,
+    });
+    let effectiveValue: AnswerValue | null = null;
+    if (plan.kind === "decided") {
+      answersByKey.set(field.key, plan.answer);
+      profileKeys.push(field.key);
+      effectiveValue = plan.answer.value;
+    } else {
+      answersByKey.set(field.key, UNRESOLVED_ANSWER);
+      toDraft.push(field);
+    }
+    if (isLocationCountryField(field)) {
+      priorCountries = countriesFromAnsweredField(field, effectiveValue);
+    }
+  }
+
+  const buildApplicationFields = (): ApplicationField[] =>
+    input.fields.map((field) =>
+      ApplicationFieldSchema.parse({
+        applicationId: input.applicationId,
+        field,
+        answer: answersByKey.get(field.key) ?? UNRESOLVED_ANSWER,
+        submittedValue: null,
+        updatedAt: now,
+      }),
+    );
+
+  let run: DraftAnswersResult["run"] = null;
+  if (toDraft.length > 0) {
+    const draftKeys = new Set(toDraft.map((field) => field.key));
+    const itemSchemas = new Map(toDraft.map((field) => [field.key, draftItemSchema(field)]));
+    const schema = z
+      .object({ answers: z.array(z.object({ key: z.string() }).passthrough()) })
+      .transform(({ answers }) => {
+        const items = new Map<string, DraftItem>();
+        for (const { key, ...item } of answers) {
+          const parsed = itemSchemas.get(key)?.safeParse(item);
+          if (parsed?.success && !items.has(key)) {
+            items.set(key, parsed.data);
+          }
+        }
+        return items;
+      });
+
+    const evidenceCards = input.resumeDoc
+      ? matchEvidenceForJob({
+          job: {
+            company: input.posting.company,
+            title: input.posting.title,
+            description: input.posting.description,
+            extractedKeywords: [...(input.posting.extractedKeywords ?? [])],
+          },
+          baseResume: input.resumeDoc,
+          bank: input.evidenceBank,
+          maxCards: MAX_EVIDENCE_CARDS,
+        }).topCards.map((entry) => entry.card)
+      : input.evidenceBank.cards.slice(0, MAX_EVIDENCE_CARDS);
+
+    const context = describeContext({
+      fields: buildApplicationFields(),
+      draftKeys,
+      profile: input.profile,
+      resume: input.resumePlainText,
+      verifiedHardSkills: input.evidenceBank.verifiedHardSkills,
+      evidenceCards,
+      companyBrief: input.companyBrief ?? null,
+      posting: input.posting,
+    });
+    const systemPrompt = input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT;
+    const result = await input.runner.runStructured({
+      ...input.target,
+      systemPrompt,
+      userPrompt: `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
+{"answers":[ ...one object per field, using the shapes listed under each field... ]}
+
+${context}`,
+      schema,
+      timeoutMs: input.timeoutMs ?? DEFAULT_DRAFT_TIMEOUT_MS,
+      ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
+    });
+
+    for (const field of toDraft) {
+      answersByKey.set(field.key, answerFromDraft(field, result.data.get(field.key)));
+    }
+    run = {
+      provider: result.provider,
+      model: result.model,
+      durationMs: result.durationMs,
+      retries: result.retries,
+    };
+  }
+
+  return {
+    fields: buildApplicationFields(),
     profileKeys,
     draftedKeys: toDraft.map((field) => field.key),
     run,

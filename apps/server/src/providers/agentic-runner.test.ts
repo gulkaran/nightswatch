@@ -109,6 +109,7 @@ describe("buildAgenticCommand", () => {
     const claudeSpec = buildAgenticCommand({
       provider: "claude",
       model: "claude-opus-5-5",
+      thinkingLevel: "medium",
       systemPrompt: "VERBATIM_SYS",
       userPrompt: "USER_DATA",
       runDir: "/tmp/run-1",
@@ -117,6 +118,8 @@ describe("buildAgenticCommand", () => {
       mcpConfigPath: "/tmp/cfg/mcp-config.json",
       strippedHarness: true,
     });
+    expect(claudeSpec.args).toContain("--effort");
+    expect(claudeSpec.args[claudeSpec.args.indexOf("--effort") + 1]).toBe("medium");
     expect(claudeSpec.args).toContain("--system-prompt");
     expect(claudeSpec.args).toContain("--tools");
     expect(claudeSpec.args).toContain("");
@@ -128,6 +131,7 @@ describe("buildAgenticCommand", () => {
     const codexSpec = buildAgenticCommand({
       provider: "codex",
       model: "gpt-6.3-astra",
+      thinkingLevel: "extra",
       systemPrompt: "VERBATIM_SYS",
       userPrompt: "USER_DATA",
       runDir: "/tmp/run-1",
@@ -136,6 +140,7 @@ describe("buildAgenticCommand", () => {
       strippedHarness: true,
       minimalInstructionsPath: "/tmp/run-1/minimal-instructions.md",
     });
+    expect(codexSpec.args).toContain('model_reasoning_effort="xhigh"');
     expect(codexSpec.args).toContain("--sandbox");
     expect(codexSpec.args).toContain("read-only");
     expect(codexSpec.args).toContain("--ignore-user-config");

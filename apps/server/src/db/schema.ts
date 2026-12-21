@@ -234,6 +234,10 @@ export const tailoredResumes = sqliteTable("tailored_resumes", {
   resumeJson: text("resume_json"),
   baseResumeJson: text("base_resume_json"),
   diffHunksJson: text("diff_hunks_json").notNull(),
+  provider: text("provider"),
+  model: text("model"),
+  thinkingLevel: text("thinking_level"),
+  promptHash: text("prompt_hash"),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -289,6 +293,11 @@ export const applicationFields = sqliteTable(
     origin: text("origin"),
     status: text("status").notNull(),
     submittedValueJson: text("submitted_value_json"),
+    draftProvider: text("draft_provider"),
+    draftModel: text("draft_model"),
+    draftThinkingLevel: text("draft_thinking_level"),
+    draftPromptHash: text("draft_prompt_hash"),
+    initialAiValueJson: text("initial_ai_value_json"),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
@@ -614,7 +623,177 @@ export const linqPairingCodes = sqliteTable("linq_pairing_codes", {
   expiresAt: text("expires_at").notNull(),
 });
 
+export const evalDatasets = sqliteTable(
+  "eval_datasets",
+  {
+    id: text("id").primaryKey(),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    stage: text("stage").notNull(),
+    version: integer("version").notNull().default(1),
+    description: text("description").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("idx_eval_datasets_code").on(table.code),
+    index("idx_eval_datasets_stage").on(table.stage, table.updatedAt),
+  ],
+);
+
+export const evalDatasetCases = sqliteTable(
+  "eval_dataset_cases",
+  {
+    id: text("id").primaryKey(),
+    datasetId: text("dataset_id")
+      .notNull()
+      .references(() => evalDatasets.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    label: text("label").notNull(),
+    company: text("company").notNull().default(""),
+    roleTitle: text("role_title").notNull().default(""),
+    applicationId: text("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    fixtureJson: text("fixture_json").notNull(),
+    hasTrap: integer("has_trap", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("idx_eval_dataset_cases_dataset_pos").on(table.datasetId, table.position)],
+);
+
+export const evalRuns = sqliteTable(
+  "eval_runs",
+  {
+    id: text("id").primaryKey(),
+    runCode: text("run_code").notNull(),
+    datasetId: text("dataset_id")
+      .notNull()
+      .references(() => evalDatasets.id, { onDelete: "cascade" }),
+    datasetVersion: integer("dataset_version").notNull(),
+    stage: text("stage").notNull(),
+    status: text("status").notNull(),
+    provider: text("provider").$type<CliProvider>().notNull(),
+    model: text("model").notNull(),
+    thinkingLevel: text("thinking_level").notNull(),
+    promptHash: text("prompt_hash").notNull(),
+    promptLabel: text("prompt_label").notNull(),
+    promptText: text("prompt_text").notNull(),
+    overallScore: real("overall_score"),
+    grade: text("grade"),
+    taskSuccess: real("task_success"),
+    compliance: real("compliance"),
+    efficiency: real("efficiency"),
+    passedCount: integer("passed_count").notNull().default(0),
+    totalCases: integer("total_cases").notNull().default(0),
+    violationsCount: integer("violations_count").notNull().default(0),
+    regressionsCount: integer("regressions_count").notNull().default(0),
+    durationMs: integer("duration_ms").notNull().default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedInputTokens: integer("cached_input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: real("cost_usd"),
+    startedAt: text("started_at").notNull(),
+    finishedAt: text("finished_at"),
+    error: text("error"),
+  },
+  (table) => [
+    uniqueIndex("idx_eval_runs_code").on(table.runCode),
+    index("idx_eval_runs_dataset_started").on(table.datasetId, table.startedAt),
+    index("idx_eval_runs_stage_started").on(table.stage, table.startedAt),
+  ],
+);
+
+export const evalRunCases = sqliteTable(
+  "eval_run_cases",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => evalRuns.id, { onDelete: "cascade" }),
+    caseId: text("case_id")
+      .notNull()
+      .references(() => evalDatasetCases.id, { onDelete: "cascade" }),
+    caseLabel: text("case_label").notNull(),
+    status: text("status").notNull(),
+    passed: integer("passed", { mode: "boolean" }).notNull().default(false),
+    regressed: integer("regressed", { mode: "boolean" }).notNull().default(false),
+    scoreJson: text("score_json"),
+    outputJson: text("output_json"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedInputTokens: integer("cached_input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: real("cost_usd"),
+    durationMs: integer("duration_ms").notNull().default(0),
+    error: text("error"),
+  },
+  (table) => [index("idx_eval_run_cases_run").on(table.runId)],
+);
+
+export const evalComparisons = sqliteTable(
+  "eval_comparisons",
+  {
+    id: text("id").primaryKey(),
+    code: text("code").notNull(),
+    stage: text("stage").notNull(),
+    status: text("status").notNull(),
+    targetLabel: text("target_label").notNull(),
+    applicationId: text("application_id").references(() => applications.id, {
+      onDelete: "set null",
+    }),
+    datasetCaseId: text("dataset_case_id").references(() => evalDatasetCases.id, {
+      onDelete: "set null",
+    }),
+    blindMode: integer("blind_mode", { mode: "boolean" }).notNull().default(true),
+    revealed: integer("revealed", { mode: "boolean" }).notNull().default(false),
+    winnerEntryId: text("winner_entry_id"),
+    notes: text("notes"),
+    appliedAt: text("applied_at"),
+    createdAt: text("created_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [
+    uniqueIndex("idx_eval_comparisons_code").on(table.code),
+    index("idx_eval_comparisons_stage_created").on(table.stage, table.createdAt),
+  ],
+);
+
+export const evalComparisonEntries = sqliteTable(
+  "eval_comparison_entries",
+  {
+    id: text("id").primaryKey(),
+    comparisonId: text("comparison_id")
+      .notNull()
+      .references(() => evalComparisons.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    blindLabel: text("blind_label").notNull(),
+    status: text("status").notNull(),
+    provider: text("provider").$type<CliProvider>().notNull(),
+    model: text("model").notNull(),
+    thinkingLevel: text("thinking_level").notNull(),
+    promptHash: text("prompt_hash").notNull(),
+    promptLabel: text("prompt_label").notNull(),
+    promptText: text("prompt_text").notNull(),
+    scoreJson: text("score_json"),
+    outputJson: text("output_json"),
+    pdfPath: text("pdf_path"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cachedInputTokens: integer("cached_input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: real("cost_usd"),
+    durationMs: integer("duration_ms").notNull().default(0),
+    error: text("error"),
+  },
+  (table) => [index("idx_eval_comparison_entries_comp_pos").on(table.comparisonId, table.position)],
+);
+
 export const schema = {
+  evalDatasets,
+  evalDatasetCases,
+  evalRuns,
+  evalRunCases,
+  evalComparisons,
+  evalComparisonEntries,
   notifications,
   assistantMessages,
   linqPairingCodes,

@@ -154,7 +154,13 @@ describe("createCliProviderRunner", () => {
           "--output-format",
           "stream-json",
           "--verbose",
-          "--append-system-prompt",
+          "--no-session-persistence",
+          "--strict-mcp-config",
+          "--mcp-config",
+          '{"mcpServers":{}}',
+          "--tools",
+          "",
+          "--system-prompt",
           "Return only JSON.",
         ],
         stdin: "Extract keywords from this job.",
@@ -217,7 +223,30 @@ describe("createCliProviderRunner", () => {
       costUsd: null,
     });
     expect(captured[0]?.command).toBe("codex");
-    expect(captured[0]?.args).toEqual(["exec", "--json", "--model", "gpt-5.4-codex", "-"]);
+    expect(captured[0]?.args).toEqual([
+      "exec",
+      "--json",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "--disable",
+      "shell_tool",
+      "--disable",
+      "unified_exec",
+      "--disable",
+      "apps",
+      "--disable",
+      "plugins",
+      "-c",
+      'web_search="disabled"',
+      "--model",
+      "gpt-5.4-codex",
+      "-",
+    ]);
     expect(captured[0]?.stdin).toContain("Strict JSON mode.");
     expect(captured[0]?.stdin).toContain("Analyze posting.");
     expect(result.model).toBe("gpt-5.4-codex");
@@ -526,21 +555,65 @@ describe("createCliProviderRunner", () => {
       "--search",
       "exec",
       "--json",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "--disable",
+      "shell_tool",
+      "--disable",
+      "unified_exec",
+      "--disable",
+      "apps",
+      "--disable",
+      "plugins",
       "--model",
       "gpt-5.4-codex",
       "-",
     ]);
-    expect(captured[1]?.args).toEqual(["exec", "--json", "--model", "gpt-5.4-codex", "-"]);
+    expect(captured[1]?.args).toEqual([
+      "exec",
+      "--json",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "-c",
+      "project_doc_max_bytes=0",
+      "--disable",
+      "shell_tool",
+      "--disable",
+      "unified_exec",
+      "--disable",
+      "apps",
+      "--disable",
+      "plugins",
+      "-c",
+      'web_search="disabled"',
+      "--model",
+      "gpt-5.4-codex",
+      "-",
+    ]);
     expect(captured[2]?.args).toEqual([
       "-p",
       "--output-format",
       "stream-json",
       "--verbose",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--tools",
+      "WebSearch,WebFetch",
       "--allowedTools",
       "WebSearch,WebFetch",
       "--model",
       "sonnet",
-      "--append-system-prompt",
+      "--system-prompt",
       "sys",
     ]);
     expect(captured[3]?.args).toEqual([
@@ -548,12 +621,55 @@ describe("createCliProviderRunner", () => {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--tools",
+      "",
       "--model",
       "sonnet",
-      "--append-system-prompt",
+      "--system-prompt",
       "sys",
     ]);
     expect(captured[4]?.args.slice(0, -1)).toEqual(["--output-format", "stream-json"]);
+  });
+
+  it("forwards thinkingLevel as --effort for claude and model_reasoning_effort for codex", async () => {
+    const captured: CliCommandSpec[] = [];
+    const executor: CliExecutor = vi.fn(async (spec) => {
+      captured.push(spec);
+      const stdout =
+        spec.command === "claude"
+          ? JSON.stringify({ type: "result", result: '{"summary": "ok", "keywords": ["ts"]}' })
+          : JSON.stringify({
+              type: "item.completed",
+              item: { type: "agent_message", text: '{"summary": "ok", "keywords": ["ts"]}' },
+            });
+      return makeExecResult({ stdout });
+    });
+
+    const runner = createCliProviderRunner({ executor });
+    await runner.runStructured({
+      provider: "claude",
+      model: "claude-sonnet-5-5",
+      thinkingLevel: "low",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+    });
+    await runner.runStructured({
+      provider: "codex",
+      model: "gpt-6.2-sol",
+      thinkingLevel: "extra",
+      systemPrompt: "sys",
+      userPrompt: "usr",
+      schema: SampleSchema,
+    });
+
+    expect(captured[0]?.args).toContain("--effort");
+    expect(captured[0]?.args[captured[0].args.indexOf("--effort") + 1]).toBe("low");
+    expect(captured[1]?.args).toContain('model_reasoning_effort="xhigh"');
   });
 });
 

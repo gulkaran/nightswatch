@@ -20,34 +20,7 @@ import { ActionSchema, executeTool } from "./tools.js";
 const restrictedCli: CliExecutor = async (spec, options) => {
   const cwd = await mkdtemp(join(tmpdir(), "nw-raven-"));
   const flags =
-    spec.command === "codex"
-      ? [
-          "--ephemeral",
-          "--ignore-user-config",
-          "--skip-git-repo-check",
-          "--sandbox",
-          "read-only",
-          "--disable",
-          "shell_tool",
-          "--disable",
-          "unified_exec",
-          "--disable",
-          "apps",
-          "--disable",
-          "plugins",
-          "-c",
-          'web_search="disabled"',
-        ]
-      : spec.command === "claude"
-        ? [
-            "--no-session-persistence",
-            "--tools",
-            "",
-            "--strict-mcp-config",
-            "--mcp-config",
-            '{"mcpServers":{}}',
-          ]
-        : ["--mode", "plan", "--sandbox", "--disable-slash-commands"];
+    spec.command === "agy" ? ["--mode", "plan", "--sandbox", "--disable-slash-commands"] : [];
   const env = { ...process.env };
   for (const key of [
     "OPENAI_API_KEY",
@@ -60,8 +33,7 @@ const restrictedCli: CliExecutor = async (spec, options) => {
     "NIGHTSWATCH_TOKEN",
   ])
     delete env[key];
-  const args = [...spec.args];
-  args.splice(spec.command === "codex" ? 1 : 0, 0, ...flags);
+  const args = flags.length > 0 ? [...flags, ...spec.args] : [...spec.args];
   try {
     return await spawnCliExecutor({ ...spec, args }, { ...options, cwd, env });
   } finally {

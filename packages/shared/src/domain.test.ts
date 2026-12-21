@@ -479,6 +479,12 @@ describe("SseEventSchema", () => {
           durationMs: 120,
         },
       },
+      {
+        type: "eval.updated",
+        entity: "run",
+        id: "evr-1",
+        updatedAt: NOW,
+      },
     ];
 
     const coveredTypes = new Set(events.map((event) => event.type));

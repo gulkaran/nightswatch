@@ -11,6 +11,7 @@ import {
   type NormalizedAtsPosting,
   type SourceId,
   type TailorResumeResult,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { type BoardPollAttempt, fetchPostingByUrl, isPollDue, pollBoards } from "../ats/index.js";
@@ -119,7 +120,7 @@ export async function extractPostingKeywords(input: {
   db: AppDatabase;
   posting: Pick<JobPostingRow, "id" | "title" | "company">;
   description?: string;
-  target: { provider: CliProvider; model?: string };
+  target: { provider: CliProvider; model?: string; thinkingLevel?: ThinkingLevel };
   runner: StructuredProviderRunner;
   promptOverride?: string;
   timeoutMs?: number;
@@ -133,6 +134,7 @@ export async function extractPostingKeywords(input: {
     description,
     provider: input.target.provider,
     model: input.target.model,
+    thinkingLevel: input.target.thinkingLevel,
     promptOverride: input.promptOverride ?? getCustomStagePrompt(input.db, "extract_keywords"),
     runner: input.runner,
     timeoutMs: input.timeoutMs,
@@ -153,6 +155,7 @@ export async function runKeywordExtractionForApplication(input: {
   /** Overrides the configured extract_keywords route. */
   provider?: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   promptOverride?: string;
   runner?: StructuredProviderRunner;
   timeoutMs?: number;
@@ -173,7 +176,7 @@ export async function runKeywordExtractionForApplication(input: {
   }
 
   const target = input.provider
-    ? { provider: input.provider, model: input.model }
+    ? { provider: input.provider, model: input.model, thinkingLevel: input.thinkingLevel }
     : resolveStageTarget(input.db, "extract_keywords");
   const startedAt = new Date().toISOString();
   const startedMs = performance.now();
@@ -252,6 +255,7 @@ export async function runResumeTailoringForApplication(input: {
   applicationId: string;
   provider?: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   baseResumeOverride?: string;
   promptOverride?: string;
   timeoutMs?: number;

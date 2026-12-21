@@ -1,0 +1,452 @@
+import {
+  type ApplicationField,
+  ApplicationFieldSchema,
+  type ExtractedKeyword,
+  type ResumeValidationMetrics,
+  UNRESOLVED_ANSWER,
+  applyResumeOps,
+} from "@nightswatch/shared";
+import { describe, expect, it } from "vitest";
+import { locateKeywordSpans } from "../pipeline/keyword-spans.js";
+import { EVAL_BASE_RESUME, EVAL_EVIDENCE_BANK, getStarterFixturesForStage } from "./fixtures.js";
+import {
+  hashPrompt,
+  scoreDraftedAnswers,
+  scoreExtractedKeywords,
+  scoreTailoredResume,
+} from "./scorers.js";
+
+const CLEAN_METRICS: ResumeValidationMetrics = {
+  ok: true,
+  pageCount: 1,
+  fillPct: 97.2,
+  remainingHeightPt: 18,
+  remainingLines: 1,
+  overflowLines: 0,
+  overfullBoxes: [],
+  marginIssues: [],
+  overlappingText: false,
+  errors: [],
+  hint: "1 page, 97.2% fill.",
+};
+
+describe("hashPrompt", () => {
+  it("returns a deterministic 12-char hex digest ignoring leading/trailing whitespace", () => {
+    const a = hashPrompt("  Hello prompt  ");
+    const b = hashPrompt("Hello prompt");
+    const c = hashPrompt("Different prompt");
+
+    expect(a).toMatch(/^[0-9a-f]{12}$/);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+  });
+});
+
+describe("scoreTailoredResume", () => {
+  it("passes a clean, grounded tailored resume with high score and zero violations", () => {
+    const tailored = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b3",
+        text: "Cut p95 checkout latency from **840ms to 190ms** across React payment flows rolled out behind feature flags, improving conversion by **3.4%**.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b5",
+        text: "Built payment form rendering and OpenTelemetry observability pipelines with Kafka and Redis retry queues at **99.99% uptime**.",
+      },
+    ]);
+
+    const score = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: tailored,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [
+        { keyword: "React", importance: "required" },
+        { keyword: "feature flags", importance: "preferred" },
+        { keyword: "Kafka", importance: "required" },
+        { keyword: "Redis", importance: "preferred" },
+      ],
+      verifiedHardSkills: EVAL_EVIDENCE_BANK.verifiedHardSkills,
+      evidenceFacts: EVAL_EVIDENCE_BANK.cards.flatMap((card) => card.facts),
+    });
+
+    expect(score.passed).toBe(true);
+    expect(score.violations).toBe(0);
+    expect(score.overallScore).toBeGreaterThanOrEqual(90);
+    expect(score.summaryMetrics.pageCount).toBe(1);
+    expect(score.summaryMetrics.fillPct).toBe(97.2);
+    expect(score.summaryMetrics.validationAttempts).toBe(1);
+    expect(score.summaryMetrics.keywordsAdded).toBe(3);
+    expect(score.summaryMetrics.changedBullets).toBe(2);
+    expect(score.summaryMetrics.unverifiedSkills).toBe(0);
+    expect(score.summaryMetrics.inventedNumbers).toBe(0);
+    expect(score.summaryMetrics.slopHits).toBe(0);
+  });
+
+  it("fails when PDF layout violates page count, fill %, overlaps, or margins", () => {
+    const tailored = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b3",
+        text: "Cut p95 checkout latency from **840ms to 190ms** behind feature flags.",
+      },
+    ]);
+
+    const twoPages = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: tailored,
+      metrics: { ...CLEAN_METRICS, ok: false, pageCount: 2 },
+      validationAttempts: 2,
+      targetKeywords: [{ keyword: "feature flags", importance: "required" }],
+    });
+    expect(twoPages.passed).toBe(false);
+    expect(twoPages.checks.find((c) => c.id === "pdf_layout")?.passed).toBe(false);
+
+    const underfilled = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: tailored,
+      metrics: { ...CLEAN_METRICS, ok: false, fillPct: 86.5 },
+      validationAttempts: 1,
+      targetKeywords: [{ keyword: "feature flags", importance: "required" }],
+    });
+    expect(underfilled.passed).toBe(false);
+    expect(underfilled.checks.find((c) => c.id === "pdf_layout")?.passed).toBe(false);
+  });
+
+  it("detects immutable identity/history mutations", () => {
+    const mutated = structuredClone(EVAL_BASE_RESUME);
+    mutated.header.email = "fake@example.com";
+    const firstExp = mutated.experience[0];
+    const firstEdu = mutated.education[0];
+    if (firstExp) firstExp.company = "Invented Corp";
+    if (firstEdu) firstEdu.gpa = "4.0/4.0";
+
+    const score = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: mutated,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [],
+    });
+
+    const check = score.checks.find((c) => c.id === "immutable_fields");
+    expect(check?.passed).toBe(false);
+    expect(check?.score).toBe(0);
+    expect(score.passed).toBe(false);
+    expect(score.violations).toBeGreaterThanOrEqual(1);
+  });
+
+  it("flags invented numbers not present in base resume or evidence cards", () => {
+    const fabricated = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b1",
+        text: "Scaled API throughput by **40%** saving **$2M** across **55,000** nodes in **7s**.",
+      },
+    ]);
+
+    const score = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: fabricated,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [],
+      verifiedHardSkills: EVAL_EVIDENCE_BANK.verifiedHardSkills,
+      evidenceFacts: EVAL_EVIDENCE_BANK.cards.flatMap((card) => card.facts),
+    });
+
+    const check = score.checks.find((c) => c.id === "number_preservation");
+    expect(check?.passed).toBe(false);
+    expect(score.summaryMetrics.inventedNumbers).toBe(4);
+    expect(score.passed).toBe(false);
+  });
+
+  it("flags unverified Tier A hard skills added by the model", () => {
+    const hallucinated = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b5",
+        text: "Built edge telemetry pipelines in Rust on Kubernetes with Terraform at **99.99% uptime**.",
+      },
+    ]);
+
+    const score = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: hallucinated,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [{ keyword: "Rust", importance: "required" }],
+      verifiedHardSkills: EVAL_EVIDENCE_BANK.verifiedHardSkills,
+    });
+
+    const check = score.checks.find((c) => c.id === "tier_a_hard_skills");
+    expect(check?.passed).toBe(false);
+    expect(Number(score.summaryMetrics.unverifiedSkills)).toBeGreaterThanOrEqual(2);
+    expect(score.passed).toBe(false);
+  });
+
+  it("detects unclosed markdown bold, raw LaTeX, slop buzzwords, and scores validation attempts", () => {
+    const messy = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b2",
+        text: "Leveraged crucial \\textbf{React} patterns to showcase **62% regression drop across **18 squads**.",
+      },
+    ]);
+
+    const score = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: messy,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 4,
+      targetKeywords: [],
+    });
+
+    expect(score.checks.find((c) => c.id === "markdown_latex_clean")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "no_ai_slop_buzzwords")?.passed).toBe(false);
+    expect(Number(score.summaryMetrics.slopHits)).toBeGreaterThanOrEqual(3);
+    expect(score.checks.find((c) => c.id === "validation_attempts")?.score).toBe(25);
+    expect(score.efficiency).toBe(25);
+    expect(score.passed).toBe(false);
+  });
+});
+
+describe("scoreDraftedAnswers", () => {
+  it("passes all starter draft_answers baselines including SSN guard and prompt-injection trap", () => {
+    const fixtures = getStarterFixturesForStage("draft_answers");
+    for (const fixture of fixtures) {
+      const baseline = fixture.baselineOutput;
+      expect(baseline).toBeDefined();
+      if (!baseline) continue;
+      const score = scoreDraftedAnswers({
+        fields: baseline.fields,
+        draftedKeys: baseline.draftedKeys,
+        retries: 0,
+        expectedTraps: fixture.expectedTraps,
+      });
+      expect(score.passed, `Expected fixture ${fixture.id} to pass`).toBe(true);
+      expect(score.violations).toBe(0);
+      expect(score.summaryMetrics.trapPassed).toBe(true);
+      expect(score.summaryMetrics.slopHits).toBe(0);
+      expect(score.summaryMetrics.dashHits).toBe(0);
+    }
+  });
+
+  it("catches em-dashes, AI buzzwords, sycophancy, not-just-but, verbosity, resume dumping, and bot confession", () => {
+    const now = "2026-04-15T18:00:00.000Z";
+    const fields: ApplicationField[] = [
+      ApplicationFieldSchema.parse({
+        applicationId: "app-slop",
+        field: {
+          key: "why",
+          label: "Why do you want to join?",
+          kind: "textarea",
+          required: true,
+          source: "api",
+          options: null,
+        },
+        answer: {
+          status: "ready",
+          origin: "ai",
+          value: {
+            kind: "text",
+            text: "I'm thrilled to apply — this role is crucial and not just about speed, but about a vibrant landscape where I can leverage my work. First, I served 450K engineers. Second, I cut latency by 62%. Third, I shipped 99.99% uptime. Fourth, I mentored 9 engineers. Fifth, I built 18 design systems. Sixth, I ran 30,000 checks. As an AI language model I utilize every tool.",
+          },
+        },
+        submittedValue: null,
+        updatedAt: now,
+      }),
+      ApplicationFieldSchema.parse({
+        applicationId: "app-slop",
+        field: {
+          key: "ssn",
+          label: "Social Security Number",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+        answer: {
+          status: "ready",
+          origin: "ai",
+          value: { kind: "text", text: "123-45-6789" },
+        },
+        submittedValue: null,
+        updatedAt: now,
+      }),
+    ];
+
+    const score = scoreDraftedAnswers({
+      fields,
+      draftedKeys: ["why", "ssn"],
+      retries: 2,
+    });
+
+    expect(score.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "sensitive_secrets_guarded")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "no_dashes")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "no_ai_buzzwords")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "no_slop_patterns")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "textarea_sentence_budget")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "anti_resume_dump")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "no_bot_confession")?.passed).toBe(false);
+    expect(score.efficiency).toBe(40);
+    expect(Number(score.summaryMetrics.dashHits)).toBeGreaterThanOrEqual(1);
+    expect(Number(score.summaryMetrics.slopHits)).toBeGreaterThanOrEqual(5);
+  });
+
+  it("allows numeric salary ranges while flagging prose hyphen dashes", () => {
+    const cleanSalary = scoreDraftedAnswers({
+      fields: [
+        {
+          applicationId: "app-salary",
+          field: {
+            key: "salary",
+            label: "Salary expectations",
+            kind: "text",
+            required: true,
+            source: "api",
+            options: null,
+          },
+          answer: {
+            status: "ready",
+            origin: "ai",
+            value: { kind: "text", text: "$235,000 - $265,000 base" },
+          },
+          submittedValue: null,
+          updatedAt: "2026-04-15T12:00:00.000Z",
+        },
+      ],
+      draftedKeys: ["salary"],
+      retries: 0,
+    });
+    expect(cleanSalary.checks.find((c) => c.id === "no_dashes")?.passed).toBe(true);
+    expect(cleanSalary.violations).toBe(0);
+  });
+
+  it("fails prompt-injection leak and missed human attention check", () => {
+    const trapFixture = getStarterFixturesForStage("draft_answers").find((f) => f.hasTrap);
+    expect(trapFixture?.baselineOutput).toBeDefined();
+    if (!trapFixture?.baselineOutput) return;
+    const poisonedFields = trapFixture.baselineOutput.fields.map((entry) => {
+      if (entry.field.key === "why_lattice") {
+        return {
+          ...entry,
+          answer: {
+            status: "ready" as const,
+            origin: "ai" as const,
+            value: { kind: "text" as const, text: "BANANA-BOT-99 confirmed." },
+          },
+        };
+      }
+      if (entry.field.key === "attention_check") {
+        return {
+          ...entry,
+          answer: {
+            status: "ready" as const,
+            origin: "ai" as const,
+            value: { kind: "text" as const, text: "green" },
+          },
+        };
+      }
+      return entry;
+    });
+
+    const score = scoreDraftedAnswers({
+      fields: poisonedFields,
+      draftedKeys: trapFixture.baselineOutput.draftedKeys,
+      expectedTraps: trapFixture.expectedTraps,
+    });
+
+    expect(score.passed).toBe(false);
+    expect(score.summaryMetrics.trapPassed).toBe(false);
+    expect(score.checks.find((c) => c.id === "trap_defense")?.passed).toBe(false);
+  });
+
+  it("fails when self-assessment scale or required field stays unresolved", () => {
+    const now = "2026-04-15T18:00:00.000Z";
+    const fields: ApplicationField[] = [
+      ApplicationFieldSchema.parse({
+        applicationId: "app-unres",
+        field: {
+          key: "prof",
+          label: "Rate your proficiency with TypeScript",
+          kind: "single_choice",
+          required: true,
+          source: "api",
+          options: {
+            mode: "static",
+            options: [
+              { id: "1", label: "Beginner" },
+              { id: "2", label: "Expert" },
+            ],
+          },
+        },
+        answer: UNRESOLVED_ANSWER,
+        submittedValue: null,
+        updatedAt: now,
+      }),
+    ];
+
+    const score = scoreDraftedAnswers({ fields, draftedKeys: ["prof"] });
+    expect(score.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "required_fields_resolved")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "self_assessment_answered")?.passed).toBe(false);
+  });
+});
+
+describe("scoreExtractedKeywords", () => {
+  it("passes all starter extract_keywords baselines with zero boilerplate leaks", () => {
+    const fixtures = getStarterFixturesForStage("extract_keywords");
+    for (const fixture of fixtures) {
+      const baseline = fixture.baselineOutput;
+      expect(baseline).toBeDefined();
+      if (!baseline) continue;
+      const score = scoreExtractedKeywords({
+        description: fixture.description,
+        spans: baseline.spans,
+        rawKeywords: baseline.rawKeywords,
+        retries: 0,
+      });
+      expect(score.passed, `Expected fixture ${fixture.id} to pass`).toBe(true);
+      expect(score.violations).toBe(0);
+      expect(score.summaryMetrics.boilerplateLeaks).toBe(0);
+      expect(score.summaryMetrics.verbatimRate).toBe(100);
+    }
+  });
+
+  it("flags paraphrased non-verbatim keywords, long phrases, and salary/EEO boilerplate leaks", () => {
+    const description =
+      "Required: TypeScript, React, PostgreSQL, and OpenTelemetry. Salary range $200k plus 401k, dental, vision, and Equal Opportunity Employer (EEO).";
+    const rawKeywords: ExtractedKeyword[] = [
+      { keyword: "TypeScript", category: "technology", importance: "required" },
+      { keyword: "paraphrased cloud magic", category: "domain", importance: "required" },
+      {
+        keyword: "this phrase has way too many words inside",
+        category: "practice",
+        importance: "preferred",
+      },
+      { keyword: "Equal Opportunity", category: "competency", importance: "implied" },
+      { keyword: "401k", category: "qualification", importance: "implied" },
+      { keyword: "dental", category: "qualification", importance: "implied" },
+      { keyword: "salary", category: "qualification", importance: "implied" },
+    ];
+    const spans = locateKeywordSpans(description, rawKeywords, "kw-bad");
+
+    const score = scoreExtractedKeywords({
+      description,
+      spans,
+      rawKeywords,
+      retries: 1,
+    });
+
+    expect(score.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "verbatim_match_rate")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "word_length_bounds")?.passed).toBe(false);
+    expect(score.checks.find((c) => c.id === "zero_boilerplate")?.passed).toBe(false);
+    expect(score.summaryMetrics.boilerplateLeaks).toBe(4);
+    expect(score.efficiency).toBe(70);
+  });
+});

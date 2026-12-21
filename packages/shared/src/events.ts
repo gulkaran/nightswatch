@@ -79,6 +79,14 @@ export const SseOnboardingAgentUpdatedEventSchema = z.object({
 });
 export type SseOnboardingAgentUpdatedEvent = z.infer<typeof SseOnboardingAgentUpdatedEventSchema>;
 
+export const SseEvalUpdatedEventSchema = z.object({
+  type: z.literal("eval.updated"),
+  entity: z.enum(["dataset", "run", "comparison"]),
+  id: z.string().min(1),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+export type SseEvalUpdatedEvent = z.infer<typeof SseEvalUpdatedEventSchema>;
+
 export const SseEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("gmail.updated") }),
   z.object({ type: z.literal("linq.updated") }),
@@ -91,5 +99,6 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseTailorTraceUpdatedEventSchema,
   SseResumeChatProgressEventSchema,
   SseOnboardingAgentUpdatedEventSchema,
+  SseEvalUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

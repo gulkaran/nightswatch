@@ -31,6 +31,7 @@ import {
   ExternalLink,
   FileCode2,
   FileText,
+  FlaskConical,
   ImageIcon,
   Lock,
   Mail,
@@ -606,6 +607,20 @@ export function FloatingContextCard({
               {detail.fields.length}
             </span>
           </button>
+        </div>
+
+        <div className="py-2.5">
+          <Link
+            to="/agents/evaluations"
+            search={{
+              compareAppId: detail.application.id,
+              stage: activeSection === "answers" ? "draft_answers" : "tailor_resume",
+            }}
+            className="flex items-center gap-3 px-4 py-2 text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground"
+          >
+            <FlaskConical className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+            Compare models
+          </Link>
         </div>
 
         <SubmissionPanel detail={detail} />
