@@ -1,4 +1,3 @@
-import { ExperienceLimitSlider } from "@/components/onboarding/ExperienceLimitSlider";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
 import type { ProfileFormState } from "@/components/onboarding/types";
 import { Input } from "@/components/ui/input";
@@ -70,7 +69,6 @@ function SegmentedBar<T extends string>({
   );
 }
 
-/** Editing years of experience prefills the experience limit, which the slider can override. */
 export function withYearsExperienceText(text: string): Partial<ProfileFormState> {
   const years = Number(text);
   if (text.trim().length === 0 || !Number.isFinite(years) || years < 0) {
@@ -85,9 +83,11 @@ export function withYearsExperienceText(text: string): Partial<ProfileFormState>
 export function ExperienceLogisticsStep({
   form,
   onChange,
+  preserveExperienceLimit = false,
 }: {
   form: ProfileFormState;
   onChange: (patch: Partial<ProfileFormState>) => void;
+  preserveExperienceLimit?: boolean;
 }) {
   const activeCurrency =
     CURRENCY_OPTIONS.find((item) => item.code === form.salaryCurrency) ?? CURRENCY_OPTIONS[0];
@@ -107,7 +107,13 @@ export function ExperienceLogisticsStep({
             variant="subtle"
             size="lg"
             value={form.yearsExperienceText}
-            onChange={(event) => onChange(withYearsExperienceText(event.target.value))}
+            onChange={(event) =>
+              onChange(
+                preserveExperienceLimit
+                  ? { yearsExperienceText: event.target.value }
+                  : withYearsExperienceText(event.target.value),
+              )
+            }
             placeholder="3"
           />
         </div>
@@ -131,7 +137,7 @@ export function ExperienceLogisticsStep({
                 step={5000}
                 value={form.minSalaryText}
                 onChange={(event) => onChange({ minSalaryText: event.target.value })}
-                placeholder="150000"
+                placeholder="Optional"
                 className="h-10 w-full rounded-md border border-border/80 bg-background/60 pr-3 pl-7 text-base text-foreground placeholder:text-placeholder hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] dark:focus:bg-white/[0.09]"
               />
             </div>
@@ -158,11 +164,6 @@ export function ExperienceLogisticsStep({
           </div>
         </div>
       </div>
-
-      <ExperienceLimitSlider
-        maxYears={form.maxRequiredExperienceYears}
-        onChange={(maxRequiredExperienceYears) => onChange({ maxRequiredExperienceYears })}
-      />
 
       <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
         <div className="space-y-1.5">
