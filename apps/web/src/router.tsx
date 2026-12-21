@@ -1,4 +1,5 @@
 import { AppShell } from "@/components/AppShell";
+import { parseEvaluationsSearch } from "@/components/evals/eval-meta";
 import { SETTINGS_PAGE_PATHS, type SettingsPageId } from "@/components/settings/settingsPages";
 import { MissionControlPage } from "@/routes/MissionControlPage";
 import {
@@ -39,6 +40,13 @@ const usageRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SETTINGS_PAGE_PATHS.usage,
   component: lazyRouteComponent(() => import("@/routes/UsagePage"), "UsagePage"),
+});
+
+const evaluationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SETTINGS_PAGE_PATHS.evaluations,
+  validateSearch: parseEvaluationsSearch,
+  component: lazyRouteComponent(() => import("@/routes/EvaluationsPage"), "EvaluationsPage"),
 });
 
 const submittedRoute = createRoute({
@@ -96,6 +104,7 @@ const applicationAnswersRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   indexRoute,
   usageRoute,
+  evaluationsRoute,
   gmailRoute,
   submittedRoute,
   ...settingsRoutes,

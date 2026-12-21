@@ -3,6 +3,7 @@ import {
   CalendarClock,
   CircleUser,
   Cpu,
+  FlaskConical,
   Gauge,
   type LucideIcon,
   Plug,
@@ -14,8 +15,8 @@ import {
 /** Pages rendered by the settings canvas. */
 export type SettingsPageId = "profile" | "discovery" | "providers" | "schedules" | "connections";
 
-/** Every page the settings groups link to, including Usage, which has its own route. */
-export type SidebarPageId = SettingsPageId | "usage";
+/** Every page the settings groups link to, including Usage and Evaluations, which have their own routes. */
+export type SidebarPageId = SettingsPageId | "usage" | "evaluations";
 
 export interface SettingsPageEntry {
   id: SidebarPageId;
@@ -36,6 +37,7 @@ export const SETTINGS_PAGE_PATHS = {
   discovery: "/candidate/discovery",
   providers: "/agents/providers",
   usage: "/agents/usage",
+  evaluations: "/agents/evaluations",
   schedules: "/automation/schedules",
   connections: "/automation/connections",
 } as const satisfies Record<SidebarPageId, string>;
@@ -68,6 +70,12 @@ export const SETTINGS_PAGE_GROUPS: readonly SettingsPageGroup[] = [
     pages: [
       { id: "providers", label: "Providers", icon: Cpu, to: SETTINGS_PAGE_PATHS.providers },
       { id: "usage", label: "Usage", icon: Gauge, to: SETTINGS_PAGE_PATHS.usage },
+      {
+        id: "evaluations",
+        label: "Evaluations",
+        icon: FlaskConical,
+        to: SETTINGS_PAGE_PATHS.evaluations,
+      },
     ],
   },
   {
