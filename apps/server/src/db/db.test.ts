@@ -268,6 +268,69 @@ describe("SQLite migrations and FTS5 knowledge search", () => {
     }
   });
 
+  it("strips legacy requiredSeniority from candidate_profiles.discovery_rules_json", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      registerDatabaseFunctions(sqlite);
+      const dir = resolveMigrationsFolder();
+      for (const file of fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".sql") && name < "0041")
+        .sort()) {
+        sqlite.exec(fs.readFileSync(path.join(dir, file), "utf8"));
+      }
+      const insert = sqlite.prepare(
+        `INSERT INTO candidate_profiles (id,full_name,email,location,summary,work_authorization,target_roles_json,discovery_rules_json,details_json,updated_at)
+         VALUES (?,'Alex','a@example.com','SF','','yes','[]',?,'{}','2026-12-01')`,
+      );
+      insert.run(
+        "with-seniority",
+        JSON.stringify({
+          targetRoles: ["Frontend Engineer"],
+          excludedTitleKeywords: ["Intern"],
+          requiredSeniority: ["Senior", "Staff"],
+          allowedRemotePolicies: ["remote"],
+          targetLocations: ["US"],
+          minSalaryUsd: 180000,
+          maxRequiredExperienceYears: 9,
+        }),
+      );
+      insert.run(
+        "without-seniority",
+        JSON.stringify({
+          targetRoles: ["Backend Engineer"],
+          minSalaryUsd: null,
+        }),
+      );
+      insert.run("invalid-json", "not-valid-json");
+
+      sqlite.exec(fs.readFileSync(path.join(dir, "0041_drop_required_seniority.sql"), "utf8"));
+
+      const rows = sqlite
+        .prepare<[], { id: string; discovery_rules_json: string }>(
+          "SELECT id, discovery_rules_json FROM candidate_profiles ORDER BY id",
+        )
+        .all();
+
+      const byId = new Map(rows.map((row) => [row.id, row.discovery_rules_json]));
+      expect(JSON.parse(byId.get("with-seniority") ?? "")).toEqual({
+        targetRoles: ["Frontend Engineer"],
+        excludedTitleKeywords: ["Intern"],
+        allowedRemotePolicies: ["remote"],
+        targetLocations: ["US"],
+        minSalaryUsd: 180000,
+        maxRequiredExperienceYears: 9,
+      });
+      expect(JSON.parse(byId.get("without-seniority") ?? "")).toEqual({
+        targetRoles: ["Backend Engineer"],
+        minSalaryUsd: null,
+      });
+      expect(byId.get("invalid-json")).toBe("not-valid-json");
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("migrates legacy v22 job_postings descriptions into zstd sidecar rows and active-only FTS", () => {
     const sqlite = new Database(":memory:");
     try {

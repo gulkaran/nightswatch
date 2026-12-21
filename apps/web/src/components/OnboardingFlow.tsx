@@ -28,11 +28,11 @@ import { cn } from "@/lib/cn";
 import { DEFAULT_DEMOGRAPHICS } from "@/lib/eeo-options";
 import {
   type CliProvider,
+  DEFAULT_ONBOARDING_DISCOVERY,
   type MissionControlResponse,
   type OnboardingAgentKind,
   type OnboardingStateResponse,
   type ProviderHealth,
-  defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Play } from "lucide-react";
@@ -57,11 +57,11 @@ const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
   },
   4: {
     title: "What roles are you targeting?",
-    subtitle: "Type and press Enter to add roles, exclusions, seniority, and locations.",
+    subtitle: "Pick your role and level. You can fine-tune every filter later in Settings.",
   },
   5: {
     title: "Experience & logistics",
-    subtitle: "Set your experience limit, minimum salary, and work authorization.",
+    subtitle: "Set your years of experience, minimum salary, and work authorization.",
   },
   6: {
     title: "Supporting documents",
@@ -78,13 +78,12 @@ const DEFAULT_PROFILE_FORM: ProfileFormState = {
   github: "",
   twitter: "",
   website: "",
-  yearsExperienceText: "3",
-  maxRequiredExperienceYears: defaultMaxRequiredExperienceYears(3),
-  minSalaryText: "150000",
+  yearsExperienceText: "2",
+  maxRequiredExperienceYears: DEFAULT_ONBOARDING_DISCOVERY.maxRequiredExperienceYears,
+  minSalaryText: "",
   salaryCurrency: "USD",
-  targetRoles: ["Software Engineer", "Full-Stack Engineer"],
-  excludedKeywords: ["Intern", "Sales"],
-  requiredSeniority: [],
+  targetRoles: [...DEFAULT_ONBOARDING_DISCOVERY.targetRoles],
+  excludedKeywords: [...DEFAULT_ONBOARDING_DISCOVERY.excludedTitleKeywords],
   targetLocations: ["San Francisco", "New York", "United States"],
   allowedRemotePolicies: ["remote", "hybrid"],
   citizenship: "",
@@ -152,6 +151,7 @@ export function OnboardingFlow({
   const [retryingKind, setRetryingKind] = useState<OnboardingAgentKind | null>(null);
   const editedContactFieldsRef = useRef(new Set<string>());
   const appliedSuggestionsRunIdRef = useRef<string | null>(null);
+  const experienceLimitTouchedRef = useRef(false);
 
   const onboardingQuery = useQuery({
     queryKey: queryKeys.onboarding,
@@ -197,7 +197,6 @@ export function OnboardingFlow({
           profile.discoveryRules.excludedTitleKeywords.length > 0
             ? profile.discoveryRules.excludedTitleKeywords
             : prev.excludedKeywords,
-        requiredSeniority: profile.discoveryRules.requiredSeniority,
         allowedRemotePolicies:
           profile.discoveryRules.allowedRemotePolicies.length > 0
             ? profile.discoveryRules.allowedRemotePolicies
@@ -527,7 +526,6 @@ export function OnboardingFlow({
           discoveryRules: {
             targetRoles: profileForm.targetRoles,
             excludedTitleKeywords: profileForm.excludedKeywords,
-            requiredSeniority: profileForm.requiredSeniority,
             allowedRemotePolicies: profileForm.allowedRemotePolicies,
             targetLocations: profileForm.targetLocations,
             minSalaryUsd,
@@ -849,12 +847,16 @@ export function OnboardingFlow({
             <JobPreferencesStep
               form={profileForm}
               onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
+              onExperienceLimitTouched={() => {
+                experienceLimitTouchedRef.current = true;
+              }}
             />
           ) : null}
 
           {step === 5 ? (
             <ExperienceLogisticsStep
               form={profileForm}
+              preserveExperienceLimit={experienceLimitTouchedRef.current}
               onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
             />
           ) : null}

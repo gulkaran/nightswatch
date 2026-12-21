@@ -12,7 +12,19 @@ describe("tailor-prompt", () => {
     expect(prompt).toContain("# Rules");
     expect(prompt).toContain("## Claim Rules");
     expect(prompt).toContain("TIER A: Hard skills. Verified only.");
+    expect(prompt).toContain(
+      "- Languages, frameworks, libraries, databases, cloud services, software, tools, platforms, certifications, and specialized domain skills.",
+    );
+    expect(prompt).toContain(
+      "- Only include if on the base resume, profile, or candidate's sources (supporting docs, stories, portfolio).",
+    );
+    expect(prompt).toContain(
+      "- If the posting wants one the candidate lacks, skip it. Do not invent it. Do not swap in a similar one (Kafka does not become Pulsar; Sketch does not become Figma).",
+    );
     expect(prompt).toContain("TIER B: Engineering practices and soft skills. Plausible is enough.");
+    expect(prompt).toContain(
+      "Reorder skills to lead with the posting's priority skills and focus areas.",
+    );
     expect(prompt).toContain("Once `apply_resume_edits` returns `ok: true`, stop immediately");
     expect(prompt).toContain("Markdown `**...**`");
     expect(prompt).not.toContain("resume_validate");

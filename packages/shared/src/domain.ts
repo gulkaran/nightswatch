@@ -648,7 +648,6 @@ export type RemotePolicyKind = z.infer<typeof RemotePolicyKindSchema>;
 export const DiscoveryFilterRulesSchema = z.object({
   targetRoles: z.array(z.string().min(1)).default([]),
   excludedTitleKeywords: z.array(z.string().min(1)).default([]),
-  requiredSeniority: z.array(z.string().min(1)).default([]),
   allowedRemotePolicies: z.array(RemotePolicyKindSchema).default([]),
   targetLocations: z.array(z.string().min(1)).default([]),
   minSalaryUsd: z.number().int().positive().nullable().default(null),

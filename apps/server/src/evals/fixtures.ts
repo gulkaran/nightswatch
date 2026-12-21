@@ -113,7 +113,6 @@ export const EVAL_CANDIDATE_PROFILE: CandidateProfile = CandidateProfileSchema.p
   discoveryRules: {
     targetRoles: ["Frontend Engineer", "Full-Stack Engineer", "Product Engineer"],
     excludedTitleKeywords: ["Intern", "Firmware"],
-    requiredSeniority: ["Senior", "Staff"],
     allowedRemotePolicies: ["remote", "hybrid"],
     targetLocations: ["San Francisco", "New York", "United States"],
     minSalaryUsd: 190_000,

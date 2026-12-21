@@ -139,6 +139,7 @@ export async function runResumeChatTurn(
       title: row.posting.title,
       description,
       extractedKeywords: keywords.map((k) => k.keyword),
+      hardKeywords: keywords.filter((k) => k.category === "technology").map((k) => k.keyword),
       dictionarySkills: parseSkillTagsJson(row.posting.skillTagsJson),
     },
     baseResume: baseDoc,

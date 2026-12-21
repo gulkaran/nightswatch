@@ -1,6 +1,6 @@
 # Experience limit
 
-A single slider limits the experience a posting can require. Changing your own experience resets the limit. The parsed requirement stays off the card and default job detail.
+A single slider in **Candidate > Job Discovery** limits the experience a posting can require. Onboarding sets the same limit through the **Career level** selector. Changing your own experience resets the limit. The parsed requirement stays off the card and default job detail.
 
 ## Sub-features
 
@@ -9,8 +9,8 @@ A single slider limits the experience a posting can require. Changing your own e
 
 ## How to get to it (user POV)
 
-- Open **Candidate > Profile** and edit **Years of experience**. Open **Job Discovery** for **Accept jobs asking for up to**.
-- On first run, continue to **Experience & logistics** (step 5 of 6).
+- Open **Candidate > Profile** and edit **Years of experience**. Open **Job Discovery** for **Role preset**, **Career level**, and **Accept jobs asking for up to**.
+- On first run, continue to **What roles are you targeting?** (step 4 of 6) for the **Role** and **Career level** selectors and the collapsible **Your filter profile** card, then **Experience & logistics** (step 5 of 6) for **Your years of experience**.
 - Open a finding from Mission Control to see its description. A filtered posting is absent from Findings. With an existing application link, expand **Trace** for its original filter decision.
 
 ## Driving it with control-nightswatch
@@ -43,7 +43,7 @@ sqlite3 -readonly "$RUN_DIR/data/nightswatch.sqlite" "
 
 - **Inspect the reason.** On the disposable seed, run `id=$(curl -fsS -X POST "$BASE_URL/api/postings/job-plaid-staff-fe/application" | jq -r .applicationId)`. Check `curl -fsS "$BASE_URL/api/applications/$id" | jq .jobPosting.filterReason`. Open `/apps/<id>` and expand **Trace** to see the skipped filter step.
 - **Raise.** Focus the slider, press End and wait for autosave. Expect **15+ yrs**, a null limit, a passed verdict, a null reason and **Staff Frontend Engineer, Link** in Findings. Open the row and compare the displayed body to the original description.
-- **Onboard.** Launch a separate `fresh` instance with the same probe PATH. Follow [resume upload](onboarding-agents.md), wait for the probes to finish, enter a name, email and location and continue through job preferences. Set **Your years of experience** to 2 and check the single slider shows 4 yrs.
+- **Onboard.** Launch a separate `fresh` instance with the same probe PATH. Follow [resume upload](onboarding-agents.md), wait for the probes to finish, enter a name, email and location, and continue to **What roles are you targeting?** (step 4). Verify the **Role** selector shows **Software Engineering**, the **Career level** selector shows **New Grad / Junior (0-2 yrs)**, there is no slider, and the expanded **Your filter profile** card shows blue role pills, red struck-through exclusions, an **Up to 4 yrs** badge and "We'll accept jobs requiring up to 4 years of experience." Choosing another career level updates the badge and sentence immediately. Choosing **Custom role...** focuses **Add target roles**. If you leave step 4's career level untouched and set **Your years of experience** on step 5, it prefills the limit; if you pick a career level on step 4 first, step 5 preserves your choice.
 
 ## Gotchas
 

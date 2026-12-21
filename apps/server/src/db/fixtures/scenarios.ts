@@ -243,7 +243,6 @@ function createBaseProfile(): CandidateProfileSeed {
         "Full-Stack Engineer",
       ],
       excludedTitleKeywords: ["Intern", "Embedded", "Kernel", "Firmware", "Sales"],
-      requiredSeniority: ["Senior", "Staff", "Lead"],
       allowedRemotePolicies: ["remote", "hybrid"],
       targetLocations: ["San Francisco", "New York", "United States", "US"],
       minSalaryUsd: 180_000,
