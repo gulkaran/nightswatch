@@ -6,6 +6,7 @@ import {
   ApplicationDetailSchema,
   type ApplicationField,
   ApplicationFieldSchema,
+  ApplyEvalComparisonResponseSchema,
   type AuthLoginRequest,
   AuthLoginRequestSchema,
   type AuthLoginResponse,
@@ -28,10 +29,20 @@ import {
   ConnectionSecretsResponseSchema,
   type CreateBoardRequest,
   CreateBoardRequestSchema,
+  type CreateEvalComparisonRequest,
+  CreateEvalComparisonRequestSchema,
+  type CreateEvalDatasetRequest,
+  CreateEvalDatasetRequestSchema,
   type CreateKnowledgeStoryRequest,
   CreateKnowledgeStoryRequestSchema,
   type DeleteKnowledgeDocResponse,
   DeleteKnowledgeDocResponseSchema,
+  EvalComparisonDetailSchema,
+  EvalDashboardResponseSchema,
+  EvalDatasetDetailResponseSchema,
+  EvalDatasetSummarySchema,
+  EvalRunDetailResponseSchema,
+  EvalRunSummarySchema,
   type ExtensionPairingCode,
   ExtensionPairingCodeSchema,
   GmailFeedSchema,
@@ -77,6 +88,8 @@ import {
   type ResumeChatResponse,
   ResumeChatResponseSchema,
   type RoutableStage,
+  type RunEvalDatasetRequest,
+  RunEvalDatasetRequestSchema,
   SetConnectionSecretRequestSchema,
   type SettingsResponse,
   SettingsResponseSchema,
@@ -121,6 +134,8 @@ import {
   UsagePlansResponseSchema,
   type UsageRange,
   UsageResponseSchema,
+  type VoteEvalComparisonRequest,
+  VoteEvalComparisonRequestSchema,
 } from "@nightswatch/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -193,6 +208,18 @@ export const API_ENDPOINTS = {
     `/api/applications/${encodeURIComponent(applicationId)}/submit-runs/${encodeURIComponent(runId)}/screenshot.png`,
   applicationField: (applicationId: string, fieldKey: string) =>
     `/api/applications/${encodeURIComponent(applicationId)}/fields/${encodeURIComponent(fieldKey)}`,
+  evalDashboard: "/api/evals/dashboard",
+  evalDatasets: "/api/evals/datasets",
+  evalDataset: (id: string) => `/api/evals/datasets/${encodeURIComponent(id)}`,
+  evalDatasetRun: (id: string) => `/api/evals/datasets/${encodeURIComponent(id)}/run`,
+  evalRun: (id: string) => `/api/evals/runs/${encodeURIComponent(id)}`,
+  evalComparisons: "/api/evals/comparisons",
+  evalComparison: (id: string) => `/api/evals/comparisons/${encodeURIComponent(id)}`,
+  evalComparisonEntryPdf: (id: string, entryId: string) =>
+    `/api/evals/comparisons/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/resume.pdf`,
+  evalComparisonVote: (id: string) => `/api/evals/comparisons/${encodeURIComponent(id)}/vote`,
+  evalComparisonReveal: (id: string) => `/api/evals/comparisons/${encodeURIComponent(id)}/reveal`,
+  evalComparisonApply: (id: string) => `/api/evals/comparisons/${encodeURIComponent(id)}/apply`,
   events: "/api/events",
 } as const;
 
@@ -212,6 +239,10 @@ export const queryKeys = {
     ["boards", filters] as const,
   application: (id: string) => ["application", id] as const,
   tailorTrace: (id: string) => ["tailor-trace", id] as const,
+  evalDashboard: ["eval-dashboard"] as const,
+  evalDataset: (id: string) => ["eval-dataset", id] as const,
+  evalRun: (id: string) => ["eval-run", id] as const,
+  evalComparison: (id: string) => ["eval-comparison", id] as const,
 };
 
 export interface ResponseSchema<T> {
@@ -957,6 +988,151 @@ export function updateStageModelRoute(
   });
 }
 
+function validated<T>(schema: ResponseSchema<T>, input: unknown, label: string): T {
+  const result = schema.safeParse(input);
+  if (!result.success) {
+    throw new ApiError({
+      message: `Invalid ${label} request: ${result.error.message}`,
+      status: 400,
+      code: "INVALID_REQUEST",
+    });
+  }
+  return result.data;
+}
+
+export function fetchEvalDashboard(fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalDashboard,
+    parse: (payload) => parseApiResponse(EvalDashboardResponseSchema, payload, "eval dashboard"),
+    fetchImpl,
+  });
+}
+
+export function fetchEvalDataset(id: string, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalDataset(id),
+    parse: (payload) => parseApiResponse(EvalDatasetDetailResponseSchema, payload, "eval dataset"),
+    fetchImpl,
+  });
+}
+
+function envelope<K extends string, T>(
+  key: K,
+  schema: ResponseSchema<T>,
+): ResponseSchema<Record<K, T>> {
+  return {
+    safeParse(data) {
+      if (typeof data !== "object" || data === null || !(key in data)) {
+        return { success: false, error: { message: `missing ${key}` } };
+      }
+      const inner = schema.safeParse((data as Record<string, unknown>)[key]);
+      return inner.success ? { success: true, data: { [key]: inner.data } as Record<K, T> } : inner;
+    },
+  };
+}
+
+const EvalDatasetResponseSchema = envelope("dataset", EvalDatasetSummarySchema);
+const EvalRunResponseSchema = envelope("run", EvalRunSummarySchema);
+const EvalComparisonResponseSchema = envelope("comparison", EvalComparisonDetailSchema);
+
+export async function createEvalDataset(input: CreateEvalDatasetRequest, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalDatasets,
+    method: "POST",
+    body: validated(CreateEvalDatasetRequestSchema, input, "create eval dataset"),
+    parse: (payload) => parseApiResponse(EvalDatasetResponseSchema, payload, "eval dataset"),
+    fetchImpl,
+  });
+}
+
+export async function deleteEvalDataset(id: string, fetchImpl?: FetchLike): Promise<void> {
+  const url = API_ENDPOINTS.evalDataset(id);
+  const response = await (fetchImpl ?? globalThis.fetch)(url, { method: "DELETE" });
+  if (!response.ok) {
+    throw new ApiError({
+      message: `Request to ${url} failed with status ${response.status}`,
+      status: response.status,
+      code: "HTTP_ERROR",
+    });
+  }
+}
+
+export async function runEvalDataset(
+  id: string,
+  input: RunEvalDatasetRequest,
+  fetchImpl?: FetchLike,
+) {
+  return requestJson({
+    url: API_ENDPOINTS.evalDatasetRun(id),
+    method: "POST",
+    body: validated(RunEvalDatasetRequestSchema, input, "run eval dataset"),
+    parse: (payload) => parseApiResponse(EvalRunResponseSchema, payload, "eval run"),
+    fetchImpl,
+  });
+}
+
+export function fetchEvalRun(id: string, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalRun(id),
+    parse: (payload) => parseApiResponse(EvalRunDetailResponseSchema, payload, "eval run"),
+    fetchImpl,
+  });
+}
+
+export async function createEvalComparison(
+  input: CreateEvalComparisonRequest,
+  fetchImpl?: FetchLike,
+) {
+  return requestJson({
+    url: API_ENDPOINTS.evalComparisons,
+    method: "POST",
+    body: validated(CreateEvalComparisonRequestSchema, input, "create comparison"),
+    parse: (payload) => parseApiResponse(EvalComparisonResponseSchema, payload, "comparison"),
+    fetchImpl,
+  });
+}
+
+export function fetchEvalComparison(id: string, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalComparison(id),
+    parse: (payload) => parseApiResponse(EvalComparisonResponseSchema, payload, "comparison"),
+    fetchImpl,
+  });
+}
+
+export async function voteEvalComparison(
+  id: string,
+  input: VoteEvalComparisonRequest,
+  fetchImpl?: FetchLike,
+) {
+  return requestJson({
+    url: API_ENDPOINTS.evalComparisonVote(id),
+    method: "POST",
+    body: validated(VoteEvalComparisonRequestSchema, input, "comparison vote"),
+    parse: (payload) => parseApiResponse(EvalComparisonResponseSchema, payload, "comparison"),
+    fetchImpl,
+  });
+}
+
+export function revealEvalComparison(id: string, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalComparisonReveal(id),
+    method: "POST",
+    parse: (payload) => parseApiResponse(EvalComparisonResponseSchema, payload, "comparison"),
+    fetchImpl,
+  });
+}
+
+export function applyEvalComparison(id: string, fetchImpl?: FetchLike) {
+  return requestJson({
+    url: API_ENDPOINTS.evalComparisonApply(id),
+    method: "POST",
+    parse: (payload) =>
+      parseApiResponse(ApplyEvalComparisonResponseSchema, payload, "applied comparison"),
+    fetchImpl,
+  });
+}
+
 export function updateStagePrompt(
   stage: RoutableStage,
   input: UpdateStagePromptRequest,
@@ -1254,6 +1430,7 @@ const SSE_EVENT_TYPES: Record<SseEvent["type"], true> = {
   "tailor.trace_updated": true,
   "resume_chat.progress": true,
   "onboarding.agent_updated": true,
+  "eval.updated": true,
 };
 const SSE_EVENT_NAMES = ["message", ...Object.keys(SSE_EVENT_TYPES)];
 
@@ -1394,6 +1571,13 @@ export function useNightswatchEvents(): SseConnectionStatus {
           if (parsed.run.status === "succeeded") {
             void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
           }
+          break;
+        case "eval.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.evalDashboard });
+          void queryClient.invalidateQueries({ queryKey: ["eval-dataset"] });
+          void queryClient.invalidateQueries({ queryKey: ["eval-run"] });
+          void queryClient.invalidateQueries({ queryKey: ["eval-comparison"] });
           break;
         default: {
           const _exhaustive: never = parsed;

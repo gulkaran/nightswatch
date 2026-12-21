@@ -10,9 +10,10 @@ import {
   type TailorTraceSnapshot,
   TailorTraceSnapshotSchema,
   type TailorTraceSpan,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import type { UsageEvent } from "../usage/record.js";
-import { getProviderEntry } from "./registry.js";
+import { getProviderEntry, toCliEffort } from "./registry.js";
 import { isErrnoException, spawnCliExecutor } from "./runner.js";
 import {
   type CliCommandSpec,
@@ -41,6 +42,7 @@ export interface AgenticMcpServerConfig {
 export interface AgenticRunRequest {
   provider: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   systemPrompt: string;
   userPrompt: string;
   runDir: string;
@@ -75,6 +77,7 @@ export interface AgenticProviderRunner {
 export interface BuildAgenticCommandInput {
   provider: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   systemPrompt: string;
   userPrompt: string;
   runDir: string;
@@ -124,6 +127,7 @@ export function buildMcpServersJson(server: AgenticMcpServerConfig): string {
 
 export function buildAgenticCommand(input: BuildAgenticCommandInput): CliCommandSpec {
   const model = input.model && input.model.trim().length > 0 ? input.model.trim() : undefined;
+  const effort = input.thinkingLevel ? toCliEffort(input.thinkingLevel) : null;
 
   switch (input.provider) {
     case "claude": {
@@ -140,6 +144,7 @@ export function buildAgenticCommand(input: BuildAgenticCommandInput): CliCommand
             "--verbose",
             "--dangerously-skip-permissions",
             "--no-session-persistence",
+            ...(effort ? ["--effort", effort] : []),
             ...(model ? ["--model", model] : []),
             "--system-prompt",
             MINIMAL_HARNESS_INSTRUCTIONS,
@@ -160,6 +165,7 @@ export function buildAgenticCommand(input: BuildAgenticCommandInput): CliCommand
           "stream-json",
           "--verbose",
           "--dangerously-skip-permissions",
+          ...(effort ? ["--effort", effort] : []),
           ...(model ? ["--model", model] : []),
           "--add-dir",
           input.knowledgeDir,
@@ -192,6 +198,7 @@ export function buildAgenticCommand(input: BuildAgenticCommandInput): CliCommand
             "--skip-git-repo-check",
             "--sandbox",
             "read-only",
+            ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
             ...(model ? ["--model", model] : []),
             "-C",
             input.runDir,
@@ -226,6 +233,7 @@ export function buildAgenticCommand(input: BuildAgenticCommandInput): CliCommand
           "--dangerously-bypass-approvals-and-sandbox",
           "--skip-git-repo-check",
           "--ephemeral",
+          ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
           ...(model ? ["--model", model] : []),
           "-C",
           input.runDir,
@@ -1634,6 +1642,7 @@ export function createCliAgenticRunner(
         const commandSpec = buildAgenticCommand({
           provider: request.provider,
           model: requestedModel,
+          thinkingLevel: request.thinkingLevel,
           systemPrompt: request.systemPrompt,
           userPrompt: request.userPrompt,
           runDir: request.runDir,

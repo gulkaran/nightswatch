@@ -15,6 +15,7 @@ import {
   type ResumeChatTurn,
   ResumeDiffHunkSchema,
   ResumeDocumentSchema,
+  type ThinkingLevel,
   carryResumeDiffReasons,
   diffResumeDocuments,
 } from "@nightswatch/shared";
@@ -59,6 +60,7 @@ export interface RunResumeChatTurnInput {
   expectedUpdatedAt: string;
   provider: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   timeoutMs?: number;
   keepTmp?: boolean;
   agenticRunner?: AgenticProviderRunner;
@@ -173,6 +175,7 @@ export async function runResumeChatTurn(
         createCliAgenticRunner({ onUsage: usageRecorder(db, "tailor_resume") }),
       provider: input.provider,
       model: input.model,
+      thinkingLevel: input.thinkingLevel,
       systemPrompt: buildResumeEditSystemPrompt(),
       userPrompt,
       startDoc: currentDoc,

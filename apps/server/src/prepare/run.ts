@@ -148,6 +148,7 @@ async function tailorResume(deps: PrepareDependencies, applicationId: string): P
     applicationId,
     provider: target.provider,
     model: target.model,
+    thinkingLevel: target.thinkingLevel,
     agenticRunner: deps.agenticRunner,
     tectonicBin: deps.tectonicBin,
     validateFinalTex: deps.validateFinalTex,

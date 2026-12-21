@@ -209,15 +209,43 @@ function evidenceLines(input: TailorUserPromptInput): string[] {
 }
 
 export function buildTailorUserPrompt(input: TailorUserPromptInput): string {
+  const verifiedLine =
+    input.verifiedHardSkills.length > 0
+      ? input.verifiedHardSkills.join(", ")
+      : "(base resume only)";
+  const evidenceCardsBlock =
+    input.matchedCards.length > 0
+      ? input.matchedCards
+          .map(({ card, missingMatches }) => {
+            const matchTag =
+              missingMatches.length > 0 ? ` | matches missing: ${missingMatches.join(", ")}` : "";
+            const header = `### ${card.title} (${card.kind}, id: ${card.id}${matchTag})`;
+            const skillsLine =
+              card.skills.length > 0 ? `- Skills: ${card.skills.join(", ")}` : null;
+            const linkLine = card.link ? `- Link: ${card.link}` : null;
+            const facts = card.facts.map((fact) => `- ${fact}`);
+            return [header, skillsLine, linkLine, ...facts].filter(Boolean).join("\n");
+          })
+          .join("\n\n")
+      : "(No additional candidate evidence cards available beyond the base resume.)";
+
   return [
-    ...jobPostingLines(input),
-    "",
-    ...evidenceLines(input),
-    "",
     "## Base Resume (`resume.json` — header is locked/immutable)",
     "```json",
     JSON.stringify(input.baseResume, null, 2),
     "```",
+    "",
+    "## Verified Tier A Hard Skills",
+    `- ${verifiedLine}`,
+    "",
+    ...jobPostingLines(input),
+    "",
+    "## Skill Coverage Summary",
+    `- Already on base resume: ${input.presentSkills.length > 0 ? input.presentSkills.join(", ") : "(none)"}`,
+    `- Missing from base resume: ${input.missingSkills.length > 0 ? input.missingSkills.join(", ") : "(none)"}`,
+    "",
+    "## Pre-Matched Candidate Evidence Cards (Tier A Facts)",
+    evidenceCardsBlock,
     "",
     "Apply your complete edit batch with `apply_resume_edits`. Once `apply_resume_edits` returns `ok: true`, stop immediately and return the exact `# Output Format` summary.",
   ].join("\n");

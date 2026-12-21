@@ -22,7 +22,8 @@
     "boards:snapshot": "tsx src/cli/boards.ts snapshot",
     "submit:dry-run": "tsx src/cli/submit.ts",
     "experience:audit": "tsx src/cli/experience-audit.ts",
-    "skills:import": "tsx src/skills/import-freehire.ts"
+    "skills:import": "tsx src/skills/import-freehire.ts",
+    "eval": "tsx src/cli/eval.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",

@@ -1,11 +1,18 @@
 import { constants as fsConstants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import path from "node:path";
-import { type CliProvider, CliProviderSchema } from "@nightswatch/shared";
+import { type CliProvider, CliProviderSchema, type ThinkingLevel } from "@nightswatch/shared";
 import type { CliCommandSpec, ProviderHealthStatus } from "./types.js";
+
+export type CliEffort = "low" | "medium" | "high" | "xhigh";
+
+export function toCliEffort(level: ThinkingLevel): CliEffort {
+  return level === "extra" ? "xhigh" : level;
+}
 
 export interface BuildCommandInput {
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   systemPrompt: string;
   userPrompt: string;
   webSearch?: boolean;
@@ -33,13 +40,31 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     provider: "codex",
     binary: "codex",
     loginCommand: "codex login",
-    buildCommand({ model, systemPrompt, userPrompt, webSearch }) {
+    buildCommand({ model, thinkingLevel, systemPrompt, userPrompt, webSearch }) {
+      const effort = thinkingLevel ? toCliEffort(thinkingLevel) : null;
       return {
         command: "codex",
         args: [
           ...(webSearch ? ["--search"] : []),
           "exec",
           "--json",
+          "--ephemeral",
+          "--ignore-user-config",
+          "--skip-git-repo-check",
+          "--sandbox",
+          "read-only",
+          "-c",
+          "project_doc_max_bytes=0",
+          "--disable",
+          "shell_tool",
+          "--disable",
+          "unified_exec",
+          "--disable",
+          "apps",
+          "--disable",
+          "plugins",
+          ...(webSearch ? [] : ["-c", 'web_search="disabled"']),
+          ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
           ...(model ? ["--model", model] : []),
           "-",
         ],
@@ -51,7 +76,8 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
     provider: "claude",
     binary: "claude",
     loginCommand: "claude auth login",
-    buildCommand({ model, systemPrompt, userPrompt, webSearch }) {
+    buildCommand({ model, thinkingLevel, systemPrompt, userPrompt, webSearch }) {
+      const effort = thinkingLevel ? toCliEffort(thinkingLevel) : null;
       return {
         command: "claude",
         args: [
@@ -59,9 +85,16 @@ export const PROVIDER_REGISTRY: Readonly<Record<CliProvider, ProviderRegistryEnt
           "--output-format",
           "stream-json",
           "--verbose",
-          ...(webSearch ? ["--allowedTools", "WebSearch,WebFetch"] : []),
+          "--no-session-persistence",
+          "--strict-mcp-config",
+          "--mcp-config",
+          '{"mcpServers":{}}',
+          ...(webSearch
+            ? ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"]
+            : ["--tools", ""]),
+          ...(effort ? ["--effort", effort] : []),
           ...(model ? ["--model", model] : []),
-          "--append-system-prompt",
+          "--system-prompt",
           systemPrompt,
         ],
         stdin: userPrompt,

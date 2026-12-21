@@ -46,6 +46,7 @@ export function createCliProviderRunner(
 
       const commandSpec = entry.buildCommand({
         ...(model ? { model } : {}),
+        ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
         systemPrompt: request.systemPrompt,
         userPrompt: request.userPrompt,
         ...(request.webSearch ? { webSearch: true } : {}),

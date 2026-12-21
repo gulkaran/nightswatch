@@ -17,6 +17,7 @@ import {
   TailorResumeResultSchema,
   type TailorTraceSnapshot,
   TailorTraceSnapshotSchema,
+  type ThinkingLevel,
   type ValidationAttempt,
   ValidationAttemptSchema,
   diffResumeDocuments,
@@ -30,6 +31,7 @@ import { getPostingDescription } from "../db/posting-storage.js";
 import { upsertTailorTrace } from "../db/queries.js";
 import { deleteResumeChatTurns } from "../db/resume-chat-repo.js";
 import { applications, jobPostings, tailoredResumes, traceSteps } from "../db/schema.js";
+import { hashPrompt } from "../evals/scorers.js";
 import type { EventBus } from "../events/bus.js";
 import {
   type AgenticProviderRunner,
@@ -106,6 +108,7 @@ export interface TailorResumeForApplicationInput {
   applicationId: string;
   provider?: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   baseResumeOverride?: string | ResumeDocument;
   promptOverride?: string;
   timeoutMs?: number;
@@ -192,6 +195,7 @@ export interface ValidatedResumeAgentInput {
   runner: AgenticProviderRunner;
   provider: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   systemPrompt: string;
   userPrompt: string;
   /** Written to both base-resume.json and resume.json, so `apply_resume_edits` edits from it. */
@@ -251,6 +255,7 @@ export async function runValidatedResumeAgent(
   const agentResult = await input.runner.runAgentic({
     provider: input.provider,
     model: input.model,
+    thinkingLevel: input.thinkingLevel,
     systemPrompt: input.systemPrompt,
     userPrompt: input.userPrompt,
     runDir,
@@ -466,6 +471,7 @@ export async function tailorResumeForApplication(
         createCliAgenticRunner({ onUsage: usageRecorder(input.db, "tailor_resume") }),
       provider,
       model: input.model,
+      thinkingLevel: input.thinkingLevel,
       systemPrompt,
       userPrompt,
       startDoc: baseResumeDoc,
@@ -525,6 +531,13 @@ export async function tailorResumeForApplication(
 
       const resumeJsonStr = JSON.stringify(winningDoc);
       const baseResumeJsonStr = JSON.stringify(baseResumeDoc);
+      const promptHash = hashPrompt(systemPrompt);
+      const telemetryColumns = {
+        provider: agentResult.provider,
+        model: agentResult.model,
+        thinkingLevel: input.thinkingLevel ?? "medium",
+        promptHash,
+      };
 
       if (existingResume) {
         input.db
@@ -535,6 +548,7 @@ export async function tailorResumeForApplication(
             resumeJson: resumeJsonStr,
             baseResumeJson: baseResumeJsonStr,
             diffHunksJson: JSON.stringify(diffHunks),
+            ...telemetryColumns,
             updatedAt: finishedAt,
           })
           .where(eq(tailoredResumes.id, existingResume.id))
@@ -550,6 +564,7 @@ export async function tailorResumeForApplication(
             resumeJson: resumeJsonStr,
             baseResumeJson: baseResumeJsonStr,
             diffHunksJson: JSON.stringify(diffHunks),
+            ...telemetryColumns,
             updatedAt: finishedAt,
           })
           .run();

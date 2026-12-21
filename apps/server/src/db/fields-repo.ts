@@ -188,17 +188,35 @@ export function adoptPageSchema(
   });
 }
 
+export interface WriteFieldAnswerTelemetry {
+  draftProvider: string;
+  draftModel: string | null;
+  draftThinkingLevel: string | null;
+  draftPromptHash: string | null;
+}
+
 /** Saves answers by field key. Keys the application doesn't have are ignored. */
 export function writeFieldAnswers(
   db: AppDatabase,
   applicationId: string,
   answers: ReadonlyMap<string, FieldAnswer>,
   now: string,
+  telemetry?: WriteFieldAnswerTelemetry,
 ): void {
   db.transaction((tx) => {
     for (const [fieldKey, answer] of answers) {
+      const aiTelemetry =
+        telemetry && answer.origin === "ai"
+          ? {
+              draftProvider: telemetry.draftProvider,
+              draftModel: telemetry.draftModel,
+              draftThinkingLevel: telemetry.draftThinkingLevel,
+              draftPromptHash: telemetry.draftPromptHash,
+              initialAiValueJson: answer.value === null ? null : JSON.stringify(answer.value),
+            }
+          : {};
       tx.update(applicationFields)
-        .set({ ...answerColumns(answer), updatedAt: now })
+        .set({ ...answerColumns(answer), ...aiTelemetry, updatedAt: now })
         .where(
           and(
             eq(applicationFields.applicationId, applicationId),

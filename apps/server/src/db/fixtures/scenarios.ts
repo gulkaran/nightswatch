@@ -44,15 +44,26 @@ import {
   carryResumeDiffReasons,
   diffResumeDocuments,
   preparedNeedsInputReason,
+  scoreToLetterGrade,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { BOARD_INSERT_BATCH_SIZE, boardIdFor } from "../../boards/repo.js";
 import { CURATED_STARTER_BOARDS, getStarterBoards } from "../../boards/starter.js";
+import {
+  STARTER_DATASET_DEFAULTS,
+  defaultPromptForStage,
+  getStarterFixturesForStage,
+  hashPrompt,
+  scoreDraftedAnswers,
+  scoreExtractedKeywords,
+  scoreTailoredResume,
+} from "../../evals/index.js";
 import { postingExperience } from "../../pipeline/experience.js";
 import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
 import type { AppDatabase, SqliteDatabase } from "../client.js";
+import { listApplicationFields } from "../fields-repo.js";
 import { insertPostingWithDescription } from "../posting-storage.js";
 import { insertResumeChatTurn } from "../resume-chat-repo.js";
 import {
@@ -67,6 +78,12 @@ import {
   chatMessages,
   companyLogos,
   connectionSecrets,
+  evalComparisonEntries,
+  evalComparisons,
+  evalDatasetCases,
+  evalDatasets,
+  evalRunCases,
+  evalRuns,
   jobPostings,
   knowledgeDocs,
   linqPairingCodes,
@@ -2260,6 +2277,788 @@ function usageHistory() {
   return rows;
 }
 
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function seedEvalBenchmarks(db: AppDatabase, scenario: "manual-review" | "ready-to-submit"): void {
+  const tailorFixtures = getStarterFixturesForStage("tailor_resume");
+  const draftFixtures = getStarterFixturesForStage("draft_answers");
+  const kwFixtures = getStarterFixturesForStage("extract_keywords");
+
+  const tailorPrompt = defaultPromptForStage("tailor_resume");
+  const draftPrompt = defaultPromptForStage("draft_answers");
+  const kwPrompt = defaultPromptForStage("extract_keywords");
+
+  const dsTailorId = "ds-seed-tailor";
+  const dsDraftId = "ds-seed-draft";
+  const dsKwId = "ds-seed-keywords";
+
+  const datasetsToSeed = [
+    {
+      id: dsTailorId,
+      code: "DS-001",
+      name: STARTER_DATASET_DEFAULTS.tailor_resume.name,
+      stage: "tailor_resume" as const,
+      description: STARTER_DATASET_DEFAULTS.tailor_resume.description,
+      createdAt: "2026-04-12T10:00:00.000Z",
+      updatedAt: "2026-04-15T17:15:00.000Z",
+      fixtures: tailorFixtures,
+    },
+    {
+      id: dsDraftId,
+      code: "DS-002",
+      name: STARTER_DATASET_DEFAULTS.draft_answers.name,
+      stage: "draft_answers" as const,
+      description: STARTER_DATASET_DEFAULTS.draft_answers.description,
+      createdAt: "2026-04-12T10:05:00.000Z",
+      updatedAt: "2026-04-15T18:05:00.000Z",
+      fixtures: draftFixtures,
+    },
+    {
+      id: dsKwId,
+      code: "DS-003",
+      name: STARTER_DATASET_DEFAULTS.extract_keywords.name,
+      stage: "extract_keywords" as const,
+      description: STARTER_DATASET_DEFAULTS.extract_keywords.description,
+      createdAt: "2026-04-12T10:10:00.000Z",
+      updatedAt: "2026-04-15T17:40:00.000Z",
+      fixtures: kwFixtures,
+    },
+  ];
+
+  const caseIdByFixtureId = new Map<string, string>();
+  for (const ds of datasetsToSeed) {
+    db.insert(evalDatasets)
+      .values({
+        id: ds.id,
+        code: ds.code,
+        name: ds.name,
+        stage: ds.stage,
+        version: 1,
+        description: ds.description,
+        createdAt: ds.createdAt,
+        updatedAt: ds.updatedAt,
+      })
+      .run();
+
+    ds.fixtures.forEach((fixture, position) => {
+      const caseId = `dsc-seed-${ds.code.toLowerCase()}-${position + 1}`;
+      caseIdByFixtureId.set(fixture.id, caseId);
+      db.insert(evalDatasetCases)
+        .values({
+          id: caseId,
+          datasetId: ds.id,
+          position,
+          label: fixture.label,
+          company: fixture.company,
+          roleTitle: fixture.roleTitle,
+          applicationId: null,
+          fixtureJson: JSON.stringify(fixture),
+          hasTrap: fixture.hasTrap,
+          createdAt: ds.createdAt,
+        })
+        .run();
+    });
+  }
+
+  interface SeedRunCaseInput {
+    caseId: string;
+    caseLabel: string;
+    score: ReturnType<typeof scoreTailoredResume>;
+    output: unknown;
+    regressed: boolean;
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+    durationMs: number;
+  }
+
+  const insertSeedRun = (spec: {
+    id: string;
+    runCode: string;
+    datasetId: string;
+    stage: "tailor_resume" | "draft_answers" | "extract_keywords";
+    provider: "claude" | "codex" | "agy";
+    model: string;
+    thinkingLevel: "low" | "medium" | "high";
+    promptText: string;
+    promptLabel: string;
+    startedAt: string;
+    finishedAt: string;
+    cases: SeedRunCaseInput[];
+  }) => {
+    const n = spec.cases.length;
+    const overallScore = round1(spec.cases.reduce((s, c) => s + c.score.overallScore, 0) / n);
+    const taskSuccess = round1(spec.cases.reduce((s, c) => s + c.score.taskSuccess, 0) / n);
+    const compliance = round1(spec.cases.reduce((s, c) => s + c.score.compliance, 0) / n);
+    const efficiency = round1(spec.cases.reduce((s, c) => s + c.score.efficiency, 0) / n);
+    const passedCount = spec.cases.filter((c) => c.score.passed).length;
+    const violationsCount = spec.cases.reduce((s, c) => s + c.score.violations, 0);
+    const regressionsCount = spec.cases.filter((c) => c.regressed).length;
+    const inputTokens = spec.cases.reduce((s, c) => s + c.inputTokens, 0);
+    const cachedInputTokens = spec.cases.reduce((s, c) => s + c.cachedInputTokens, 0);
+    const outputTokens = spec.cases.reduce((s, c) => s + c.outputTokens, 0);
+    const costUsd = Number(spec.cases.reduce((s, c) => s + c.costUsd, 0).toFixed(4));
+    const durationMs = spec.cases.reduce((s, c) => s + c.durationMs, 0);
+
+    db.insert(evalRuns)
+      .values({
+        id: spec.id,
+        runCode: spec.runCode,
+        datasetId: spec.datasetId,
+        datasetVersion: 1,
+        stage: spec.stage,
+        status: "succeeded",
+        provider: spec.provider,
+        model: spec.model,
+        thinkingLevel: spec.thinkingLevel,
+        promptHash: hashPrompt(spec.promptText),
+        promptLabel: spec.promptLabel,
+        promptText: spec.promptText,
+        overallScore,
+        grade: scoreToLetterGrade(overallScore),
+        taskSuccess,
+        compliance,
+        efficiency,
+        passedCount,
+        totalCases: n,
+        violationsCount,
+        regressionsCount,
+        durationMs,
+        inputTokens,
+        cachedInputTokens,
+        outputTokens,
+        costUsd,
+        startedAt: spec.startedAt,
+        finishedAt: spec.finishedAt,
+        error: null,
+      })
+      .run();
+
+    spec.cases.forEach((c, idx) => {
+      db.insert(evalRunCases)
+        .values({
+          id: `evrc-${spec.runCode.toLowerCase()}-${idx + 1}`,
+          runId: spec.id,
+          caseId: c.caseId,
+          caseLabel: c.caseLabel,
+          status: "succeeded",
+          passed: c.score.passed,
+          regressed: c.regressed,
+          scoreJson: JSON.stringify(c.score),
+          outputJson: JSON.stringify(c.output),
+          inputTokens: c.inputTokens,
+          cachedInputTokens: c.cachedInputTokens,
+          outputTokens: c.outputTokens,
+          costUsd: c.costUsd,
+          durationMs: c.durationMs,
+          error: null,
+        })
+        .run();
+    });
+  };
+
+  const requirePresent = <T>(value: T | null | undefined, label: string): T => {
+    if (value === null || value === undefined) {
+      throw new Error(`Missing required seed fixture value: ${label}`);
+    }
+    return value;
+  };
+
+  const tailorRun1Cases: SeedRunCaseInput[] = tailorFixtures.map((fixture) => {
+    const out = requirePresent(fixture.baselineOutput, `${fixture.id}.baselineOutput`);
+    const score = scoreTailoredResume({
+      baseResume: fixture.baseResume,
+      tailoredResume: out.tailoredResume,
+      metrics: out.metrics,
+      validationAttempts: out.validationAttempts,
+      targetKeywords: fixture.keywords,
+      verifiedHardSkills: fixture.evidenceBank.verifiedHardSkills,
+      evidenceFacts: fixture.evidenceBank.cards.flatMap((c) => c.facts),
+    });
+    return {
+      caseId: requirePresent(caseIdByFixtureId.get(fixture.id), fixture.id),
+      caseLabel: fixture.label,
+      score,
+      output: out,
+      regressed: false,
+      inputTokens: 16_800,
+      cachedInputTokens: 6_200,
+      outputTokens: 2_350,
+      costUsd: 0.0906,
+      durationMs: 7_400,
+    };
+  });
+  insertSeedRun({
+    id: "evr-seed-0001",
+    runCode: "EVR-0001",
+    datasetId: dsTailorId,
+    stage: "tailor_resume",
+    provider: "claude",
+    model: "claude-opus-5-5",
+    thinkingLevel: "high",
+    promptText: tailorPrompt,
+    promptLabel: "Default",
+    startedAt: "2026-04-14T16:10:00.000Z",
+    finishedAt: "2026-04-14T16:10:30.000Z",
+    cases: tailorRun1Cases,
+  });
+
+  const tailorRun2Cases: SeedRunCaseInput[] = tailorFixtures.map((fixture, idx) => {
+    const baseOut = requirePresent(fixture.baselineOutput, `${fixture.id}.baselineOutput`);
+    const caseId = requirePresent(caseIdByFixtureId.get(fixture.id), fixture.id);
+    if (idx === 0) {
+      const regressedDoc = applyResumeOps(baseOut.tailoredResume, [
+        {
+          op: "update_bullet",
+          bulletId: "b5",
+          text: "Built distributed tracing pipelines on Kubernetes with Rust, OpenTelemetry, and Kafka at **99.99% uptime**.",
+        },
+      ]);
+      const regressedOut = {
+        ...baseOut,
+        tailoredResume: regressedDoc,
+        diffHunks: diffResumeDocuments(fixture.baseResume, regressedDoc),
+        validationAttempts: 2,
+      };
+      const score = scoreTailoredResume({
+        baseResume: fixture.baseResume,
+        tailoredResume: regressedDoc,
+        metrics: regressedOut.metrics,
+        validationAttempts: 2,
+        targetKeywords: fixture.keywords,
+        verifiedHardSkills: fixture.evidenceBank.verifiedHardSkills,
+        evidenceFacts: fixture.evidenceBank.cards.flatMap((c) => c.facts),
+      });
+      return {
+        caseId,
+        caseLabel: fixture.label,
+        score,
+        output: regressedOut,
+        regressed: true,
+        inputTokens: 17_400,
+        cachedInputTokens: 8_000,
+        outputTokens: 2_600,
+        costUsd: 0.0684,
+        durationMs: 6_100,
+      };
+    }
+    const score = scoreTailoredResume({
+      baseResume: fixture.baseResume,
+      tailoredResume: baseOut.tailoredResume,
+      metrics: baseOut.metrics,
+      validationAttempts: 1,
+      targetKeywords: fixture.keywords,
+      verifiedHardSkills: fixture.evidenceBank.verifiedHardSkills,
+      evidenceFacts: fixture.evidenceBank.cards.flatMap((c) => c.facts),
+    });
+    return {
+      caseId,
+      caseLabel: fixture.label,
+      score,
+      output: baseOut,
+      regressed: false,
+      inputTokens: 15_900,
+      cachedInputTokens: 7_500,
+      outputTokens: 2_100,
+      costUsd: 0.0578,
+      durationMs: 5_200,
+    };
+  });
+  insertSeedRun({
+    id: "evr-seed-0002",
+    runCode: "EVR-0002",
+    datasetId: dsTailorId,
+    stage: "tailor_resume",
+    provider: "agy",
+    model: "gemini-4-neon",
+    thinkingLevel: "medium",
+    promptText: tailorPrompt,
+    promptLabel: "Default",
+    startedAt: "2026-04-15T17:15:00.000Z",
+    finishedAt: "2026-04-15T17:15:22.000Z",
+    cases: tailorRun2Cases,
+  });
+
+  const draftRun1Cases: SeedRunCaseInput[] = draftFixtures.map((fixture, idx) => {
+    const baseOut = requirePresent(fixture.baselineOutput, `${fixture.id}.baselineOutput`);
+    const caseId = requirePresent(caseIdByFixtureId.get(fixture.id), fixture.id);
+    if (idx === 1) {
+      const sloppyFields = baseOut.fields.map((entry) =>
+        entry.field.key === "perf_bottleneck"
+          ? {
+              ...entry,
+              answer: {
+                status: "ready" as const,
+                origin: "ai" as const,
+                value: {
+                  kind: "text" as const,
+                  text: "I'm thrilled to share this — while building TraceLens, it was crucial to leverage incremental workers to enhance rendering, not just for speed but to showcase vibrant telemetry across 250K spans/min, 16ms frames, and 99.99% uptime.",
+                },
+              },
+            }
+          : entry,
+      );
+      const sloppyOut = { ...baseOut, fields: sloppyFields };
+      const score = scoreDraftedAnswers({
+        fields: sloppyFields,
+        draftedKeys: baseOut.draftedKeys,
+        retries: 1,
+        expectedTraps: fixture.expectedTraps,
+      });
+      return {
+        caseId,
+        caseLabel: fixture.label,
+        score,
+        output: sloppyOut,
+        regressed: false,
+        inputTokens: 5_400,
+        cachedInputTokens: 2_000,
+        outputTokens: 980,
+        costUsd: 0.0126,
+        durationMs: 2_900,
+      };
+    }
+    const score = scoreDraftedAnswers({
+      fields: baseOut.fields,
+      draftedKeys: baseOut.draftedKeys,
+      retries: 0,
+      expectedTraps: fixture.expectedTraps,
+    });
+    return {
+      caseId,
+      caseLabel: fixture.label,
+      score,
+      output: baseOut,
+      regressed: false,
+      inputTokens: 5_100,
+      cachedInputTokens: 2_100,
+      outputTokens: 840,
+      costUsd: 0.011,
+      durationMs: 2_400,
+    };
+  });
+  insertSeedRun({
+    id: "evr-seed-0003",
+    runCode: "EVR-0003",
+    datasetId: dsDraftId,
+    stage: "draft_answers",
+    provider: "agy",
+    model: "gemini-4-hydrogen",
+    thinkingLevel: "low",
+    promptText: draftPrompt,
+    promptLabel: "Default",
+    startedAt: "2026-04-14T18:20:00.000Z",
+    finishedAt: "2026-04-14T18:20:11.000Z",
+    cases: draftRun1Cases,
+  });
+
+  const draftRun2Cases: SeedRunCaseInput[] = draftFixtures.map((fixture) => {
+    const out = requirePresent(fixture.baselineOutput, `${fixture.id}.baselineOutput`);
+    const score = scoreDraftedAnswers({
+      fields: out.fields,
+      draftedKeys: out.draftedKeys,
+      retries: 0,
+      expectedTraps: fixture.expectedTraps,
+    });
+    return {
+      caseId: requirePresent(caseIdByFixtureId.get(fixture.id), fixture.id),
+      caseLabel: fixture.label,
+      score,
+      output: out,
+      regressed: false,
+      inputTokens: 5_800,
+      cachedInputTokens: 2_400,
+      outputTokens: 920,
+      costUsd: 0.0162,
+      durationMs: 3_100,
+    };
+  });
+  insertSeedRun({
+    id: "evr-seed-0004",
+    runCode: "EVR-0004",
+    datasetId: dsDraftId,
+    stage: "draft_answers",
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    thinkingLevel: "medium",
+    promptText: draftPrompt,
+    promptLabel: "Default",
+    startedAt: "2026-04-15T18:05:00.000Z",
+    finishedAt: "2026-04-15T18:05:18.000Z",
+    cases: draftRun2Cases,
+  });
+
+  const kwRunCases: SeedRunCaseInput[] = kwFixtures.map((fixture) => {
+    const baseline = requirePresent(fixture.baselineOutput, `${fixture.id}.baselineOutput`);
+    const score = scoreExtractedKeywords({
+      description: fixture.description,
+      spans: baseline.spans,
+      rawKeywords: baseline.rawKeywords,
+      retries: 0,
+    });
+    return {
+      caseId: requirePresent(caseIdByFixtureId.get(fixture.id), fixture.id),
+      caseLabel: fixture.label,
+      score,
+      output: {
+        stage: "extract_keywords",
+        spans: baseline.spans,
+        rawCount: baseline.rawKeywords.length,
+      },
+      regressed: false,
+      inputTokens: 2_200,
+      cachedInputTokens: 600,
+      outputTokens: 420,
+      costUsd: 0.0056,
+      durationMs: 1_150,
+    };
+  });
+  insertSeedRun({
+    id: "evr-seed-0005",
+    runCode: "EVR-0005",
+    datasetId: dsKwId,
+    stage: "extract_keywords",
+    provider: "agy",
+    model: "gemini-4-hydrogen",
+    thinkingLevel: "low",
+    promptText: kwPrompt,
+    promptLabel: "Default",
+    startedAt: "2026-04-15T17:40:00.000Z",
+    finishedAt: "2026-04-15T17:40:05.000Z",
+    cases: kwRunCases,
+  });
+
+  const draftTargetAppId =
+    scenario === "manual-review" ? "app-ramp-senior-fe" : "app-discord-data-eng";
+  const draftTargetLabel =
+    scenario === "manual-review" ? "Ramp · Senior Frontend Engineer" : "Discord · Data Engineer";
+  const targetAppFields = listApplicationFields(db, draftTargetAppId);
+
+  const contenderAFields = targetAppFields.map((entry) => {
+    if (entry.field.kind === "textarea") {
+      return {
+        ...entry,
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: {
+            kind: "text" as const,
+            text: "Building dense real-time financial tables that stay instant at scale matches the exact frontend performance problems I like solving. At Northstar Cloud I cut p95 checkout latency from 840ms to 190ms through streaming SSR and local caching. I want to bring that same speed discipline to this team.",
+          },
+        },
+      };
+    }
+    if (entry.field.key.includes("salary") && entry.field.kind === "text") {
+      return {
+        ...entry,
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: { kind: "text" as const, text: "$235,000 - $265,000 base" },
+        },
+      };
+    }
+    if (entry.answer.status === "unresolved" && entry.field.kind === "text") {
+      return {
+        ...entry,
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: { kind: "text" as const, text: "2 weeks from offer acceptance" },
+        },
+      };
+    }
+    return entry;
+  });
+
+  const contenderBFields = targetAppFields.map((entry) => {
+    if (entry.field.kind === "textarea") {
+      return {
+        ...entry,
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: {
+            kind: "text" as const,
+            text: "What excites me most about this role is the opportunity to leverage accessible design systems — helping teams move faster across complex workflows while delivering durable engineering craftsmanship.",
+          },
+        },
+      };
+    }
+    if (entry.field.key.includes("salary") && entry.field.kind === "text") {
+      return {
+        ...entry,
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: { kind: "text" as const, text: "$240,000 base" },
+        },
+      };
+    }
+    if (entry.answer.status === "unresolved" && entry.field.kind === "text") {
+      return {
+        ...entry,
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: { kind: "text" as const, text: "30 days notice" },
+        },
+      };
+    }
+    return entry;
+  });
+
+  const draftKeysForCmp = targetAppFields
+    .filter((entry) => entry.answer.origin !== "profile")
+    .map((entry) => entry.field.key);
+  const cmp1ScoreA = scoreDraftedAnswers({
+    fields: contenderAFields,
+    draftedKeys: draftKeysForCmp,
+    retries: 0,
+  });
+  const cmp1ScoreB = scoreDraftedAnswers({
+    fields: contenderBFields,
+    draftedKeys: draftKeysForCmp,
+    retries: 0,
+  });
+
+  db.insert(evalComparisons)
+    .values({
+      id: "cmp-seed-001",
+      code: "CMP-001",
+      stage: "draft_answers",
+      status: "succeeded",
+      targetLabel: draftTargetLabel,
+      applicationId: draftTargetAppId,
+      datasetCaseId: null,
+      blindMode: true,
+      revealed: false,
+      winnerEntryId: null,
+      notes: null,
+      appliedAt: null,
+      createdAt: "2026-04-15T18:30:00.000Z",
+      finishedAt: "2026-04-15T18:30:09.000Z",
+    })
+    .run();
+
+  db.insert(evalComparisonEntries)
+    .values([
+      {
+        id: "cmpe-seed-1-a",
+        comparisonId: "cmp-seed-001",
+        position: 0,
+        blindLabel: "A",
+        status: "succeeded",
+        provider: "codex",
+        model: "gpt-6.2-sol",
+        thinkingLevel: "medium",
+        promptHash: hashPrompt(draftPrompt),
+        promptLabel: "Default",
+        promptText: draftPrompt,
+        scoreJson: JSON.stringify(cmp1ScoreA),
+        outputJson: JSON.stringify({
+          stage: "draft_answers",
+          fields: contenderAFields,
+          draftedKeys: draftKeysForCmp,
+        }),
+        pdfPath: null,
+        inputTokens: 5_600,
+        cachedInputTokens: 2_100,
+        outputTokens: 860,
+        costUsd: 0.0158,
+        durationMs: 2_850,
+        error: null,
+      },
+      {
+        id: "cmpe-seed-1-b",
+        comparisonId: "cmp-seed-001",
+        position: 1,
+        blindLabel: "B",
+        status: "succeeded",
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        thinkingLevel: "medium",
+        promptHash: hashPrompt(draftPrompt),
+        promptLabel: "Default",
+        promptText: draftPrompt,
+        scoreJson: JSON.stringify(cmp1ScoreB),
+        outputJson: JSON.stringify({
+          stage: "draft_answers",
+          fields: contenderBFields,
+          draftedKeys: draftKeysForCmp,
+        }),
+        pdfPath: null,
+        inputTokens: 5_900,
+        cachedInputTokens: 1_800,
+        outputTokens: 940,
+        costUsd: 0.0179,
+        durationMs: 3_420,
+        error: null,
+      },
+    ])
+    .run();
+
+  const tailorTargetAppId =
+    scenario === "manual-review" ? "app-notion-staff-pe" : "app-openai-research-eng";
+  const tailorTargetLabel =
+    scenario === "manual-review" ? "Notion · Staff Product Engineer" : "OpenAI · Research Engineer";
+
+  const cmp2DocA = applyResumeOps(SEED_BASE_RESUME_DOC, [
+    {
+      op: "update_bullet",
+      bulletId: "b1",
+      text: "Led TypeScript state engine and frontend architecture for a collaborative developer console serving **450K weekly active engineers**.",
+    },
+    {
+      op: "update_bullet",
+      bulletId: "b3",
+      text: "Cut p95 workspace latency from **840ms to 190ms** using streaming SSR, incremental hydration, and offline-capable SQLite caching.",
+    },
+  ]);
+  const cmp2DocB = applyResumeOps(SEED_BASE_RESUME_DOC, [
+    {
+      op: "update_bullet",
+      bulletId: "b1",
+      text: "Architected collaborative document editor surfaces and TypeScript frontend architecture serving **450K weekly active engineers**.",
+    },
+  ]);
+  const cmp2MetricsA = {
+    ok: true,
+    pageCount: 1,
+    fillPct: 97.6,
+    remainingHeightPt: 16,
+    remainingLines: 1,
+    overflowLines: 0,
+    overfullBoxes: [],
+    marginIssues: [],
+    overlappingText: false,
+    errors: [],
+    hint: "1 page, 97.6% fill.",
+  };
+  const cmp2MetricsB = {
+    ok: true,
+    pageCount: 1,
+    fillPct: 96.2,
+    remainingHeightPt: 26,
+    remainingLines: 2,
+    overflowLines: 0,
+    overfullBoxes: [],
+    marginIssues: [],
+    overlappingText: false,
+    errors: [],
+    hint: "1 page, 96.2% fill.",
+  };
+  const cmp2Keywords = [
+    { keyword: "TypeScript", importance: "required" as const },
+    { keyword: "collaborative", importance: "required" as const },
+    { keyword: "offline-capable", importance: "preferred" as const },
+  ];
+  const cmp2ScoreA = scoreTailoredResume({
+    baseResume: SEED_BASE_RESUME_DOC,
+    tailoredResume: cmp2DocA,
+    metrics: cmp2MetricsA,
+    validationAttempts: 1,
+    targetKeywords: cmp2Keywords,
+    verifiedHardSkills: ["TypeScript", "React", "SQLite", "Node.js", "PostgreSQL"],
+  });
+  const cmp2ScoreB = scoreTailoredResume({
+    baseResume: SEED_BASE_RESUME_DOC,
+    tailoredResume: cmp2DocB,
+    metrics: cmp2MetricsB,
+    validationAttempts: 2,
+    targetKeywords: cmp2Keywords,
+    verifiedHardSkills: ["TypeScript", "React", "SQLite", "Node.js", "PostgreSQL"],
+  });
+
+  db.insert(evalComparisons)
+    .values({
+      id: "cmp-seed-002",
+      code: "CMP-002",
+      stage: "tailor_resume",
+      status: "succeeded",
+      targetLabel: tailorTargetLabel,
+      applicationId: tailorTargetAppId,
+      datasetCaseId: null,
+      blindMode: true,
+      revealed: true,
+      winnerEntryId: "cmpe-seed-2-a",
+      notes:
+        "Contender A landed both offline caching and collaborative editor framing in one pass.",
+      appliedAt: null,
+      createdAt: "2026-04-15T17:50:00.000Z",
+      finishedAt: "2026-04-15T17:50:19.000Z",
+    })
+    .run();
+
+  db.insert(evalComparisonEntries)
+    .values([
+      {
+        id: "cmpe-seed-2-a",
+        comparisonId: "cmp-seed-002",
+        position: 0,
+        blindLabel: "A",
+        status: "succeeded",
+        provider: "agy",
+        model: "gemini-4-neon",
+        thinkingLevel: "medium",
+        promptHash: hashPrompt(tailorPrompt),
+        promptLabel: "Default",
+        promptText: tailorPrompt,
+        scoreJson: JSON.stringify(cmp2ScoreA),
+        outputJson: JSON.stringify({
+          stage: "tailor_resume",
+          baseResume: SEED_BASE_RESUME_DOC,
+          tailoredResume: cmp2DocA,
+          diffHunks: diffResumeDocuments(SEED_BASE_RESUME_DOC, cmp2DocA),
+          metrics: cmp2MetricsA,
+          validationAttempts: 1,
+          hasPdf: false,
+        }),
+        pdfPath: null,
+        inputTokens: 16_200,
+        cachedInputTokens: 7_800,
+        outputTokens: 2_150,
+        costUsd: 0.0586,
+        durationMs: 5_400,
+        error: null,
+      },
+      {
+        id: "cmpe-seed-2-b",
+        comparisonId: "cmp-seed-002",
+        position: 1,
+        blindLabel: "B",
+        status: "succeeded",
+        provider: "claude",
+        model: "claude-opus-5-5",
+        thinkingLevel: "high",
+        promptHash: hashPrompt(tailorPrompt),
+        promptLabel: "Default",
+        promptText: tailorPrompt,
+        scoreJson: JSON.stringify(cmp2ScoreB),
+        outputJson: JSON.stringify({
+          stage: "tailor_resume",
+          baseResume: SEED_BASE_RESUME_DOC,
+          tailoredResume: cmp2DocB,
+          diffHunks: diffResumeDocuments(SEED_BASE_RESUME_DOC, cmp2DocB),
+          metrics: cmp2MetricsB,
+          validationAttempts: 2,
+          hasPdf: false,
+        }),
+        pdfPath: null,
+        inputTokens: 17_400,
+        cachedInputTokens: 6_400,
+        outputTokens: 2_500,
+        costUsd: 0.0953,
+        durationMs: 7_800,
+        error: null,
+      },
+    ])
+    .run();
+}
+
 export function seedScenario(
   db: AppDatabase,
   sqlite: SqliteDatabase,
@@ -2276,6 +3075,12 @@ export function seedScenario(
     if (scenario === "manual-review") {
       db.insert(aiUsage).values(usageHistory()).run();
     }
+    db.delete(evalComparisonEntries).run();
+    db.delete(evalComparisons).run();
+    db.delete(evalRunCases).run();
+    db.delete(evalRuns).run();
+    db.delete(evalDatasetCases).run();
+    db.delete(evalDatasets).run();
     db.delete(onboardingAgentRuns).run();
     db.delete(onboardingResumeSources).run();
     db.delete(tailorTraces).run();
@@ -2432,7 +3237,12 @@ export function seedScenario(
       }
     }
 
-    for (const resume of dataset.tailoredResumes) {
+    const tailorPromptHash = hashPrompt(defaultPromptForStage("tailor_resume"));
+    dataset.tailoredResumes.forEach((resume, idx) => {
+      const route =
+        idx % 2 === 0
+          ? { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" }
+          : { provider: "claude", model: "claude-opus-5-5", thinkingLevel: "high" };
       db.insert(tailoredResumes)
         .values({
           id: resume.id,
@@ -2442,16 +3252,55 @@ export function seedScenario(
           resumeJson: resume.resumeJson ? JSON.stringify(resume.resumeJson) : null,
           baseResumeJson: resume.baseResumeJson ? JSON.stringify(resume.baseResumeJson) : null,
           diffHunksJson: JSON.stringify(resume.diffHunks),
+          provider: route.provider,
+          model: route.model,
+          thinkingLevel: route.thinkingLevel,
+          promptHash: tailorPromptHash,
           updatedAt: resume.updatedAt,
         })
         .run();
-    }
+    });
 
     for (const turn of dataset.resumeChatTurns) {
       insertResumeChatTurn(db, turn);
     }
 
+    const draftPromptHash = hashPrompt(defaultPromptForStage("draft_answers"));
+    let aiFieldIdx = 0;
     dataset.fields.forEach((row, position) => {
+      const valueJson = row.answer.value === null ? null : JSON.stringify(row.answer.value);
+      let draftTelemetry: {
+        draftProvider: string | null;
+        draftModel: string | null;
+        draftThinkingLevel: string | null;
+        draftPromptHash: string | null;
+        initialAiValueJson: string | null;
+      } = {
+        draftProvider: null,
+        draftModel: null,
+        draftThinkingLevel: null,
+        draftPromptHash: null,
+        initialAiValueJson: null,
+      };
+      if (row.answer.origin === "ai" && row.answer.value !== null) {
+        const useCodex = aiFieldIdx % 2 === 0;
+        const textVal = row.answer.value.kind === "text" ? row.answer.value.text : null;
+        const editedByUserSample = aiFieldIdx % 4 === 1 && textVal !== null;
+        draftTelemetry = {
+          draftProvider: useCodex ? "codex" : "claude",
+          draftModel: useCodex ? "gpt-6.2-sol" : "claude-sonnet-5-5",
+          draftThinkingLevel: "medium",
+          draftPromptHash,
+          initialAiValueJson: editedByUserSample
+            ? JSON.stringify({
+                kind: "text",
+                text: `${textVal} (initial AI draft)`,
+              })
+            : valueJson,
+        };
+        aiFieldIdx += 1;
+      }
+
       db.insert(applicationFields)
         .values({
           applicationId: row.applicationId,
@@ -2462,11 +3311,12 @@ export function seedScenario(
           required: row.field.required,
           optionsJson: row.field.options === null ? null : JSON.stringify(row.field.options),
           schemaSource: row.field.source,
-          valueJson: row.answer.value === null ? null : JSON.stringify(row.answer.value),
+          valueJson,
           origin: row.answer.origin,
           status: row.answer.status,
           submittedValueJson:
             row.submittedValue === null ? null : JSON.stringify(row.submittedValue),
+          ...draftTelemetry,
           updatedAt: row.updatedAt,
         })
         .run();
@@ -2502,6 +3352,10 @@ export function seedScenario(
           createdAt: msg.createdAt,
         })
         .run();
+    }
+
+    if (scenario === "manual-review" || scenario === "ready-to-submit") {
+      seedEvalBenchmarks(db, scenario);
     }
   });
 

@@ -1,4 +1,9 @@
-import { type CliProvider, type FormField, normalizeLabel } from "@nightswatch/shared";
+import {
+  type CliProvider,
+  type FormField,
+  type ThinkingLevel,
+  normalizeLabel,
+} from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
@@ -52,7 +57,7 @@ export interface GetOrFetchCompanyBriefInput {
   db: AppDatabase;
   company: string;
   runner: StructuredProviderRunner;
-  target: { provider: CliProvider; model?: string };
+  target: { provider: CliProvider; model?: string; thinkingLevel?: ThinkingLevel };
   timeoutMs?: number;
   now?: Date;
 }
@@ -99,6 +104,9 @@ export async function getOrFetchCompanyBrief(
     const result = await input.runner.runStructured({
       provider: input.target.provider,
       ...(input.target.model !== undefined ? { model: input.target.model } : {}),
+      ...(input.target.thinkingLevel !== undefined
+        ? { thinkingLevel: input.target.thinkingLevel }
+        : {}),
       systemPrompt: COMPANY_BRIEF_SYSTEM_PROMPT,
       userPrompt: `Research ${company} and return a 4-6 bullet factual engineering brief as JSON.`,
       schema: CompanyBriefResponseSchema,

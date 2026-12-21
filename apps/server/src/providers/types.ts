@@ -1,4 +1,4 @@
-import type { CliProvider } from "@nightswatch/shared";
+import type { CliProvider, ThinkingLevel } from "@nightswatch/shared";
 import type { z } from "zod";
 
 export interface CliCommandSpec {
@@ -28,6 +28,7 @@ export type CliExecutor = (spec: CliCommandSpec, options: CliExecOptions) => Pro
 export interface ProviderRunRequest<T> {
   provider: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   systemPrompt: string;
   userPrompt: string;
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;

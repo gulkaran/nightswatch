@@ -123,6 +123,7 @@ import {
   updateRuntimeState,
   upsertProviderPreference,
 } from "../db/queries.js";
+import { failInterruptedEvalWork, waitForActiveEvalTasks } from "../evals/index.js";
 import type { EventBus } from "../events/bus.js";
 import { createPairingCode, listPairedExtensions, revokeExtension } from "../extension/pairing.js";
 import { gmailFeed, reviewMessage } from "../gmail/feed.js";
@@ -209,6 +210,7 @@ import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { readPlans } from "../usage/plans.js";
 import { usageReport } from "../usage/report.js";
 import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
+import { mountEvalsApi } from "./evals.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
@@ -404,6 +406,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   let baselinedRefilterAbort: AbortController | null = null;
   let baselinedRefilterPromise: Promise<unknown> | null = null;
   failInterruptedHarvestRuns(db, "settings");
+  failInterruptedEvalWork(db);
 
   const prepareDeps = {
     db,
@@ -592,6 +595,15 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
 
   app.use("/api/*", createAuthMiddleware(config.auth));
   mountExtensionApi(app, { db, config, prepareDeps });
+  mountEvalsApi(app, {
+    db,
+    config,
+    eventBus,
+    agenticRunner: deps.agenticRunner,
+    structuredRunner: deps.structuredRunner,
+    tectonicBin: deps.tectonicBin,
+    validateFinalTex: deps.validateFinalTex,
+  });
 
   app.post("/api/auth/login", (c) => handleAuthLogin(c, config.auth));
 
@@ -1291,6 +1303,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         applicationId,
         provider: target.provider,
         model: target.model,
+        thinkingLevel: target.thinkingLevel,
         promptOverride: customPrompt,
         agenticRunner: deps.agenticRunner,
         tectonicBin: deps.tectonicBin,
@@ -1343,6 +1356,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         expectedUpdatedAt: parsed.data.expectedUpdatedAt,
         provider: target.provider,
         model: target.model,
+        thinkingLevel: target.thinkingLevel,
         agenticRunner: deps.agenticRunner,
         tectonicBin: deps.tectonicBin,
         validateFinalTex: deps.validateFinalTex,
@@ -2013,6 +2027,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   const drainQueues = async (): Promise<void> => {
     await prepareQueue.idle();
     await submitQueue.idle();
+    await waitForActiveEvalTasks();
   };
   return Object.assign(app, { scheduler, drainQueues });
 }
