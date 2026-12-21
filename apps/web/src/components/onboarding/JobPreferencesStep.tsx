@@ -49,27 +49,18 @@ export function JobPreferencesStep({
           onChange={(excludedKeywords) => onChange({ excludedKeywords })}
         />
 
-        <TagPillInput
-          variant="subtle"
-          id="onboard-required-seniority"
-          label="Required seniority (optional)"
-          hint="Enter to add"
-          tone="blue"
-          values={form.requiredSeniority}
-          placeholder="Senior, Mid-level"
-          onChange={(requiredSeniority) => onChange({ requiredSeniority })}
-        />
-
-        <TagPillInput
-          variant="subtle"
-          id="onboard-target-locations"
-          label="Target locations"
-          hint="Enter to add"
-          tone="blue"
-          values={form.targetLocations}
-          placeholder="Toronto, San Francisco, United States"
-          onChange={(targetLocations) => onChange({ targetLocations })}
-        />
+        <div className="sm:col-span-2">
+          <TagPillInput
+            variant="subtle"
+            id="onboard-target-locations"
+            label="Target locations"
+            hint="Enter to add"
+            tone="blue"
+            values={form.targetLocations}
+            placeholder="Toronto, San Francisco, United States"
+            onChange={(targetLocations) => onChange({ targetLocations })}
+          />
+        </div>
       </div>
 
       <div className="space-y-2">

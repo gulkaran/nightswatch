@@ -921,7 +921,6 @@ describe("board catalog polling", () => {
             discoveryRulesJson: JSON.stringify({
               targetRoles: ["Product Designer"],
               excludedTitleKeywords: [],
-              requiredSeniority: [],
               allowedRemotePolicies: [],
               targetLocations: [],
               minSalaryUsd: null,
@@ -976,7 +975,6 @@ describe("board catalog polling", () => {
           discoveryRulesJson: JSON.stringify({
             targetRoles: ["Product Designer"],
             excludedTitleKeywords: [],
-            requiredSeniority: [],
             allowedRemotePolicies: [],
             targetLocations: [],
             minSalaryUsd: null,

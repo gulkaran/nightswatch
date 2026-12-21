@@ -423,7 +423,6 @@ describe("API boundary validation", () => {
       discoveryRules: {
         targetRoles: ["Staff Frontend Engineer"],
         excludedTitleKeywords: ["Intern"],
-        requiredSeniority: ["Staff"],
         allowedRemotePolicies: ["remote" as const],
         targetLocations: ["United States"],
         minSalaryUsd: 200000,
@@ -456,7 +455,6 @@ describe("API boundary validation", () => {
         discoveryRules: {
           targetRoles: ["Staff Frontend Engineer"],
           excludedTitleKeywords: ["Intern"],
-          requiredSeniority: ["Staff"],
           allowedRemotePolicies: ["remote"],
           targetLocations: ["United States"],
           minSalaryUsd: 200000,
@@ -622,7 +620,6 @@ describe("API boundary validation", () => {
             discoveryRules: {
               targetRoles: [],
               excludedTitleKeywords: [],
-              requiredSeniority: [],
               allowedRemotePolicies: [],
               targetLocations: [],
               minSalaryUsd: null,

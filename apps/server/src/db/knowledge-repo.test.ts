@@ -143,7 +143,6 @@ describe("knowledge-repo", () => {
       expect(profile?.discoveryRules).toEqual({
         targetRoles: [],
         excludedTitleKeywords: [],
-        requiredSeniority: [],
         allowedRemotePolicies: [],
         targetLocations: [],
         minSalaryUsd: null,

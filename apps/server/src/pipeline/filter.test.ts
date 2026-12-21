@@ -35,7 +35,6 @@ function makeRules(overrides: Partial<DiscoveryFilterRules> = {}): DiscoveryFilt
       "Full-Stack Engineer",
     ],
     excludedTitleKeywords: ["Intern", "Embedded", "Kernel", "Firmware", "Sales"],
-    requiredSeniority: ["Senior", "Staff", "Lead"],
     allowedRemotePolicies: ["remote", "hybrid"],
     targetLocations: ["San Francisco", "New York", "United States", "US"],
     minSalaryUsd: 180_000,
@@ -133,7 +132,6 @@ describe("evaluatePostingFilter", () => {
   it('does not let excluded keyword "Staff" catch Member of Technical Staff titles', () => {
     const rules = makeRules({
       targetRoles: ["Software Engineer", "Product Engineer"],
-      requiredSeniority: [],
       excludedTitleKeywords: ["Staff", "Senior"],
     });
 
@@ -158,7 +156,6 @@ describe("evaluatePostingFilter", () => {
         makePosting({ title: "Member of Technical Staff" }),
         makeRules({
           targetRoles: [],
-          requiredSeniority: [],
           excludedTitleKeywords: ["Staff", "Senior"],
         }),
       ),
@@ -206,7 +203,6 @@ describe("evaluatePostingFilter", () => {
       makePosting({ title: "Member of Technical Staff - Software Engineer" }),
       makeRules({
         targetRoles: ["Software Engineer"],
-        requiredSeniority: [],
         excludedTitleKeywords: ["Member of Technical Staff"],
       }),
     );
@@ -219,7 +215,6 @@ describe("evaluatePostingFilter", () => {
   it("matches targetRoles with hyphen normalization and token-subset matching", () => {
     const rules = makeRules({
       targetRoles: ["Frontend Engineer", "Full-Stack Engineer"],
-      requiredSeniority: [],
     });
 
     expect(evaluatePostingFilter(makePosting({ title: "Staff Frontend Engineer" }), rules)).toEqual(
@@ -244,28 +239,6 @@ describe("evaluatePostingFilter", () => {
     );
     expect(backendResult.verdict).toBe("skipped");
     expect(backendResult.reason).toContain("target roles");
-  });
-
-  it("enforces requiredSeniority with word boundaries", () => {
-    const rules = makeRules({ requiredSeniority: ["Senior", "Staff", "Lead"] });
-
-    expect(
-      evaluatePostingFilter(makePosting({ title: "Tech Lead, Frontend Engineer" }), rules),
-    ).toEqual({ verdict: "passed", reason: null });
-
-    const midLevelResult = evaluatePostingFilter(
-      makePosting({ title: "Frontend Engineer" }),
-      rules,
-    );
-    expect(midLevelResult.verdict).toBe("skipped");
-    expect(midLevelResult.reason).toContain("seniority");
-
-    const falseLeadResult = evaluatePostingFilter(
-      makePosting({ title: "Frontend Engineer, Leadership Platform" }),
-      rules,
-    );
-    expect(falseLeadResult.verdict).toBe("skipped");
-    expect(falseLeadResult.reason).toContain("seniority");
   });
 
   it("enforces allowedRemotePolicies only when remote policy is known", () => {
@@ -496,7 +469,6 @@ describe("compilePostingFilter", () => {
       makeRules(),
       makeRules({
         targetRoles: ["Frontend Engineer", "Full-Stack Engineer"],
-        requiredSeniority: [],
         allowedRemotePolicies: ["remote"],
         targetLocations: ["United States"],
         minSalaryUsd: 200_000,
@@ -579,9 +551,6 @@ describe("discoveryRulesEqual", () => {
     );
     expect(
       discoveryRulesEqual(base, makeRules({ excludedTitleKeywords: ["Intern", "Sales"] })),
-    ).toBe(false);
-    expect(
-      discoveryRulesEqual(base, makeRules({ requiredSeniority: ["Senior", "Lead", "Staff"] })),
     ).toBe(false);
     expect(discoveryRulesEqual(base, makeRules({ allowedRemotePolicies: ["remote"] }))).toBe(false);
     expect(discoveryRulesEqual(base, makeRules({ targetLocations: ["San Francisco"] }))).toBe(
