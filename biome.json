@@ -11,7 +11,10 @@
       "apps/server/drizzle/**",
       "apps/server/src/skills/freehire-dictionary.ts",
       "apps/server/boards-snapshot.json",
-      "artifacts/**"
+      "artifacts/**",
+      "apps/mobile/.expo/**",
+      "apps/mobile/ios/**",
+      "apps/mobile/android/**"
     ]
   },
   "organizeImports": {
@@ -115,7 +118,7 @@
       }
     },
     {
-      "include": ["apps/extension/**", "apps/desktop/**"],
+      "include": ["apps/extension/**", "apps/desktop/**", "apps/mobile/**"],
       "linter": {
         "rules": {
           "nursery": {
