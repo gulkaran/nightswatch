@@ -6,6 +6,7 @@ import {
   createBoard,
   createExtensionPairingCode,
   createLinqPairingCode,
+  createMobilePairingCode,
   dismissPosting,
   fetchApplicationDetail,
   fetchBoards,
@@ -13,6 +14,7 @@ import {
   fetchMissionControl,
   fetchNotifications,
   fetchPairedExtensions,
+  fetchPairedMobileDevices,
   ingestJobUrl,
   loginWithToken,
   openFinding,
@@ -22,6 +24,7 @@ import {
   resumeChatConflictCode,
   reviewGmail,
   revokePairedExtension,
+  revokePairedMobileDevice,
   sendLinqTestMessage,
   sendResumeChat,
   submitApplication,
@@ -815,6 +818,44 @@ describe("extension pairing client", () => {
       { url: "/api/connections/extensions/pairing-code", method: "POST", body: undefined },
       { url: "/api/connections/extensions", method: "GET", body: undefined },
       { url: "/api/connections/extensions/ext%2F1", method: "DELETE", body: undefined },
+    ]);
+  });
+});
+
+describe("mobile pairing client", () => {
+  it("issues a pairing code, lists paired mobile devices, and revokes one", async () => {
+    const device = {
+      id: "mob-1",
+      deviceName: "Alex's iPhone",
+      platform: "ios" as const,
+      pairedAt: "2026-12-22T02:00:00.000Z",
+      lastUsedAt: null,
+    };
+
+    const issue = createRecordedFetch(201, {
+      engineUrl: "https://mac.tailnet.ts.net",
+      code: "WXYZ-2345",
+      expiresAt: "2026-12-22T02:10:00.000Z",
+    });
+    const code = await createMobilePairingCode(issue.fetchImpl);
+    expect(code).toEqual({
+      engineUrl: "https://mac.tailnet.ts.net",
+      code: "WXYZ-2345",
+      expiresAt: "2026-12-22T02:10:00.000Z",
+    });
+
+    const list = createRecordedFetch(200, { devices: [device] });
+    const listed = await fetchPairedMobileDevices(list.fetchImpl);
+    expect(listed.devices).toEqual([device]);
+
+    const revoke = createRecordedFetch(200, { devices: [] });
+    const afterRevoke = await revokePairedMobileDevice("mob/1", revoke.fetchImpl);
+    expect(afterRevoke.devices).toEqual([]);
+
+    expect([...issue.requests, ...list.requests, ...revoke.requests]).toEqual([
+      { url: "/api/connections/mobile/pairing-code", method: "POST", body: undefined },
+      { url: "/api/connections/mobile", method: "GET", body: undefined },
+      { url: "/api/connections/mobile/mob%2F1", method: "DELETE", body: undefined },
     ]);
   });
 });

@@ -20,6 +20,7 @@ import { useState } from "react";
 import { ExtensionPairingSection } from "./ExtensionPairingSection";
 import { JobBoardsSection } from "./JobBoardsSection";
 import { LinqConnectionSection } from "./LinqConnectionSection";
+import { MobilePairingSection } from "./MobilePairingSection";
 import { SettingsField, SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 
 const SCHEDULE_DAYS: readonly { value: ScheduleDay; label: string }[] = [
@@ -496,6 +497,8 @@ export function ConnectionsSettingsPage({
       />
 
       <ExtensionPairingSection />
+
+      <MobilePairingSection />
 
       <CompanyLogosSection logoDevKeySaved={connectionSecrets.logo_dev} />
 

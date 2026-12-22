@@ -508,6 +508,30 @@ export const extensionTokens = sqliteTable(
   (table) => [uniqueIndex("idx_extension_tokens_token_hash").on(table.tokenHash)],
 );
 
+export const mobilePairingCodes = sqliteTable(
+  "mobile_pairing_codes",
+  {
+    id: integer("id").primaryKey(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [check("mobile_pairing_codes_single", sql`${table.id} = 1`)],
+);
+
+export const mobileTokens = sqliteTable(
+  "mobile_tokens",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull(),
+    deviceName: text("device_name").notNull(),
+    platform: text("platform").notNull().default("ios"),
+    pairedAt: text("paired_at").notNull(),
+    lastUsedAt: text("last_used_at"),
+  },
+  (table) => [uniqueIndex("idx_mobile_tokens_token_hash").on(table.tokenHash)],
+);
+
 /** One row per domain. Null bytes remember that every logo provider missed. */
 export const companyLogos = sqliteTable(
   "company_logos",
@@ -820,6 +844,8 @@ export const schema = {
   connectionSecrets,
   extensionPairingCodes,
   extensionTokens,
+  mobilePairingCodes,
+  mobileTokens,
   companyLogos,
   companyBriefs,
   applicationFields,

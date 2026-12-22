@@ -6,6 +6,7 @@ export * from "./form.js";
 export * from "./api.js";
 export * from "./events.js";
 export * from "./extension.js";
+export * from "./mobile.js";
 export * from "./submit.js";
 export * from "./posting-format.js";
 export * from "./usage.js";

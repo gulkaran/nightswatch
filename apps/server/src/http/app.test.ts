@@ -15,8 +15,12 @@ import {
   IngestJobUrlResponseSchema,
   KnowledgeDocSchema,
   MissionControlResponseSchema,
+  MobilePairingCodeSchema,
+  MobileStatusResponseSchema,
   OnboardingStateResponseSchema,
   OpenFindingResponseSchema,
+  PairMobileResponseSchema,
+  PairedMobileDevicesResponseSchema,
   PostingDismissalSchema,
   PrepareCompanyResponseSchema,
   ProvidersHealthResponseSchema,
@@ -44,6 +48,11 @@ import { insertPostingWithDescription } from "../db/posting-storage.js";
 import { boards } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
+import {
+  createPairingCode as createExtensionPairingCode,
+  pairExtension,
+} from "../extension/pairing.js";
+import { createMobilePairingCode, pairMobileDevice } from "../mobile/pairing.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
@@ -237,6 +246,7 @@ describe("HTTP API & SSE", () => {
       expect(health.service).toBe("nightswatch-server");
       expect(health.authMode).toBe("local");
       expect(health.schemaVersion).toBe(getSchemaVersion(handle.sqlite));
+      expect(health.mobileApiVersion).toBe(1);
 
       const freshRes = await app.request("/api/mission-control");
       expect(freshRes.status).toBe(200);
@@ -268,11 +278,11 @@ describe("HTTP API & SSE", () => {
     const revealFiles = async (app: Hono, env?: object) =>
       HealthResponseSchema.parse(await (await app.request("/api/health", {}, env)).json())
         .revealFiles;
-    const reveal = async (app: Hono, env?: object) =>
+    const reveal = async (app: Hono, env?: object, headers?: Record<string, string>) =>
       (
         await app.request(
           "/api/applications/app-stripe-staff-fe/resume/reveal",
-          { method: "POST" },
+          { method: "POST", headers },
           env,
         )
       ).status;
@@ -289,18 +299,26 @@ describe("HTTP API & SSE", () => {
       platform: "linux",
       revealFile,
     });
+    const lanCode = createMobilePairingCode(mac.handle.db);
+    const lanPaired = pairMobileDevice(mac.handle.db, {
+      code: lanCode.code,
+      deviceName: "Remote iPhone",
+    });
+    const lanAuth = { Authorization: `Bearer ${lanPaired?.token ?? ""}` };
     try {
       expect(await revealFiles(mac.app, local)).toBe(true);
       expect(await revealFiles(mac.app, lan)).toBe(false);
       expect(await revealFiles(mac.app)).toBe(false);
       expect(await revealFiles(linux.app, local)).toBe(false);
 
-      expect(await reveal(mac.app, lan)).toBe(403);
+      expect(await reveal(mac.app, lan)).toBe(401);
+      expect(await reveal(mac.app, lan, lanAuth)).toBe(403);
       expect(await reveal(mac.app)).toBe(403);
       expect(await reveal(mac.app, local)).toBe(404);
 
       fs.mkdirSync(path.dirname(pdf), { recursive: true });
       fs.writeFileSync(pdf, "%PDF-1.4\n");
+      expect(await reveal(mac.app, lan, lanAuth)).toBe(403);
       expect(await reveal(linux.app, local)).toBe(403);
       expect(await reveal(mac.app, local)).toBe(204);
       expect(revealFile.mock.calls).toEqual([[pdf]]);
@@ -2340,10 +2358,13 @@ describe("Resume Composer turns", () => {
     const { app, handle } = createTestHarness({ scenario: "active-autopilot" });
     const lan = { incoming: { socket: { remoteAddress: "192.168.1.20" } } };
     const local = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+    const issued = createMobilePairingCode(handle.db);
+    const paired = pairMobileDevice(handle.db, { code: issued.code, deviceName: "LAN iPhone" });
+    const authHeader = `Bearer ${paired?.token ?? ""}`;
     try {
       const remoteBr = await app.request(
         "/api/mission-control",
-        { headers: { "accept-encoding": "gzip, br" } },
+        { headers: { "accept-encoding": "gzip, br", Authorization: authHeader } },
         lan,
       );
       expect(remoteBr.status).toBe(200);
@@ -2356,7 +2377,7 @@ describe("Resume Composer turns", () => {
 
       const remoteGzip = await app.request(
         "/api/mission-control",
-        { headers: { "accept-encoding": "gzip" } },
+        { headers: { "accept-encoding": "gzip", Authorization: authHeader } },
         lan,
       );
       expect(remoteGzip.headers.get("content-encoding")).toBe("gzip");
@@ -2374,11 +2395,277 @@ describe("Resume Composer turns", () => {
 
       const sse = await app.request(
         "/api/events",
-        { headers: { "accept-encoding": "gzip, br" } },
+        { headers: { "accept-encoding": "gzip, br", Authorization: authHeader } },
         lan,
       );
+      expect(sse.status).toBe(200);
       expect(sse.headers.get("content-encoding")).toBeNull();
       await sse.body?.cancel();
+    } finally {
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("pairs mobile devices, authenticates API and SSE in local and token modes, and revokes cleanly", async () => {
+    for (const auth of [
+      { mode: "local" as const },
+      { mode: "token" as const, token: "instance-secret-xyz" },
+    ]) {
+      const { app, handle, shutdown } = createTestHarness({
+        scenario: "active-autopilot",
+        auth,
+      });
+      const adminHeaders: Record<string, string> =
+        auth.mode === "token" ? { Authorization: `Bearer ${auth.token}` } : {};
+      try {
+        const health = HealthResponseSchema.parse(await (await app.request("/api/health")).json());
+        expect(health.mobileApiVersion).toBe(1);
+
+        expect(
+          (
+            await app.request("/api/mobile/pair", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: "{bad json",
+            })
+          ).status,
+        ).toBe(400);
+        expect(
+          (
+            await app.request("/api/mobile/pair", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: "", deviceName: "iPhone" }),
+            })
+          ).status,
+        ).toBe(400);
+
+        const issuedRes = await app.request("/api/connections/mobile/pairing-code", {
+          method: "POST",
+          headers: { ...adminHeaders, Host: "localhost:5173" },
+        });
+        expect(issuedRes.status).toBe(201);
+        const issued = MobilePairingCodeSchema.parse(await issuedRes.json());
+        expect(issued.engineUrl).toBe("http://127.0.0.1:3000");
+
+        expect(
+          (
+            await app.request("/api/mobile/pair", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: "AAAA-AAAA", deviceName: "Alex's iPhone" }),
+            })
+          ).status,
+        ).toBe(401);
+
+        const pairRes = await app.request("/api/mobile/pair", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": "100.64.0.5",
+          },
+          body: JSON.stringify({
+            code: issued.code.toLowerCase().replace("-", " "),
+            deviceName: "Alex's iPhone",
+          }),
+        });
+        expect(pairRes.status).toBe(201);
+        const paired = PairMobileResponseSchema.parse(await pairRes.json());
+        expect(paired.token).toMatch(/^nwm_/);
+        expect(paired.device.platform).toBe("ios");
+        expect(paired.device.lastUsedAt).toBeNull();
+
+        expect(
+          (
+            await app.request("/api/mobile/pair", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: issued.code, deviceName: "Replay" }),
+            })
+          ).status,
+        ).toBe(401);
+
+        const mobileAuth = { Authorization: `Bearer ${paired.token}` };
+
+        expect((await app.request("/api/mobile/status")).status).toBe(401);
+        if (auth.mode === "token") {
+          expect((await app.request("/api/mobile/status", { headers: adminHeaders })).status).toBe(
+            401,
+          );
+          const loginRes = await app.request("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: auth.token }),
+          });
+          const cookiePair = loginRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+          expect(
+            (await app.request("/api/mobile/status", { headers: { Cookie: cookiePair } })).status,
+          ).toBe(401);
+        }
+        const extCode = createExtensionPairingCode(handle.db);
+        const extPaired = pairExtension(handle.db, { code: extCode.code, deviceName: "Chrome" });
+        expect(
+          (
+            await app.request("/api/mobile/status", {
+              headers: { Authorization: `Bearer ${extPaired?.token ?? ""}` },
+            })
+          ).status,
+        ).toBe(401);
+
+        const statusRes = await app.request("/api/mobile/status", { headers: mobileAuth });
+        expect(statusRes.status).toBe(200);
+        const statusBody = MobileStatusResponseSchema.parse(await statusRes.json());
+        expect(statusBody.device.id).toBe(paired.device.id);
+        expect(statusBody.device.lastUsedAt).not.toBeNull();
+
+        const mcRes = await app.request("/api/mission-control", { headers: mobileAuth });
+        expect(mcRes.status).toBe(200);
+        MissionControlResponseSchema.parse(await mcRes.json());
+
+        const sseRes = await app.request("/api/events", { headers: mobileAuth });
+        expect(sseRes.status).toBe(200);
+        expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+        const reader = sseRes.body?.getReader();
+        const firstChunk = await reader?.read();
+        expect(firstChunk?.done).toBe(false);
+        const events = parseSseDataLines(new TextDecoder().decode(firstChunk?.value)).map((raw) =>
+          SseEventSchema.parse(raw),
+        );
+        expect(events[0]?.type).toBe("connected");
+        shutdown.abort();
+        await reader?.cancel();
+
+        const listRes = await app.request("/api/connections/mobile", { headers: adminHeaders });
+        expect(listRes.status).toBe(200);
+        const listed = PairedMobileDevicesResponseSchema.parse(await listRes.json());
+        expect(listed.devices).toHaveLength(1);
+        expect(listed.devices[0]?.lastUsedAt).not.toBeNull();
+        expect(JSON.stringify(listed)).not.toContain(paired.token);
+
+        expect(
+          (
+            await app.request("/api/connections/mobile/mob-unknown", {
+              method: "DELETE",
+              headers: adminHeaders,
+            })
+          ).status,
+        ).toBe(404);
+
+        const revokeRes = await app.request(`/api/connections/mobile/${paired.device.id}`, {
+          method: "DELETE",
+          headers: adminHeaders,
+        });
+        expect(revokeRes.status).toBe(200);
+        expect(PairedMobileDevicesResponseSchema.parse(await revokeRes.json()).devices).toEqual([]);
+
+        expect((await app.request("/api/mission-control", { headers: mobileAuth })).status).toBe(
+          401,
+        );
+        expect((await app.request("/api/events", { headers: mobileAuth })).status).toBe(401);
+        expect((await app.request("/api/mobile/status", { headers: mobileAuth })).status).toBe(401);
+      } finally {
+        await app.drainQueues();
+        handle.close();
+      }
+    }
+  });
+
+  it("hardens local mode against non-loopback peers and forwarded headers unless authenticated by a mobile token", async () => {
+    const { app, handle } = createTestHarness({
+      scenario: "active-autopilot",
+      auth: { mode: "local" },
+    });
+    const localPeer = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+    const remotePeer = { incoming: { socket: { remoteAddress: "100.64.0.5" } } };
+    try {
+      expect((await app.request("/api/mission-control", {}, remotePeer)).status).toBe(401);
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { "X-Forwarded-For": "100.64.0.5" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { "X-Forwarded-For": "127.0.0.1, 100.64.0.5" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { Forwarded: "for=100.64.0.5;proto=https" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { Forwarded: "proto=https;host=mac.ts.net" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(401);
+
+      expect((await app.request("/api/mission-control", {}, localPeer)).status).toBe(200);
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { "X-Forwarded-For": "127.0.0.1, ::1" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { Forwarded: 'for="[::1]";proto=http' } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(200);
+
+      expect(
+        (
+          await app.request(
+            "/api/health",
+            { headers: { "X-Forwarded-For": "100.64.0.5" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(200);
+
+      const issued = createMobilePairingCode(handle.db);
+      const paired = pairMobileDevice(handle.db, {
+        code: issued.code,
+        deviceName: "Tailscale iPhone",
+      });
+      const authHeaders = { Authorization: `Bearer ${paired?.token ?? ""}` };
+
+      expect(
+        (
+          await app.request(
+            "/api/mission-control",
+            { headers: { ...authHeaders, "X-Forwarded-For": "100.64.0.5" } },
+            localPeer,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (await app.request("/api/mission-control", { headers: authHeaders }, remotePeer)).status,
+      ).toBe(200);
     } finally {
       await app.drainQueues();
       handle.close();

@@ -58,6 +58,8 @@ import {
   LinqTestResponseSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
+  type MobilePairingCode,
+  MobilePairingCodeSchema,
   NotificationsResponseSchema,
   type OnboardingAgentsResponse,
   OnboardingAgentsResponseSchema,
@@ -67,6 +69,8 @@ import {
   OpenFindingResponseSchema,
   type PairedExtensionsResponse,
   PairedExtensionsResponseSchema,
+  type PairedMobileDevicesResponse,
+  PairedMobileDevicesResponseSchema,
   type PostingDismissal,
   PostingDismissalSchema,
   PrepareCompanyRequestSchema,
@@ -181,6 +185,9 @@ export const API_ENDPOINTS = {
   pairedExtensions: "/api/connections/extensions",
   pairedExtension: (id: string) => `/api/connections/extensions/${encodeURIComponent(id)}`,
   extensionPairingCode: "/api/connections/extensions/pairing-code",
+  pairedMobileDevices: "/api/connections/mobile",
+  pairedMobileDevice: (id: string) => `/api/connections/mobile/${encodeURIComponent(id)}`,
+  mobilePairingCode: "/api/connections/mobile/pairing-code",
   companyLogo: (domain: string, version: string) =>
     `/api/logos/${encodeURIComponent(domain)}?v=${encodeURIComponent(version)}`,
   boards: "/api/boards",
@@ -234,6 +241,7 @@ export const queryKeys = {
   gmail: ["gmail"] as const,
   notifications: ["notifications"] as const,
   pairedExtensions: ["paired-extensions"] as const,
+  pairedMobileDevices: ["paired-mobile-devices"] as const,
   boardsSummary: ["boards-summary"] as const,
   boards: (filters: { q: string; status?: BoardStatus; limit: number }) =>
     ["boards", filters] as const,
@@ -935,6 +943,39 @@ export function revokePairedExtension(
     method: "DELETE",
     parse: (payload) =>
       parseApiResponse(PairedExtensionsResponseSchema, payload, "paired extensions"),
+    fetchImpl,
+  });
+}
+
+export function fetchPairedMobileDevices(
+  fetchImpl?: FetchLike,
+): Promise<PairedMobileDevicesResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.pairedMobileDevices,
+    parse: (payload) =>
+      parseApiResponse(PairedMobileDevicesResponseSchema, payload, "paired mobile devices"),
+    fetchImpl,
+  });
+}
+
+export function createMobilePairingCode(fetchImpl?: FetchLike): Promise<MobilePairingCode> {
+  return requestJson({
+    url: API_ENDPOINTS.mobilePairingCode,
+    method: "POST",
+    parse: (payload) => parseApiResponse(MobilePairingCodeSchema, payload, "mobile pairing code"),
+    fetchImpl,
+  });
+}
+
+export function revokePairedMobileDevice(
+  id: string,
+  fetchImpl?: FetchLike,
+): Promise<PairedMobileDevicesResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.pairedMobileDevice(id),
+    method: "DELETE",
+    parse: (payload) =>
+      parseApiResponse(PairedMobileDevicesResponseSchema, payload, "paired mobile devices"),
     fetchImpl,
   });
 }

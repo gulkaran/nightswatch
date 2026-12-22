@@ -366,6 +366,7 @@ it("shows the resume PDF in Finder only when the server shares this Mac", async 
             schemaVersion: 1,
             uptimeSeconds: 1,
             revealFiles,
+            mobileApiVersion: 1,
           })
         : new Promise<Response>(() => {}),
     );

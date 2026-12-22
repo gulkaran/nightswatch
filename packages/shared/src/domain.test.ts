@@ -239,8 +239,10 @@ describe("API schemas", () => {
       schemaVersion: 1,
       uptimeSeconds: 42.5,
       revealFiles: false,
+      mobileApiVersion: 1,
     });
     expect(health.authMode).toBe("local");
+    expect(health.mobileApiVersion).toBe(1);
 
     expect(
       HealthResponseSchema.safeParse({
@@ -251,6 +253,7 @@ describe("API schemas", () => {
         schemaVersion: 1,
         uptimeSeconds: 1,
         revealFiles: false,
+        mobileApiVersion: 1,
       }).success,
     ).toBe(false);
   });
