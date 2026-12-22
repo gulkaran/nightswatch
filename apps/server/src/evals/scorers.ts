@@ -385,7 +385,7 @@ export function scoreTailoredResume(input: ScoreTailoredResumeInput): EvalCaseSc
   const inventedNumbers: string[] = [];
   for (const bullet of tailoredBullets) {
     const prev = baseBulletById.get(bullet.id);
-    if (prev === bullet.text) continue;
+    if (prev !== undefined && stripBold(prev).trim() === stripBold(bullet.text).trim()) continue;
     for (const token of extractNumericTokens(bullet.text)) {
       const normalized = normalizeMetricToken(token);
       if (!allowedMetrics.has(normalized)) {

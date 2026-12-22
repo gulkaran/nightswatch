@@ -10,7 +10,9 @@ import {
   applicationFields,
   applications,
   evalComparisons,
+  evalDatasetCases,
   evalRuns,
+  jobPostings,
   resumeChatTurns,
   tailoredResumes,
 } from "../db/schema.js";
@@ -21,7 +23,9 @@ import type { AgenticProviderRunner, StructuredProviderRunner } from "../provide
 import { WORKING_RESUME_JSON_FILENAME } from "../resume/edit-mcp.js";
 import type { FinalResumeValidator } from "../resume/index.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
+import { upsertStageModelRoute, upsertStagePrompt } from "../settings/index.js";
 import {
+  EvalCaseFixtureSchema,
   EvalConflictError,
   applyEvalComparisonWinner,
   buildEvalDashboard,
@@ -448,6 +452,414 @@ describe("eval runner: blind comparison, voting, revealing, and applying winner"
     await expect(
       applyEvalComparisonWinner({ db: handle.db, dataDir }, started.id),
     ).rejects.toBeInstanceOf(EvalConflictError);
+
+    handle.close();
+  });
+});
+
+describe("eval runner: LLM keyword extraction before tailor_resume evals", () => {
+  function getPostingIdForApp(
+    db: ReturnType<typeof openTestDatabase>["db"],
+    applicationId: string,
+  ) {
+    const row = db
+      .select({ jobPostingId: applications.jobPostingId })
+      .from(applications)
+      .where(eq(applications.id, applicationId))
+      .get();
+    if (!row) {
+      throw new Error(`Missing seeded application ${applicationId}`);
+    }
+    return row.jobPostingId;
+  }
+
+  function createSpyKeywordRunner(
+    keywords: Array<{
+      keyword: string;
+      category: "technology" | "practice" | "competency" | "qualification" | "domain";
+      importance: "required" | "preferred" | "implied";
+    }>,
+  ) {
+    const calls: Array<{
+      provider: string;
+      model: string | undefined;
+      thinkingLevel: string | undefined;
+      systemPrompt: string;
+      userPrompt: string;
+    }> = [];
+    const structuredRunner: StructuredProviderRunner = {
+      async runStructured(request) {
+        calls.push({
+          provider: request.provider,
+          model: request.model,
+          thinkingLevel: request.thinkingLevel,
+          systemPrompt: request.systemPrompt,
+          userPrompt: request.userPrompt,
+        });
+        return {
+          data: request.schema.parse({ keywords }),
+          provider: request.provider,
+          model: request.model ?? "gpt-6.2-sol",
+          durationMs: 75,
+          retries: 0,
+          rawOutput: JSON.stringify({ keywords }),
+        };
+      },
+    };
+    return { structuredRunner, calls };
+  }
+
+  function createSpyTailorDeps(onEdit?: (userPrompt: string) => void) {
+    const base = createTailorMockDeps();
+    const userPrompts: string[] = [];
+    const agenticRunner: AgenticProviderRunner = {
+      async runAgentic(request) {
+        userPrompts.push(request.userPrompt);
+        onEdit?.(request.userPrompt);
+        const workingPath = path.join(request.runDir, WORKING_RESUME_JSON_FILENAME);
+        const current = JSON.parse(fs.readFileSync(workingPath, "utf8"));
+        const edited = applyResumeOps(current, [
+          {
+            op: "update_bullet",
+            bulletId: "b1",
+            text: "Led TypeScript state engines and collaborative document editors serving **450K weekly active engineers**.",
+          },
+          {
+            op: "update_bullet",
+            bulletId: "b3",
+            text: "Cut p95 latency from **840ms to 190ms** across offline-capable workspace views using SQLite local caching.",
+          },
+        ]);
+        fs.writeFileSync(workingPath, JSON.stringify(edited, null, 2), "utf8");
+        return {
+          provider: request.provider,
+          model: request.model ?? "gemini-4-neon",
+          finalText:
+            "- Changes: b1 | TAILOR | Added collaborative document editors and TypeScript state engines",
+          toolTrace: [],
+          rawStdout: "",
+          rawStderr: "",
+          durationMs: 180,
+          exitCode: 0,
+        };
+      },
+    };
+    return { agenticRunner, validateFinalTex: base.validateFinalTex, userPrompts };
+  }
+
+  it("extracts keywords once via configured extract_keywords route when keywordSpansJson is empty or programmatic-only, without mutating job_postings", async () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "manual-review", { catalog: "curated" });
+    const dataDir = createTempDir();
+    const postingId = getPostingIdForApp(handle.db, "app-notion-staff-pe");
+
+    upsertStageModelRoute(handle.db, "extract_keywords", {
+      provider: "codex",
+      model: "gpt-6.2-sol",
+      thinkingLevel: "low",
+    });
+    upsertStagePrompt(handle.db, "extract_keywords", "Custom eval keyword extraction prompt");
+
+    const extracted = [
+      {
+        keyword: "collaborative document editors",
+        category: "domain" as const,
+        importance: "required" as const,
+      },
+      {
+        keyword: "TypeScript state engines",
+        category: "technology" as const,
+        importance: "required" as const,
+      },
+      {
+        keyword: "offline-capable workspace views",
+        category: "domain" as const,
+        importance: "preferred" as const,
+      },
+    ];
+
+    const programmaticOnlyJson = JSON.stringify([
+      {
+        id: "kw-prog-1",
+        text: "TypeScript",
+        kind: "programmatic",
+        category: "technology",
+        importance: "required",
+        startOffset: 97,
+        endOffset: 107,
+      },
+    ]);
+
+    for (const initialSpansJson of ["[]", programmaticOnlyJson]) {
+      handle.db
+        .update(jobPostings)
+        .set({ keywordSpansJson: initialSpansJson })
+        .where(eq(jobPostings.id, postingId))
+        .run();
+
+      const { structuredRunner, calls } = createSpyKeywordRunner(extracted);
+      const { agenticRunner, validateFinalTex, userPrompts } = createSpyTailorDeps();
+
+      const started = startEvalComparison(
+        {
+          db: handle.db,
+          dataDir,
+          structuredRunner,
+          agenticRunner,
+          validateFinalTex,
+          tectonicBin: "/usr/bin/true",
+        },
+        {
+          stage: "tailor_resume",
+          applicationId: "app-notion-staff-pe",
+          blindMode: false,
+          contenders: [
+            { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" },
+            { provider: "claude", model: "claude-opus-5-5", thinkingLevel: "high" },
+          ],
+        },
+      );
+      await waitForActiveEvalTasks();
+
+      const detail = getEvalComparisonDetail(handle.db, started.id);
+      expect(detail?.status).toBe("succeeded");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        provider: "codex",
+        model: "gpt-6.2-sol",
+        thinkingLevel: "low",
+        systemPrompt: "Custom eval keyword extraction prompt",
+      });
+
+      expect(userPrompts).toHaveLength(2);
+      for (const prompt of userPrompts) {
+        expect(prompt).toContain("collaborative document editors");
+        expect(prompt).toContain("TypeScript state engines");
+        expect(prompt).toContain("offline-capable workspace views");
+      }
+
+      for (const entry of detail?.entries ?? []) {
+        expect(entry.status).toBe("succeeded");
+        expect(entry.score?.summaryMetrics.keywordsAdded).toBe(3);
+        const kwCheck = entry.score?.checks.find((c) => c.id === "keyword_coverage_gain");
+        expect(kwCheck?.passed).toBe(true);
+        expect(kwCheck?.detail).toContain("0/3 -> 3/3");
+      }
+
+      const postingAfter = handle.db
+        .select({ keywordSpansJson: jobPostings.keywordSpansJson })
+        .from(jobPostings)
+        .where(eq(jobPostings.id, postingId))
+        .get();
+      expect(postingAfter?.keywordSpansJson).toBe(initialSpansJson);
+    }
+
+    handle.close();
+  });
+
+  it("marks all comparison entries and the comparison failed when keyword extraction fails", async () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "manual-review", { catalog: "curated" });
+    const dataDir = createTempDir();
+    const postingId = getPostingIdForApp(handle.db, "app-notion-staff-pe");
+    handle.db
+      .update(jobPostings)
+      .set({ keywordSpansJson: "[]" })
+      .where(eq(jobPostings.id, postingId))
+      .run();
+
+    const failingStructuredRunner: StructuredProviderRunner = {
+      async runStructured() {
+        throw new Error("extract_keywords backend unavailable");
+      },
+    };
+    const { agenticRunner, validateFinalTex, userPrompts } = createSpyTailorDeps();
+
+    const started = startEvalComparison(
+      {
+        db: handle.db,
+        dataDir,
+        structuredRunner: failingStructuredRunner,
+        agenticRunner,
+        validateFinalTex,
+        tectonicBin: "/usr/bin/true",
+      },
+      {
+        stage: "tailor_resume",
+        applicationId: "app-notion-staff-pe",
+        blindMode: false,
+        contenders: [
+          { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" },
+          { provider: "claude", model: "claude-opus-5-5", thinkingLevel: "high" },
+        ],
+      },
+    );
+    await waitForActiveEvalTasks();
+
+    const detail = getEvalComparisonDetail(handle.db, started.id);
+    expect(detail?.status).toBe("failed");
+    expect(detail?.finishedAt).not.toBeNull();
+    expect(detail?.entries).toHaveLength(2);
+    for (const entry of detail?.entries ?? []) {
+      expect(entry.status).toBe("failed");
+      expect(entry.error).toContain("extract_keywords backend unavailable");
+    }
+    expect(userPrompts).toHaveLength(0);
+
+    handle.close();
+  });
+
+  it("makes zero structuredRunner calls when the application already has extracted keyword spans", async () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "manual-review", { catalog: "curated" });
+    const dataDir = createTempDir();
+
+    const { structuredRunner, calls } = createSpyKeywordRunner([]);
+    const { agenticRunner, validateFinalTex } = createSpyTailorDeps();
+
+    const started = startEvalComparison(
+      {
+        db: handle.db,
+        dataDir,
+        structuredRunner,
+        agenticRunner,
+        validateFinalTex,
+        tectonicBin: "/usr/bin/true",
+      },
+      {
+        stage: "tailor_resume",
+        applicationId: "app-notion-staff-pe",
+        blindMode: false,
+        contenders: [
+          { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" },
+          { provider: "claude", model: "claude-opus-5-5", thinkingLevel: "high" },
+        ],
+      },
+    );
+    await waitForActiveEvalTasks();
+
+    const detail = getEvalComparisonDetail(handle.db, started.id);
+    expect(detail?.status).toBe("succeeded");
+    expect(calls).toHaveLength(0);
+
+    handle.close();
+  });
+
+  it("extracts keywords once on the first dataset run, persists them to eval_dataset_cases without mutating job_postings, and reuses them on subsequent runs", async () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "manual-review", { catalog: "curated" });
+    const dataDir = createTempDir();
+    const postingId = getPostingIdForApp(handle.db, "app-notion-staff-pe");
+
+    handle.db
+      .update(jobPostings)
+      .set({ keywordSpansJson: "[]" })
+      .where(eq(jobPostings.id, postingId))
+      .run();
+
+    const dataset = createEvalDataset(handle.db, {
+      stage: "tailor_resume",
+      source: "applications",
+      applicationIds: ["app-notion-staff-pe"],
+      name: "Unextracted Tailor Dataset",
+    });
+
+    const casesBefore = handle.db
+      .select()
+      .from(evalDatasetCases)
+      .where(eq(evalDatasetCases.datasetId, dataset.id))
+      .all();
+    expect(casesBefore).toHaveLength(1);
+    const initialFixture = EvalCaseFixtureSchema.parse(
+      JSON.parse(casesBefore[0]?.fixtureJson ?? "{}"),
+    );
+    expect(initialFixture.stage).toBe("tailor_resume");
+    if (initialFixture.stage === "tailor_resume") {
+      expect(initialFixture.keywords).toEqual([]);
+    }
+
+    const { structuredRunner, calls } = createSpyKeywordRunner([
+      {
+        keyword: "collaborative document editors",
+        category: "domain",
+        importance: "required",
+      },
+      {
+        keyword: "TypeScript state engines",
+        category: "technology",
+        importance: "required",
+      },
+    ]);
+    const { agenticRunner, validateFinalTex, userPrompts } = createSpyTailorDeps();
+
+    const run1 = startDatasetEvalRun(
+      {
+        db: handle.db,
+        dataDir,
+        structuredRunner,
+        agenticRunner,
+        validateFinalTex,
+        tectonicBin: "/usr/bin/true",
+      },
+      dataset.id,
+      { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" },
+    );
+    expect(run1).not.toBeNull();
+    if (!run1) return;
+    await waitForActiveEvalTasks();
+
+    const run1Detail = getEvalRunDetail(handle.db, run1.id);
+    expect(run1Detail?.run.status).toBe("succeeded");
+    expect(calls).toHaveLength(1);
+    expect(userPrompts).toHaveLength(1);
+    expect(userPrompts[0]).toContain("collaborative document editors");
+    expect(userPrompts[0]).toContain("TypeScript state engines");
+
+    const casesAfterRun1 = handle.db
+      .select()
+      .from(evalDatasetCases)
+      .where(eq(evalDatasetCases.datasetId, dataset.id))
+      .all();
+    const persistedFixture = EvalCaseFixtureSchema.parse(
+      JSON.parse(casesAfterRun1[0]?.fixtureJson ?? "{}"),
+    );
+    expect(persistedFixture.stage).toBe("tailor_resume");
+    if (persistedFixture.stage === "tailor_resume") {
+      expect(persistedFixture.keywords.map((kw) => kw.keyword)).toEqual([
+        "collaborative document editors",
+        "TypeScript state engines",
+      ]);
+    }
+
+    const postingAfterRun1 = handle.db
+      .select({ keywordSpansJson: jobPostings.keywordSpansJson })
+      .from(jobPostings)
+      .where(eq(jobPostings.id, postingId))
+      .get();
+    expect(postingAfterRun1?.keywordSpansJson).toBe("[]");
+
+    const run2 = startDatasetEvalRun(
+      {
+        db: handle.db,
+        dataDir,
+        structuredRunner,
+        agenticRunner,
+        validateFinalTex,
+        tectonicBin: "/usr/bin/true",
+      },
+      dataset.id,
+      { provider: "claude", model: "claude-opus-5-5", thinkingLevel: "high" },
+    );
+    expect(run2).not.toBeNull();
+    if (!run2) return;
+    await waitForActiveEvalTasks();
+
+    const run2Detail = getEvalRunDetail(handle.db, run2.id);
+    expect(run2Detail?.run.status).toBe("succeeded");
+    expect(calls).toHaveLength(1);
+    expect(userPrompts).toHaveLength(2);
+    expect(userPrompts[1]).toContain("collaborative document editors");
+    expect(userPrompts[1]).toContain("TypeScript state engines");
 
     handle.close();
   });

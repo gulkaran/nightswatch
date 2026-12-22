@@ -63,9 +63,9 @@ import { removeReplacedResumePdf, tailoredResumePdfPath } from "../resume/pdf-fi
 import { renderResumeTex } from "../resume/renderer.js";
 import { buildTailorSystemPrompt, buildTailorUserPrompt } from "../resume/tailor-prompt.js";
 import { type FinalResumeValidator, runValidatedResumeAgent } from "../resume/tailor-resume.js";
-import { getCustomStagePrompt, getStageModelRoute } from "../settings/index.js";
+import { getCustomStagePrompt, getStageModelRoute, resolveStageTarget } from "../settings/index.js";
 import { type UsageEvent, estimateCost, usageRecorder } from "../usage/record.js";
-import { type EvalCaseFixture, EvalCaseFixtureSchema } from "./fixtures.js";
+import { type EvalCaseFixture, EvalCaseFixtureSchema, type EvalTailorFixture } from "./fixtures.js";
 import {
   EvalConflictError,
   EvalNotFoundError,
@@ -120,6 +120,7 @@ export interface SingleEvalCaseExecutionInput {
   thinkingLevel: ThinkingLevel;
   promptText: string;
   savePdfToPath?: string;
+  keywordsResolved?: boolean;
 }
 
 export interface SingleEvalCaseExecutionResult {
@@ -196,6 +197,47 @@ function createUsageCollector(deps: EvalRunnerDependencies, stage: EvalStage) {
   };
 }
 
+export async function ensureTailorFixtureKeywords(
+  deps: EvalRunnerDependencies,
+  fixture: EvalTailorFixture,
+): Promise<EvalTailorFixture> {
+  if (fixture.keywords.length > 0) {
+    return fixture;
+  }
+
+  const target = resolveStageTarget(deps.db, "extract_keywords");
+  const promptOverride = getCustomStagePrompt(deps.db, "extract_keywords");
+  const runner =
+    deps.structuredRunner ??
+    createCliProviderRunner({
+      onUsage:
+        deps.recordUsageToDb === false ? undefined : usageRecorder(deps.db, "extract_keywords"),
+    });
+
+  const extraction = await extractKeywordsForPosting({
+    postingId: fixture.id,
+    title: fixture.roleTitle,
+    company: fixture.company,
+    description: fixture.description,
+    provider: target.provider,
+    model: target.model,
+    thinkingLevel: target.thinkingLevel,
+    promptOverride,
+    runner,
+  });
+
+  const keywords =
+    extraction.spans.length > 0
+      ? extraction.spans.map((span) => ({
+          keyword: span.text,
+          category: span.category,
+          importance: span.importance,
+        }))
+      : extraction.rawKeywords;
+
+  return { ...fixture, keywords };
+}
+
 export async function runSingleEvalCase(
   deps: EvalRunnerDependencies,
   input: SingleEvalCaseExecutionInput,
@@ -207,7 +249,10 @@ export async function runSingleEvalCase(
     input.provider === "agy" ? resolveAgyModelId(input.model, input.thinkingLevel) : input.model;
 
   if (input.fixture.stage === "tailor_resume") {
-    const fixture = input.fixture;
+    const fixture =
+      !input.keywordsResolved && input.fixture.keywords.length === 0
+        ? await ensureTailorFixtureKeywords(deps, input.fixture)
+        : input.fixture;
     const runDir = await mkdtemp(path.join(os.tmpdir(), "nightswatch-eval-tailor-"));
     try {
       const evidenceMatch = matchEvidenceForJob({
@@ -216,6 +261,9 @@ export async function runSingleEvalCase(
           title: fixture.roleTitle,
           description: fixture.description,
           extractedKeywords: fixture.keywords.map((kw) => kw.keyword),
+          hardKeywords: fixture.keywords
+            .filter((kw) => kw.category === "technology")
+            .map((kw) => kw.keyword),
         },
         baseResume: fixture.baseResume,
         bank: fixture.evidenceBank,
@@ -602,13 +650,24 @@ export async function executeEvalRun(
     deps.db.update(evalRunCases).set({ status: "running" }).where(eq(evalRunCases.id, rc.id)).run();
 
     try {
-      const fixture = EvalCaseFixtureSchema.parse(JSON.parse(dsCase.fixtureJson));
+      let fixture = EvalCaseFixtureSchema.parse(JSON.parse(dsCase.fixtureJson));
+      if (fixture.stage === "tailor_resume" && fixture.keywords.length === 0) {
+        fixture = await ensureTailorFixtureKeywords(deps, fixture);
+        if (fixture.keywords.length > 0) {
+          deps.db
+            .update(evalDatasetCases)
+            .set({ fixtureJson: JSON.stringify(fixture) })
+            .where(eq(evalDatasetCases.id, dsCase.id))
+            .run();
+        }
+      }
       const result = await runSingleEvalCase(deps, {
         fixture,
         provider: run.provider,
         model: run.model,
         thinkingLevel,
         promptText: run.promptText,
+        keywordsResolved: true,
       });
 
       const prior = priorCasesByCaseId.get(rc.caseId);
@@ -857,6 +916,27 @@ async function executeEvalComparison(
     .run();
   publishEvalUpdated(deps.eventBus, "comparison", comparisonId);
 
+  let resolvedFixture = fixture;
+  if (resolvedFixture.stage === "tailor_resume" && resolvedFixture.keywords.length === 0) {
+    try {
+      resolvedFixture = await ensureTailorFixtureKeywords(deps, resolvedFixture);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      deps.db.transaction((tx) => {
+        tx.update(evalComparisonEntries)
+          .set({ status: "failed", error: message })
+          .where(eq(evalComparisonEntries.comparisonId, comparisonId))
+          .run();
+        tx.update(evalComparisons)
+          .set({ status: "failed", finishedAt: new Date().toISOString() })
+          .where(eq(evalComparisons.id, comparisonId))
+          .run();
+      });
+      publishEvalUpdated(deps.eventBus, "comparison", comparisonId);
+      return;
+    }
+  }
+
   let succeededCount = 0;
   await Promise.allSettled(
     entries.map(async (entry) => {
@@ -867,16 +947,17 @@ async function executeEvalComparison(
         .run();
       try {
         const relativePdfPath =
-          fixture.stage === "tailor_resume"
+          resolvedFixture.stage === "tailor_resume"
             ? path.join("evals", comparisonId, `${entry.entryId}.pdf`)
             : undefined;
         const result = await runSingleEvalCase(deps, {
-          fixture,
+          fixture: resolvedFixture,
           provider: entry.provider,
           model: entry.model,
           thinkingLevel: entry.thinkingLevel,
           promptText: entry.promptText,
           savePdfToPath: relativePdfPath,
+          keywordsResolved: true,
         });
 
         deps.db

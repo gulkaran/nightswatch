@@ -31,6 +31,7 @@ import {
   EvalStageSchema,
   type EvalTargetOption,
   type EvalUntestedStage,
+  type ExtractedKeyword,
   KeywordSpanSchema,
   type RoutableStage,
   RoutableStageSchema,
@@ -61,7 +62,6 @@ import {
 import { getCachedCompanyBrief } from "../prepare/company-research.js";
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { STAGE_PROMPT_METADATA, getStageModelRoute } from "../settings/index.js";
-import { isCompetency, parseSkills, skillLabel } from "../skills/tagger.js";
 import {
   type EvalCaseFixture,
   EvalCaseFixtureSchema,
@@ -242,30 +242,18 @@ export function buildApplicationFixtureSnapshot(
   const evidenceBank = ensureCandidateEvidenceBank(db);
 
   if (stage === "tailor_resume") {
-    let keywords: Array<{
-      keyword: string;
-      category: "technology" | "practice" | "competency" | "qualification" | "domain";
-      importance: "required" | "preferred" | "implied";
-    }> = [];
+    let keywords: ExtractedKeyword[] = [];
     try {
       const spans = z.array(KeywordSpanSchema).parse(JSON.parse(row.posting.keywordSpansJson));
-      keywords = spans.map((span) => ({
-        keyword: span.text,
-        category: span.category,
-        importance: span.importance,
-      }));
+      keywords = spans
+        .filter((span) => span.kind === "extracted")
+        .map((span) => ({
+          keyword: span.text,
+          category: span.category,
+          importance: span.importance,
+        }));
     } catch {
       keywords = [];
-    }
-    if (keywords.length === 0) {
-      keywords = parseSkills(description)
-        .filter(isCompetency)
-        .slice(0, 12)
-        .map((slug) => ({
-          keyword: skillLabel(slug),
-          category: "technology" as const,
-          importance: "required" as const,
-        }));
     }
 
     return {
@@ -329,14 +317,6 @@ export function resolveFixtureForStage(
     });
   }
   if (stage === "tailor_resume" && fixture.stage === "draft_answers") {
-    const keywords = parseSkills(fixture.description)
-      .filter(isCompetency)
-      .slice(0, 12)
-      .map((slug) => ({
-        keyword: skillLabel(slug),
-        category: "technology" as const,
-        importance: "required" as const,
-      }));
     return EvalCaseFixtureSchema.parse({
       stage: "tailor_resume",
       id: fixture.id,
@@ -349,7 +329,7 @@ export function resolveFixtureForStage(
       salaryRange: fixture.salaryRange,
       description: fixture.description,
       hasTrap: fixture.hasTrap,
-      keywords,
+      keywords: [],
       baseResume: fixture.baseResume,
       profile: fixture.profile,
       evidenceBank: fixture.evidenceBank,
