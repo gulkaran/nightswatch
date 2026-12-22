@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Stack, useGlobalSearchParams, useRouter, useSegments } from "expo-router";
+import {
+  DarkTheme,
+  DefaultTheme,
+  ThemeProvider as NavigationThemeProvider,
+  Stack,
+  useGlobalSearchParams,
+  useRouter,
+  useSegments,
+} from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
@@ -11,7 +19,7 @@ function RootNavigator() {
   const router = useRouter();
   const segments = useSegments();
   const params = useGlobalSearchParams<{ mode?: string }>();
-  const { colors, isDark } = useTheme();
+  const { colors, isDark, scheme } = useTheme();
   const { hydrated, activeConnection, pendingDeepLink, deepLinkError } = useSession();
 
   const onPairRoute = segments[0] === "pair";
@@ -50,7 +58,7 @@ function RootNavigator() {
   if (!hydrated) {
     return (
       <View style={[styles.bootScreen, { backgroundColor: colors.background }]}>
-        <StatusBar style={isDark ? "light" : "dark"} />
+        <StatusBar key={scheme} style={isDark ? "light" : "dark"} />
         <ActivityIndicator color={colors.primary} size="small" />
       </View>
     );
@@ -58,25 +66,38 @@ function RootNavigator() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <StatusBar style={isDark ? "light" : "dark"} />
-      <Stack
-        screenOptions={{
-          headerTransparent: true,
-          headerShadowVisible: false,
-          headerTintColor: colors.foreground,
-          headerBackButtonDisplayMode: "minimal",
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen
-          name="pair"
-          options={{
-            headerShown: Boolean(activeConnection && addingServer),
-            headerTitle: "",
+      <StatusBar key={scheme} style={isDark ? "light" : "dark"} />
+      <NavigationThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
+        <Stack
+          screenOptions={{
+            // Native screens own the status bar, so <StatusBar> alone does not reach them.
+            statusBarStyle: isDark ? "light" : "dark",
+            headerTransparent: true,
+            headerShadowVisible: false,
+            headerTintColor: colors.foreground,
+            headerBackButtonDisplayMode: "minimal",
+            contentStyle: { backgroundColor: colors.background },
           }}
-        />
-      </Stack>
+        >
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="apps/[id]"
+            options={{
+              headerShown: true,
+              headerTitle: "",
+              headerTransparent: true,
+              headerBackButtonDisplayMode: "minimal",
+            }}
+          />
+          <Stack.Screen
+            name="pair"
+            options={{
+              headerShown: Boolean(activeConnection && addingServer),
+              headerTitle: "",
+            }}
+          />
+        </Stack>
+      </NavigationThemeProvider>
     </View>
   );
 }

@@ -70,10 +70,12 @@ export function SseStatusPill({
 export function TabHeader({
   title,
   subtitle,
+  statusSlot,
   rightSlot,
 }: {
   title: string;
   subtitle?: string;
+  statusSlot?: ReactNode;
   rightSlot?: ReactNode;
 }) {
   const router = useRouter();
@@ -85,10 +87,22 @@ export function TabHeader({
       <View style={styles.titleRow}>
         <View style={styles.titleTextWrap}>
           <Text style={[typography.largeTitle, { color: colors.foreground }]}>{title}</Text>
-          {subtitle ? (
-            <Text style={[typography.subheadline, { color: colors.mutedForeground, marginTop: 2 }]}>
-              {subtitle}
-            </Text>
+          {subtitle || statusSlot ? (
+            <View style={styles.subtitleRow}>
+              {statusSlot}
+              {subtitle ? (
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    typography.subheadline,
+                    styles.subtitle,
+                    { color: colors.mutedForeground },
+                  ]}
+                >
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
           ) : null}
         </View>
         {rightSlot ? <View style={styles.rightSlot}>{rightSlot}</View> : null}
@@ -152,7 +166,6 @@ export function TabHeader({
 
 const styles = StyleSheet.create({
   headerBlock: {
-    marginBottom: 18,
     gap: 12,
   },
   titleRow: {
@@ -164,7 +177,19 @@ const styles = StyleSheet.create({
   titleTextWrap: {
     flex: 1,
   },
+  subtitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 4,
+  },
+  subtitle: {
+    flexShrink: 1,
+    fontVariant: ["tabular-nums"],
+  },
   rightSlot: {
+    flexDirection: "row",
+    gap: 8,
     paddingBottom: 4,
   },
   statusPill: {

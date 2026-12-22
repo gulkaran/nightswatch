@@ -1,36 +1,57 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import type { ApplicationSummary, MissionControlResponse } from "@nightswatch/shared";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { ApplicationRow } from "../../src/components/ApplicationRow";
+import { GlassSegments } from "../../src/components/GlassSegments";
 import { TabHeader } from "../../src/components/TabHeader";
-import { mobileQueryKeys } from "../../src/lib/query-keys";
-import { useSession } from "../../src/state/SessionProvider";
+import { InfoCard, ListItemFrame, LoadingCard, PillButton } from "../../src/components/primitives";
+import { useMissionControl, usePullToRefresh } from "../../src/state/queries";
 import { useTheme } from "../../src/theme/ThemeProvider";
 
+type Segment = "needs_input" | "working" | "submitted";
+
+const SEGMENTS: Record<
+  Segment,
+  {
+    label: string;
+    select: (data: MissionControlResponse) => ApplicationSummary[];
+    emptyTitle: string;
+    emptyBody: string;
+  }
+> = {
+  needs_input: {
+    label: "Needs Action",
+    select: (data) => data.needsInput,
+    emptyTitle: "Nothing needs you",
+    emptyBody: "Prepared applications waiting on your review appear here.",
+  },
+  working: {
+    label: "Working",
+    select: (data) => data.working,
+    emptyTitle: "Nothing in progress",
+    emptyBody: "Press Prepare on a finding in Discover to start one.",
+  },
+  submitted: {
+    label: "Submitted",
+    select: (data) => data.submitted,
+    emptyTitle: "No submitted applications yet",
+    emptyBody: "Applications move here once they are submitted.",
+  },
+};
+
 export default function ApplicationsScreen() {
-  const { client, reportApiError } = useSession();
-  const { colors, radii, typography } = useTheme();
-
-  const query = useQuery({
-    queryKey: mobileQueryKeys.missionControl,
-    queryFn: () => {
-      if (!client) {
-        throw new Error("Not connected");
-      }
-      return client.getMissionControl();
-    },
-    enabled: Boolean(client),
-  });
-
-  useEffect(() => {
-    if (query.error) {
-      reportApiError(query.error);
-    }
-  }, [query.error, reportApiError]);
+  const router = useRouter();
+  const { colors } = useTheme();
+  const query = useMissionControl();
+  const { refreshing, onRefresh } = usePullToRefresh(query.refetch);
+  const [segment, setSegment] = useState<Segment>("needs_input");
 
   const data = query.data;
-  const totalCount =
-    (data?.needsInput.length ?? 0) + (data?.working.length ?? 0) + (data?.submitted.length ?? 0);
+  const active = SEGMENTS[segment];
+  const applications = data ? active.select(data) : [];
+  const total = data ? data.needsInput.length + data.working.length + data.submitted.length : 0;
 
   return (
     <SafeAreaView
@@ -38,113 +59,59 @@ export default function ApplicationsScreen() {
       edges={["top", "left", "right"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
+      <FlatList
+        data={applications}
+        keyExtractor={(app) => app.id}
+        contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={
           <RefreshControl
-            refreshing={query.isRefetching}
-            onRefresh={() => void query.refetch()}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
             tintColor={colors.primary}
           />
         }
-      >
-        <TabHeader
-          title="Applications"
-          subtitle={data ? `${totalCount} tracked across all stages` : "Loading applications"}
-        />
-
-        <View style={styles.bucketRow}>
-          <View
-            style={[
-              styles.bucketCard,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                borderRadius: radii.lg,
-              },
-            ]}
-          >
-            <Text style={[typography.caption, { color: colors.mutedForeground }]}>Needs Input</Text>
-            <Text style={[styles.bucketValue, { color: colors.warning }]}>
-              {data ? data.needsInput.length : "—"}
-            </Text>
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <TabHeader title="Applications" subtitle={data ? `${total} tracked` : undefined} />
+            <GlassSegments
+              segments={(Object.keys(SEGMENTS) as Segment[]).map((value) => ({
+                value,
+                label: data
+                  ? `${SEGMENTS[value].label} ${SEGMENTS[value].select(data).length}`
+                  : SEGMENTS[value].label,
+                testID: `applications-segment-${value}`,
+              }))}
+              selected={segment}
+              onSelect={setSegment}
+            />
           </View>
-          <View
-            style={[
-              styles.bucketCard,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                borderRadius: radii.lg,
-              },
-            ]}
-          >
-            <Text style={[typography.caption, { color: colors.mutedForeground }]}>Working</Text>
-            <Text style={[styles.bucketValue, { color: colors.info }]}>
-              {data ? data.working.length : "—"}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.bucketCard,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                borderRadius: radii.lg,
-              },
-            ]}
-          >
-            <Text style={[typography.caption, { color: colors.mutedForeground }]}>Submitted</Text>
-            <Text style={[styles.bucketValue, { color: colors.success }]}>
-              {data ? data.submitted.length : "—"}
-            </Text>
-          </View>
-        </View>
-
-        {data && data.needsInput.length > 0 ? (
-          <View style={styles.section}>
-            <Text style={[typography.sectionHeader, { color: colors.mutedForeground }]}>
-              Needs Your Input
-            </Text>
-            <View
-              style={[
-                styles.listCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderRadius: radii.lg,
-                },
-              ]}
-            >
-              {data.needsInput.slice(0, 5).map((app, index) => (
-                <View
-                  key={app.id}
-                  style={[
-                    styles.listRow,
-                    index > 0
-                      ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }
-                      : null,
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[typography.headline, { color: colors.foreground }]}
-                  >
-                    {app.title}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[typography.subheadline, { color: colors.mutedForeground }]}
-                  >
-                    {app.company}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
-      </ScrollView>
+        }
+        ListEmptyComponent={
+          data ? (
+            <InfoCard title={active.emptyTitle} body={active.emptyBody} />
+          ) : query.error ? (
+            <InfoCard
+              title="Couldn't load applications"
+              body={query.error.message}
+              action={<PillButton label="Retry" onPress={() => void query.refetch()} />}
+            />
+          ) : (
+            <LoadingCard />
+          )
+        }
+        renderItem={({ item, index }) => (
+          <ListItemFrame first={index === 0} last={index === applications.length - 1}>
+            <ApplicationRow
+              app={item}
+              detailed
+              separated={index > 0}
+              testID={`application-row-${item.id}`}
+              onPress={() => router.push(`/apps/${item.id}`)}
+            />
+          </ListItemFrame>
+        )}
+      />
     </SafeAreaView>
   );
 }
@@ -153,37 +120,13 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
-  scrollContent: {
+  content: {
     paddingHorizontal: 18,
     paddingTop: 12,
     paddingBottom: 116,
+  },
+  header: {
     gap: 16,
-  },
-  bucketRow: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  bucketCard: {
-    flex: 1,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 13,
-    gap: 6,
-  },
-  bucketValue: {
-    fontSize: 26,
-    fontWeight: "700",
-    letterSpacing: -0.5,
-  },
-  section: {
-    gap: 8,
-  },
-  listCard: {
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
-  listRow: {
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 2,
+    marginBottom: 14,
   },
 });
