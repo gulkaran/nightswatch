@@ -560,15 +560,19 @@ export function diffResumeDocuments(
             targetKind: "bullet",
             changeKind: "added",
           });
-        } else if (baseBullet.text !== bullet.text) {
-          raw.push({
-            section: `Experience · ${exp.company}`,
-            before: stripMarkdownBold(baseBullet.text),
-            after: stripMarkdownBold(bullet.text),
-            targetId: bullet.id,
-            targetKind: "bullet",
-            changeKind: "modified",
-          });
+        } else {
+          const beforeText = stripMarkdownBold(baseBullet.text);
+          const afterText = stripMarkdownBold(bullet.text);
+          if (beforeText.trim() !== afterText.trim()) {
+            raw.push({
+              section: `Experience · ${exp.company}`,
+              before: beforeText,
+              after: afterText,
+              targetId: bullet.id,
+              targetKind: "bullet",
+              changeKind: "modified",
+            });
+          }
         }
       }
 
@@ -645,15 +649,19 @@ export function diffResumeDocuments(
           targetKind: "bullet",
           changeKind: "added",
         });
-      } else if (baseBullet.text !== bullet.text) {
-        raw.push({
-          section: `Projects · ${proj.name}`,
-          before: stripMarkdownBold(baseBullet.text),
-          after: stripMarkdownBold(bullet.text),
-          targetId: bullet.id,
-          targetKind: "bullet",
-          changeKind: "modified",
-        });
+      } else {
+        const beforeText = stripMarkdownBold(baseBullet.text);
+        const afterText = stripMarkdownBold(bullet.text);
+        if (beforeText.trim() !== afterText.trim()) {
+          raw.push({
+            section: `Projects · ${proj.name}`,
+            before: beforeText,
+            after: afterText,
+            targetId: bullet.id,
+            targetKind: "bullet",
+            changeKind: "modified",
+          });
+        }
       }
     }
 

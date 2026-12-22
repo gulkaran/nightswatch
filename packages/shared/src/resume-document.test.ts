@@ -243,6 +243,60 @@ describe("diffResumeDocuments", () => {
     });
   });
 
+  it("ignores bold-only Markdown changes on experience and project bullets while reporting wording edits", () => {
+    const boldOnly = applyResumeOps(SAMPLE_DOC, [
+      {
+        op: "update_bullet",
+        bulletId: "b1",
+        text: "Built **checkout services** handling 10k RPS in **Go** and PostgreSQL.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b2",
+        text: "Reduced p95 latency by 32% using Redis caching.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b4",
+        text: "Ingested 1M spans/day with **sub-second trace lookup**.",
+      },
+    ]);
+
+    expect(diffResumeDocuments(SAMPLE_DOC, boldOnly)).toEqual([]);
+
+    const mixedEdits = applyResumeOps(boldOnly, [
+      {
+        op: "update_bullet",
+        bulletId: "b3",
+        text: "Implemented **GraphQL** mutations and schema checks for merchant settings.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b4",
+        text: "Ingested **1M spans/day** with sub-second distributed trace lookup.",
+      },
+    ]);
+
+    const hunks = diffResumeDocuments(SAMPLE_DOC, mixedEdits);
+    expect(hunks).toHaveLength(2);
+    expect(hunks).toEqual([
+      expect.objectContaining({
+        targetId: "b3",
+        targetKind: "bullet",
+        changeKind: "modified",
+        before: "Implemented GraphQL mutations for merchant settings.",
+        after: "Implemented GraphQL mutations and schema checks for merchant settings.",
+      }),
+      expect.objectContaining({
+        targetId: "b4",
+        targetKind: "bullet",
+        changeKind: "modified",
+        before: "Ingested 1M spans/day with sub-second trace lookup.",
+        after: "Ingested 1M spans/day with sub-second distributed trace lookup.",
+      }),
+    ]);
+  });
+
   it("accepts diff hunks with omitted optional target metadata", () => {
     const hunk = ResumeDiffHunkSchema.parse({
       id: "hunk-1",

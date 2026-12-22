@@ -277,12 +277,7 @@ export function ResumeDiffSheet({
   );
 
   const changed = useMemo(
-    () =>
-      new Set(
-        diffResumeDocuments(baseResume, tailoredResume)
-          .filter((hunk) => hunk.before.trim() !== hunk.after.trim())
-          .map((hunk) => hunk.targetId),
-      ),
+    () => new Set(diffResumeDocuments(baseResume, tailoredResume).map((hunk) => hunk.targetId)),
     [baseResume, tailoredResume],
   );
   const experience = tailoredResume.experience

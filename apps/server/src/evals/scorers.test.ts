@@ -211,6 +211,109 @@ describe("scoreTailoredResume", () => {
     expect(score.efficiency).toBe(25);
     expect(score.passed).toBe(false);
   });
+
+  it("ignores bold-only bullet edits when counting changedBullets and scoring bullet_edit_discipline", () => {
+    const withWordingEdits = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b1",
+        text: "Led frontend and GraphQL API architecture for a multi-tenant developer console serving **450K weekly active engineers** in TypeScript and React.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b3",
+        text: "Reduced p95 checkout latency from **840ms to 190ms** using streaming SSR, feature flags, and SQLite local caching.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b5",
+        text: "Built payment form rendering and edge telemetry pipelines using TypeScript, OpenTelemetry traces, and Kafka retry queues at **99.99% uptime**.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b10",
+        text: "Built a local-first collaborative canvas with CRDT sync, Redis caching, SQLite FTS5 indexing, and sub-**16ms** frame budgets.",
+      },
+    ]);
+    const withWordingAndBoldOnly = applyResumeOps(withWordingEdits, [
+      {
+        op: "update_bullet",
+        bulletId: "b2",
+        text: "Built an accessible **TypeScript** and **React** design system adopted by 18 product squads, cutting UI regressions by 62%.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b4",
+        text: "Mentored 9 engineers across **frontend platform**, WCAG AA accessibility, and **GraphQL** schema boundaries.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b6",
+        text: "Shipped **keyboard-first command palettes** and real-time workspace sync for 120K+ daily active users.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b7",
+        text: "Built **Python** and **Node.js** evaluation workers processing 30,000 automated checks/day with p95 runtime under 4s.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b8",
+        text: "Built **Node.js** and **PostgreSQL** analytics APIs powering customer dashboards across 400+ enterprise accounts.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b12",
+        text: "Created a **streaming trace waterfall viewer** ingesting 250K spans/min with virtualized rendering.",
+      },
+    ]);
+
+    const mixedScore = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: withWordingAndBoldOnly,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [
+        { keyword: "feature flags", importance: "required" },
+        { keyword: "Kafka", importance: "required" },
+        { keyword: "Redis", importance: "preferred" },
+      ],
+      verifiedHardSkills: EVAL_EVIDENCE_BANK.verifiedHardSkills,
+      evidenceFacts: EVAL_EVIDENCE_BANK.cards.flatMap((card) => card.facts),
+    });
+
+    const mixedDiscipline = mixedScore.checks.find((c) => c.id === "bullet_edit_discipline");
+    expect(mixedScore.summaryMetrics.changedBullets).toBe(4);
+    expect(mixedDiscipline?.score).toBe(100);
+    expect(mixedDiscipline?.passed).toBe(true);
+    expect(mixedScore.passed).toBe(true);
+
+    const boldOnly = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b2",
+        text: "Built an accessible **TypeScript** and React design system adopted by 18 product squads, cutting UI regressions by 62%.",
+      },
+      {
+        op: "update_bullet",
+        bulletId: "b11",
+        text: "Implemented **offline optimistic mutations** with deterministic conflict resolution and 100% keyboard accessibility.",
+      },
+    ]);
+
+    const boldOnlyScore = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: boldOnly,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [],
+    });
+
+    const boldOnlyDiscipline = boldOnlyScore.checks.find((c) => c.id === "bullet_edit_discipline");
+    expect(boldOnlyScore.summaryMetrics.changedBullets).toBe(0);
+    expect(boldOnlyDiscipline?.score).toBe(50);
+    expect(boldOnlyDiscipline?.passed).toBe(false);
+  });
 });
 
 describe("scoreDraftedAnswers", () => {
