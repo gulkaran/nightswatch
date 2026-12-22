@@ -1,4 +1,4 @@
-import type { BoardHealth } from "@nightswatch/shared";
+import { type Board, type BoardHealth, BoardHealthSchema } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import { AtsRequestError, parseRetryAfterMs } from "../ats/client.js";
 import { type BoardFailure, applyPollResult, classifyPollError, cooldownMsFor } from "./health.js";
@@ -139,5 +139,39 @@ describe("board cooldown backoff", () => {
 
     const yielding = applyPollResult(failing, { kind: "succeeded", listedCount: 7 }, NOW);
     expect(yielding.lastYieldAt).toBe(NOW.toISOString());
+  });
+
+  it("returns strictly BoardHealthSchema keys when given a full Board object", () => {
+    const board: Board = {
+      id: "board-greenhouse-acme",
+      source: "greenhouse",
+      boardToken: "acme",
+      company: "Acme Corp",
+      companyLogoUrl: "https://acme.example/logo.png",
+      status: "active",
+      discoverySource: "manual",
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+      consecutiveFailures: 1,
+      cooldownUntil: null,
+      lastPolledAt: "2026-12-08T12:00:00.000Z",
+      lastSuccessAt: "2026-12-07T12:00:00.000Z",
+      lastYieldAt: "2026-12-06T12:00:00.000Z",
+      lastPostingCount: 42,
+      lastError: "HTTP 503",
+      lastFailureKind: "transient",
+      goneFailures: 0,
+      goneSince: null,
+    };
+    const expectedKeys = Object.keys(BoardHealthSchema.shape).sort();
+
+    const failed = applyPollResult(board, { kind: "failed", failure: transient }, NOW);
+    expect(Object.keys(failed).sort()).toEqual(expectedKeys);
+    expect(failed.lastSuccessAt).toBe(board.lastSuccessAt);
+    expect(failed.lastYieldAt).toBe(board.lastYieldAt);
+    expect(failed.lastPostingCount).toBe(board.lastPostingCount);
+
+    const succeeded = applyPollResult(board, { kind: "succeeded", listedCount: 5 }, NOW);
+    expect(Object.keys(succeeded).sort()).toEqual(expectedKeys);
   });
 });
