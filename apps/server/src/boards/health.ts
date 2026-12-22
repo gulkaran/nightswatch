@@ -79,13 +79,14 @@ export function applyPollResult(
   const { failure } = result;
   const consecutiveFailures = health.consecutiveFailures + 1;
   const cooldownMs = cooldownMsFor(failure, consecutiveFailures);
-  // Only an unbroken run of 404 or 410 answers counts as evidence the board is gone.
   const gone = failure.kind === "gone";
   return {
-    ...health,
     consecutiveFailures,
     cooldownUntil: cooldownMs === null ? null : new Date(now.getTime() + cooldownMs).toISOString(),
     lastPolledAt: nowIso,
+    lastSuccessAt: health.lastSuccessAt,
+    lastYieldAt: health.lastYieldAt,
+    lastPostingCount: health.lastPostingCount,
     lastError: failure.error,
     lastFailureKind: failure.kind,
     goneFailures: gone ? health.goneFailures + 1 : 0,
