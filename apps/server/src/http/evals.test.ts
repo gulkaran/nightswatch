@@ -16,7 +16,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { applications } from "../db/schema.js";
+import { applications, jobPostings } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { AgenticProviderRunner, StructuredProviderRunner } from "../providers/index.js";
@@ -407,6 +407,93 @@ describe("HTTP /api/evals/* endpoints", () => {
         (await (await app.request(`/api/evals/comparisons/${fixtureCmp.id}`)).json()).comparison,
       );
       expect(fixtureDone.status).toBe("succeeded");
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("extracts keywords via LLM before tailoring when POST /api/evals/comparisons targets an application with empty keywordSpansJson", async () => {
+    let extractionCalls = 0;
+    const structuredRunner: StructuredProviderRunner = {
+      async runStructured(request) {
+        extractionCalls += 1;
+        const keywords = [
+          {
+            keyword: "collaborative document editors",
+            category: "domain",
+            importance: "required",
+          },
+          {
+            keyword: "TypeScript state engines",
+            category: "technology",
+            importance: "required",
+          },
+        ];
+        return {
+          data: request.schema.parse({ keywords }),
+          provider: request.provider,
+          model: request.model ?? "gemini-4-hydrogen",
+          durationMs: 60,
+          retries: 0,
+          rawOutput: JSON.stringify({ keywords }),
+        };
+      },
+    };
+    const { agenticRunner, validateFinalTex } = createTailorMock();
+    const { app, handle } = createEvalTestHarness({
+      scenario: "manual-review",
+      structuredRunner,
+      agenticRunner,
+      validateFinalTex,
+    });
+
+    try {
+      const appRow = handle.db
+        .select({ jobPostingId: applications.jobPostingId })
+        .from(applications)
+        .where(eq(applications.id, "app-notion-staff-pe"))
+        .get();
+      expect(appRow).toBeDefined();
+      if (!appRow) return;
+
+      handle.db
+        .update(jobPostings)
+        .set({ keywordSpansJson: "[]" })
+        .where(eq(jobPostings.id, appRow.jobPostingId))
+        .run();
+
+      const createRes = await app.request("/api/evals/comparisons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stage: "tailor_resume",
+          applicationId: "app-notion-staff-pe",
+          blindMode: false,
+          contenders: [
+            { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" },
+            { provider: "claude", model: "claude-opus-5-5", thinkingLevel: "high" },
+          ],
+        }),
+      });
+      expect(createRes.status).toBe(202);
+      const created = EvalComparisonDetailSchema.parse((await createRes.json()).comparison);
+
+      await app.drainQueues();
+
+      const detailRes = await app.request(`/api/evals/comparisons/${created.id}`);
+      expect(detailRes.status).toBe(200);
+      const detail = EvalComparisonDetailSchema.parse((await detailRes.json()).comparison);
+      expect(detail.status).toBe("succeeded");
+      expect(detail.entries).toHaveLength(2);
+      expect(detail.entries.every((entry) => entry.status === "succeeded")).toBe(true);
+      expect(extractionCalls).toBe(1);
+
+      const postingAfter = handle.db
+        .select({ keywordSpansJson: jobPostings.keywordSpansJson })
+        .from(jobPostings)
+        .where(eq(jobPostings.id, appRow.jobPostingId))
+        .get();
+      expect(postingAfter?.keywordSpansJson).toBe("[]");
     } finally {
       handle.close();
     }
