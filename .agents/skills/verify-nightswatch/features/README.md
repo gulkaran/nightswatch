@@ -39,6 +39,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [macOS desktop](./desktop.md) covers Remote token auth, packaged Local, Dock attention, notifications and sidebar updates.
+- [iOS app](./ios.md) covers ad-hoc Simulator builds, Keychain pairing, Discover and Undo persistence, automatic and assisted board guards, native tabs, appearance switching, and device revocation with `scripts/ios-live.mjs`.
 - [Linq, Raven and notifications](./linq.md) covers iMessage setup, contact download, private pairing, assistant routing and prompts, preferences and Gmail alert history.
 - [Gmail recruiting feed](./gmail.md) covers selective IMAP sync, linked emails, stage updates, review and dismissal with a local mailbox.
 - [Mission Control](./mission-control.md) covers daemon pause and resume, live SSE updates, sidebar navigation, and onboarding state.

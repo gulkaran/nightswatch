@@ -94,6 +94,26 @@ Use [the desktop recipe](features/desktop.md) on a Mac with Chrome. Run this blo
 
 Report native banner delivery separately from the simulated click. The update check simulates release events and install handoff.
 
+### iOS app
+
+Use [the iOS recipe](features/ios.md) on a Mac with Xcode Simulator and Maestro. Run this block in a subshell after the workspace build. It starts a fresh token-protected `manual-review` seed and signs the Simulator build ad-hoc without a paid Apple Developer account. It then pairs over a one-time code and verifies Discover, Paste job URL, Dismiss and Undo persistence, automatic and assisted board guards, tabs, appearance switching, and device revocation.
+
+```bash
+(
+  set -e
+  S=.agents/skills/verify-nightswatch/scripts
+  RUN_DIR="$(mktemp -d)"
+  EVIDENCE_DIR="$PWD/artifacts/ios-$(date +%s)"
+  node "$S/control-nightswatch.mjs" launch --scenario manual-review --auth-mode token \
+    --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"
+  trap 'node "$S/control-nightswatch.mjs" stop --run-dir "$RUN_DIR"' EXIT
+  node "$S/control-nightswatch.mjs" doctor --run-dir "$RUN_DIR" > "$EVIDENCE_DIR/doctor.json"
+  node "$S/ios-live.mjs" "$RUN_DIR" "$EVIDENCE_DIR/ios"
+)
+```
+
+Pass `--skip-build` to reuse a cached `Nightswatch.app` when native dependencies have not changed, or `--rebuild` to force a fresh build.
+
 ### Local Playwright drivers
 
 Use the installed server dependency from the repository root:
@@ -209,6 +229,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `PUT $BASE_URL/api/connections/secrets/logo_dev` saves or clears (`{"value":null}`) the logo.dev key, empties the logo cache, and returns only `connectionSecrets` booleans. `GET $BASE_URL/api/settings` reports the same booleans.
 - `POST $BASE_URL/api/connections/extensions/pairing-code` issues a 10-minute one-time pairing code (HTTP `201`). `GET $BASE_URL/api/connections/extensions` lists paired browsers without their tokens, and `DELETE $BASE_URL/api/connections/extensions/<id>` revokes one.
 - `/api/extension/*` is the browser extension's engine API: `pair`, `status`, `match`, `applications/<id>/resolve-profile`, `applications/<id>/draft`, `applications/<id>/fields/<fieldKey>/revise` and `.../chat`, `applications/<id>/resume.pdf`, and `applications/<id>/submitted`. Every route but `pair` needs `Authorization: Bearer <extension token>` in every auth mode. Any `Origin` other than `chrome-extension://<id>` gets HTTP `403`. See `./features/extension-api.md`.
+- `POST /api/connections/mobile/pairing-code` issues a 10-minute one-time iOS pairing code (HTTP `201`). `GET /api/connections/mobile` lists paired mobile devices without their tokens, and `DELETE /api/connections/mobile/<id>` revokes one. `POST /api/mobile/pair` trades the code for a bearer token (`nwm_...`, HTTP `201`), and `GET /api/mobile/status` checks a paired mobile token. `GET /api/health` includes `mobileApiVersion`. See `./features/ios.md`.
 - `GET $BASE_URL/api/logos/<domain>` serves a company logo from logo.dev, Hunter, or the site favicon, returns HTTP `404` with `Cache-Control: private, max-age=300` on remembered misses (`no-store` on unreachable or stale `?v=`), and HTTP `400` for an unsafe domain.
 - `POST $BASE_URL/api/jobs/ingest-url` ingests a single posting URL from any source in `SOURCE_REGISTRY`, runs deterministic filtering, emits `application.updated`, and returns HTTP `400` for unsupported URLs.
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
