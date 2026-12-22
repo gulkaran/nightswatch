@@ -15,6 +15,7 @@ Run all commands from the repository root using `pnpm` 12.26.0 on Node 24.
 - `pnpm run build` compiles `@nightswatch/shared`, `@nightswatch/form-driver` (with its browser bundle), `@nightswatch/web`, `@nightswatch/server`, and `@nightswatch/extension` in dependency order. The unpacked Chrome extension lands in `apps/extension/dist`.
 - `pnpm run release -- <X.Y.Z|patch|minor|major> [--dry-run] [--allow-branch]` verifies a clean main checkout and pushes an annotated tag to publish the macOS release. Bumps use the highest stable local or origin tag, starting at 0.0.0. A dry run defaults to patch and prints the commands without running them. Use `--allow-branch` to override the main branch check.
 - `pnpm run dev` starts the Hono backend and Vite frontend in parallel for local development.
+- `pnpm --filter @nightswatch/mobile run ios` builds and launches the Expo iOS app on the iOS Simulator.
 - `pnpm run boards:harvest -- [greenhouse|ashby|lever ...] [--apply] [--limit <n>]` discovers boards on Common Crawl and probes each new one. Without `--apply` it is a dry run that writes no boards.
 - `pnpm run experience:audit -- [--db <path>] [--ceiling <years>] [--samples <n>] [--seed <n>]` opens SQLite read-only and prints how many open postings state a required years of experience, their distribution, how many the ceiling would skip, and evidence samples per bucket.
 - `pnpm run submit:dry-run -- <applicationId>` runs the Submit Runner on one application in headless Chrome up to the submit click, with every write refused, and prints the gate result and any CAPTCHA or sign-in it saw.
@@ -32,6 +33,7 @@ Keep the backend and frontend strictly separated across workspace packages.
 - Put every shared Zod schema, API payload, SSE event type, and domain helper in `packages/shared`.
 - Never import from `apps/server` or `@nightswatch/server` inside `apps/web`. Biome enforces this rule with `noRestrictedImports` in `biome.json`.
 - Keep `apps/extension` a thin client. It never imports `apps/server`, a database driver, or an AI SDK, and talks to the engine only over `/api/extension/*`. Biome enforces this with `noRestrictedImports`.
+- Keep `apps/mobile` a thin client. It never imports `apps/server`, a database driver, or an AI SDK, and talks to the engine only over HTTP and SSE using `@nightswatch/shared`. Biome enforces this with `noRestrictedImports`.
 - Keep `packages/form-driver` DOM-only. Its source never imports Playwright, an extension API, Node built-ins, or `apps/server`. Biome enforces this with `noRestrictedImports`, and its tsconfig loads no Node types.
 - Communicate between `apps/web` and `apps/server` only over HTTP endpoints and the SSE stream.
 

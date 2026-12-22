@@ -60,6 +60,15 @@ After you press Submit, the extension watches for a confirmation page or a visib
 
 The extension never presses the employer's submit button. **Automation > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
 
+## iOS app
+
+The Nightswatch iOS app (`apps/mobile`) connects to your Nightswatch server over HTTP and SSE with native Liquid Glass navigation. It holds no database and runs no AI.
+
+1. In Nightswatch on desktop, open **Automation > Connections > iOS app** and press **Pair iOS app**. Nightswatch shows a QR code, the server address, and a one-time code that expires after 10 minutes.
+2. On iPhone, scan the QR code under **Scan QR** or type the server address and code under **Enter Code**, then press **Pair device**. Paired tokens live in the iOS Keychain, and **Automation > Connections > iOS app** lists each device with **Revoke**.
+
+From the iOS app you can browse **Discover**, paste a job URL, scan boards, prepare findings, and dismiss postings with an 8-second **Undo** bar. **Applications** groups tracked roles into **Needs Action**, **Working**, and **Submitted**. Opening an application shows **Posting**, **Resume** (tailored PDF preview, diff, and Resume Composer), and **Answers** (typed field editors). Ready automatic API boards offer **Submit Application**. Assisted boards display **Finish on desktop** with **Open posting** and never offer mobile submit or autofill. **Gmail** shows recruiting emails and review actions, and **Settings** controls **Background work**, **Auto Prepare**, **Auto Submit**, appearance, and saved servers. Native push notifications are deferred.
+
 ## Onboarding
 
 First-run onboarding collects only the setup required to start discovering jobs.
@@ -144,7 +153,7 @@ Settings saves edits automatically. Connection credentials save when you leave t
 - **Providers** manages subscription CLIs (`codex`, `claude`, and `agy` OAuth) behind one provider interface. It displays install status, sign-in status, exact login commands, and health checks. Token, run, and cost figures live on **Usage**. API keys and Ollama are excluded from the initial build.
 - **Model routing**, on the Providers page, assigns a provider, model, and reasoning effort to `extract_keywords`, `tailor_resume`, `draft_answers`, the two onboarding stages, and Raven (`assistant`).
 - Expanding a stage under **Model routing** opens its system prompt in a Markdown editor, with a reset-to-default action.
-- **Connections** manages Gmail IMAP, Linq iMessage, the browser extension, company logos, and job boards, in that order, with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** saves or clears a logo.dev publishable key. Without one, logos come from the free Hunter API. Saving, replacing, or clearing the key refreshes visible provider logos immediately. Other logos load on demand. Nightswatch never shows a saved key again. **Browser extension** issues pairing codes and lists paired browsers with **Revoke**.
+- **Connections** manages Gmail IMAP, Linq iMessage, the browser extension, the iOS app, company logos, and job boards, in that order, with sync status and reconnect controls. **Job boards** shows active, cooling down, paused, and retired counts per source and the latest harvest. It adds a board by URL or token, searches the catalog to pause, resume, retire, or restore a board, and starts a harvest. Gmail IMAP provides the recruiting feed, automatic stage updates, and verification-code lookup. Linq iMessage delivers blocker notifications and two-way status questions. **Company logos** saves or clears a logo.dev publishable key. Without one, logos come from the free Hunter API. Saving, replacing, or clearing the key refreshes visible provider logos immediately. Other logos load on demand. Nightswatch never shows a saved key again. **Browser extension** issues pairing codes and lists paired browsers with **Revoke**.
 - **Schedules & Night Mode** stores recurring work windows and one-time sessions, each with a name, days or a date, a start time, an end time, and a time zone. No server code reads the windows yet.
 
 ## Build order
