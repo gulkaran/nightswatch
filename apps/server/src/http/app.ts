@@ -29,10 +29,16 @@ import {
   LinqPairingCodeResponseSchema,
   LinqSendTestResponseSchema,
   LinqTestResponseSchema,
+  MOBILE_API_VERSION,
+  MobilePairingCodeSchema,
+  MobileStatusResponseSchema,
   OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
   type OpenFindingResponse,
+  PairMobileRequestSchema,
+  PairMobileResponseSchema,
   PairedExtensionsResponseSchema,
+  PairedMobileDevicesResponseSchema,
   PostingDismissalSchema,
   PrepareCompanyRequestSchema,
   PrepareCompanyResponseSchema,
@@ -133,6 +139,14 @@ import { type JobQueue, createJobQueue } from "../jobs/queue.js";
 import { createLinqService } from "../linq/service.js";
 import { ravenVCard } from "../linq/vcard.js";
 import { LogoDomainSchema, createLogoService } from "../logos/index.js";
+import {
+  authenticateMobileDevice,
+  createMobilePairingCode,
+  listPairedMobileDevices,
+  pairMobileDevice,
+  pairedMobileDeviceForToken,
+  revokeMobileDevice,
+} from "../mobile/pairing.js";
 import { createNotificationService, recentNotifications } from "../notifications/service.js";
 import { createOnboardingAgentsManager, type readResearchPage } from "../onboarding/index.js";
 import { discoveryRulesEqual } from "../pipeline/filter.js";
@@ -209,7 +223,7 @@ import {
 import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { readPlans } from "../usage/plans.js";
 import { usageReport } from "../usage/report.js";
-import { createAuthMiddleware, handleAuthLogin } from "./auth.js";
+import { createAuthMiddleware, extractBearerToken, handleAuthLogin } from "./auth.js";
 import { mountEvalsApi } from "./evals.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
@@ -593,7 +607,12 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     c.res = new Response(compressed, { status: res.status, headers });
   });
 
-  app.use("/api/*", createAuthMiddleware(config.auth));
+  app.use(
+    "/api/*",
+    createAuthMiddleware(config.auth, {
+      authenticateMobile: (token) => authenticateMobileDevice(db, token),
+    }),
+  );
   mountExtensionApi(app, { db, config, prepareDeps });
   mountEvalsApi(app, {
     db,
@@ -616,6 +635,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       schemaVersion: getSchemaVersion(sqlite),
       uptimeSeconds: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
       revealFiles: revealsFiles(c),
+      mobileApiVersion: MOBILE_API_VERSION,
     });
     return c.json(payload, 200);
   });
@@ -1854,6 +1874,66 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     }
     return c.json(
       PairedExtensionsResponseSchema.parse({ extensions: listPairedExtensions(db) }),
+      200,
+    );
+  });
+
+  app.post("/api/mobile/pair", async (c) => {
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = PairMobileRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid pairing payload", issues: parsed.error.issues }, 400);
+    }
+    const paired = pairMobileDevice(db, parsed.data);
+    if (!paired) {
+      return c.json({ error: "This pairing code is wrong, used, or expired" }, 401);
+    }
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      PairMobileResponseSchema.parse({ ...paired, engineUrl: directEngineUrl(c, config) }),
+      201,
+    );
+  });
+
+  app.get("/api/mobile/status", (c) => {
+    const token = extractBearerToken(c.req.header("Authorization"));
+    const device = token ? pairedMobileDeviceForToken(db, token) : null;
+    if (!device) {
+      return c.json({ error: "This mobile token isn't paired" }, 401);
+    }
+    return c.json(
+      MobileStatusResponseSchema.parse({ device, engineUrl: directEngineUrl(c, config) }),
+      200,
+    );
+  });
+
+  app.get("/api/connections/mobile", (c) => {
+    return c.json(
+      PairedMobileDevicesResponseSchema.parse({ devices: listPairedMobileDevices(db) }),
+      200,
+    );
+  });
+
+  app.post("/api/connections/mobile/pairing-code", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json(
+      MobilePairingCodeSchema.parse({
+        ...createMobilePairingCode(db),
+        engineUrl: directEngineUrl(c, config),
+      }),
+      201,
+    );
+  });
+
+  app.delete("/api/connections/mobile/:id", (c) => {
+    if (!revokeMobileDevice(db, c.req.param("id"))) {
+      return c.json({ error: "Paired mobile device not found" }, 404);
+    }
+    return c.json(
+      PairedMobileDevicesResponseSchema.parse({ devices: listPairedMobileDevices(db) }),
       200,
     );
   });

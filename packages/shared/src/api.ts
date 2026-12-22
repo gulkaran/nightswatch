@@ -142,6 +142,7 @@ export const HealthResponseSchema = z.object({
   uptimeSeconds: z.number().nonnegative(),
   /** Whether this request comes from the server's own Mac, so it can show resume files in Finder. */
   revealFiles: z.boolean(),
+  mobileApiVersion: z.number().int().positive(),
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
