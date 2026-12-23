@@ -31,9 +31,23 @@ import {
   waitUntil,
 } from "./dom.js";
 import { type Widget, type WidgetKind, buttonLabel } from "./extract.js";
-import { isOpen, listboxOf, optionText, optionsOf, shownLabels, watchPopup } from "./popup.js";
+import {
+  isOpen,
+  listboxOf,
+  optionText,
+  optionsOf,
+  shownLabels,
+  unwatchPopup,
+  watchPopup,
+} from "./popup.js";
 import { fileAdapter } from "./uploads.js";
-import { answersMatch, labelsFor, nationalPhoneDigits, valueFromLabels } from "./values.js";
+import {
+  answersMatch,
+  labelsFor,
+  nationalPhoneDigits,
+  promptLabelScore,
+  valueFromLabels,
+} from "./values.js";
 
 export interface Timing {
   /** How often a widget is re-read while waiting on it. */
@@ -96,7 +110,9 @@ export function accepts(widget: Widget, field: FormField): boolean {
   )
     return /\b(city|location|country|school|university)\b/i.test(field.label);
   if (field.kind === "multi_choice") {
-    return widget.kind === "checkbox_group" || widget.kind === "combobox";
+    return (
+      widget.kind === "checkbox_group" || widget.kind === "combobox" || widget.kind === "prompt"
+    );
   }
   if (widget.kind === "checkbox_group") {
     // A lone checkbox is a yes or no; several are a multi-choice.
@@ -163,19 +179,21 @@ function chooseOptions<T>(
 }
 
 function adjacentPlusOne(input: HTMLInputElement): boolean {
-  // The picker and number can each have their own wrapper.
-  for (const node of [input, input.parentElement]) {
-    if (!node || node.matches("form")) break;
+  let node: HTMLElement | null = input;
+  for (let depth = 0; depth < 4 && node; depth += 1, node = node.parentElement) {
+    if (node.matches('form, main, body, [data-automation-id^="applyFlow"]')) break;
     for (const sibling of [node.previousElementSibling, node.nextElementSibling]) {
       if (!sibling || !isRendered(sibling)) continue;
-      const selector = 'select, [role="combobox"]';
+      const selector = 'select, [role="combobox"], [data-automation-id="selectedItem"]';
       const picker = sibling.matches(selector) ? sibling : sibling.querySelector(selector);
       const text =
         picker && isSelect(picker)
           ? picker.selectedOptions[0]?.label
           : picker && isInput(picker)
             ? shownLabels(picker).join(" ")
-            : sibling.textContent;
+            : picker
+              ? picker.textContent
+              : sibling.textContent;
       if (text && /\+1\b/.test(text)) return true;
     }
   }
@@ -750,6 +768,7 @@ export async function listOptions(
   } finally {
     await actuator.press(button, "Escape");
     await waitUntil(() => optionsOf(button).length === 0, probe);
+    unwatchPopup(button);
   }
 }
 
@@ -786,6 +805,34 @@ function listButtonAdapter(
   };
 }
 
+function bestPromptMatch(
+  options: readonly HTMLElement[],
+  wanted: readonly string[],
+): HTMLElement | null {
+  for (const label of wanted) {
+    let best: HTMLElement | null = null;
+    let bestScore = 0;
+    let ambiguous = false;
+    for (const option of options) {
+      const score = promptLabelScore(label, optionText(option));
+      if (score > bestScore) {
+        bestScore = score;
+        best = option;
+        ambiguous = false;
+      } else if (
+        score > 0 &&
+        score === bestScore &&
+        best &&
+        normalizeLabel(optionText(best)) !== normalizeLabel(optionText(option))
+      ) {
+        ambiguous = true;
+      }
+    }
+    if (best && !ambiguous) return best;
+  }
+  return null;
+}
+
 /**
  * A search box that lists matches on Enter and keeps each pick as a chip. Only the chips count as
  * the answer: text left in the box is a search nobody committed.
@@ -810,43 +857,120 @@ function promptAdapter(
   };
   const signature = () => matches().map(optionText).join("|");
 
+  const searchAndPick = async (
+    queryText: string,
+    wanted: readonly string[],
+    actuator: Actuator,
+    waitTimeoutMs: number,
+  ): Promise<{ picked: boolean; offered: FieldOption[] }> => {
+    const beforeCount = chips().length;
+    if (input.value) {
+      await actuator.setValue(input, "");
+    }
+    input.focus();
+    await actuator.setValue(input, queryText);
+    await actuator.press(input, "Enter");
+    const stepTiming = { ...timing, timeoutMs: waitTimeoutMs };
+    await waitUntil(() => chips().length > beforeCount || matches().length > 0, stepTiming);
+    if (chips().length > beforeCount) {
+      return { picked: true, offered: [] };
+    }
+    const deadline = Date.now() + waitTimeoutMs;
+    for (let last = signature(); Date.now() < deadline; ) {
+      await sleep(timing.quietMs);
+      const now = signature();
+      if (now === last) {
+        break;
+      }
+      last = now;
+    }
+    const current = matches();
+    const chosen = bestPromptMatch(current, wanted);
+    if (!chosen) {
+      const labels = current.map(optionText).filter(Boolean);
+      const unique = [...new Set(labels)].map((label) => ({ id: label, label }));
+      return { picked: false, offered: unique };
+    }
+    await actuator.click(chosen);
+    const landed = await waitUntil(() => chips().length > beforeCount, timing);
+    return { picked: landed, offered: [] };
+  };
+
+  const dismiss = async (actuator: Actuator) => {
+    if (input.value) {
+      await actuator.setValue(input, "");
+    }
+    await actuator.press(input, "Escape");
+    input.blur();
+    if (input.ownerDocument.body) {
+      const MouseCtor = input.ownerDocument.defaultView?.MouseEvent ?? MouseEvent;
+      input.ownerDocument.body.dispatchEvent(new MouseCtor("mousedown", { bubbles: true }));
+      input.ownerDocument.body.click();
+    }
+  };
+
   return {
     read,
     async write(value, actuator) {
       if (answersMatch(value, read(), field)) {
         return OK;
       }
+      if (field.kind === "multi_choice" && value.kind === "search_choice") {
+        const perItemTimeout = Math.min(timing.timeoutMs, 2000);
+        for (const term of value.accept) {
+          if (chips().some((chip) => promptLabelScore(term, chip) > 0)) {
+            continue;
+          }
+          await searchAndPick(term, [term], actuator, perItemTimeout);
+        }
+        await dismiss(actuator);
+        return answersMatch(value, read(), field)
+          ? OK
+          : cannot(`Searching offered none of ${JSON.stringify(value.accept)}`);
+      }
       const held = chips();
       if (held.length > 0) {
         // Never replace what someone picked.
         return cannot(`The field already holds "${held.join(", ")}"`);
       }
-      const query = value.kind === "search_choice" ? value.query : labelsFor(field, value)?.[0];
-      if (!query) {
+      const queries =
+        value.kind === "search_choice"
+          ? [
+              ...new Set([
+                value.query,
+                ...value.accept,
+                ...(value.fallbackOptionLabel ? [value.fallbackOptionLabel] : []),
+              ]),
+            ]
+          : (labelsFor(field, value) ?? []);
+      if (queries.length === 0) {
         return cannot(`The field has no options for a ${value.kind} answer`);
       }
-      await actuator.setValue(input, query);
-      await actuator.press(input, "Enter");
-      await waitUntil(() => matches().length > 0, timing);
-      // The list fills in as results land: wait for it to hold still.
-      const deadline = Date.now() + timing.timeoutMs;
-      for (let last = signature(); Date.now() < deadline; ) {
-        await sleep(timing.quietMs);
-        const now = signature();
-        if (now === last) {
-          break;
+      const wanted =
+        value.kind === "search_choice"
+          ? value.fallbackOptionLabel
+            ? [...value.accept, value.fallbackOptionLabel]
+            : value.accept
+          : queries;
+      let lastOffered: FieldOption[] = [];
+      for (const queryText of queries) {
+        const result = await searchAndPick(queryText, wanted, actuator, timing.timeoutMs);
+        if (result.picked) {
+          if (matches().length > 0) {
+            await dismiss(actuator);
+          }
+          return OK;
         }
-        last = now;
+        if (result.offered.length > 0) {
+          lastOffered = result.offered;
+        }
       }
-      const chosen = chooseOptions(field, value, matches(), optionText);
-      if (typeof chosen === "string") {
-        await actuator.setValue(input, "");
-        await actuator.press(input, "Escape");
-        return cannot(chosen);
-      }
-      await actuator.click(chosen[0] as HTMLElement);
-      await waitUntil(() => answersMatch(value, read(), field), timing);
-      return OK;
+      await dismiss(actuator);
+      return {
+        ok: false,
+        offered: lastOffered,
+        reason: `Searching "${queries[0]}" offered none of ${JSON.stringify(wanted)}`,
+      };
     },
   };
 }

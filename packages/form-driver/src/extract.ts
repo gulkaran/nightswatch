@@ -55,7 +55,13 @@ export type Widget =
   | { kind: "button_group"; buttons: HTMLElement[] }
   | { kind: "yes_no_buttons"; yes: HTMLElement; no: HTMLElement }
   | { kind: "list_button"; button: HTMLElement; layout: ListButtonLayout }
-  | { kind: "prompt"; input: HTMLInputElement; field: Element; layout: PromptLayout };
+  | {
+      kind: "prompt";
+      input: HTMLInputElement;
+      field: Element;
+      layout: PromptLayout;
+      multi?: boolean;
+    };
 export type WidgetKind = Widget["kind"];
 
 /** One field the live page renders: its schema as the page shows it, and the widget behind it. */
@@ -596,9 +602,13 @@ function fieldFor(
     case "yes_no_buttons":
       return { ...base, kind: "boolean", options: null };
     case "list_button":
-    case "prompt":
-      // Neither lists its options until it is opened or searched.
       return { ...base, kind: "single_choice", options: { mode: "search" } };
+    case "prompt":
+      return {
+        ...base,
+        kind: widget.multi ? "multi_choice" : "single_choice",
+        options: { mode: "search" },
+      };
     default: {
       const _exhaustive: never = widget;
       return _exhaustive;
@@ -930,7 +940,12 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
           claimed.add(inner);
         }
         const field = closestDeep(container, prompt.field) ?? container;
-        add(keyOf(input, root, layout), { kind: "prompt", input, field, layout: prompt }, [input]);
+        const promptKey = keyOf(input, root, layout);
+        const promptLabelText = ownLabel(input)?.text ?? "";
+        const multi =
+          (promptKey !== null && /\bskills\b/i.test(promptKey)) ||
+          /\b(?:add )?skills\b/i.test(promptLabelText);
+        add(promptKey, { kind: "prompt", input, field, layout: prompt, multi }, [input]);
       }
     }
     if (layout.listButton) {

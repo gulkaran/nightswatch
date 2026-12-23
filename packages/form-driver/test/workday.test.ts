@@ -546,6 +546,26 @@ describe("Workday phone national digits and multi-select prompts", () => {
     const dom = loadRealWorkday();
     nextStep(dom);
 
+    const rect = (top: number) => ({
+      x: 100,
+      y: top,
+      top,
+      bottom: top + 36,
+      left: 100,
+      right: 360,
+      width: 260,
+      height: 36,
+      toJSON: () => ({}),
+    });
+    const phoneTypeBtn = dom.window.document.getElementById("phoneNumber--phoneType");
+    const regionBtn = dom.window.document.getElementById("address--countryRegion");
+    const chipList = dom.window.document.querySelector(
+      '[data-automation-id="formField-countryPhoneCode"] [data-automation-id="selectedItemList"]',
+    );
+    if (regionBtn) regionBtn.getBoundingClientRect = () => rect(100);
+    if (phoneTypeBtn) phoneTypeBtn.getBoundingClientRect = () => rect(145);
+    if (chipList) chipList.getBoundingClientRect = () => rect(190);
+
     const report = await fill({
       doc: dom.window.document,
       layout: WORKDAY,
@@ -567,6 +587,12 @@ describe("Workday phone national digits and multi-select prompts", () => {
               },
             ];
           }
+          if (gap.key === "address--countryRegion") {
+            return [{ key: gap.key, answer: ready({ kind: "choice", optionIds: ["Ontario"] }) }];
+          }
+          if (gap.key === "phoneNumber--phoneType") {
+            return [{ key: gap.key, answer: ready({ kind: "choice", optionIds: ["Mobile"] }) }];
+          }
           if (gap.key === "phoneNumber--phoneNumber") {
             return [{ key: gap.key, answer: ready({ kind: "text", text: "+16475128096" }) }];
           }
@@ -580,6 +606,14 @@ describe("Workday phone national digits and multi-select prompts", () => {
     expect(reported(report, "phoneNumber--phoneNumber")).toMatchObject({
       status: "verified",
       observed: { kind: "text", text: "6475128096" },
+    });
+    expect(reported(report, "address--countryRegion")).toMatchObject({
+      status: "verified",
+      observed: { kind: "choice", optionIds: ["Ontario"] },
+    });
+    expect(reported(report, "phoneNumber--phoneType")).toMatchObject({
+      status: "verified",
+      observed: { kind: "choice", optionIds: ["Mobile"] },
     });
     expect(reported(report, "source--source")).toMatchObject({
       status: "verified",

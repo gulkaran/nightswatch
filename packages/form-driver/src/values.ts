@@ -62,7 +62,9 @@ export function valueFromLabels(field: FormField, shown: readonly string[]): Ans
   }
   if (field.options.mode === "search") {
     const [label] = shown as [string];
-    return { kind: "search_choice", query: label, accept: [label] };
+    return field.kind === "multi_choice"
+      ? { kind: "search_choice", query: label, accept: [...shown] }
+      : { kind: "search_choice", query: label, accept: [label] };
   }
   const options = field.options.options;
   const ids: string[] = [];
@@ -84,6 +86,15 @@ export function nationalPhoneDigits(field: FormField, text: string): string | nu
   )
     return null;
   return parsePhoneForRegion(text, "US")?.e164.slice(2) ?? null;
+}
+
+export function promptLabelScore(wanted: string, candidate: string): number {
+  const direct = placeScore(wanted, candidate);
+  if (direct > 0) return direct;
+  const a = normalizeLabel(wanted);
+  const b = normalizeLabel(candidate.replace(/\s*\([^)]*\)\s*/g, " "));
+  if (a && b && a === b) return 4;
+  return 0;
 }
 
 /**
@@ -121,10 +132,18 @@ export function answersMatch(
     case "search_choice": {
       if (observed.kind !== "search_choice") return false;
       const { accept, fallbackOptionLabel: fallback } = expected;
+      if (field?.kind === "multi_choice") {
+        return (
+          observed.accept.length > 0 &&
+          observed.accept.every((picked) =>
+            accept.some((label) => promptLabelScore(label, picked) > 0),
+          )
+        );
+      }
       const picked = observed.accept[0] ?? "";
       return (
-        accept.some((label) => placeScore(label, picked) > 0) ||
-        (!!fallback && placeScore(fallback, picked) > 0)
+        accept.some((label) => promptLabelScore(label, picked) > 0) ||
+        (!!fallback && promptLabelScore(fallback, picked) > 0)
       );
     }
     case "boolean":
