@@ -37,6 +37,7 @@ function show() {
   hide();
   panel = document.createElement("iframe");
   panel.title = "Nightswatch";
+  panel.allow = "clipboard-write";
   key = crypto.randomUUID();
   panel.src = chrome.runtime.getURL(`sidepanel.html#${key}`);
   root.append(panel);

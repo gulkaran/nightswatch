@@ -1,9 +1,11 @@
 import {
   type ExtensionApplication,
   type ExtensionProfile,
+  type ExtensionProfileSnapshot,
   type FillReport,
   type MatchedPosting,
   type PrepareJobStatus,
+  type ResumeDocument,
   formatLocationPill,
   formatRelativeTime,
   isApplicationReadOnly,
@@ -24,6 +26,7 @@ import {
   type Connection,
   EngineError,
   companyLogo,
+  fetchProfile,
   matchTab,
   preparePosting,
   resumePdf,
@@ -41,6 +44,7 @@ import {
   errorText,
   tellExtension,
 } from "./lib/messages.js";
+import { renderProfileTab, tabIcon } from "./lib/profile-view.js";
 import { missingFields, resumeAttached } from "./lib/reports.js";
 
 const CONNECTION_POLL_MS = 5_000;
@@ -58,6 +62,7 @@ interface PreparedView {
   posting: MatchedPosting;
   application: ExtensionApplication;
   profile: ExtensionProfile | null;
+  resume: ResumeDocument | null;
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
   attempted: Set<string>;
@@ -66,9 +71,19 @@ interface PreparedView {
   confirmingSubmit: boolean;
 }
 
+interface SubmittedView {
+  kind: "submitted";
+  applicationId: string;
+  posting: MatchedPosting;
+  profile: ExtensionProfile | null;
+  resume: ResumeDocument | null;
+  unsubmitting?: boolean;
+  error?: string;
+}
+
 type View =
   | { kind: "loading" }
-  | { kind: "submitted"; posting: MatchedPosting }
+  | SubmittedView
   | { kind: "connection"; state: ConnectionState }
   | { kind: "closed" }
   | { kind: "not_web" }
@@ -82,6 +97,8 @@ type View =
   | { kind: "error"; text: string }
   | PreparedView;
 
+type PanelTab = "autofill" | "profile";
+
 GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("pdf.worker.mjs");
 
 const root = document.getElementById("app") as HTMLElement;
@@ -89,6 +106,12 @@ let tabId = 0;
 let stored: StoredConnection = { engineUrl: "", pairing: null };
 
 let view: View = { kind: "loading" };
+let activeTab: PanelTab = "autofill";
+let profileSnapshot: {
+  status: "idle" | "loading" | "loaded" | "error";
+  data: ExtensionProfileSnapshot | null;
+  error?: string;
+} = { status: "idle", data: null };
 let resumeCache: {
   applicationId: string;
   file: WireFile;
@@ -127,6 +150,30 @@ function connection(): Connection {
     throw new Error("Pair the extension first");
   }
   return paired;
+}
+
+async function ensureProfileSnapshot(force = false): Promise<void> {
+  if (!force && (profileSnapshot.status === "loading" || profileSnapshot.status === "loaded")) {
+    return;
+  }
+  profileSnapshot = { status: "loading", data: profileSnapshot.data };
+  render();
+  try {
+    const data = await fetchProfile(connection());
+    profileSnapshot = { status: "loaded", data };
+  } catch (error) {
+    profileSnapshot = { status: "error", data: null, error: errorText(error) };
+  }
+  render();
+}
+
+function selectTab(next: PanelTab): void {
+  if (activeTab === next) return;
+  activeTab = next;
+  if (next === "profile" && view.kind !== "prepared" && view.kind !== "submitted") {
+    void ensureProfileSnapshot();
+  }
+  render();
 }
 
 function openInApp(path: string): void {
@@ -291,7 +338,13 @@ async function rematch(): Promise<void> {
       return;
     case "prepared": {
       if (isApplicationReadOnly(result.application.status)) {
-        setView({ kind: "submitted", posting: result.posting });
+        setView({
+          kind: "submitted",
+          applicationId: result.application.id,
+          posting: result.posting,
+          profile: result.profile,
+          resume: result.resume,
+        });
         return;
       }
       const same = prepared()?.application.id === result.application.id ? prepared() : null;
@@ -300,6 +353,7 @@ async function rematch(): Promise<void> {
         posting: result.posting,
         application: result.application,
         profile: result.profile,
+        resume: result.resume,
         tab: same?.tab ?? null,
         attempted: same?.attempted ?? new Set(),
         busy: same?.busy ?? null,
@@ -417,10 +471,29 @@ async function markAsSubmitted(): Promise<void> {
   try {
     const { tabUrl } = await askWorker({ kind: "tab.urls", tabId });
     await askWorker({ kind: "tab.submit", tabId, applicationId, confirmationUrl: tabUrl });
-    if (prepared()?.application.id === applicationId)
-      setView({ kind: "submitted", posting: current.posting });
+    if (prepared()?.application.id === applicationId) {
+      setView({
+        kind: "submitted",
+        applicationId,
+        posting: current.posting,
+        profile: current.profile,
+        resume: current.resume,
+      });
+    }
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
+  }
+}
+
+async function markAsNotSubmitted(current: SubmittedView): Promise<void> {
+  setView({ ...current, unsubmitting: true, error: undefined });
+  try {
+    await askWorker({ kind: "tab.unsubmit", tabId, applicationId: current.applicationId });
+    await rematch();
+  } catch (error) {
+    if (view.kind === "submitted" && view.applicationId === current.applicationId) {
+      setView({ ...current, unsubmitting: false, error: errorText(error) });
+    }
   }
 }
 
@@ -764,8 +837,69 @@ function renderPrepared(current: PreparedView): HTMLElement {
   );
 }
 
+function renderSubmitted(current: SubmittedView): HTMLElement {
+  return h(
+    "div",
+    {},
+    postingHeading(current.posting),
+    submittedStatus(),
+    current.error && paragraph(current.error, "notice notice--error"),
+    button(
+      current.unsubmitting ? "Reverting…" : "Mark as not submitted",
+      () => void markAsNotSubmitted(current),
+      { disabled: current.unsubmitting },
+    ),
+  );
+}
+
+function renderTabs(): HTMLElement {
+  const makeTab = (tab: PanelTab, label: string) =>
+    h(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        class: activeTab === tab ? "tab tab--active" : "tab",
+        "aria-selected": activeTab === tab ? "true" : "false",
+        onclick: () => selectTab(tab),
+      },
+      tabIcon(tab),
+      label,
+    );
+  return h(
+    "nav",
+    { class: "tabs", role: "tablist", "aria-label": "Extension views" },
+    makeTab("autofill", "Autofill"),
+    makeTab("profile", "Profile"),
+  );
+}
+
+function showTabs(): boolean {
+  return view.kind !== "loading" && view.kind !== "connection" && view.kind !== "closed";
+}
+
+function renderProfileBody(): HTMLElement {
+  if (view.kind === "prepared" || view.kind === "submitted") {
+    return renderProfileTab({
+      profile: view.profile,
+      resume: view.resume,
+    });
+  }
+  return renderProfileTab({
+    profile: profileSnapshot.data?.profile ?? null,
+    resume: profileSnapshot.data?.resume ?? null,
+    loading: profileSnapshot.status === "loading" || profileSnapshot.status === "idle",
+    error: profileSnapshot.status === "error" ? profileSnapshot.error : undefined,
+    onRetry: () => void ensureProfileSnapshot(true),
+  });
+}
+
 function render(): void {
+  const tabsVisible = showTabs();
   const body = (() => {
+    if (tabsVisible && activeTab === "profile") {
+      return renderProfileBody();
+    }
     switch (view.kind) {
       case "loading":
         return paragraph("Loading…", "text text--muted");
@@ -793,7 +927,7 @@ function render(): void {
           ),
         );
       case "submitted":
-        return h("div", {}, postingHeading(view.posting), submittedStatus());
+        return renderSubmitted(view);
       case "prepared":
         return renderPrepared(view);
       default: {
@@ -802,7 +936,8 @@ function render(): void {
       }
     }
   })();
-  root.replaceChildren(header(), h("main", { class: "main" }, reconnecting, body));
+  const top = h("div", { class: "chrome" }, header(), tabsVisible && renderTabs());
+  root.replaceChildren(top, h("main", { class: "main" }, reconnecting, body));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -870,7 +1005,10 @@ async function mount() {
   });
 
   onConnectionChanged((next) => {
-    if (next.pairing?.token !== stored.pairing?.token) setView({ kind: "loading" });
+    if (next.pairing?.token !== stored.pairing?.token) {
+      profileSnapshot = { status: "idle", data: null };
+      setView({ kind: "loading" });
+    }
     void refreshConnection();
   });
 

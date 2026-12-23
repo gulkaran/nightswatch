@@ -2,6 +2,8 @@ import {
   type ApplicationField,
   DraftPageFieldsResponseSchema,
   type ExtensionApplication,
+  type ExtensionProfileSnapshot,
+  ExtensionProfileSnapshotSchema,
   type ExtensionStatusResponse,
   ExtensionStatusResponseSchema,
   FieldChatResponseSchema,
@@ -17,6 +19,7 @@ import {
   ResolveProfileResponseSchema,
   type ReviseFieldRequest,
   ReviseFieldResponseSchema,
+  UnsubmitExtensionApplicationResponseSchema,
 } from "@nightswatch/shared";
 import type { TabUrls } from "./messages.js";
 
@@ -119,6 +122,13 @@ export function status(connection: Connection): Promise<ExtensionStatusResponse>
       signal: AbortSignal.timeout(5000),
     }),
     ExtensionStatusResponseSchema,
+  );
+}
+
+export function fetchProfile(connection: Connection): Promise<ExtensionProfileSnapshot> {
+  return json(
+    call(connection.engineUrl, "/api/extension/profile", { token: connection.token }),
+    ExtensionProfileSnapshotSchema,
   );
 }
 
@@ -230,6 +240,20 @@ export async function markSubmitted(
       body: { reports, confirmationUrl },
     }),
     MarkSubmittedResponseSchema,
+  );
+  return reply.application;
+}
+
+export async function unsubmitApplication(
+  connection: Connection,
+  applicationId: string,
+): Promise<ExtensionApplication> {
+  const reply = await json(
+    call(connection.engineUrl, `${applicationPath(applicationId)}/unsubmit`, {
+      token: connection.token,
+      method: "POST",
+    }),
+    UnsubmitExtensionApplicationResponseSchema,
   );
   return reply.application;
 }

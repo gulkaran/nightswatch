@@ -84,9 +84,21 @@ describe("submit intent", () => {
     expect(isSubmitIntent({ type: "click", target, isTrusted: false })).toBe(false);
   });
 
-  it("captures implicit form submission but excludes navigation and drafts", () => {
+  it("captures implicit form submission but excludes navigation, drafts, and sign-in actions", () => {
     expect(isSubmitIntent(new SubmitEvent("submit"))).toBe(true);
-    for (const label of ["Back", "Previous", "Cancel", "Save draft", "Next", "Save and Continue"]) {
+    for (const label of [
+      "Back",
+      "Previous",
+      "Cancel",
+      "Save draft",
+      "Next",
+      "Save and Continue",
+      "Sign In",
+      "Log in",
+      "Create Account",
+      "Sign Up",
+      "Verify",
+    ]) {
       const button = document.createElement("button");
       button.textContent = label;
       expect(isSubmitIntent(new SubmitEvent("submit", { submitter: button }))).toBe(false);
@@ -94,6 +106,13 @@ describe("submit intent", () => {
         false,
       );
     }
+  });
+
+  it("never confirms submission while a visible sign-in password form is rendered", () => {
+    const layout = layoutForSource("workday");
+    document.body.innerHTML =
+      '<div data-automation-id="signInContent"><form><input type="email"><input type="password"><button type="submit">Sign In</button></form><p>Thank you for applying!</p></div>';
+    expect(submissionConfirmed(document, layout, [])).toBe(false);
   });
 });
 
