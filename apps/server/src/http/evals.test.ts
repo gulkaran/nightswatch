@@ -214,12 +214,20 @@ describe("HTTP /api/evals/* endpoints", () => {
       expect(cmp1.winnerEntryId).toBeNull();
       expect(cmp1.entries[0]?.provider).toBeNull();
       expect(cmp1.entries[0]?.model).toBeNull();
+      expect(cmp1.entries[0]?.resumeScore).toBeNull();
+      expect(cmp1.entries[0]?.score?.checks.some((c) => c.id === "no_ai_buzzwords")).toBe(true);
 
       const cmp2Res = await app.request("/api/evals/comparisons/cmp-seed-002");
       expect(cmp2Res.status).toBe(200);
       const cmp2 = EvalComparisonDetailSchema.parse((await cmp2Res.json()).comparison);
       expect(cmp2.revealed).toBe(true);
       expect(cmp2.winnerModel).toBe("gemini-4-neon");
+      expect(cmp2.entries[0]?.resumeScore).not.toBeNull();
+      expect(cmp2.entries[1]?.resumeScore).not.toBeNull();
+      expect(cmp2.entries[0]?.resumeScore?.before).toBe(cmp2.entries[1]?.resumeScore?.before);
+      expect(cmp2.entries[0]?.score?.checks.some((c) => c.id === "no_ai_slop_buzzwords")).toBe(
+        false,
+      );
     } finally {
       handle.close();
     }
@@ -321,6 +329,8 @@ describe("HTTP /api/evals/* endpoints", () => {
       expect(detail.status).toBe("succeeded");
       expect(detail.revealed).toBe(false);
       expect(detail.entries[0]?.model).toBeNull();
+      expect(detail.entries[0]?.resumeScore).not.toBeNull();
+      expect(detail.entries[1]?.resumeScore).not.toBeNull();
 
       const entryId = detail.entries[0]?.id ?? "";
       expect(entryId).not.toBe("");
@@ -407,6 +417,7 @@ describe("HTTP /api/evals/* endpoints", () => {
         (await (await app.request(`/api/evals/comparisons/${fixtureCmp.id}`)).json()).comparison,
       );
       expect(fixtureDone.status).toBe("succeeded");
+      expect(fixtureDone.entries[0]?.resumeScore).toBeNull();
     } finally {
       handle.close();
     }
@@ -494,6 +505,48 @@ describe("HTTP /api/evals/* endpoints", () => {
         .where(eq(jobPostings.id, appRow.jobPostingId))
         .get();
       expect(postingAfter?.keywordSpansJson).toBe("[]");
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("computes resumeScore for application-backed tailor_resume dataset runs", async () => {
+    const { agenticRunner, validateFinalTex } = createTailorMock();
+    const { app, handle } = createEvalTestHarness({
+      scenario: "manual-review",
+      agenticRunner,
+      validateFinalTex,
+    });
+
+    try {
+      const createRes = await app.request("/api/evals/datasets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          stage: "tailor_resume",
+          source: "applications",
+          applicationIds: ["app-notion-staff-pe"],
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const dataset = EvalDatasetSummarySchema.parse((await createRes.json()).dataset);
+
+      const runRes = await app.request(`/api/evals/datasets/${dataset.id}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" }),
+      });
+      expect(runRes.status).toBe(202);
+      const startedRun = EvalRunSummarySchema.parse((await runRes.json()).run);
+
+      await app.drainQueues();
+
+      const detailRes = await app.request(`/api/evals/runs/${startedRun.id}`);
+      expect(detailRes.status).toBe(200);
+      const runDetail = EvalRunDetailResponseSchema.parse(await detailRes.json());
+      expect(runDetail.run.status).toBe("succeeded");
+      expect(runDetail.cases).toHaveLength(1);
+      expect(runDetail.cases[0]?.resumeScore).not.toBeNull();
     } finally {
       handle.close();
     }

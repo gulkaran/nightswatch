@@ -1,3 +1,4 @@
+import { ResumeScorePill } from "@/components/ResumeScorePill";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -164,6 +165,7 @@ function CaseRow({ result }: { result: EvalRunCaseDetail }) {
           {result.passed ? "Pass" : "Fail"}
         </Badge>
         <span className="min-w-0 flex-1 truncate font-medium">{result.caseLabel}</span>
+        {result.resumeScore ? <ResumeScorePill resumeScore={result.resumeScore} /> : null}
         {result.regressed ? <Badge variant="missing">Regressed</Badge> : null}
         <span className="tabular-nums">{formatScore(result.score?.overallScore ?? null)}</span>
         <ChevronDown

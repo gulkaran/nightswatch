@@ -225,6 +225,12 @@ const runDetail: EvalRunDetailResponse = {
         ],
         summaryMetrics: {},
       },
+      resumeScore: {
+        before: 62,
+        after: 74,
+        beforeBreakdown: { skills: 18, relevance: 14, title: 15, freshness: 15 },
+        afterBreakdown: { skills: 26, relevance: 18, title: 15, freshness: 15 },
+      },
       output: null,
       inputTokens: 2_500,
       cachedInputTokens: 1_000,
@@ -256,6 +262,7 @@ function entry(label: string, model: string | null): EvalComparisonEntry {
       checks: [],
       summaryMetrics: {},
     },
+    resumeScore: null,
     output: {
       stage: "extract_keywords",
       rawCount: 3,
@@ -540,6 +547,7 @@ it("lists runs and opens a run's per-case checks", async () => {
   expect(dialog.textContent).toContain("EVR-0005 · Resume tailoring suite");
   expect(dialog.textContent).toContain("4/5 passed · 1 violation · 1 regression");
   expect(dialog.textContent).toContain("Regressed");
+  expect(dialog.textContent).toContain("(+12)");
   expect(dialog.textContent).toContain("Fits one page");
   expect(dialog.textContent).toContain("Overflowed by 3 lines");
   expect(dialog.textContent).toContain("2.50K in · 1.00K cached · 600 out · $0.27");
@@ -620,4 +628,49 @@ it("sets a leaderboard model as the stage's default route", async () => {
     url: "/api/settings/model-routes/tailor_resume",
     body: { provider: "codex", model: "gpt-5.5", thinkingLevel: "medium" },
   });
+});
+
+it("shows the resume match score delta pill on tailor_resume Blind Arena contenders", async () => {
+  const tailorComparison: EvalComparisonDetail = {
+    ...maskedComparison,
+    id: "cmp-tailor",
+    code: "CMP-002",
+    stage: "tailor_resume",
+    targetLabel: "Uber · Software Engineer II - Backend",
+    entries: [
+      {
+        ...entry("A", null),
+        resumeScore: {
+          before: 68,
+          after: 84,
+          beforeBreakdown: { skills: 20, relevance: 13, title: 20, freshness: 15 },
+          afterBreakdown: { skills: 32, relevance: 17, title: 20, freshness: 15 },
+        },
+      },
+      {
+        ...entry("B", null),
+        resumeScore: {
+          before: 68,
+          after: 66,
+          beforeBreakdown: { skills: 20, relevance: 13, title: 20, freshness: 15 },
+          afterBreakdown: { skills: 20, relevance: 11, title: 20, freshness: 15 },
+        },
+      },
+    ],
+  };
+  responses["GET /api/evals/comparisons/cmp-tailor"] = { comparison: tailorComparison };
+
+  await render("/agents/evaluations?comparisonId=cmp-tailor");
+  const candidateA = section("Candidate A");
+  expect(candidateA.textContent).toContain("68");
+  expect(candidateA.textContent).toContain("84");
+  expect(candidateA.textContent).toContain("(+16)");
+  const pillA = candidateA.querySelector('[aria-label="Resume match score 68 to 84 (+16)"]');
+  expect(pillA?.getAttribute("title")).toContain("Programmatic match: 68 -> 84");
+  expect(pillA?.getAttribute("title")).toContain("Skills 20 -> 32");
+
+  const candidateB = section("Candidate B");
+  expect(candidateB.textContent).toContain("68");
+  expect(candidateB.textContent).toContain("66");
+  expect(candidateB.textContent).toContain("(-2)");
 });

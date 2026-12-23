@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ResumeScoreComparisonSchema } from "./api.js";
 import {
   CliProviderSchema,
   KeywordSpanSchema,
@@ -183,6 +184,7 @@ export const EvalRunCaseDetailSchema = z.object({
   passed: z.boolean(),
   regressed: z.boolean(),
   score: EvalCaseScoreSchema.nullable(),
+  resumeScore: ResumeScoreComparisonSchema.nullable().default(null),
   output: EvalArtifactOutputSchema.nullable(),
   inputTokens: z.number().int().nonnegative(),
   cachedInputTokens: z.number().int().nonnegative(),
@@ -267,6 +269,7 @@ export const EvalComparisonEntrySchema = z.object({
   thinkingLevel: ThinkingLevelSchema.nullable(),
   promptLabel: z.string().nullable(),
   score: EvalCaseScoreSchema.nullable(),
+  resumeScore: ResumeScoreComparisonSchema.nullable().default(null),
   output: EvalArtifactOutputSchema.nullable(),
   hasPdf: z.boolean(),
   inputTokens: z.number().int().nonnegative(),

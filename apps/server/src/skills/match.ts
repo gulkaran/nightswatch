@@ -4,8 +4,8 @@
  */
 import {
   type FindingMatch,
-  type MatchBreakdown,
   type ResumeDocument,
+  type ResumeScoreComparison,
   type SkillTag,
   extractResumePlainText,
   tryParseResumeDocumentJson,
@@ -387,11 +387,20 @@ function signalsFromResume(
   };
 }
 
-export interface ResumeScoreComparison {
-  before: number;
-  after: number;
-  beforeBreakdown: MatchBreakdown;
-  afterBreakdown: MatchBreakdown;
+function lookupRelevancePercentile(
+  db: AppDatabase,
+  query: string | null,
+  postingId: string,
+  cache?: Map<string, Map<string, number>>,
+): number {
+  if (query === null) return 0;
+  if (!cache) return readRelevancePercentiles(db, query).get(postingId) ?? 0;
+  let cached = cache.get(query);
+  if (!cached) {
+    cached = readRelevancePercentiles(db, query);
+    cache.set(query, cached);
+  }
+  return cached.get(postingId) ?? 0;
 }
 
 export function scoreResumeComparison(
@@ -409,6 +418,7 @@ export function scoreResumeComparison(
     tailoredResumeDoc: ResumeDocument | null;
     tailoredLatexSource: string | null;
     nowMs: number;
+    relevanceCache?: Map<string, Map<string, number>>;
   },
 ): ResumeScoreComparison | null {
   const beforeCandidate = signalsFromResume(
@@ -425,10 +435,18 @@ export function scoreResumeComparison(
     return null;
   }
 
-  const beforeRelevance =
-    readRelevancePercentiles(db, beforeCandidate.relevanceQuery).get(input.postingId) ?? 0;
-  const afterRelevance =
-    readRelevancePercentiles(db, afterCandidate.relevanceQuery).get(input.postingId) ?? 0;
+  const beforeRelevance = lookupRelevancePercentile(
+    db,
+    beforeCandidate.relevanceQuery,
+    input.postingId,
+    input.relevanceCache,
+  );
+  const afterRelevance = lookupRelevancePercentile(
+    db,
+    afterCandidate.relevanceQuery,
+    input.postingId,
+    input.relevanceCache,
+  );
 
   const beforeMatch = scoreFinding({
     company: input.company,

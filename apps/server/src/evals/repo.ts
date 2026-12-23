@@ -33,6 +33,7 @@ import {
   type EvalUntestedStage,
   type ExtractedKeyword,
   KeywordSpanSchema,
+  type ResumeScoreComparison,
   type RoutableStage,
   RoutableStageSchema,
   type ThinkingLevel,
@@ -62,6 +63,11 @@ import {
 import { getCachedCompanyBrief } from "../prepare/company-research.js";
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { STAGE_PROMPT_METADATA, getStageModelRoute } from "../settings/index.js";
+import {
+  getCachedScoringContext,
+  parseSkillTagsJson,
+  scoreResumeComparison,
+} from "../skills/match.js";
 import {
   type EvalCaseFixture,
   EvalCaseFixtureSchema,
@@ -627,6 +633,72 @@ export function getEvalDatasetDetail(
   });
 }
 
+function createTailorResumeScorer(
+  db: AppDatabase,
+  stage: string,
+  applicationIds: readonly (string | null)[],
+): (
+  applicationId: string | null,
+  output: EvalArtifactOutput | null,
+) => ResumeScoreComparison | null {
+  if (stage !== "tailor_resume") return () => null;
+  const uniqueIds = [...new Set(applicationIds.filter((id): id is string => id !== null))];
+  if (uniqueIds.length === 0) return () => null;
+
+  const rows = db
+    .select({
+      applicationId: applications.id,
+      postingId: jobPostings.id,
+      company: jobPostings.company,
+      title: jobPostings.title,
+      skillTagsJson: jobPostings.skillTagsJson,
+      publishedAt: jobPostings.publishedAt,
+      discoveredAt: jobPostings.discoveredAt,
+    })
+    .from(applications)
+    .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
+    .where(inArray(applications.id, uniqueIds))
+    .all();
+  if (rows.length === 0) return () => null;
+
+  const targets = new Map(
+    rows.map((row) => [
+      row.applicationId,
+      {
+        postingId: row.postingId,
+        company: row.company,
+        title: row.title,
+        skillTags: parseSkillTagsJson(row.skillTagsJson),
+        publishedAt: row.publishedAt,
+        discoveredAt: row.discoveredAt,
+      },
+    ]),
+  );
+  const { targetRoles } = getCachedScoringContext(db).candidate;
+  const nowMs = Date.now();
+  const relevanceCache = new Map<string, Map<string, number>>();
+
+  return (applicationId, output) => {
+    if (!applicationId || output?.stage !== "tailor_resume") return null;
+    const target = targets.get(applicationId);
+    if (!target) return null;
+    return scoreResumeComparison(db, {
+      postingId: target.postingId,
+      company: target.company,
+      title: target.title,
+      skillTags: target.skillTags,
+      publishedAt: target.publishedAt,
+      discoveredAt: target.discoveredAt,
+      targetRoles,
+      baseResumeDoc: output.baseResume,
+      tailoredResumeDoc: output.tailoredResume,
+      tailoredLatexSource: null,
+      nowMs,
+      relevanceCache,
+    });
+  };
+}
+
 export function getEvalRunDetail(db: AppDatabase, id: string): EvalRunDetailResponse | null {
   const row = db
     .select({
@@ -643,13 +715,21 @@ export function getEvalRunDetail(db: AppDatabase, id: string): EvalRunDetailResp
     return null;
   }
 
-  const casePositions = new Map(
-    db
-      .select({ id: evalDatasetCases.id, position: evalDatasetCases.position })
-      .from(evalDatasetCases)
-      .where(eq(evalDatasetCases.datasetId, row.run.datasetId))
-      .all()
-      .map((item) => [item.id, item.position]),
+  const datasetCases = db
+    .select({
+      id: evalDatasetCases.id,
+      position: evalDatasetCases.position,
+      applicationId: evalDatasetCases.applicationId,
+    })
+    .from(evalDatasetCases)
+    .where(eq(evalDatasetCases.datasetId, row.run.datasetId))
+    .all();
+  const casePositions = new Map(datasetCases.map((item) => [item.id, item.position]));
+  const caseAppIds = new Map(datasetCases.map((item) => [item.id, item.applicationId]));
+  const scoreResume = createTailorResumeScorer(
+    db,
+    row.run.stage,
+    datasetCases.map((item) => item.applicationId),
   );
 
   const runCases: EvalRunCaseDetail[] = db
@@ -658,23 +738,27 @@ export function getEvalRunDetail(db: AppDatabase, id: string): EvalRunDetailResp
     .where(eq(evalRunCases.runId, id))
     .all()
     .sort((a, b) => (casePositions.get(a.caseId) ?? 999) - (casePositions.get(b.caseId) ?? 999))
-    .map((rc) => ({
-      id: rc.id,
-      runId: rc.runId,
-      caseId: rc.caseId,
-      caseLabel: rc.caseLabel,
-      status: rc.status as EvalRunStatus,
-      passed: rc.passed,
-      regressed: rc.regressed,
-      score: safeJsonParse<EvalCaseScore>(rc.scoreJson, EvalCaseScoreSchema),
-      output: safeJsonParse<EvalArtifactOutput>(rc.outputJson, EvalArtifactOutputSchema),
-      inputTokens: rc.inputTokens,
-      cachedInputTokens: rc.cachedInputTokens,
-      outputTokens: rc.outputTokens,
-      costUsd: rc.costUsd,
-      durationMs: rc.durationMs,
-      error: rc.error,
-    }));
+    .map((rc) => {
+      const output = safeJsonParse<EvalArtifactOutput>(rc.outputJson, EvalArtifactOutputSchema);
+      return {
+        id: rc.id,
+        runId: rc.runId,
+        caseId: rc.caseId,
+        caseLabel: rc.caseLabel,
+        status: rc.status as EvalRunStatus,
+        passed: rc.passed,
+        regressed: rc.regressed,
+        score: safeJsonParse<EvalCaseScore>(rc.scoreJson, EvalCaseScoreSchema),
+        resumeScore: scoreResume(caseAppIds.get(rc.caseId) ?? null, output),
+        output,
+        inputTokens: rc.inputTokens,
+        cachedInputTokens: rc.cachedInputTokens,
+        outputTokens: rc.outputTokens,
+        costUsd: rc.costUsd,
+        durationMs: rc.durationMs,
+        error: rc.error,
+      };
+    });
 
   return EvalRunDetailResponseSchema.parse({
     run: toRunSummary(row.run, { code: row.datasetCode, name: row.datasetName }),
@@ -685,6 +769,8 @@ export function getEvalRunDetail(db: AppDatabase, id: string): EvalRunDetailResp
 function toComparisonEntry(
   row: typeof evalComparisonEntries.$inferSelect,
   masked: boolean,
+  output: EvalArtifactOutput | null,
+  resumeScore: ResumeScoreComparison | null,
 ): EvalComparisonEntry {
   return {
     id: row.id,
@@ -696,7 +782,8 @@ function toComparisonEntry(
     thinkingLevel: masked ? null : ThinkingLevelSchema.parse(row.thinkingLevel),
     promptLabel: masked ? null : row.promptLabel,
     score: safeJsonParse<EvalCaseScore>(row.scoreJson, EvalCaseScoreSchema),
-    output: safeJsonParse<EvalArtifactOutput>(row.outputJson, EvalArtifactOutputSchema),
+    resumeScore,
+    output,
     hasPdf: Boolean(row.pdfPath),
     inputTokens: row.inputTokens,
     cachedInputTokens: row.cachedInputTokens,
@@ -747,11 +834,25 @@ export function getEvalComparisonDetail(db: AppDatabase, id: string): EvalCompar
     .orderBy(asc(evalComparisonEntries.position))
     .all();
 
+  const effectiveApplicationId =
+    comp.applicationId ??
+    (comp.datasetCaseId
+      ? (db
+          .select({ applicationId: evalDatasetCases.applicationId })
+          .from(evalDatasetCases)
+          .where(eq(evalDatasetCases.id, comp.datasetCaseId))
+          .get()?.applicationId ?? null)
+      : null);
+  const scoreResume = createTailorResumeScorer(db, comp.stage, [effectiveApplicationId]);
+
   const masked = comp.blindMode && !comp.revealed;
   return EvalComparisonDetailSchema.parse({
     ...toComparisonSummary(comp, entries),
     notes: comp.notes,
-    entries: entries.map((entry) => toComparisonEntry(entry, masked)),
+    entries: entries.map((entry) => {
+      const output = safeJsonParse<EvalArtifactOutput>(entry.outputJson, EvalArtifactOutputSchema);
+      return toComparisonEntry(entry, masked, output, scoreResume(effectiveApplicationId, output));
+    }),
   });
 }
 

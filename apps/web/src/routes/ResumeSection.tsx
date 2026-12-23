@@ -1,5 +1,6 @@
 import { ResumeDiffSheet } from "@/components/ResumeDiffSheet";
 import { ResumePdfPreview } from "@/components/ResumePdfPreview";
+import { ResumeScorePill } from "@/components/ResumeScorePill";
 import { TailorTraceWaterfall } from "@/components/TailorTraceWaterfall";
 import { ResumeComposer } from "@/components/resume-composer/ResumeComposer";
 import { resumeChatMutationKey } from "@/components/resume-composer/use-resume-composer";
@@ -28,7 +29,6 @@ import {
 import {
   Activity,
   AlertCircle,
-  ArrowRight,
   FileText,
   FolderOpen,
   GitCompare,
@@ -210,11 +210,6 @@ export function ResumeSection() {
         ? { base: tailoredResume.baseResumeJson, hunks: tailoredResume.diffHunks }
         : null;
 
-  const scoreDelta = resumeScore ? resumeScore.after - resumeScore.before : null;
-  const scoreTooltip = resumeScore
-    ? `Programmatic match: ${resumeScore.before} -> ${resumeScore.after} · Skills ${resumeScore.beforeBreakdown.skills} -> ${resumeScore.afterBreakdown.skills} · Relevance ${resumeScore.beforeBreakdown.relevance} -> ${resumeScore.afterBreakdown.relevance}`
-    : undefined;
-
   return (
     <div className="flex flex-1 flex-col gap-5 py-2">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
@@ -222,28 +217,7 @@ export function ResumeSection() {
           <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
             Tailored Resume
           </h1>
-          {tailoredResume && resumeScore ? (
-            <Badge
-              variant={
-                scoreDelta !== null && scoreDelta > 0
-                  ? "matched"
-                  : scoreDelta !== null && scoreDelta < 0
-                    ? "stretch"
-                    : "secondary"
-              }
-              title={scoreTooltip}
-              className="gap-1 tabular-nums"
-            >
-              <span>{resumeScore.before}</span>
-              <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>{resumeScore.after}</span>
-              {scoreDelta !== null && scoreDelta !== 0 ? (
-                <span className="opacity-80">
-                  ({scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta})
-                </span>
-              ) : null}
-            </Badge>
-          ) : null}
+          {tailoredResume && resumeScore ? <ResumeScorePill resumeScore={resumeScore} /> : null}
         </div>
         {readOnly ? (
           <Badge variant="secondary" className="gap-1">

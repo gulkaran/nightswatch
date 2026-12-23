@@ -1,5 +1,6 @@
 import { ResumeDiffSheet } from "@/components/ResumeDiffSheet";
 import { ResumePdfPreview } from "@/components/ResumePdfPreview";
+import { ResumeScorePill } from "@/components/ResumeScorePill";
 import { Badge } from "@/components/ui/badge";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -56,6 +57,7 @@ function Scorecard({ entry }: { entry: EvalComparisonEntry }) {
         </span>
         <GradePill grade={scoreToLetterGrade(score.overallScore)} className="size-7 text-xs" />
         <span className="flex min-w-0 flex-1 flex-wrap gap-1">
+          {entry.resumeScore ? <ResumeScorePill resumeScore={entry.resumeScore} /> : null}
           {pills.map((pill) => (
             <Badge key={pill} variant="secondary">
               {pill}
