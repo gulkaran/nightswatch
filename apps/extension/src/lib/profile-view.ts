@@ -8,6 +8,8 @@ import { h } from "./dom.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+type SvgNode = readonly [tag: string, attrs: Record<string, string>];
+
 const LINKEDIN_PATH =
   "M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.34V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28ZM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13ZM7.12 20.45H3.56V9h3.56v11.45ZM22.22 0H1.77C.79 0 0 .77 0 1.72v20.56C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.72V1.72C24 .77 23.2 0 22.22 0Z";
 const GITHUB_PATH =
@@ -15,71 +17,150 @@ const GITHUB_PATH =
 const X_PATH =
   "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.45-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z";
 
-function iconSvg(
-  paths: readonly string[],
-  options: { className?: string; fill?: boolean; viewBox?: string } = {},
-): SVGSVGElement {
+const LUCIDE_ICONS = {
+  autofill: [["path", { d: "M13 2 3 14h7l-1 8 10-12h-7l1-8Z" }]],
+  profile: [
+    ["path", { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }],
+    ["circle", { cx: "12", cy: "7", r: "4" }],
+  ],
+  location: [
+    [
+      "path",
+      {
+        d: "M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0",
+      },
+    ],
+    ["circle", { cx: "12", cy: "10", r: "3" }],
+  ],
+  salary: [
+    ["rect", { width: "20", height: "12", x: "2", y: "6", rx: "2" }],
+    ["circle", { cx: "12", cy: "12", r: "2" }],
+    ["path", { d: "M6 12h.01M18 12h.01" }],
+  ],
+  mail: [
+    ["rect", { width: "20", height: "16", x: "2", y: "4", rx: "2" }],
+    ["path", { d: "m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" }],
+  ],
+  phone: [
+    [
+      "path",
+      {
+        d: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
+      },
+    ],
+  ],
+  home: [
+    ["path", { d: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" }],
+    [
+      "path",
+      {
+        d: "M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+      },
+    ],
+  ],
+  briefcase: [
+    ["path", { d: "M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" }],
+    ["rect", { width: "20", height: "14", x: "2", y: "6", rx: "2" }],
+  ],
+  graduation: [
+    [
+      "path",
+      {
+        d: "M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z",
+      },
+    ],
+    ["path", { d: "M22 10v6" }],
+    ["path", { d: "M6 12.5V16a6 3 0 0 0 12 0v-3.5" }],
+  ],
+  code: [
+    ["polyline", { points: "16 18 22 12 16 6" }],
+    ["polyline", { points: "8 6 2 12 8 18" }],
+  ],
+  link: [
+    ["path", { d: "M9 17H7A5 5 0 0 1 7 7h2" }],
+    ["path", { d: "M15 7h2a5 5 0 1 1 0 10h-2" }],
+    ["line", { x1: "8", x2: "16", y1: "12", y2: "12" }],
+  ],
+  sparkles: [
+    [
+      "path",
+      {
+        d: "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
+      },
+    ],
+    ["path", { d: "M20 3v4" }],
+    ["path", { d: "M22 5h-4" }],
+    ["path", { d: "M4 17v2" }],
+    ["path", { d: "M5 18H3" }],
+  ],
+  globe: [
+    ["circle", { cx: "12", cy: "12", r: "10" }],
+    ["path", { d: "M2 12h20" }],
+    [
+      "path",
+      {
+        d: "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z",
+      },
+    ],
+  ],
+} as const satisfies Record<string, readonly SvgNode[]>;
+
+type LucideName = keyof typeof LUCIDE_ICONS;
+
+function lucideSvg(name: LucideName, className?: string): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", options.viewBox ?? "0 0 24 24");
+  svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  if (options.className) svg.setAttribute("class", options.className);
-  if (options.fill) {
-    svg.setAttribute("fill", "currentColor");
-  } else {
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.9");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-  }
-  for (const d of paths) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    svg.append(path);
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  if (className) svg.setAttribute("class", className);
+  for (const [tag, attrs] of LUCIDE_ICONS[name]) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [attr, val] of Object.entries(attrs)) {
+      node.setAttribute(attr, val);
+    }
+    svg.append(node);
   }
   return svg;
 }
 
+function filledSvg(pathD: string, className: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("class", className);
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", pathD);
+  svg.append(path);
+  return svg;
+}
+
 export function tabIcon(kind: "autofill" | "profile"): SVGSVGElement {
-  if (kind === "autofill") {
-    return iconSvg(["M13 2 3 14h7l-1 8 10-12h-7l1-8Z"], { className: "tab__icon" });
-  }
-  return iconSvg(["M20 21a8 8 0 0 0-16 0", "M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"], {
-    className: "tab__icon",
-  });
+  return lucideSvg(kind, "tab__icon");
+}
+
+export function metadataIcon(kind: "location" | "salary"): SVGSVGElement {
+  return lucideSvg(kind, "pill__icon");
 }
 
 function linkIcon(kind: "linkedin" | "github" | "x" | "website"): SVGSVGElement {
-  if (kind === "linkedin") {
-    return iconSvg([LINKEDIN_PATH], { className: "link-icon link-icon--linkedin", fill: true });
-  }
-  if (kind === "github") {
-    return iconSvg([GITHUB_PATH], { className: "link-icon link-icon--github", fill: true });
-  }
-  if (kind === "x") {
-    return iconSvg([X_PATH], { className: "link-icon link-icon--x", fill: true });
-  }
-  return iconSvg(
-    [
-      "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z",
-      "M2 12h20",
-      "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z",
-    ],
-    { className: "link-icon link-icon--website" },
-  );
+  if (kind === "linkedin") return filledSvg(LINKEDIN_PATH, "link-icon link-icon--linkedin");
+  if (kind === "github") return filledSvg(GITHUB_PATH, "link-icon link-icon--github");
+  if (kind === "x") return filledSvg(X_PATH, "link-icon link-icon--x");
+  return lucideSvg("globe", "link-icon link-icon--website");
 }
 
-function badgeIcon(kind: "briefcase" | "graduation" | "code"): HTMLElement {
-  const paths =
-    kind === "briefcase"
-      ? [
-          "M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16",
-          "M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z",
-        ]
-      : kind === "graduation"
-        ? ["M22 10 12 5 2 10l10 5 10-5Z", "M6 12v5c3 3 9 3 12 0v-5"]
-        : ["m16 18 6-6-6-6", "m8 6-6 6 6 6"];
-  return h("span", { class: "entry-badge", "aria-hidden": "true" }, iconSvg(paths));
+function cardHeading(icon: LucideName, title: string, trailing?: Node | null): HTMLElement {
+  return h(
+    "div",
+    { class: "card__title" },
+    h("h2", { class: "card__heading" }, lucideSvg(icon, "card__icon"), h("span", {}, title)),
+    trailing ?? null,
+  );
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -200,50 +281,101 @@ function renderContactCard(
   const phone = profile?.phone?.trim() || resume?.header.phone?.trim() || "";
   const location = profile?.location?.trim() || "";
   const address = profile?.address;
-
-  const pairs: Array<{ label: string; value: string; wide?: boolean }> = [
-    ...(first ? [{ label: "First name", value: first }] : []),
-    ...(last ? [{ label: "Last name", value: last }] : []),
-    ...(email ? [{ label: "Email", value: email, wide: true }] : []),
-    ...(phone ? [{ label: "Phone", value: phone, wide: true }] : []),
-    ...(location ? [{ label: "Location", value: location, wide: true }] : []),
-    ...(address?.line1 ? [{ label: "Address", value: address.line1, wide: true }] : []),
-    ...(address?.line2 ? [{ label: "Apt / Suite", value: address.line2, wide: true }] : []),
-    ...(address?.city ? [{ label: "City", value: address.city }] : []),
-    ...(address?.region ? [{ label: "State / Province", value: address.region }] : []),
-    ...(address?.postalCode ? [{ label: "Postal code", value: address.postalCode }] : []),
-    ...(address?.country ? [{ label: "Country", value: address.country }] : []),
+  const addressParts: Array<{ ariaLabel: string; value: string }> = [
+    ...(address?.line1 ? [{ ariaLabel: "address line 1", value: address.line1 }] : []),
+    ...(address?.line2 ? [{ ariaLabel: "address line 2", value: address.line2 }] : []),
+    ...(address?.city ? [{ ariaLabel: "city", value: address.city }] : []),
+    ...(address?.region ? [{ ariaLabel: "state or province", value: address.region }] : []),
+    ...(address?.postalCode ? [{ ariaLabel: "postal code", value: address.postalCode }] : []),
+    ...(address?.country ? [{ ariaLabel: "country", value: address.country }] : []),
   ];
 
-  if (pairs.length === 0) return null;
+  const rows: HTMLElement[] = [];
+  if (first || last) {
+    rows.push(
+      h(
+        "div",
+        { class: "contact-name" },
+        first &&
+          copyButton(first, {
+            className: "copy-token copy-token--name",
+            ariaLabel: `first name: ${first}`,
+          }),
+        last &&
+          copyButton(last, {
+            className: "copy-token copy-token--name",
+            ariaLabel: `last name: ${last}`,
+          }),
+      ),
+    );
+  }
+  if (email) {
+    rows.push(
+      h(
+        "div",
+        { class: "contact-row" },
+        lucideSvg("mail", "contact-row__icon"),
+        copyButton(email, {
+          className: "copy-token copy-token--contact",
+          ariaLabel: `email: ${email}`,
+        }),
+      ),
+    );
+  }
+  if (phone) {
+    rows.push(
+      h(
+        "div",
+        { class: "contact-row" },
+        lucideSvg("phone", "contact-row__icon"),
+        copyButton(phone, {
+          className: "copy-token copy-token--contact",
+          ariaLabel: `phone: ${phone}`,
+        }),
+      ),
+    );
+  }
+  if (location) {
+    rows.push(
+      h(
+        "div",
+        { class: "contact-row" },
+        lucideSvg("location", "contact-row__icon"),
+        copyButton(location, {
+          className: "copy-token copy-token--contact",
+          ariaLabel: `location: ${location}`,
+        }),
+      ),
+    );
+  }
+  if (addressParts.length > 0) {
+    const tokens: (Node | string)[] = [];
+    addressParts.forEach((part, index) => {
+      if (index > 0) tokens.push(h("span", { class: "entry__sep", "aria-hidden": "true" }, ","));
+      tokens.push(
+        copyButton(part.value, {
+          className: "copy-token copy-token--muted",
+          ariaLabel: `${part.ariaLabel}: ${part.value}`,
+        }),
+      );
+    });
+    rows.push(
+      h(
+        "div",
+        { class: "contact-row contact-row--top" },
+        lucideSvg("home", "contact-row__icon"),
+        h("div", { class: "contact-row__parts" }, ...tokens),
+      ),
+    );
+  }
+
+  if (rows.length === 0) return null;
 
   return h(
     "section",
     { class: "card profile-card", "aria-label": "Contact" },
-    h("h2", { class: "card__title" }, "Contact"),
-    h(
-      "div",
-      { class: "copy-grid" },
-      ...pairs.map(({ label, value, wide }) => {
-        const btn = h(
-          "button",
-          {
-            type: "button",
-            class: wide ? "copy-field copy-field--wide" : "copy-field",
-            title: `Copy ${label}`,
-            "aria-label": `Copy ${label}: ${value}`,
-            onclick: () => {
-              void copyText(value).then((ok) => {
-                if (ok) flashCopied(btn);
-              });
-            },
-          },
-          h("span", { class: "copy-field__label" }, label),
-          h("span", { class: "copy-field__value" }, value),
-        );
-        return btn;
-      }),
-    ),
+    cardHeading("profile", "Contact"),
+    h("div", { class: "contact-list" }, ...rows),
   );
 }
 
@@ -271,7 +403,7 @@ function renderLinksCard(
   return h(
     "section",
     { class: "card profile-card", "aria-label": "Links" },
-    h("h2", { class: "card__title" }, "Links"),
+    cardHeading("link", "Links"),
     h(
       "div",
       { class: "link-list" },
@@ -312,51 +444,46 @@ function renderExperienceCard(resume: ResumeDocument | null): HTMLElement | null
         h(
           "article",
           { class: "entry" },
-          badgeIcon("briefcase"),
+          copyButton(role.title, {
+            className: "copy-token copy-token--title",
+            ariaLabel: "job title",
+          }),
           h(
             "div",
-            { class: "entry__body" },
-            copyButton(role.title, {
-              className: "copy-token copy-token--title",
-              ariaLabel: "job title",
+            { class: "entry__sub" },
+            copyButton(exp.company, {
+              className: "copy-token copy-token--muted",
+              ariaLabel: "company",
             }),
-            h(
-              "div",
-              { class: "entry__sub" },
-              copyButton(exp.company, {
+            exp.location.trim() && h("span", { class: "entry__sep", "aria-hidden": "true" }, "·"),
+            exp.location.trim() &&
+              copyButton(exp.location.trim(), {
                 className: "copy-token copy-token--muted",
-                ariaLabel: "company",
-              }),
-              exp.location.trim() && h("span", { class: "entry__sep", "aria-hidden": "true" }, "·"),
-              exp.location.trim() &&
-                copyButton(exp.location.trim(), {
-                  className: "copy-token copy-token--muted",
-                  ariaLabel: "location",
-                }),
-            ),
-            renderDateParts(role.dates),
-            bullets.length > 0 &&
-              h(
-                "ul",
-                { class: "entry__bullets" },
-                ...bullets.map((bullet) =>
-                  h(
-                    "li",
-                    {},
-                    copyButton(bullet, {
-                      className: "copy-bullet",
-                      ariaLabel: "bullet",
-                    }),
-                  ),
-                ),
-              ),
-            description &&
-              copyButton(description, {
-                className: "copy-action",
-                display: "Copy description",
-                ariaLabel: `${role.title} description`,
+                ariaLabel: "location",
               }),
           ),
+          renderDateParts(role.dates),
+          bullets.length > 0 &&
+            h(
+              "ul",
+              { class: "entry__bullets" },
+              ...bullets.map((bullet) =>
+                h(
+                  "li",
+                  {},
+                  copyButton(bullet, {
+                    className: "copy-bullet",
+                    ariaLabel: "bullet",
+                  }),
+                ),
+              ),
+            ),
+          description &&
+            copyButton(description, {
+              className: "copy-action",
+              display: "Copy description",
+              ariaLabel: `${role.title} description`,
+            }),
         ),
       );
     }
@@ -365,7 +492,7 @@ function renderExperienceCard(resume: ResumeDocument | null): HTMLElement | null
   return h(
     "section",
     { class: "card profile-card", "aria-label": "Experience" },
-    h("h2", { class: "card__title" }, "Experience"),
+    cardHeading("briefcase", "Experience"),
     h("div", { class: "entry-list" }, ...entries),
   );
 }
@@ -398,7 +525,7 @@ function renderEducationCard(
   return h(
     "section",
     { class: "card profile-card", "aria-label": "Education" },
-    h("h2", { class: "card__title" }, "Education"),
+    cardHeading("graduation", "Education"),
     h(
       "div",
       { class: "entry-list" },
@@ -406,53 +533,48 @@ function renderEducationCard(
         h(
           "article",
           { class: "entry" },
-          badgeIcon("graduation"),
-          h(
-            "div",
-            { class: "entry__body" },
-            copyButton(ed.school, {
-              className: "copy-token copy-token--title",
-              ariaLabel: "school",
-            }),
-            (ed.degree || ed.field) &&
-              h(
-                "div",
-                { class: "entry__sub" },
-                ed.degree &&
-                  copyButton(ed.degree, {
-                    className: "copy-token copy-token--muted",
-                    ariaLabel: "degree",
-                  }),
-                ed.degree &&
-                  ed.field &&
-                  h("span", { class: "entry__sep", "aria-hidden": "true" }, "·"),
+          copyButton(ed.school, {
+            className: "copy-token copy-token--title",
+            ariaLabel: "school",
+          }),
+          (ed.degree || ed.field) &&
+            h(
+              "div",
+              { class: "entry__sub" },
+              ed.degree &&
+                copyButton(ed.degree, {
+                  className: "copy-token copy-token--muted",
+                  ariaLabel: "degree",
+                }),
+              ed.degree &&
                 ed.field &&
-                  copyButton(ed.field, {
-                    className: "copy-token copy-token--muted",
-                    ariaLabel: "field of study",
-                  }),
-              ),
-            ed.location &&
-              h(
-                "div",
-                { class: "entry__sub" },
-                copyButton(ed.location, {
+                h("span", { class: "entry__sep", "aria-hidden": "true" }, "·"),
+              ed.field &&
+                copyButton(ed.field, {
                   className: "copy-token copy-token--muted",
-                  ariaLabel: "education location",
+                  ariaLabel: "field of study",
                 }),
-              ),
-            renderDateParts(ed.dates),
-            ed.gpa &&
-              h(
-                "div",
-                { class: "entry__sub" },
-                copyButton(ed.gpa, {
-                  className: "copy-token copy-token--muted",
-                  display: `GPA ${ed.gpa}`,
-                  ariaLabel: "GPA",
-                }),
-              ),
-          ),
+            ),
+          ed.location &&
+            h(
+              "div",
+              { class: "entry__sub" },
+              copyButton(ed.location, {
+                className: "copy-token copy-token--muted",
+                ariaLabel: "education location",
+              }),
+            ),
+          renderDateParts(ed.dates),
+          ed.gpa &&
+            h(
+              "div",
+              { class: "entry__sub" },
+              copyButton(ed.gpa, {
+                className: "copy-token copy-token--muted",
+                display: `GPA ${ed.gpa}`,
+                ariaLabel: "GPA",
+              }),
+            ),
         ),
       ),
     ),
@@ -465,7 +587,7 @@ function renderProjectsCard(resume: ResumeDocument | null): HTMLElement | null {
   return h(
     "section",
     { class: "card profile-card", "aria-label": "Projects" },
-    h("h2", { class: "card__title" }, "Projects"),
+    cardHeading("code", "Projects"),
     h(
       "div",
       { class: "entry-list" },
@@ -477,54 +599,49 @@ function renderProjectsCard(resume: ResumeDocument | null): HTMLElement | null {
         return h(
           "article",
           { class: "entry" },
-          badgeIcon("code"),
-          h(
-            "div",
-            { class: "entry__body" },
-            copyButton(project.name, {
-              className: "copy-token copy-token--title",
-              ariaLabel: "project name",
-            }),
-            project.stack &&
-              h(
-                "div",
-                { class: "entry__sub" },
-                copyButton(project.stack, {
-                  className: "copy-token copy-token--muted",
-                  ariaLabel: "project stack",
-                }),
-              ),
-            project.link &&
-              h(
-                "div",
-                { class: "entry__sub" },
-                copyButton(project.link, {
-                  className: "copy-token copy-token--link",
-                  ariaLabel: "project link",
-                }),
-              ),
-            bullets.length > 0 &&
-              h(
-                "ul",
-                { class: "entry__bullets" },
-                ...bullets.map((bullet) =>
-                  h(
-                    "li",
-                    {},
-                    copyButton(bullet, {
-                      className: "copy-bullet",
-                      ariaLabel: "project bullet",
-                    }),
-                  ),
+          copyButton(project.name, {
+            className: "copy-token copy-token--title",
+            ariaLabel: "project name",
+          }),
+          project.stack &&
+            h(
+              "div",
+              { class: "entry__sub" },
+              copyButton(project.stack, {
+                className: "copy-token copy-token--muted",
+                ariaLabel: "project stack",
+              }),
+            ),
+          project.link &&
+            h(
+              "div",
+              { class: "entry__sub" },
+              copyButton(project.link, {
+                className: "copy-token copy-token--link",
+                ariaLabel: "project link",
+              }),
+            ),
+          bullets.length > 0 &&
+            h(
+              "ul",
+              { class: "entry__bullets" },
+              ...bullets.map((bullet) =>
+                h(
+                  "li",
+                  {},
+                  copyButton(bullet, {
+                    className: "copy-bullet",
+                    ariaLabel: "project bullet",
+                  }),
                 ),
               ),
-            description &&
-              copyButton(description, {
-                className: "copy-action",
-                display: "Copy description",
-                ariaLabel: `${project.name} description`,
-              }),
-          ),
+            ),
+          description &&
+            copyButton(description, {
+              className: "copy-action",
+              display: "Copy description",
+              ariaLabel: `${project.name} description`,
+            }),
         );
       }),
     ),
@@ -552,10 +669,9 @@ function renderSkillsCard(
   return h(
     "section",
     { class: "card profile-card", "aria-label": "Skills" },
-    h(
-      "div",
-      { class: "card__title" },
-      h("span", {}, "Skills"),
+    cardHeading(
+      "sparkles",
+      "Skills",
       copyButton(skills.join(", "), {
         className: "copy-action",
         display: "Copy all",

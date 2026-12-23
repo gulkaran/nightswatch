@@ -3,19 +3,41 @@ import { tellExtension } from "./lib/messages.js";
 
 declare const navigation: EventTarget;
 
+const PANEL_WIDTH_PX = 360;
+
 let job: string | null = null;
 let panel: HTMLIFrameElement | null = null;
 let key = "";
 const host = document.createElement("nightswatch-panel");
 const root = host.attachShadow({ mode: "closed" });
 const space = new CSSStyleSheet();
+space.replaceSync(
+  `@media (min-width: 1120px) { html { margin-right: ${PANEL_WIDTH_PX}px !important; } }`,
+);
 const style = document.createElement("style");
 style.textContent = `
-  :host { all: initial; display:block; position: fixed; z-index: 2147483646; top: 20px; right: 20px;
-    width: min(348px, calc(100vw - 40px)); border-radius: 16px; overflow: hidden;
-    box-shadow: 0 8px 32px #0002, 0 0 0 1px #80808030; }
-  @media (max-width: 1119px) { :host { position: absolute; top: 16px; right: 50%; transform: translateX(50%); } }
-  iframe { display:block; width:100%; height:0; max-height:calc(100dvh - 40px); border:0; }
+  :host {
+    all: initial;
+    box-sizing: border-box;
+    display: block;
+    position: fixed;
+    z-index: 2147483646;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: ${PANEL_WIDTH_PX}px;
+    max-width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    border-left: 1px solid #80808033;
+    box-shadow: -4px 0 24px #00000024;
+  }
+  iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
 `;
 root.append(style);
 
@@ -57,13 +79,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!panel || message.key !== key) return;
   respond(true);
   if (message.kind === "panel.close") hide();
-  if (message.kind === "panel.resize") {
-    panel.style.height = `${message.height}px`;
-    space.replaceSync(`
-      @media (min-width: 1120px) and (max-width: 1780px) { html { margin-right: 368px } }
-      @media (max-width: 1119px) { html { margin-top: min(${message.height + 32}px, 100dvh) } }
-    `);
-  }
 });
 
 async function refresh() {

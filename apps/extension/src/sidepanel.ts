@@ -44,7 +44,7 @@ import {
   errorText,
   tellExtension,
 } from "./lib/messages.js";
-import { renderProfileTab, tabIcon } from "./lib/profile-view.js";
+import { metadataIcon, renderProfileTab, tabIcon } from "./lib/profile-view.js";
 import { missingFields, resumeAttached } from "./lib/reports.js";
 
 const CONNECTION_POLL_MS = 5_000;
@@ -626,8 +626,9 @@ function postingHeading(posting: MatchedPosting): HTMLElement {
       h(
         "div",
         { class: "pills" },
-        location && h("span", { class: "pill" }, location),
-        salaryRange && h("span", { class: "pill" }, salaryRange),
+        location && h("span", { class: "pill" }, metadataIcon("location"), h("span", {}, location)),
+        salaryRange &&
+          h("span", { class: "pill" }, metadataIcon("salary"), h("span", {}, salaryRange)),
       ),
   );
 }
@@ -722,9 +723,6 @@ function formStatus(current: PreparedView): Node | null {
       "The employer shows its confirmation. Press Mark as Submitted to record it in Nightswatch.",
       "callout callout--success",
     );
-  }
-  if (tab.forms.length === 0) {
-    return paragraph("Open the application form and sign in if prompted.", "callout");
   }
   return null;
 }
@@ -944,18 +942,13 @@ function render(): void {
 // Wiring
 // ---------------------------------------------------------------------------------------------
 
-function sendToPage(kind: "panel.bind" | "panel.close" | "panel.resize", height?: number) {
-  return chrome.tabs.sendMessage(
-    tabId,
-    { kind, key: location.hash.slice(1), height },
-    { frameId: 0 },
-  );
+function sendToPage(kind: "panel.bind" | "panel.close") {
+  return chrome.tabs.sendMessage(tabId, { kind, key: location.hash.slice(1) }, { frameId: 0 });
 }
 
 async function mount() {
   tabId = await tellExtension({ kind: "frame.tab" });
   if (!(await sendToPage("panel.bind"))) return;
-  new ResizeObserver(() => void sendToPage("panel.resize", root.offsetHeight)).observe(root);
   chrome.runtime.onMessage.addListener((message: WorkerEvent | FrameEvent, sender) => {
     if (sender.id !== chrome.runtime.id) {
       return false;

@@ -261,6 +261,9 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
     button?.click();
   };
 
+  clickByAria("Copy first name: Alex");
+  clickByAria("Copy last name: Rivera");
+  clickByAria("Copy email: alex@example.com");
   clickByAria("Copy LinkedIn: https://linkedin.com/in/alex");
   clickByAria("Copy job title");
   clickByAria("Copy location");
@@ -270,6 +273,9 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
   clickByAria("Copy Docker");
 
   expect(writeText.mock.calls.map(([text]) => text)).toEqual([
+    "Alex",
+    "Rivera",
+    "alex@example.com",
     "https://linkedin.com/in/alex",
     "Software Developer & Organizer",
     "Toronto, ON, Canada",
