@@ -96,31 +96,34 @@ export const ChatCountsSchema = z.object({
 }) satisfies z.ZodType<Record<ChatSection, number>>;
 export type ChatCounts = z.infer<typeof ChatCountsSchema>;
 
+/** Points each signal contributed to a match score. They sum to the score before rounding. */
+export const MatchBreakdownSchema = z.object({
+  /** Up to 40. Share of the posting's skills the candidate has, discounted below 5 skills. */
+  skills: z.number().nonnegative(),
+  /** Up to 25. The posting's BM25 percentile against the candidate's résumé, skills and roles. */
+  relevance: z.number().nonnegative(),
+  /** Up to 20. How fully the title contains a target role. */
+  title: z.number().nonnegative(),
+  freshness: z.number().nonnegative(),
+});
+export type MatchBreakdown = z.infer<typeof MatchBreakdownSchema>;
+
+/** Programmatic match score before vs after resume tailoring. */
+export const ResumeScoreComparisonSchema = z.object({
+  before: z.number().int().min(0).max(100),
+  after: z.number().int().min(0).max(100),
+  beforeBreakdown: MatchBreakdownSchema,
+  afterBreakdown: MatchBreakdownSchema,
+});
+export type ResumeScoreComparison = z.infer<typeof ResumeScoreComparisonSchema>;
+
 export const ApplicationDetailSchema = z.object({
   application: ApplicationSummarySchema,
   readOnly: z.boolean(),
   jobPosting: JobPostingSchema,
   tailoredResume: TailoredResumeSchema.nullable(),
   /** Programmatic match score before vs after tailoring, when a tailored resume exists. */
-  resumeScore: z
-    .object({
-      before: z.number().int().min(0).max(100),
-      after: z.number().int().min(0).max(100),
-      beforeBreakdown: z.object({
-        skills: z.number(),
-        relevance: z.number(),
-        title: z.number(),
-        freshness: z.number(),
-      }),
-      afterBreakdown: z.object({
-        skills: z.number(),
-        relevance: z.number(),
-        title: z.number(),
-        freshness: z.number(),
-      }),
-    })
-    .nullable()
-    .default(null),
+  resumeScore: ResumeScoreComparisonSchema.nullable().default(null),
   /** Resume Composer turns on the tailored resume, oldest first. A full re-tailor clears them. */
   resumeChatTurns: z.array(ResumeChatTurnSchema),
   /** The application form's fields with their answers, in form order. */
@@ -199,19 +202,6 @@ export const SkillTagSchema = z.object({
   label: z.string().min(1),
 });
 export type SkillTag = z.infer<typeof SkillTagSchema>;
-
-/** Points each signal contributed to a match score. They sum to the score before rounding. */
-export const MatchBreakdownSchema = z.object({
-  /** Up to 40. Share of the posting's skills the candidate has, discounted below 5 skills. */
-  skills: z.number().nonnegative(),
-  /** Up to 25. The posting's BM25 percentile against the candidate's résumé, skills and roles. */
-  relevance: z.number().nonnegative(),
-  /** Up to 20. How fully the title contains a target role. */
-  title: z.number().nonnegative(),
-  /** Up to 15. Halves every 7 days since the posting was published. */
-  freshness: z.number().nonnegative(),
-});
-export type MatchBreakdown = z.infer<typeof MatchBreakdownSchema>;
 
 /** How well a finding fits the candidate, computed locally from the profile at read time. */
 export const FindingMatchSchema = z.object({

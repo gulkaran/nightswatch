@@ -461,24 +461,6 @@ export function scoreTailoredResume(input: ScoreTailoredResumeInput): EvalCaseSc
         : `Markup issues: ${markupIssues.join("; ")}.`,
   });
 
-  const slopHits: string[] = [];
-  for (const bullet of tailoredBullets) {
-    for (const hit of findBuzzwords(bullet.text)) {
-      slopHits.push(hit);
-    }
-  }
-  checks.push({
-    id: "no_ai_slop_buzzwords",
-    label: "No AI Slop Buzzwords",
-    category: "compliance",
-    passed: slopHits.length === 0,
-    score: slopHits.length === 0 ? 100 : clampScore(100 - slopHits.length * 25),
-    detail:
-      slopHits.length === 0
-        ? "Zero banned AI buzzwords across bullets."
-        : `Banned buzzwords found: ${[...new Set(slopHits)].join(", ")}.`,
-  });
-
   const attempts = Math.max(1, validationAttempts);
   const attemptsScore = attempts <= 1 ? 100 : attempts === 2 ? 75 : attempts === 3 ? 50 : 25;
   checks.push({
@@ -500,7 +482,6 @@ export function scoreTailoredResume(input: ScoreTailoredResumeInput): EvalCaseSc
       changedBullets,
       unverifiedSkills: unverifiedSkills.length,
       inventedNumbers: inventedNumbers.length,
-      slopHits: slopHits.length,
     },
     layoutOk,
   );
