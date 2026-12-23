@@ -384,6 +384,17 @@ function countriesFromAnsweredField(field: FormField, value: AnswerValue | null)
   return [];
 }
 
+function experienceIndexForKey(key: string, seen: Map<string, number>): number | undefined {
+  const match = /^(workExperience-\d+)--/i.exec(key);
+  if (!match?.[1]) return undefined;
+  const prefix = match[1].toLowerCase();
+  const existing = seen.get(prefix);
+  if (existing !== undefined) return existing;
+  const next = seen.size;
+  seen.set(prefix, next);
+  return next;
+}
+
 export function resolveProfileAnswers(
   input: ApplicationInput & { fieldKeys?: readonly string[]; refreshProfile?: boolean },
 ) {
@@ -396,8 +407,10 @@ export function resolveProfileAnswers(
   const toDraft: FormField[] = [];
   let priorCountries: Country[] = [];
   const usedLinks = new Set<string>();
+  const experienceIds = new Map<string, number>();
 
   for (const { field, answer } of fields) {
+    const experienceIndex = experienceIndexForKey(field.key, experienceIds);
     const isTarget = requested ? requested.has(field.key) : answer.origin === null;
     let effectiveValue = answer.value;
     if (isTarget && !(input.refreshProfile && answer.origin === "user")) {
@@ -406,6 +419,7 @@ export function resolveProfileAnswers(
         priorCountries,
         resumeDoc,
         usedLinks,
+        experienceIndex,
       });
       if (plan.kind === "decided") {
         decided.set(field.key, plan.answer);
@@ -589,8 +603,10 @@ export async function draftAnswersForSnapshot(
   const toDraft: FormField[] = [];
   let priorCountries: Country[] = [];
   const usedLinks = new Set<string>();
+  const experienceIds = new Map<string, number>();
 
   for (const field of input.fields) {
+    const experienceIndex = experienceIndexForKey(field.key, experienceIds);
     const plan = planProfileAnswer(field, input.profile, {
       company: input.posting.company,
       location: input.posting.location,
@@ -599,6 +615,7 @@ export async function draftAnswersForSnapshot(
       priorCountries,
       resumeDoc: input.resumeDoc,
       usedLinks,
+      experienceIndex,
     });
     let effectiveValue: AnswerValue | null = null;
     if (plan.kind === "decided") {

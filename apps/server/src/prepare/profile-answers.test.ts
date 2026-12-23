@@ -1015,7 +1015,11 @@ describe("profile facts on generic forms", () => {
   });
 
   it("assigns generic links in order and skips duplicate sites", () => {
-    for (const [i, url] of [profile.website, profile.linkedin, profile.github].entries()) {
+    for (const [i, url] of [
+      profile.website,
+      "https://www.linkedin.com/in/alex",
+      profile.github,
+    ].entries()) {
       expect(planProfileAnswer(text(`Link ${i + 1}`), profile)).toMatchObject({
         answer: { origin: "profile", value: { text: url } },
       });
@@ -1204,7 +1208,7 @@ describe("deterministic contact, link, resume, experience, and survey rules", ()
 
   it("resolves social, portfolio, other links, and optional unknown social sites without AI", () => {
     expect(planProfileAnswer(text("LinkedIn URL"), richProfile)).toMatchObject({
-      answer: { origin: "profile", value: { text: "https://linkedin.com/in/alex" } },
+      answer: { origin: "profile", value: { text: "https://www.linkedin.com/in/alex" } },
     });
     expect(
       planProfileAnswer(text("Where can we find samples of your code?"), richProfile),

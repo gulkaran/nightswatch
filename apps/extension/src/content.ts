@@ -1,4 +1,6 @@
 import {
+  DEFAULT_TIMING,
+  adapterFor,
   detectVerificationCode,
   extract,
   isLoginForm,
@@ -194,21 +196,31 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
         applicationId,
         fields,
       });
+      const preserved = new Map<string, (typeof resolved.fields)[number]["answer"]>();
       if (resolved.pendingAiKeys.length) {
         const keys = new Set(resolved.pendingAiKeys);
+        const readEnv = { files: {}, timing: DEFAULT_TIMING };
         for (const {
           field,
           page: { widget },
         } of reconciled(document, layoutFor(job), job) ?? []) {
-          if (keys.has(field.key))
-            pending.set(
-              field.key,
-              widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
-            );
+          if (!keys.has(field.key)) continue;
+          const existing = adapterFor(widget, field, readEnv).read();
+          if (existing !== null && !(existing.kind === "boolean" && !existing.value)) {
+            preserved.set(field.key, { status: "ready", value: existing, origin: "user" });
+            continue;
+          }
+          pending.set(
+            field.key,
+            widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
+          );
         }
         updateOverlays();
       }
-      return resolved.fields.map(({ field, answer }) => ({ key: field.key, answer }));
+      return resolved.fields.map(({ field, answer }) => ({
+        key: field.key,
+        answer: preserved.get(field.key) ?? answer,
+      }));
     },
     shouldFill: ({ field, page, gap }) => {
       if (pending.has(field.key)) return false;

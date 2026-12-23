@@ -487,15 +487,12 @@ it("skips AI drafting and overlays for pre-populated fields and never overlays s
   });
 
   const first = await send({ kind: "frame.fill", job, files: {} });
-  // Only the empty textarea and spinbutton (not the already-populated Role Description) remain pending,
-  // and Role Description keeps its existing text untouched.
   expect(input("role_desc").value).toBe("Already parsed from resume.");
   expect(first.report?.fields.find(({ field }) => field.key === "role_desc")).toMatchObject({
     status: "verified",
     observed: { kind: "text", text: "Already parsed from resume." },
   });
   animate(0);
-  // Spinbuttons never receive an AI crow badge even when pending.
   const badges = [...root.querySelectorAll("button")];
   expect(badges).toHaveLength(1);
 

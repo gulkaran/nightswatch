@@ -159,7 +159,6 @@ describe("Workday cross-step resume recognition", () => {
       "verified",
     );
 
-    // Advance past My Information to My Experience where Workday shows the uploaded file.
     doc.querySelector<HTMLElement>('[data-automation-id="pageFooterNextButton"]')?.click();
     doc.querySelector<HTMLElement>('[data-automation-id="pageFooterNextButton"]')?.click();
 
