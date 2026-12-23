@@ -200,6 +200,12 @@ For [proxy pairing, reconnects and receipt reloads](features/extension.md#connec
 node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR" "$EVIDENCE_DIR/receipts" "$CHROMIUM"
 ```
 
+For [SmartRecruiters OneClick UUID matching and Shadow DOM autofill](features/extension.md#smartrecruiters-oneclick-fixture), build once and run the standalone script with a new output directory. It seeds a canonical numeric SmartRecruiters posting, checks live UUID matching and `POST /api/jobs/ingest-url` deduplication, then drives the unpacked extension against the sanitized `spl-*` fixture.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/smartrecruiters-oneclick.mjs --out-dir "$EVIDENCE_DIR"
+```
+
 ### HTTP API and SSE stream
 
 Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-probe` to capture live SSE frames triggered by a mutation:
@@ -273,6 +279,8 @@ All lifecycle and SSE commands live in `.agents/skills/verify-nightswatch/script
 - `stop --run-dir <dir>` terminates the recorded PID, removes `<run-dir>`, and confirms `evidenceDir` remains on disk.
 
 `.agents/skills/verify-nightswatch/scripts/extension-live.mjs` loads the unpacked `apps/extension/dist` into Chromium with a fresh profile, pairs it through **Settings** and the options page, opens the posting, and presses the side panel's buttons in order. It never submits. It aborts every request except GET, HEAD, and OPTIONS, reroutes Greenhouse's S3 resume upload to a loopback HTTPS sink, and cancels any `submit` event.
+
+`.agents/skills/verify-nightswatch/scripts/smartrecruiters-oneclick.mjs` seeds a canonical numeric SmartRecruiters posting, starts an isolated server under local provider doubles, verifies live publication UUID matching (`POST /api/extension/match`) and OneClick URL deduplication (`POST /api/jobs/ingest-url`), and drives `extension-live.mjs` against `packages/form-driver/test/fixtures/smartrecruiters-oneclick-apply.html` with `--steps autofill,submit`. Pass `--out-dir <dir>` and optional `--board-token`, `--posting-id`, `--publication-id`, `--company`, `--title`, or `--executable`.
 
 - `--run-dir <dir> --url <page> --evidence-dir <dir> [--steps autofill,next,submit] [--click <name>,...] [--upload sink|block] [--reject-dom-files] [--embed <iframe url>] [--fixture <page.html>] [--playwright <dir>] [--executable <chromium>] [--headed]` writes numbered panel and page screenshots with ARIA snapshots, `fill-reports-after-<step>.json`, `summary.json` (timings, sink receipts, blocked requests, cancelled submits), and for `submit` the sent reports, the SSE frame, and the re-read application. `next` presses `Continue` or `Save and Continue` and runs only with `--fixture`. Branded Chrome 137 and later ignore `--load-extension`, so pass Playwright's cached Chromium as `--executable`. See `./features/extension.md`.
 

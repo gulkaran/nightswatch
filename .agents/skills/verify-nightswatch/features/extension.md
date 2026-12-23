@@ -173,6 +173,19 @@ node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR"
 - **Confirm manually.** Acme opens on an already completed page with no form. Press **Mark as Submitted**, then **Yes, mark as submitted**. Require `reports: []` in the request and the same green check.
 - **Read the evidence.** Compare the submission requests and responses, application read-backs, and `events.json` with the read-only SQLite rows and timings in `summary.json`. The driver serves constructed board documents and blocks external board requests. Never use these submit actions on live employers.
 
+### SmartRecruiters OneClick fixture
+
+SmartRecruiters redirects from canonical numeric posting URLs (`/<company>/<numericId>-<slug>`) to OneClick publication UUID URLs (`/oneclick-ui/company/<company>/publication/<uuid>?dcr_ci=<company>`). Automated Chromium hits DataDome (`geo.captcha-delivery.com`) on live `oneclick-ui` pages, so `verify-board.mjs` proves navigation, live UUID matching (`matchResult: "prepared"`), and DataDome detection (`captchaPresent: true`), while the standalone fixture driver proves full `spl-*` Shadow DOM Autofill end to end.
+
+```bash
+node .agents/skills/verify-nightswatch/scripts/smartrecruiters-oneclick.mjs \
+  --out-dir "$EVIDENCE_DIR"
+```
+
+- **Verify UUID resolution and deduplication.** Read `api-checks.json`. Require `match.status: "prepared"` for the OneClick UUID URL against the stored numeric posting (`bet3651:744000168771535`), `wrongTenant.match: "unknown"` for another company token, and `ingest.status: 200` with `ingest.created: false` when re-ingesting the OneClick URL through `POST /api/jobs/ingest-url`.
+- **Verify `spl-*` Shadow DOM Autofill.** Inspect `extension/05-page-autofill.png`, `extension/fill-reports-after-autofill.json`, and `passed.json`. Require all 14 fields `verified`: `confirm-email-input` filled deterministically with the profile email, `spl-form-element_10` (`City`) selected from the slotted `spl-autocomplete` menu, `spl-form-element_12` (`Country code`) read through `<slot name="triggerPrefix">` as `+1`, `spl-form-element_5` (`Phone number`) written as 10 national digits (`4155550199`), `spl-dropzone-file-input-1` (`Resume *`) attached and verified (`✓ Attached`), and `spl-dropzone-file-input-2` (`Easy Apply`) left untouched (`null`).
+- **Verify submission.** Inspect `extension/06-panel-submit.png` and `extension/submitted-application.json` for `status: "submitted"`.
+
 ## Gotchas
 
 - Never press the employer's submit button. The driver aborts every non-GET request except Greenhouse's S3 upload, which it reroutes to a loopback HTTPS sink. It cancels any `submit` event. `next` presses `Continue` or `Save and Continue` and runs only with `--fixture`.
@@ -180,6 +193,7 @@ node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR"
 - Playwright saves downloads under random names, and the debugger hands the page the saved file's name. The driver resets download handling to Chrome's own, into the run's profile folder, so the employer would see `<First>-<Last>-Resume.pdf`.
 - The driver operates the extension frame inside the posting.
 - Workday's job pages show a Cloudflare check that headless Chromium doesn't pass. Use `--headed` there.
+- Live SmartRecruiters OneClick pages (`/oneclick-ui/company/.../publication/...`) sit behind DataDome (`geo.captcha-delivery.com`), which blocks Playwright Chromium when non-GET requests are aborted. Use `verify-board.mjs` to prove live posting-to-OneClick UUID matching and DataDome detection, and `scripts/smartrecruiters-oneclick.mjs` to prove `spl-*` Shadow DOM autofill without bypassing DataDome.
 - `workday-constructed-apply.html` is constructed from notes taken signed in on an earlier tenant, while `workday-homedepot-apply.html` is a sanitized 5-step Canvas Kit fixture derived from live signed-in DOM inspection of `homedepot.wd5.myworkdayjobs.com`. Live Workday employer tenants still sit behind candidate sign-in, so automated runs use these fixtures and live tenant changes require a signed-in browser check without submitting.
 - The draft route's answers come from the routed model. Expect it to leave a field unresolved when the profile can't answer it, such as "How did you hear about us?".
 - The debugger fallback shows Chrome's "started debugging this browser" bar for a moment. DevTools open on the same tab blocks it with `Close DevTools on this tab, then try again`.
