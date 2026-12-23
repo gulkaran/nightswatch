@@ -415,10 +415,91 @@ describe("evaluatePostingFilter", () => {
     ["US", "Ottawa, ON"],
     ["Canada", "Remote - US"],
     ["Canada", "Austin, TX"],
+    ["United States", "Romania"],
+    ["United States", "Colombia"],
+    ["United States", "Argentina"],
+    ["United States", "Bulgaria"],
+    ["United States", "Czechia"],
+    ["United States", "Norway"],
+    ["United States", "Estonia"],
+    ["United States", "South Africa"],
+    ["United States", "AE, Dubai, Remote"],
+    ["United States", "Remote, Slovakia"],
+    ["United States", "Belgrade, , Serbia"],
+    ["United States", "Bogotá, Colombia"],
+    ["United States", "Remote - non-U.S."],
+    ["United States", "Remote - International Only"],
+    ["United States", "Anywhere in France"],
+    ["United States", "Anywhere, India"],
+    ["United States", "Remote | Singapore"],
+    ["United States", "Local Office Pune (Global Function)"],
   ])("respects %s restrictions for remote jobs in %s", (target, location) => {
     const rules = makeRules({ targetLocations: [target] });
     const posting = makePosting({ location, remotePolicy: "Remote" });
     expect(evaluatePostingFilter(posting, rules).verdict).toBe("skipped");
+  });
+
+  it("allows unrestricted remote locations when remote is allowed even if policy is Hybrid or Unknown", () => {
+    const usRules = makeRules({
+      targetLocations: ["San Francisco", "United States"],
+      allowedRemotePolicies: ["remote", "hybrid", "onsite"],
+    });
+
+    for (const [location, remotePolicy] of [
+      ["Remote", "Hybrid"],
+      ["Remote/Hybrid", "Hybrid"],
+      ["Hybrid / Remote", "Hybrid"],
+      ["Worldwide", "Unknown"],
+      ["Global", "Unknown"],
+      ["Anywhere", "Unknown"],
+      ["Remote - Worldwide", "Hybrid"],
+      ["North America", "Hybrid"],
+    ] as const) {
+      expect(evaluatePostingFilter(makePosting({ location, remotePolicy }), usRules)).toEqual({
+        verdict: "passed",
+        reason: null,
+      });
+    }
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "Remote", remotePolicy: "Hybrid" }),
+        makeRules({
+          targetLocations: ["San Francisco", "United States"],
+          allowedRemotePolicies: ["hybrid"],
+        }),
+      ).verdict,
+    ).toBe("skipped");
+
+    expect(
+      evaluatePostingFilter(makePosting({ location: "Remote", remotePolicy: "Onsite" }), usRules)
+        .verdict,
+    ).toBe("skipped");
+
+    expect(
+      evaluatePostingFilter(
+        makePosting({ location: "North America", remotePolicy: "Hybrid" }),
+        makeRules({
+          targetLocations: ["United Kingdom"],
+          allowedRemotePolicies: ["remote", "hybrid"],
+        }),
+      ).verdict,
+    ).toBe("skipped");
+
+    for (const [location, remotePolicy] of [
+      ["Berlin/Remote", "Hybrid"],
+      ["Brazil/Remote", "Hybrid"],
+      ["Paris or remote", "Hybrid"],
+      ["Cluj/Remote", "Hybrid"],
+      ["Remote | Singapore", "Onsite"],
+      ["Anywhere in France", "Hybrid"],
+      ["Local Office Pune (Global Function)", "Unknown"],
+      ["Philippines-Bonifacio Global City-Taguig", "Hybrid"],
+    ] as const) {
+      expect(evaluatePostingFilter(makePosting({ location, remotePolicy }), usRules).verdict).toBe(
+        "skipped",
+      );
+    }
   });
 
   it("enforces minSalaryUsd against upper bound and never skips missing or non-USD salaries", () => {
