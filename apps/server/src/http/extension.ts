@@ -12,6 +12,7 @@ import {
   ResolveProfileResponseSchema,
   ReviseFieldRequestSchema,
   ReviseFieldResponseSchema,
+  UnsubmitExtensionApplicationResponseSchema,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
@@ -22,7 +23,11 @@ import type { AppDatabase } from "../db/client.js";
 import { applications } from "../db/schema.js";
 
 import { fieldChat, reviseField } from "../extension/field-chat.js";
-import { loadExtensionApplication, matchTab } from "../extension/match.js";
+import {
+  loadExtensionApplication,
+  loadExtensionProfileSnapshot,
+  matchTab,
+} from "../extension/match.js";
 import {
   authenticateExtension,
   pairExtension,
@@ -39,7 +44,7 @@ import {
 import { EXTENSION_API_PREFIX } from "./auth.js";
 import { readJsonBody } from "./json-body.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
-import { markSubmitted } from "./submitted.js";
+import { markSubmitted, unsubmit } from "./submitted.js";
 
 const PAIR_PATH = `${EXTENSION_API_PREFIX}pair`;
 const ANY_EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
@@ -209,6 +214,10 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     );
   });
 
+  app.get(`${EXTENSION_API_PREFIX}profile`, (c) => {
+    return c.json(loadExtensionProfileSnapshot(db), 200);
+  });
+
   app.post(`${EXTENSION_API_PREFIX}match`, async (c) => {
     const body = await parseBody(c, MatchTabRequestSchema);
     if (!body.ok) {
@@ -289,6 +298,18 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
     if (error) return error;
     return c.json(
       MarkSubmittedResponseSchema.parse({
+        application: loadExtensionApplication(db, config.dataDir, applicationId),
+      }),
+      200,
+    );
+  });
+
+  app.post(`${EXTENSION_API_PREFIX}applications/:id/unsubmit`, (c) => {
+    const applicationId = c.req.param("id");
+    const error = unsubmit(c, prepareDeps, applicationId);
+    if (error) return error;
+    return c.json(
+      UnsubmitExtensionApplicationResponseSchema.parse({
         application: loadExtensionApplication(db, config.dataDir, applicationId),
       }),
       200,

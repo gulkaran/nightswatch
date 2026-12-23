@@ -371,12 +371,12 @@ export const ResumeDiffHunkSchema = z.object({
 });
 export type ResumeDiffHunk = z.infer<typeof ResumeDiffHunkSchema>;
 
-function stripMarkdownBold(text: string): string {
+export function stripResumeFormatting(text: string): string {
   return text.replace(/\*\*(.+?)\*\*/g, "$1");
 }
 
 function tokenizeSimilarity(text: string): Set<string> {
-  const cleaned = stripMarkdownBold(text)
+  const cleaned = stripResumeFormatting(text)
     .toLowerCase()
     .replace(/[^a-z0-9+#.]+/g, " ")
     .trim();
@@ -469,7 +469,7 @@ function matchAgentReason(
 }
 
 function formatProjectSummary(project: ResumeProject): string {
-  const bullets = project.bullets.map((b) => stripMarkdownBold(b.text)).join(" • ");
+  const bullets = project.bullets.map((b) => stripResumeFormatting(b.text)).join(" • ");
   return `${project.name} (${project.stack}): ${bullets}`;
 }
 
@@ -517,7 +517,7 @@ export function diffResumeDocuments(
       const summary = exp.roles
         .map(
           (role) =>
-            `${role.title} (${role.dates}): ${role.bullets.map((b) => stripMarkdownBold(b.text)).join(" • ")}`,
+            `${role.title} (${role.dates}): ${role.bullets.map((b) => stripResumeFormatting(b.text)).join(" • ")}`,
         )
         .join(" | ");
       raw.push({
@@ -538,7 +538,7 @@ export function diffResumeDocuments(
         raw.push({
           section: `Experience · ${exp.company}`,
           before: "",
-          after: `${role.title}: ${role.bullets.map((b) => stripMarkdownBold(b.text)).join(" • ")}`,
+          after: `${role.title}: ${role.bullets.map((b) => stripResumeFormatting(b.text)).join(" • ")}`,
           targetId: role.id,
           targetKind: "experience",
           changeKind: "added",
@@ -555,14 +555,14 @@ export function diffResumeDocuments(
           raw.push({
             section: `Experience · ${exp.company}`,
             before: "",
-            after: stripMarkdownBold(bullet.text),
+            after: stripResumeFormatting(bullet.text),
             targetId: bullet.id,
             targetKind: "bullet",
             changeKind: "added",
           });
         } else {
-          const beforeText = stripMarkdownBold(baseBullet.text);
-          const afterText = stripMarkdownBold(bullet.text);
+          const beforeText = stripResumeFormatting(baseBullet.text);
+          const afterText = stripResumeFormatting(bullet.text);
           if (beforeText.trim() !== afterText.trim()) {
             raw.push({
               section: `Experience · ${exp.company}`,
@@ -580,7 +580,7 @@ export function diffResumeDocuments(
         if (!tailoredBulletById.has(baseBullet.id)) {
           raw.push({
             section: `Experience · ${exp.company}`,
-            before: stripMarkdownBold(baseBullet.text),
+            before: stripResumeFormatting(baseBullet.text),
             after: "",
             targetId: baseBullet.id,
             targetKind: "bullet",
@@ -644,14 +644,14 @@ export function diffResumeDocuments(
         raw.push({
           section: `Projects · ${proj.name}`,
           before: "",
-          after: stripMarkdownBold(bullet.text),
+          after: stripResumeFormatting(bullet.text),
           targetId: bullet.id,
           targetKind: "bullet",
           changeKind: "added",
         });
       } else {
-        const beforeText = stripMarkdownBold(baseBullet.text);
-        const afterText = stripMarkdownBold(bullet.text);
+        const beforeText = stripResumeFormatting(baseBullet.text);
+        const afterText = stripResumeFormatting(bullet.text);
         if (beforeText.trim() !== afterText.trim()) {
           raw.push({
             section: `Projects · ${proj.name}`,
@@ -669,7 +669,7 @@ export function diffResumeDocuments(
       if (!tailoredBulletById.has(baseBullet.id)) {
         raw.push({
           section: `Projects · ${proj.name}`,
-          before: stripMarkdownBold(baseBullet.text),
+          before: stripResumeFormatting(baseBullet.text),
           after: "",
           targetId: baseBullet.id,
           targetKind: "bullet",
@@ -770,7 +770,7 @@ export function extractResumePlainText(doc: ResumeDocument): string {
       for (const role of exp.roles) {
         lines.push(`${role.title} — ${role.dates}`);
         for (const bullet of role.bullets) {
-          lines.push(`- ${stripMarkdownBold(bullet.text)}`);
+          lines.push(`- ${stripResumeFormatting(bullet.text)}`);
         }
       }
     }
@@ -781,7 +781,7 @@ export function extractResumePlainText(doc: ResumeDocument): string {
     for (const proj of doc.projects) {
       lines.push(`${proj.name} | ${proj.stack}${proj.link ? ` (${proj.link})` : ""}`);
       for (const bullet of proj.bullets) {
-        lines.push(`- ${stripMarkdownBold(bullet.text)}`);
+        lines.push(`- ${stripResumeFormatting(bullet.text)}`);
       }
     }
   }
@@ -793,7 +793,7 @@ export function extractResumePlainText(doc: ResumeDocument): string {
         `${edu.school} (${edu.location}) — ${edu.degree}, ${edu.dates}${edu.gpa ? `, GPA: ${edu.gpa}` : ""}`,
       );
       if (edu.details) {
-        lines.push(stripMarkdownBold(edu.details));
+        lines.push(stripResumeFormatting(edu.details));
       }
     }
   }
@@ -819,4 +819,111 @@ export function tryParseResumeDocumentJson(raw: string): ResumeDocument | null {
   } catch {
     return null;
   }
+}
+
+const MONTH_MAP: Readonly<Record<string, string>> = Object.freeze({
+  jan: "January",
+  january: "January",
+  feb: "February",
+  february: "February",
+  mar: "March",
+  march: "March",
+  apr: "April",
+  april: "April",
+  may: "May",
+  jun: "June",
+  june: "June",
+  jul: "July",
+  july: "July",
+  aug: "August",
+  august: "August",
+  sep: "September",
+  sept: "September",
+  september: "September",
+  oct: "October",
+  october: "October",
+  nov: "November",
+  november: "November",
+  dec: "December",
+  december: "December",
+  "01": "January",
+  "1": "January",
+  "02": "February",
+  "2": "February",
+  "03": "March",
+  "3": "March",
+  "04": "April",
+  "4": "April",
+  "05": "May",
+  "5": "May",
+  "06": "June",
+  "6": "June",
+  "07": "July",
+  "7": "July",
+  "08": "August",
+  "8": "August",
+  "09": "September",
+  "9": "September",
+  "10": "October",
+  "11": "November",
+  "12": "December",
+});
+
+export interface ParsedResumeDateRange {
+  start: string;
+  end: string | null;
+  startMonth: string | null;
+  startYear: string | null;
+  endMonth: string | null;
+  endYear: string | null;
+  current: boolean;
+}
+
+function parseMonthYear(part: string): { month: string | null; year: string | null } {
+  const cleaned = part.replace(/^expected\s+/i, "").trim();
+  const slash = /^(\d{1,2})\/(\d{4})$/.exec(cleaned);
+  if (slash?.[1] && slash[2]) {
+    return { month: MONTH_MAP[slash[1]] ?? null, year: slash[2] };
+  }
+  const iso = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/.exec(cleaned);
+  if (iso?.[1] && iso[2]) {
+    return { month: MONTH_MAP[iso[2]] ?? null, year: iso[1] };
+  }
+  const year = /\b((?:19|20)\d{2})\b/.exec(cleaned)?.[1] ?? null;
+  const monthToken = /\b([A-Za-z]+)\.?\b/.exec(cleaned)?.[1]?.toLowerCase() ?? "";
+  return { month: MONTH_MAP[monthToken] ?? null, year };
+}
+
+/**
+ * Splits a resume date range like `"Apr 2021 - Aug 2022"` or `"May 2024 – Present"` into
+ * separate start and end strings plus normalized month names and four-digit years.
+ */
+export function parseResumeDateRange(dates: string): ParsedResumeDateRange {
+  const trimmed = dates.trim();
+  if (!trimmed) {
+    return {
+      start: "",
+      end: null,
+      startMonth: null,
+      startYear: null,
+      endMonth: null,
+      endYear: null,
+      current: false,
+    };
+  }
+  const split = trimmed.split(/\s*(?:--+|–|—|\bto\b)\s*|\s+-\s+|(?<=\d{4})\s*-\s*/i);
+  const startRaw = (split[0] ?? "").trim();
+  const endRaw = split.length >= 2 ? split.slice(1).join(" - ").trim() : "";
+  const current = /^(?:present|current|now|ongoing|today)$/i.test(endRaw);
+  const startParts = parseMonthYear(startRaw);
+  const endParts = endRaw && !current ? parseMonthYear(endRaw) : { month: null, year: null };
+  return {
+    start: startRaw,
+    end: endRaw || null,
+    startMonth: startParts.month,
+    startYear: startParts.year,
+    endMonth: endParts.month,
+    endYear: endParts.year,
+    current,
+  };
 }

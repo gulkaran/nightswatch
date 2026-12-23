@@ -4,12 +4,17 @@ import {
   type ExtensionApplication,
   ExtensionApplicationSchema,
   ExtensionProfileSchema,
+  type ExtensionProfileSnapshot,
+  ExtensionProfileSnapshotSchema,
+  type ExtensionResumeSource,
   type MatchTabResponse,
   MatchTabResponseSchema,
   type MatchedPosting,
   MatchedPostingSchema,
+  type ResumeDocument,
   deriveCompanyDomain,
   isApplicationReadOnly,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { submissionUrl } from "@nightswatch/shared/submission-url";
 import { and, desc, eq, or, sql } from "drizzle-orm";
@@ -17,8 +22,8 @@ import { TENANTS } from "../ats/tenants/index.js";
 import { type PostingRef, parsePostingRef, workdayJobKey } from "../ats/url-parser.js";
 import type { AppDatabase } from "../db/client.js";
 import { listApplicationFields } from "../db/fields-repo.js";
-import { getCandidateProfile } from "../db/knowledge-repo.js";
-import { applications, boards, jobPostings, prepareJobs } from "../db/schema.js";
+import { getBaseResumeDoc, getCandidateProfile } from "../db/knowledge-repo.js";
+import { applications, boards, jobPostings, prepareJobs, tailoredResumes } from "../db/schema.js";
 import { LogoDomainSchema } from "../logos/index.js";
 import { tailoredResumePdfFile } from "../resume/pdf-file.js";
 import { getConnectionSecretsStatus } from "../settings/secrets.js";
@@ -181,6 +186,41 @@ function resolvePosting(
   return null;
 }
 
+function loadExtensionResume(
+  db: AppDatabase,
+  applicationId?: string,
+): { resume: ResumeDocument | null; resumeSource: ExtensionResumeSource | null } {
+  if (applicationId) {
+    const tailored = db
+      .select({ resumeJson: tailoredResumes.resumeJson })
+      .from(tailoredResumes)
+      .where(eq(tailoredResumes.applicationId, applicationId))
+      .get();
+    const parsedTailored = tailored?.resumeJson
+      ? tryParseResumeDocumentJson(tailored.resumeJson)
+      : null;
+    if (parsedTailored) {
+      return { resume: parsedTailored, resumeSource: "tailored" };
+    }
+  }
+  const baseDoc = getBaseResumeDoc(db);
+  const parsedBase = baseDoc ? tryParseResumeDocumentJson(baseDoc.content) : null;
+  if (parsedBase) {
+    return { resume: parsedBase, resumeSource: "base" };
+  }
+  return { resume: null, resumeSource: null };
+}
+
+export function loadExtensionProfileSnapshot(db: AppDatabase): ExtensionProfileSnapshot {
+  const profile = getCandidateProfile(db);
+  const { resume, resumeSource } = loadExtensionResume(db);
+  return ExtensionProfileSnapshotSchema.parse({
+    profile: profile ? ExtensionProfileSchema.parse(profile) : null,
+    resume,
+    resumeSource,
+  });
+}
+
 export function matchTab(
   db: AppDatabase,
   dataDir: string,
@@ -197,11 +237,14 @@ export function matchTab(
     .get();
   if (app && isPrepared(ApplicationStatusSchema.parse(app.status))) {
     const profile = getCandidateProfile(db);
+    const { resume, resumeSource } = loadExtensionResume(db, app.id);
     return MatchTabResponseSchema.parse({
       match: "prepared",
       posting,
       application: loadExtensionApplication(db, dataDir, app.id),
       profile: profile ? ExtensionProfileSchema.parse(profile) : null,
+      resume,
+      resumeSource,
     });
   }
   return MatchTabResponseSchema.parse({

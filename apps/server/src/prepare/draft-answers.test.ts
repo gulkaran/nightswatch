@@ -338,11 +338,33 @@ describe("draftAnswers", () => {
       kind: "text",
       text: "San Francisco, CA",
     });
+    expect(answerOf(fields, "question_68699587")).toEqual({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "choice", optionIds: ["0"] },
+    });
+    expect(answerOf(fields, "question_68699588")).toMatchObject({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "text" },
+    });
+    expect(answerOf(fields, "question_68699589")).toMatchObject({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "text" },
+    });
     const asked = draftedKeys(runner.prompts[0] ?? "");
-    for (const sensitive of ["question_68699585", "question_68699584", "veteran_status"]) {
-      expect(asked).not.toContain(sensitive);
+    for (const decided of [
+      "question_68699585",
+      "question_68699584",
+      "veteran_status",
+      "question_68699587",
+      "question_68699588",
+      "question_68699589",
+    ]) {
+      expect(asked).not.toContain(decided);
     }
-    expect(asked).toEqual(expect.arrayContaining(["question_68699587", "question_68699588"]));
+    expect(asked).toEqual(expect.arrayContaining(["question_68699586", "question_68699590"]));
   });
 
   it("keeps only model answers that fit the field, including ready essays and choices", async () => {
@@ -410,11 +432,11 @@ describe("draftAnswers", () => {
     expect(answerOf(fields, "q_why")).toMatchObject({ status: "ready", origin: "ai" });
     expect(answerOf(fields, "question_65173358").status).toBe("unresolved");
     // A field the model skipped is unresolved, never guessed.
-    expect(answerOf(fields, "question_65173351").status).toBe("unresolved");
+    expect(answerOf(fields, "question_65173352").status).toBe("unresolved");
     expect(fieldOf(fields, "question_65173353").kind).toBe("single_choice");
   });
 
-  it("asks whether the candidate worked at a company against the resume's work history", async () => {
+  it("answers whether the candidate worked at a company from the resume without AI, and falls back to AI without a resume", async () => {
     const handle = await setup();
     upsertFormFields(
       handle.db,
@@ -438,6 +460,23 @@ describe("draftAnswers", () => {
       ],
       { replace: false, now: new Date().toISOString() },
     );
+    const deterministicRunner = stubRunner(() => ({ answers: [] }));
+    const deterministic = await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      fieldKeys: ["worked_here"],
+      runner: deterministicRunner,
+      target: { provider: "codex" },
+    });
+    expect(deterministic.draftedKeys).toEqual([]);
+    expect(answerOf(deterministic.fields, "worked_here")).toEqual({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "choice", optionIds: ["0"] },
+    });
+
+    handle.db.delete(knowledgeDocs).where(eq(knowledgeDocs.kind, "base_resume")).run();
+    handle.db.delete(tailoredResumes).where(eq(tailoredResumes.applicationId, APP_ID)).run();
     const runner = stubRunner(() => ({ answers: [] }));
     await draftAnswers({
       db: handle.db,
@@ -450,9 +489,6 @@ describe("draftAnswers", () => {
     const [prompt = "", system = ""] = [runner.prompts[0], runner.systemPrompts[0]];
     expect(draftedKeys(prompt)).toEqual(["worked_here"]);
     expect(prompt).toContain("Include temporary and contingent roles.");
-    expect(prompt).toContain("## Resume\nAlex Rivera");
-    expect(prompt).toContain("Led frontend architecture for a multi-tenant developer console");
-    // Absence from the resume answers the question; it isn't a missing fact.
     expect(system).toContain("The resume's experience is the candidate's employment history.");
     expect(system).toContain('answer "No" for a company it doesn\'t list');
   });
@@ -533,13 +569,28 @@ describe("draftAnswers", () => {
 
   it("never overwrites a user's answer and drafts only the requested fields", async () => {
     const handle = await setup();
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "q_custom",
+          label: "Why do you want to work at Robinhood?",
+          kind: "textarea",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: false, now: new Date().toISOString() },
+    );
     updateFieldAnswerByUser(handle.db, {
       applicationId: APP_ID,
-      fieldKey: "question_65173351",
-      value: { kind: "text", text: "A friend at Robinhood" },
+      fieldKey: "q_custom",
+      value: { kind: "text", text: "I use the trading API daily." },
     });
     const runner = stubRunner(() => ({
-      answers: [{ key: "question_65173351", answer: "value", kind: "text", text: "LinkedIn" }],
+      answers: [{ key: "q_custom", answer: "value", kind: "text", text: "AI answer" }],
     }));
     await draftAnswers({
       db: handle.db,
@@ -547,27 +598,26 @@ describe("draftAnswers", () => {
       runner,
       target: { provider: "codex" },
     });
-    expect(answerOf(listApplicationFields(handle.db, APP_ID), "question_65173351")).toEqual({
+    expect(answerOf(listApplicationFields(handle.db, APP_ID), "q_custom")).toEqual({
       status: "ready",
-      value: { kind: "text", text: "A friend at Robinhood" },
+      value: { kind: "text", text: "I use the trading API daily." },
       origin: "user",
     });
 
-    // A caller may redraft named fields, as the extension's draft endpoint will.
     const redraft = stubRunner(() => ({
-      answers: [{ key: "question_65173351", answer: "value", kind: "text", text: "LinkedIn" }],
+      answers: [{ key: "q_custom", answer: "value", kind: "text", text: "AI answer" }],
     }));
     const result = await draftAnswers({
       db: handle.db,
       applicationId: APP_ID,
-      fieldKeys: ["question_65173351"],
+      fieldKeys: ["q_custom"],
       runner: redraft,
       target: { provider: "codex" },
     });
-    expect(result.draftedKeys).toEqual(["question_65173351"]);
-    expect(answerOf(result.fields, "question_65173351")).toMatchObject({
+    expect(result.draftedKeys).toEqual(["q_custom"]);
+    expect(answerOf(result.fields, "q_custom")).toMatchObject({
       status: "ready",
-      value: { kind: "text", text: "LinkedIn" },
+      value: { kind: "text", text: "AI answer" },
       origin: "ai",
     });
   });

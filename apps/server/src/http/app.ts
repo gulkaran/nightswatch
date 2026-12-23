@@ -235,7 +235,7 @@ import {
   peerAddress,
   revealInFinder,
 } from "./reveal.js";
-import { markSubmitted } from "./submitted.js";
+import { markSubmitted, unsubmit } from "./submitted.js";
 import { UploadValidationError, processUploadedDocument } from "./uploads.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -1413,6 +1413,11 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   app.post("/api/applications/:id/submitted", (c) => {
     const id = c.req.param("id");
     return markSubmitted(c, prepareDeps, id, []) ?? c.json(getApplicationDetail(db, id));
+  });
+
+  app.post("/api/applications/:id/unsubmit", (c) => {
+    const id = c.req.param("id");
+    return unsubmit(c, prepareDeps, id) ?? c.json(getApplicationDetail(db, id));
   });
 
   // The Submit button on an automatic board: queues a Submit Runner run.
