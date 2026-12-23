@@ -33,7 +33,7 @@ function usage() {
       "    [--playwright <module dir>] [--executable <chromium binary>] [--headed]",
       "",
       "  --steps             Panel buttons to press in order. Default: none (match and read only).",
-      "                      next presses the page's Save and Continue, and only with --fixture.",
+      "                      next presses the page's Continue or Save and Continue, and only with --fixture.",
       "  --click             Page buttons or links to press, by accessible name, before the panel opens.",
       "  --upload            sink sends Greenhouse's S3 upload to a loopback server (default);",
       "                      block aborts it.",
@@ -436,7 +436,10 @@ export async function driveExtension(flags, inspectFixture) {
         await settle();
         await autofill.waitFor({ state: "visible", timeout: 10_000 });
       } else if (step === "next") {
-        await page.getByRole("button", { name: "Save and Continue", exact: true }).click();
+        await page
+          .getByRole("button", { name: /^(?:Save and )?Continue$/ })
+          .first()
+          .click();
         // The step's controls change, and the panel reads the new step.
         await panel.waitForTimeout(2_500);
         await settle();

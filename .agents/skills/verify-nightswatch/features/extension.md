@@ -12,9 +12,9 @@ The Chrome extension (`apps/extension`, Manifest V3) finishes an application in 
 - `xt-checklist` shows only missing fields from the current step. An unverified file is distinct from a missing file.
 - `xt-autofill`: one click disables **Autofill**, shows **Autofilling…** with an inline `.spinner` and `aria-busy="true"`, and walks the frames. Blue marks the current field, green a verified fill and amber a field needing attention.
 - `xt-draft`: during Autofill, unanswered page-only fields go to `POST /api/extension/applications/<id>/draft`. Workday dropdowns open first so the drafter sees their options. Unresolved questions stay amber.
-- `xt-progressive` fills profile answers and attaches the PDF before drafting. The panel counts pending answers and each pending text question has a spinning ring around the crow.
+- `xt-progressive` fills profile answers and attaches the PDF before drafting. Pre-filled page fields (such as Workday resume-parsed experience descriptions) skip AI drafting and stay preserved as user values. The panel counts pending answers and each pending text question has a spinning ring around the crow, excluding `role="spinbutton"` controls.
 - `xt-inline` opens the edit history on an AI answer. Send an instruction with **↑** or Enter. **Undo** restores the previous page text while the engine retains the revision.
-- `xt-attach`: **Autofill** sets the tailored PDF on the file input through a `DataTransfer`. If the page ignores that, the service worker saves the PDF with `chrome.downloads` and sets it through `chrome.debugger` `DOM.setFileInputFiles`, which fires trusted events. If that fails too, the panel opens the PDF in a new tab on click. It never replaces a file the field already holds.
+- `xt-attach`: **Autofill** sets the tailored PDF on the file input through a `DataTransfer`. If the page ignores that, the service worker saves the PDF with `chrome.downloads` and sets it through `chrome.debugger` `DOM.setFileInputFiles`, which fires trusted events. If that fails too, the panel opens the PDF in a new tab on click. It never replaces a file the field already holds, and it recognizes the same application's carried-over filename chip across multi-step Workday flows (`autofillWithResume` to `My Experience`) as verified.
 - `xt-multistep`: when the number of form controls in a frame changes, the frame announces it and the panel reads again. Each step's report is kept in `chrome.storage.session`. A report replaces an earlier one only when the fields one shows contain the other's, and a step that shows no fields adds nothing.
 - `xt-submitted`: **Mark as Submitted** asks `Did you press the employer's Submit button?`, then **Yes, mark as submitted** posts every kept report. The panel shows a green **Submitted** check and the app shows the application under Submitted with each field's submitted value.
 - `xt-reconnect` verifies direct loopback pairing and a **Reconnecting to Nightswatch…** banner after two missed status checks. The prepared application stays on screen.
@@ -61,7 +61,27 @@ node "$L" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday" \
 
   Set `CHROMIUM` to the cached executable above. Check `submitted-application.json` for Country and Phone Device Type as choices with option IDs, and `primaryQuestionnaire--q3` with Yes/No options and profile answer `{"kind":"choice","optionIds":["No"]}`. Check the attachment on step two, `verified` for q3 in `fill-reports-after-autofill-3.json`, and three steps in `submitted-request-reports.json`.
 
-- **Check the Workday prompt.** On a fresh Acme seed, run the command above with `--steps autofill` to capture step one. Save `{"value":{"kind":"search_choice","query":"LinkedIn","accept":["LinkedIn Jobs"]}}` with `PATCH /api/applications/app-acme-senior-swe/fields/source--source`. Repeat with `--steps autofill` on the same instance. Require the **LinkedIn Jobs** chip and a verified observation for `source--source`. The page handler requires native `keyCode` 13 from the extension.
+- **Workday 5-step Canvas Kit fixture (`autofillWithResume` through Voluntary Disclosures).** Launch a fresh `manual-review` instance under `provider-probe.sh` with `board-provider.mjs` copied as `codex` so zero model quota is spent. Patch the profile with a Canadian address (`Ontario`), phone `+16475128096`, `Computer Science, Minor in Business` education, skills, `https://linkedin.com/in/alexrivera`, and `demographics.hispanicLatino: "no"`, then drive all five steps of `workday-homedepot-apply.html`:
+
+```bash
+S=.agents/skills/verify-nightswatch/scripts
+"$S/provider-probe.sh" "$EVIDENCE_DIR/probe"
+cp "$S/board-provider.mjs" "$EVIDENCE_DIR/probe/codex"
+PATH="$EVIDENCE_DIR/probe:$PATH" node "$S/control-nightswatch.mjs" launch --scenario manual-review --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR"
+node "$S/control-nightswatch.mjs" doctor --run-dir "$RUN_DIR" > "$EVIDENCE_DIR/doctor.json"
+BASE_URL="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).baseUrl)' "$RUN_DIR/state.json")"
+PROFILE=$(curl -fsS "$BASE_URL/api/settings" | jq -c '.profile | .location="Kleinburg, ON, Canada" | .phone="+16475128096" | .linkedin="https://linkedin.com/in/alexrivera" | .address={line1:"5 John Henry St",line2:"",city:"Kleinburg",region:"Ontario",postalCode:"L4H 4W1",country:"Canada",county:""} | .education=[{id:"edu-1",school:"McMaster University",degree:"Bachelors",field:"Computer Science, Minor in Business",startDate:"Sep 2021",endDate:"Apr 2026",gpa:"3.9"}] | .skills=["Python","TypeScript","Go","PostgreSQL"] | .demographics=(.demographics + {gender:"male",hispanicLatino:"no"})')
+curl -fsS -X PATCH -H 'Content-Type: application/json' -d "$PROFILE" "$BASE_URL/api/settings/profile" > /dev/null
+node "$S/extension-live.mjs" --run-dir "$RUN_DIR" --evidence-dir "$EVIDENCE_DIR/workday-canvas" \
+  --url https://acme.wd5.myworkdayjobs.com/External_Careers/job/San-Francisco-CA/Senior-Software-Engineer_JR2041/apply/autofillWithResume \
+  --fixture packages/form-driver/test/fixtures/workday-homedepot-apply.html \
+  --steps autofill,next,autofill,next,autofill,next,autofill,next,autofill,submit \
+  --playwright apps/server/node_modules/playwright-core --executable "$CHROMIUM"
+```
+
+  Check `fill-reports-after-autofill.json` (`resumeUpload` verified), `autofill-2` (`phoneNumber--phoneNumber` observed as `6475128096`, `address--countryRegion` as `Ontario`, `source--source` as `LinkedIn`), `autofill-3` (`workExperience-11--startDate`/`endDate` as `date` with zero `Month`/`Year` fields, `workExperience-11--roleDescription` preserved without AI overwrite, `education-52--fieldOfStudy` as `Computer and Information Science`, `skills--skills` with multiple chips, `socialNetworkAccounts--linkedInAccount` as `https://www.linkedin.com/in/alexrivera`, and `resumeAttachments--attachments` carried over as `verified`), `autofill-4` (rich-text questions extracted with full labels and zero `Select One` options), and `autofill-5` (`personalInfoUS--gender` `Male`, `personalInfoUS--hispanicOrLatino` `No`, `termsAndConditions--acceptTermsAndAgreements` `true`).
+
+- **Check the Workday prompt.** On a fresh Acme seed, run the constructed command above with `--steps autofill` to capture step one. Save `{"value":{"kind":"search_choice","query":"LinkedIn","accept":["LinkedIn Jobs"]}}` with `PATCH /api/applications/app-acme-senior-swe/fields/source--source`. Repeat with `--steps autofill` on the same instance. Require the **LinkedIn Jobs** chip and a verified observation for `source--source`. The page handler requires native `keyCode` 13 from the extension.
 
 ### Live board sweep
 
@@ -155,11 +175,11 @@ node .agents/skills/verify-nightswatch/scripts/extension-receipts.mjs "$RUN_DIR"
 
 ## Gotchas
 
-- Never press the employer's submit button. The driver aborts every non-GET request except Greenhouse's S3 upload, which it reroutes to a loopback HTTPS sink. It cancels any `submit` event. `next` presses `Save and Continue` and runs only with `--fixture`.
+- Never press the employer's submit button. The driver aborts every non-GET request except Greenhouse's S3 upload, which it reroutes to a loopback HTTPS sink. It cancels any `submit` event. `next` presses `Continue` or `Save and Continue` and runs only with `--fixture`.
 - Greenhouse's uploader waits for the XHR upload progress to reach 100%, so a `route.fulfill` stub never lands. The sink needs `--ignore-certificate-errors` and Chrome's local network access checks turned off, which the driver adds. The uploader also needs about 4 seconds after load before it takes a file.
 - Playwright saves downloads under random names, and the debugger hands the page the saved file's name. The driver resets download handling to Chrome's own, into the run's profile folder, so the employer would see `<First>-<Last>-Resume.pdf`.
 - The driver operates the extension frame inside the posting.
 - Workday's job pages show a Cloudflare check that headless Chromium doesn't pass. Use `--headed` there.
-- The Workday page fixture is constructed from notes taken signed in on a real tenant, not saved from a live page, because Workday's steps sit behind account creation. Treat Workday fills as unverified against a live tenant until someone dogfoods one signed in.
+- `workday-constructed-apply.html` is constructed from notes taken signed in on an earlier tenant, while `workday-homedepot-apply.html` is a sanitized 5-step Canvas Kit fixture derived from live signed-in DOM inspection of `homedepot.wd5.myworkdayjobs.com`. Live Workday employer tenants still sit behind candidate sign-in, so automated runs use these fixtures and live tenant changes require a signed-in browser check without submitting.
 - The draft route's answers come from the routed model. Expect it to leave a field unresolved when the profile can't answer it, such as "How did you hear about us?".
 - The debugger fallback shows Chrome's "started debugging this browser" bar for a moment. DevTools open on the same tab blocks it with `Close DevTools on this tab, then try again`.
