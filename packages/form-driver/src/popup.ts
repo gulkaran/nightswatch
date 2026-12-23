@@ -23,13 +23,21 @@ function menus(input: Element) {
     if (parent && !parent.matches("body,form,main")) candidates.add(parent);
   }
   return [...candidates].filter(
-    (el) => !el.matches(OPTION) && !containsDeep(el, input) && isRendered(el),
+    (el) =>
+      !el.matches(OPTION) &&
+      !el.matches('[data-automation-id="selectedItemList"]') &&
+      !containsDeep(el, input) &&
+      isRendered(el),
   );
 }
 
 /** Take the snapshot before focus, since many portals mount synchronously on pointerdown. */
 export function watchPopup(input: Element) {
   popups.set(input, { before: new Set(menus(input)) });
+}
+
+export function unwatchPopup(input: Element) {
+  popups.delete(input);
 }
 
 export function listboxOf(input: Element): Element | null {

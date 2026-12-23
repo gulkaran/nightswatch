@@ -479,6 +479,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (event.target instanceof HTMLInputElement && event.target.id === "skills--skills") return;
       closeLists();
       return;
     }

@@ -257,7 +257,9 @@ export function formatAnswerValue(field: FormField, value: AnswerValue): string 
         .join(", ");
     }
     case "search_choice":
-      return value.accept[0] ?? value.query;
+      return field.kind === "multi_choice"
+        ? value.accept.join(", ")
+        : (value.accept[0] ?? value.query);
     case "boolean":
       return value.value ? "Yes" : "No";
     case "phone":

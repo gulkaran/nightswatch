@@ -301,7 +301,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     if (
       outcome.kind === "refused" &&
       outcome.offered?.length &&
-      plan.layout.generic &&
+      (plan.layout.generic || entry.page.widget.kind === "prompt") &&
       plan.draft &&
       entry.field.kind === "single_choice" &&
       entry.field.options.mode === "search" &&

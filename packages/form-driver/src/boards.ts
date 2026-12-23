@@ -183,7 +183,7 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
     prompt: {
       container: '[data-automation-id="multiSelectContainer"]',
       field: '[data-automation-id^="formField-"]',
-      option: '[data-automation-id="promptOption"]',
+      option: '[data-automation-id="activeListContainer"] [data-automation-id="promptOption"]',
       chip: '[data-automation-id="selectedItem"]',
     },
     confirmation: [],
