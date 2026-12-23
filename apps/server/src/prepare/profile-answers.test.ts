@@ -163,6 +163,140 @@ describe("planProfileAnswer for a residence question", () => {
       answer: { status: "ready", value: { kind: "text", text: "Toronto, ON" }, origin: "profile" },
     });
   });
+
+  it("resolves _systemfield_location 'Where are you located?' search choices", () => {
+    const ashbyLocation: FormField = {
+      key: "_systemfield_location",
+      label: "Where are you located?",
+      kind: "single_choice",
+      required: true,
+      source: "api",
+      options: { mode: "search" },
+    };
+
+    expect(planFor(ashbyLocation, "Toronto, ON")).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: {
+          kind: "search_choice",
+          query: "Toronto, Ontario, Canada",
+          accept: ["Toronto, Ontario, Canada", "Toronto, ON"],
+        },
+        origin: "profile",
+      },
+    });
+    expect(planFor(ashbyLocation, "Toronto, Ontario, Canada")).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: {
+          kind: "search_choice",
+          query: "Toronto, Ontario, Canada",
+          accept: ["Toronto, Ontario, Canada"],
+        },
+        origin: "profile",
+      },
+    });
+  });
+
+  it.each([
+    "Where do you currently live?",
+    "Where are you currently based?",
+    "Which city do you currently reside in?",
+  ])("resolves open residence location search phrasing %s", (label) => {
+    const field: FormField = {
+      key: "residence_location",
+      label,
+      kind: "single_choice",
+      required: true,
+      source: "api",
+      options: { mode: "search" },
+    };
+
+    expect(planFor(field, "Toronto, ON")).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: {
+          kind: "search_choice",
+          query: "Toronto, Ontario, Canada",
+          accept: ["Toronto, Ontario, Canada", "Toronto, ON"],
+        },
+        origin: "profile",
+      },
+    });
+  });
+
+  it("selects matching static city or country options for open location questions", () => {
+    const cityChoice = staticChoiceField("where_city", "Where are you located?", [
+      ["ott", "Ottawa, Ontario, Canada"],
+      ["tor", "Toronto, Canada"],
+    ]);
+    const countryChoice = staticChoiceField("where_country", "Where are you located?", [
+      ["us", "United States"],
+      ["ca", "Canada"],
+    ]);
+
+    expect(planFor(cityChoice, "Toronto, ON")).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["tor"] },
+        origin: "profile",
+      },
+    });
+    expect(planFor(countryChoice, "Toronto, ON")).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["ca"] },
+        origin: "profile",
+      },
+    });
+  });
+
+  it("keeps non-open residence, state, status, address, and blank-location fields unresolved", () => {
+    const unresolved = {
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    };
+    const bayAreaBool: FormField = {
+      key: "sf_bay_area_bool",
+      label: "Are you located in the SF Bay Area?",
+      kind: "boolean",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    const searchField = (key: string, label: string): FormField => ({
+      key,
+      label,
+      kind: "single_choice",
+      required: true,
+      source: "api",
+      options: { mode: "search" },
+    });
+
+    expect(planFor(bayAreaBool, "Toronto, ON")).toEqual(unresolved);
+    expect(
+      planFor(
+        searchField("sf_bay_area_search", "Are you located in the SF Bay Area?"),
+        "Toronto, ON",
+      ),
+    ).toEqual(unresolved);
+    expect(
+      planFor(
+        searchField("state_reside", "Which state do you currently reside in?"),
+        "Toronto, ON",
+      ),
+    ).toEqual(unresolved);
+    expect(
+      planFor(searchField("perm_resident", "Permanent resident status"), "Toronto, ON"),
+    ).toEqual(unresolved);
+    expect(planFor(searchField("home_address", "Home address"), "Toronto, ON")).toEqual(unresolved);
+    expect(planFor(searchField("where_empty", "Where are you located?"), "")).toEqual(unresolved);
+  });
 });
 
 describe("planProfileAnswer for passport and government ID fields", () => {

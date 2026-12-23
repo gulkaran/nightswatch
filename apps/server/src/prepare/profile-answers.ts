@@ -292,6 +292,9 @@ const SPONSORSHIP_PATTERN = /\b(sponsor|sponsorship|visa)\b/;
 const RESIDENCE_PATTERN =
   /\b(reside|residing|residence|resident|currently (located|based|living|live)|are you (?:currently )?(located|based|living|residing)|do you (?:currently )?(live|reside)|planning to work from|where (do|are) you (currently )?(live|living|located|based)|which (country|state|province|city) (do|are) you (currently )?(live|living|reside|residing|located|based)|home address|mailing address|street address)\b/;
 
+const OPEN_LOCATION_RESIDENCE_PATTERN =
+  /\b(?:where (?:do|are) you (?:currently )?(?:live|living|located|based|reside|residing|planning to work)|(?:which|what) (?:city|location)\b|(?:city|location) of residence|(?:current|primary) residence)\b/;
+
 const SENSITIVE_PATTERNS = [
   EEO_PATTERN,
   CONFLICT_PATTERN,
@@ -707,17 +710,13 @@ function residenceAnswer(field: FormField, label: string, profile: CandidateProf
     }
     return yesNoAnswer(field, inListed) ?? UNRESOLVED;
   }
-  if (
-    field.kind === "single_choice" &&
-    field.options.mode === "search" &&
-    /\bcountry\b/.test(label) &&
-    !/\b(city|state|province)\b/.test(label)
-  ) {
+  const asksCountryOnly = /\bcountry\b/.test(label) && !/\b(city|state|province)\b/.test(label);
+  if (field.kind === "single_choice" && field.options.mode === "search" && asksCountryOnly) {
     const name = COUNTRIES.find((entry) => entry.region === region)?.displayName;
     return name ? textAnswer(field, name) : UNRESOLVED;
   }
   if (field.kind === "text" && !/\baddress\b/.test(label)) {
-    if (/\bcountry\b/.test(label) && !/\b(city|state|province)\b/.test(label)) {
+    if (asksCountryOnly) {
       const displayName =
         region === null
           ? null
@@ -732,6 +731,15 @@ function residenceAnswer(field: FormField, label: string, profile: CandidateProf
     if (option) {
       return fromProfile({ kind: "choice", optionIds: [option.id] });
     }
+  }
+  if (
+    (field.kind === "single_choice" || field.kind === "multi_choice") &&
+    !asksCountryOnly &&
+    !/\baddress\b/.test(label) &&
+    OPEN_LOCATION_RESIDENCE_PATTERN.test(label) &&
+    profile.location.trim().length > 0
+  ) {
+    return locationAnswer(field, profile.location);
   }
   return UNRESOLVED;
 }
