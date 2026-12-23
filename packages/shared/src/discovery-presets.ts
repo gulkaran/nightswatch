@@ -39,6 +39,10 @@ export const ROLE_PRESETS: readonly RolePreset[] = [
       "AI Engineer",
       "Forward Deployed Engineer",
       "Infrastructure Engineer",
+      "Member of Technical Staff",
+      "Founding Engineer",
+      "Agent Engineer",
+      "Machine Learning Engineer",
     ],
   },
   {
@@ -291,6 +295,10 @@ function normalizedSetsEqual(left: readonly string[], right: readonly string[]):
   return true;
 }
 
+export const EXCLUDED_TITLE_KEYWORD_EXEMPTIONS: Readonly<Record<string, RegExp>> = {
+  staff: /(?<![\p{L}\p{N}])members? of (?:the )?technical staff(?![\p{L}\p{N}])/gu,
+};
+
 export function filterConflictingExclusions(
   excludedTitleKeywords: readonly string[],
   targetRoles: readonly string[],
@@ -300,11 +308,16 @@ export function filterConflictingExclusions(
     return [...excludedTitleKeywords];
   }
   return excludedTitleKeywords.filter((keyword) => {
-    const pattern = compilePhraseBoundaryPattern(normalizePhrase(keyword));
+    const normalizedKeyword = normalizePhrase(keyword);
+    const pattern = compilePhraseBoundaryPattern(normalizedKeyword);
     if (pattern === null) {
       return true;
     }
-    return !normalizedRoles.some((role) => pattern.test(role));
+    const exemption = EXCLUDED_TITLE_KEYWORD_EXEMPTIONS[normalizedKeyword] ?? null;
+    return !normalizedRoles.some((role) => {
+      const candidate = exemption ? role.replace(exemption, " ") : role;
+      return pattern.test(candidate);
+    });
   });
 }
 

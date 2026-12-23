@@ -1,8 +1,9 @@
-import type {
-  DiscoveryFilterRules,
-  FilterVerdict,
-  NormalizedAtsPosting,
-  RemotePolicyKind,
+import {
+  type DiscoveryFilterRules,
+  EXCLUDED_TITLE_KEYWORD_EXEMPTIONS,
+  type FilterVerdict,
+  type NormalizedAtsPosting,
+  type RemotePolicyKind,
 } from "@nightswatch/shared";
 import { locationCountries } from "../boards/north-america.js";
 
@@ -354,10 +355,6 @@ const PASSED_EVALUATION: FilterEvaluation = {
   reason: null,
 };
 
-const EXCLUDED_KEYWORD_EXEMPTIONS: Readonly<Record<string, RegExp>> = {
-  staff: /(?<![\p{L}\p{N}])members? of (?:the )?technical staff(?![\p{L}\p{N}])/gu,
-};
-
 export function compilePostingFilter(
   rules: DiscoveryFilterRules,
 ): (posting: FilterablePosting) => FilterEvaluation {
@@ -365,7 +362,7 @@ export function compilePostingFilter(
     const normalized = normalizePhrase(keyword);
     return {
       pattern: compilePhraseBoundaryPattern(normalized),
-      exemption: EXCLUDED_KEYWORD_EXEMPTIONS[normalized] ?? null,
+      exemption: EXCLUDED_TITLE_KEYWORD_EXEMPTIONS[normalized] ?? null,
       reason: `Title matches excluded keyword "${keyword}"`,
     };
   });
