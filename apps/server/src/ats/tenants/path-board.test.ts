@@ -255,10 +255,73 @@ describe("SmartRecruiters", () => {
         smartrecruitersAdapter.parseUrl(new URL(path, "https://jobs.smartrecruiters.com")),
       ).toEqual({ boardToken: "Acme", externalId });
       expect(
+        smartrecruitersAdapter.parseUrl(new URL(path, "https://careers.smartrecruiters.com")),
+      ).toEqual({ boardToken: "Acme", externalId });
+      expect(
+        smartrecruitersAdapter.parseUrl(
+          new URL(
+            `/oneclick-ui/company/Acme/publication/${externalId}/confirmation`,
+            "https://jobs.smartrecruiters.com",
+          ),
+        ),
+      ).toEqual({ boardToken: "Acme", externalId });
+      expect(
         smartrecruitersAdapter.parseUrl(new URL(path, "https://jobs.smartrecruiters.com.invalid")),
       ).toBeNull();
     },
   );
+
+  it("canonicalizes OneClick publication UUIDs to the numeric posting id on fetch", async () => {
+    const uuid = "685bc2aa-84b4-489b-9bf1-273954bd45a9";
+    const postingUrl = "https://jobs.smartrecruiters.com/Acme/101-data-engineer";
+    const detail = {
+      ...job,
+      id: "101",
+      uuid,
+      company: { name: "Acme", identifier: "Acme" },
+      postingUrl,
+      jobAd: {
+        sections: {
+          jobDescription: { text: "<p>Build</p>" },
+          qualifications: { text: "SQL" },
+        },
+      },
+    };
+    const web = createFakeWeb({
+      routes: {
+        [`${smartBase}/${uuid}`]: () => json(detail),
+      },
+    });
+    expect(
+      await smartrecruitersAdapter.fetchPosting(
+        { boardToken: "Acme", externalId: uuid },
+        { fetchImpl: web.fetch },
+      ),
+    ).toMatchObject({
+      source: "smartrecruiters",
+      externalId: "101",
+      url: postingUrl,
+    });
+
+    await expect(
+      smartrecruitersAdapter.fetchPosting(
+        { boardToken: "Acme", externalId: uuid },
+        {
+          fetchImpl: async () => json({ ...detail, uuid: "00000000-0000-0000-0000-000000000000" }),
+        },
+      ),
+    ).rejects.toThrow(AtsRequestError);
+
+    await expect(
+      smartrecruitersAdapter.fetchPosting(
+        { boardToken: "Acme", externalId: uuid },
+        {
+          fetchImpl: async () =>
+            json({ ...detail, company: { name: "Other", identifier: "Other" } }),
+        },
+      ),
+    ).rejects.toThrow(AtsRequestError);
+  });
 
   it("walks listing pages before hydrating, joining role sections and accepting job slugs", async () => {
     const postingUrl = "https://jobs.smartrecruiters.com/Acme/101-data-engineer";

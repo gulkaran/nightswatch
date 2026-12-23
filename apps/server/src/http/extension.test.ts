@@ -53,6 +53,7 @@ function createHarness(
     auth?: ServerConfig["auth"];
     extensionId?: string;
     onRevision?: () => Promise<void>;
+    fetchImpl?: typeof fetch;
   } = {},
 ) {
   const handle = openTestDatabase();
@@ -131,6 +132,7 @@ function createHarness(
     eventBus,
     heartbeatIntervalMs: 60_000,
     structuredRunner,
+    fetchImpl: options.fetchImpl,
     providerWhichImpl: () => null,
   });
   cleanups.push(() => app.drainQueues());
@@ -1106,6 +1108,101 @@ describe("extension engine API", () => {
         expect(parsed.posting.id).toBe("job-vor-gem");
         expect(parsed.application.id).toBe("app-vor-gem");
       }
+    }
+  });
+
+  it("matches SmartRecruiters OneClick publication UUID URLs to stored numeric postings and caches the lookup", async () => {
+    const requestedUrls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      if (
+        url ===
+        "https://api.smartrecruiters.com/v1/companies/Bet3651/postings/685bc2aa-84b4-489b-9bf1-273954bd45a9"
+      ) {
+        return new Response(
+          JSON.stringify({
+            id: "744000168773228",
+            uuid: "685bc2aa-84b4-489b-9bf1-273954bd45a9",
+            company: { name: "bet365", identifier: "Bet3651" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/postings/timeout-uuid")) {
+        throw new Error("network down");
+      }
+      return new Response(JSON.stringify({ code: "RESOURCE_NOT_FOUND" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const { handle, pair, extensionRequest } = createHarness({ fetchImpl });
+    const { token } = await pair();
+    const now = "2026-12-23T15:34:21.243Z";
+    handle.db
+      .insert(jobPostings)
+      .values({
+        id: "job-bet365-sr",
+        boardId: null,
+        source: "smartrecruiters",
+        externalId: "bet3651:744000168773228",
+        title: "Software Engineer, Sports Platform",
+        company: "bet365",
+        companyLogoUrl: null,
+        url: "https://jobs.smartrecruiters.com/Bet3651/744000168773228-software-engineer-sports-platform",
+        location: "Denver, Colorado, United States",
+        remotePolicy: "Unknown",
+        hasDescription: true,
+        salaryRange: null,
+        publishedAt: now,
+        discoveredAt: now,
+        filterVerdict: "passed",
+        keywordSpansJson: "[]",
+      })
+      .run();
+    handle.db
+      .insert(applications)
+      .values({
+        id: "app-bet365-sr",
+        jobPostingId: "job-bet365-sr",
+        status: "needs_input",
+        needsInputReason: "extension_required",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    const oneClickUrl =
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Bet3651/publication/685bc2aa-84b4-489b-9bf1-273954bd45a9?dcr_ci=Bet3651";
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = await extensionRequest("/api/extension/match", {
+        token,
+        body: { tabUrl: oneClickUrl },
+      });
+      expect(res.status).toBe(200);
+      const parsed = MatchTabResponseSchema.parse(await res.json());
+      expect(parsed.match).toBe("prepared");
+      if (parsed.match === "prepared") {
+        expect(parsed.posting.id).toBe("job-bet365-sr");
+        expect(parsed.application.id).toBe("app-bet365-sr");
+      }
+    }
+    expect(requestedUrls).toHaveLength(1);
+
+    for (const unmatched of [
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/OtherCo/publication/685bc2aa-84b4-489b-9bf1-273954bd45a9",
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Bet3651/publication/00000000-0000-0000-0000-000000000000",
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Bet3651/publication/timeout-uuid",
+    ]) {
+      const res = await extensionRequest("/api/extension/match", {
+        token,
+        body: { tabUrl: unmatched },
+      });
+      expect(res.status).toBe(200);
+      expect(MatchTabResponseSchema.parse(await res.json())).toEqual({ match: "unknown" });
     }
   });
 

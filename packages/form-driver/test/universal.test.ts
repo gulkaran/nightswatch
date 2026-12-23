@@ -813,3 +813,110 @@ it("detects wrapped button groups and sibling-span radio labels", async () => {
   expect(reported(report, age.field.key).status).toBe("verified");
   expect(reported(report, "work_mode").status).toBe("verified");
 });
+
+describe("slotted Shadow DOM widgets and DataDome blockers", () => {
+  it("reads slotted dropdown options, slotted button values, and national phone digits across Shadow DOM", async () => {
+    const dom = new JSDOM(
+      `<main>
+        <div class="personal">
+          <spl-input id="first-name-input"></spl-input>
+          <spl-input id="email-input"></spl-input>
+          <spl-autocomplete id="city-auto"></spl-autocomplete>
+          <spl-phone-field id="phone-field"></spl-phone-field>
+        </div>
+      </main>`,
+    );
+    const doc = dom.window.document;
+
+    const firstHost = required(doc.querySelector("#first-name-input"));
+    firstHost.attachShadow({ mode: "open" }).innerHTML =
+      '<label for="first-name-input">First name*</label><input id="first-name-input" type="text">';
+    const emailHost = required(doc.querySelector("#email-input"));
+    emailHost.attachShadow({ mode: "open" }).innerHTML =
+      '<label for="email-input">Email*</label><input id="email-input" type="email">';
+
+    // SmartRecruiters-style slotted autocomplete: menu is slotted inside a display:none wrapper when closed,
+    // and each option's [role="option"] wraps a <slot> inside a nested shadow root.
+    const cityHost = required(doc.querySelector("#city-auto"));
+    const cityShadow = cityHost.attachShadow({ mode: "open" });
+    cityShadow.innerHTML =
+      '<spl-dropdown><div slot="trigger"><spl-input id="city-in"></spl-input></div><div slot="menu" id="menu-city" role="listbox"></div></spl-dropdown>';
+    const cityDropdown = required(cityShadow.querySelector("spl-dropdown"));
+    const cityDropdownShadow = cityDropdown.attachShadow({ mode: "open" });
+    cityDropdownShadow.innerHTML =
+      '<slot name="trigger"></slot><div class="menu-wrapper" style="display:none"><slot name="menu"></slot></div>';
+    const cityInputHost = required(cityShadow.querySelector("#city-in"));
+    const cityInputShadow = cityInputHost.attachShadow({ mode: "open" });
+    cityInputShadow.innerHTML =
+      '<label for="spl-city">City*</label><input id="spl-city" role="combobox" aria-controls="menu-city" aria-expanded="false" type="text">';
+    const cityInput = required(cityInputShadow.querySelector<HTMLInputElement>("#spl-city"));
+    const cityMenu = required(cityShadow.querySelector<HTMLElement>("#menu-city"));
+    const cityMenuWrapper = required(
+      cityDropdownShadow.querySelector<HTMLElement>(".menu-wrapper"),
+    );
+    cityInput.addEventListener("input", () => {
+      cityMenuWrapper.style.display = "block";
+      cityInput.setAttribute("aria-expanded", "true");
+      cityMenu.innerHTML = "";
+      for (const label of ["Denver, CO, US", "Detroit, MI, US"]) {
+        const item = doc.createElement("spl-dropdown-item");
+        item.textContent = label;
+        const itemShadow = item.attachShadow({ mode: "open" });
+        itemShadow.innerHTML = '<div role="option"><slot></slot></div>';
+        itemShadow.querySelector('[role="option"]')?.addEventListener("click", () => {
+          cityInput.value = label;
+          cityMenuWrapper.style.display = "none";
+          cityInput.setAttribute("aria-expanded", "false");
+        });
+        cityMenu.append(item);
+      }
+    });
+
+    // SmartRecruiters-style spl-phone-field: country trigger uses <slot name="triggerPrefix"> with Lit
+    // comments splitting "+1", and the phone input sits inside a nested <spl-input> shadow root.
+    const phoneHost = required(doc.querySelector("#phone-field"));
+    const phoneShadow = phoneHost.attachShadow({ mode: "open" });
+    phoneShadow.innerHTML =
+      '<div class="phone-content"><div class="select-wrap"><spl-select><div slot="triggerPrefix"><span dir="ltr">+<!--?lit$1$-->1</span></div><spl-select-option><span class="country">United States</span><span>+<!--?lit$1$-->1</span></spl-select-option><spl-select-option><span class="country">United Kingdom</span><span>+<!--?lit$1$-->44</span></spl-select-option></spl-select></div><div class="input-wrap"><spl-input id="phone-in"></spl-input></div></div>';
+    const splSelect = required(phoneShadow.querySelector("spl-select"));
+    const splSelectShadow = splSelect.attachShadow({ mode: "open" });
+    splSelectShadow.innerHTML =
+      '<button id="country-btn" role="combobox" aria-haspopup="listbox" aria-label="Country code" aria-controls="country-menu"><slot name="triggerPrefix"></slot></button><div class="select-menu-wrap" style="display:none"><div id="country-menu" role="listbox"><slot></slot></div></div>';
+    const phoneInputHost = required(phoneShadow.querySelector("#phone-in"));
+    const phoneInputShadow = phoneInputHost.attachShadow({ mode: "open" });
+    phoneInputShadow.innerHTML = '<input id="spl-phone" type="tel" aria-label="Phone number">';
+    const phoneInput = required(phoneInputShadow.querySelector<HTMLInputElement>("#spl-phone"));
+
+    const report = await fill(
+      plan(doc, {
+        "first-name-input": { kind: "text", text: "Alex" },
+        "email-input": { kind: "text", text: "alex@example.com" },
+        "spl-city": { kind: "search_choice", query: "Denver, CO", accept: ["Denver, CO, US"] },
+        "country-btn": {
+          kind: "search_choice",
+          query: "United States (+1)",
+          accept: ["United States (+1)", "United States", "+1"],
+        },
+        "spl-phone": { kind: "text", text: "+14155550199" },
+      }),
+    );
+
+    expect(reported(report, "spl-city")).toMatchObject({ status: "verified" });
+    expect(cityInput.value).toBe("Denver, CO, US");
+    expect(reported(report, "country-btn")).toMatchObject({ status: "verified" });
+    expect(reported(report, "spl-phone")).toMatchObject({ status: "verified" });
+    expect(phoneInput.value).toBe("4155550199");
+  });
+
+  it("detects DataDome challenge frames and full-page restrictions as captcha blockers", () => {
+    const frameDoc = new JSDOM(
+      '<iframe src="https://geo.captcha-delivery.com/captcha/?initialCid=abc"></iframe>',
+    ).window.document;
+    expect(detectBlocker(frameDoc)).toMatchObject({ kind: "captcha" });
+
+    const blockedDoc = new JSDOM(
+      '<title>smartrecruiters.com</title><script src="https://ct.captcha-delivery.com/c.js"></script><h1>Access is temporarily restricted</h1><p>We detected unusual activity from your device or network.</p>',
+    ).window.document;
+    expect(detectBlocker(blockedDoc)).toMatchObject({ kind: "captcha" });
+  });
+});
