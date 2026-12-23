@@ -1395,3 +1395,200 @@ describe("deterministic contact, link, resume, experience, and survey rules", ()
     });
   });
 });
+
+describe("Workday deterministic profile rules", () => {
+  const resumeDoc = {
+    header: {
+      name: "Ada Lovelace",
+      email: "ada@example.com",
+      phone: "647-512-8096",
+      linkedin: "https://linkedin.com/in/adalovelace",
+      github: "https://github.com/adalovelace",
+      website: "https://ada.dev",
+    },
+    experience: [
+      {
+        id: "exp-1",
+        company: "Shopify",
+        location: "Toronto, ON",
+        roles: [
+          {
+            id: "role-1",
+            title: "Software Engineer II",
+            dates: "Sep 2025 - Nov 2026",
+            bullets: [{ id: "b1", text: "Built APIs." }],
+          },
+          {
+            id: "role-2",
+            title: "Software Engineering Intern",
+            dates: "May 2025 - Sep 2025",
+            bullets: [{ id: "b2", text: "Built release workflows." }],
+          },
+        ],
+      },
+    ],
+    projects: [],
+    education: [
+      {
+        id: "edu-1",
+        school: "McMaster University",
+        degree: "Bachelor of Applied Science",
+        location: "Hamilton, ON",
+        dates: "Sep 2022 - Apr 2026",
+      },
+    ],
+    skills: [{ id: "sk-1", category: "Languages", items: ["Python", "TypeScript", "Go", "Rust"] }],
+  };
+
+  const workdayProfile = profileWith({
+    linkedin: "https://linkedin.com/in/adalovelace",
+    address: {
+      line1: "12 Oak St",
+      line2: "",
+      city: "Kleinburg",
+      region: "Ontario",
+      postalCode: "L4H 4W1",
+      country: "Canada",
+      county: "Ontario",
+    },
+    education: [
+      {
+        id: "edu-1",
+        school: "McMaster University",
+        degree: "Bachelor of Applied Science",
+        field: "Computer Science, Minor in Business",
+        startDate: "Sept 2022",
+        endDate: "Apr 2026",
+        gpa: "3.95/4.0",
+      },
+    ],
+    skills: ["Python", "TypeScript", "Go", "PostgreSQL", "Docker"],
+  });
+
+  it("canonicalizes bare linkedin.com URLs with www. for Workday validation", () => {
+    const field: FormField = {
+      key: "socialNetworkAccounts--linkedInAccount",
+      label: "LinkedIn",
+      kind: "text",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(field, workdayProfile, { resumeDoc })).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "text", text: "https://www.linkedin.com/in/adalovelace" },
+      },
+    });
+  });
+
+  it("strips minor suffixes on Field of Study search prompts and includes Workday CS catalog aliases", () => {
+    const field: FormField = {
+      key: "education-52--fieldOfStudy",
+      label: "Field of Study",
+      kind: "single_choice",
+      required: false,
+      source: "page",
+      options: { mode: "search" },
+    };
+    expect(planProfileAnswer(field, workdayProfile, { resumeDoc })).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Computer Science",
+          accept: [
+            "Computer Science",
+            "Computer and Information Science",
+            "Computer Science, Minor in Business",
+          ],
+        },
+      },
+    });
+  });
+
+  it("answers multi-choice Type to Add Skills prompts deterministically from resume and profile skills", () => {
+    const field: FormField = {
+      key: "skills--skills",
+      label: "Type to Add Skills",
+      kind: "multi_choice",
+      required: false,
+      source: "page",
+      options: { mode: "search" },
+    };
+    expect(planProfileAnswer(field, workdayProfile, { resumeDoc })).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Python",
+          accept: ["Python", "TypeScript", "Go", "Rust", "PostgreSQL", "Docker"],
+        },
+      },
+    });
+  });
+
+  it("answers Province or Territory and Not Applicable previous-employer questions with spaceless company names", () => {
+    const province = staticChoiceField("address--countryRegion", "Province or Territory", [
+      ["Alberta", "Alberta"],
+      ["Ontario", "Ontario"],
+    ]);
+    expect(planProfileAnswer(province, workdayProfile, { resumeDoc })).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["Ontario"] } },
+    });
+
+    const prior = staticChoiceField(
+      "primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000",
+      "Are you currently, or have you previously been employed by The Home Depot?",
+      [
+        ["Current Associate with The Home Depot", "Current Associate with The Home Depot"],
+        ["Former Associate of The Home Depot", "Former Associate of The Home Depot"],
+        ["Not Applicable", "Not Applicable"],
+      ],
+    );
+    expect(
+      planProfileAnswer(prior, workdayProfile, { company: "Homedepot", resumeDoc }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["Not Applicable"] } },
+    });
+  });
+
+  it("answers Workday workExperience From and To date fields deterministically by role index", () => {
+    const start1: FormField = {
+      key: "workExperience-11--startDate",
+      label: "From",
+      kind: "date",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    const end2: FormField = {
+      key: "workExperience-12--endDate",
+      label: "To",
+      kind: "date",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    expect(
+      planProfileAnswer(start1, workdayProfile, { resumeDoc, experienceIndex: 0 }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "date", iso: "2025-09-01" } },
+    });
+    expect(
+      planProfileAnswer(end2, workdayProfile, { resumeDoc, experienceIndex: 1 }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "date", iso: "2025-09-01" } },
+    });
+  });
+});
