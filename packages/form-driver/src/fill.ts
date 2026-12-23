@@ -105,8 +105,10 @@ function report(
 ): FieldFillReport {
   let observed: AnswerValue | null = null;
   let readError: string | null = null;
+  const readEnv =
+    answer?.value?.kind === "phone" ? { ...env, phoneRegion: answer.value.region } : env;
   try {
-    observed = adapterFor(entry.page.widget, entry.field, env).read();
+    observed = adapterFor(entry.page.widget, entry.field, readEnv).read();
   } catch (error) {
     readError = `Reading the field failed: ${message(error)}`;
   }

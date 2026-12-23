@@ -328,6 +328,10 @@ export const PHONE_CALLING_CODES: Readonly<Record<string, string>> = Object.free
   SG: "65",
 });
 
+function stripPhoneExtension(raw: string): string {
+  return raw.replace(/\s*(?:ext\.?|extension|x|#)\s*\d+\s*$/i, "").trim();
+}
+
 /**
  * Parses a typed phone number for a region into a phone answer, or null when it isn't one.
  * A number written with `+` keeps its own country code; otherwise the region's code is added.
@@ -340,12 +344,13 @@ export function parsePhoneForRegion(
   if (!code) {
     return null;
   }
-  const digits = raw.replace(/\D/g, "");
+  const cleaned = stripPhoneExtension(raw);
+  const digits = cleaned.replace(/\D/g, "");
   if (digits.length === 0) {
     return null;
   }
   let national = digits;
-  if (raw.trim().startsWith("+")) {
+  if (cleaned.startsWith("+")) {
     if (!digits.startsWith(code)) {
       return null;
     }
@@ -365,4 +370,39 @@ export function parsePhoneForRegion(
     region,
   });
   return parsed.success && parsed.data.kind === "phone" ? parsed.data : null;
+}
+
+const CALLING_CODE_REGIONS = Object.entries(PHONE_CALLING_CODES).sort(
+  (a, b) => b[1].length - a[1].length,
+);
+
+/**
+ * Parses a phone number in any recognized format. Tries `fallbackRegion` first so shared
+ * calling codes (+1 for US/CA) keep the candidate's region, then falls back to matching
+ * an explicit `+` calling code against `PHONE_CALLING_CODES`.
+ */
+export function parsePhoneFlexible(
+  raw: string,
+  fallbackRegion = "US",
+): Extract<AnswerValue, { kind: "phone" }> | null {
+  const direct = parsePhoneForRegion(raw, fallbackRegion);
+  if (direct) {
+    return direct;
+  }
+  const cleaned = stripPhoneExtension(raw);
+  if (cleaned.startsWith("+")) {
+    const digits = cleaned.replace(/\D/g, "");
+    for (const [region, code] of CALLING_CODE_REGIONS) {
+      if (digits.startsWith(code)) {
+        const parsed = parsePhoneForRegion(cleaned, region);
+        if (parsed) {
+          return parsed;
+        }
+      }
+    }
+  }
+  if (fallbackRegion !== "US") {
+    return parsePhoneForRegion(cleaned, "US");
+  }
+  return null;
 }

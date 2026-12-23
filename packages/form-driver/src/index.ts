@@ -27,6 +27,7 @@ export {
   type Widget,
   type WidgetKind,
   extract,
+  isLoginForm,
   widgetAnchor,
 } from "./extract.js";
 export {

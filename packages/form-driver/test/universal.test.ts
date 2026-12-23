@@ -774,3 +774,42 @@ it("searches an editable city instead of restricting it to the initial suggestio
   });
   expect(reported(report, "city").status).toBe("verified");
 });
+
+it("detects wrapped button groups and sibling-span radio labels", async () => {
+  const doc = page(`
+    <div id="wrapped">
+      <h4>Are you 18 or older?</h4>
+      <div class="grid">
+        <div><button type="button">Yes</button></div>
+        <div><button type="button">No</button></div>
+      </div>
+    </div>
+    <fieldset>
+      <legend>Work arrangement</legend>
+      <div><input type="radio" name="work_mode" value="on"><span>Remote</span></div>
+      <div><input type="radio" name="work_mode" value="on"><span>Hybrid</span></div>
+    </fieldset>
+  `);
+  doc.querySelector("#wrapped button")?.addEventListener("click", (e) => {
+    (e.currentTarget as HTMLElement).setAttribute("aria-pressed", "true");
+  });
+  const fields = extract(doc, layout)?.fields ?? [];
+  const age = required(fields.find((f) => f.field.label === "Are you 18 or older?") ?? null);
+  expect(age.widget.kind).toBe("yes_no_buttons");
+  const mode = required(fields.find((f) => f.field.key === "work_mode") ?? null);
+  expect(mode.field.options).toEqual({
+    mode: "static",
+    options: [
+      { id: "Remote", label: "Remote" },
+      { id: "Hybrid", label: "Hybrid" },
+    ],
+  });
+  const report = await fill(
+    plan(doc, {
+      [age.field.key]: { kind: "boolean", value: true },
+      work_mode: { kind: "choice", optionIds: ["Hybrid"] },
+    }),
+  );
+  expect(reported(report, age.field.key).status).toBe("verified");
+  expect(reported(report, "work_mode").status).toBe("verified");
+});

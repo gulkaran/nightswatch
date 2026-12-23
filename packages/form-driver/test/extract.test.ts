@@ -123,6 +123,10 @@ describe("extract on saved application pages", () => {
       kind: "boolean",
       label: "Applicant Arbitration Agreement Acknowledgement",
     });
+    expect(fieldByKey(fields, "e12ab27d-8b91-4297-9f6b-1de415c76ba7")).toMatchObject({
+      kind: "single_choice",
+      label: "Veteran Status",
+    });
     // The "autofill from resume" uploader above the form has no field path, so it isn't a field.
     expect(fields.filter((field) => field.kind === "file").map((field) => field.key)).toEqual([
       "_systemfield_resume",

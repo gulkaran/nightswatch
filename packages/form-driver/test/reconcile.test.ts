@@ -71,13 +71,24 @@ describe("reconcile against the schema Prepare stored from the ATS API", () => {
     expect(required("question_39233359002")).toBe(false);
   });
 
-  it("turns a stored field the page renders with an incompatible widget into a gap", () => {
-    // Ashby's API types the phone a Phone; the page renders a plain text box under that key.
+  it("pairs Ashby's API phone field directly with its plain text input and turns truly incompatible widgets into gaps", () => {
     const result = reconcile(storedSchema("ashby"), pageFields("ashby"));
     const phone = result.fields.find((entry) => entry.field.key === "phone");
-    expect(phone?.gap).toBe(true);
-    expect(phone?.field).toMatchObject({ kind: "text", source: "page" });
+    expect(phone?.gap).toBe(false);
+    expect(phone?.field).toMatchObject({ kind: "phone", source: "api" });
     expect(result.absent.some((field) => field.key === "phone")).toBe(false);
+
+    const incompatible = reconcile(
+      storedSchema("ashby").map((field) =>
+        field.key === "_systemfield_name"
+          ? { ...field, kind: "date" as const, options: null }
+          : field,
+      ),
+      pageFields("ashby"),
+    );
+    const name = incompatible.fields.find((entry) => entry.field.key === "_systemfield_name");
+    expect(name?.gap).toBe(true);
+    expect(name?.field).toMatchObject({ kind: "text", source: "page" });
   });
 
   it("pairs Workable's boolean questions with the YES and NO radios that render them", () => {

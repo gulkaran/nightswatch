@@ -18,6 +18,7 @@ import {
   extract,
   fill,
   isConfirmed,
+  layoutForSource,
 } from "../src/index.js";
 import {
   FAST,
@@ -491,26 +492,62 @@ describe("fill on a search typeahead", () => {
     });
   });
 
-  it("drafts again a stored answer the page's field can't hold", async () => {
+  it("fills Ashby's API phone answer directly into its plain text box without re-drafting", async () => {
     const dom = loadPage("ashby");
     const drafted: FormField[][] = [];
     const report = await run(dom, "ashby", {
       fields: plan(storedSchema("ashby"), { phone: CANADIAN_PHONE }),
       draft: async (gaps) => {
         drafted.push(gaps);
-        return gaps
-          .filter((gap) => gap.key === "phone")
-          .map((gap) => ({ key: gap.key, answer: ready({ kind: "text", text: "+14165550134" }) }));
+        return [];
       },
     });
-    // The API calls it a phone; the page renders a plain text box.
-    expect(drafted.flat().find((gap) => gap.key === "phone")).toMatchObject({
+    expect(drafted.flat().find((gap) => gap.key === "phone")).toBeUndefined();
+    expect(reported(report, "phone")).toMatchObject({
+      status: "verified",
+      observed: CANADIAN_PHONE,
+    });
+
+    const freshDom = loadPage("ashby");
+    const phoneInput =
+      freshDom.window.document.querySelector<HTMLInputElement>('input[name="phone"]');
+    if (!phoneInput) throw new Error("Expected Ashby phone input");
+    phoneInput.value = "+14165550134";
+    const checked = check({
+      doc: freshDom.window.document,
+      layout: layoutForSource("ashby"),
+      fields: plan(storedSchema("ashby"), { phone: CANADIAN_PHONE }),
+    });
+    expect(reported(checked, "phone")).toMatchObject({
+      status: "verified",
+      observed: CANADIAN_PHONE,
+    });
+  });
+
+  it("drafts again a stored answer the page's field can't hold", async () => {
+    const dom = loadPage("ashby");
+    const drafted: FormField[][] = [];
+    const schema: FormField[] = storedSchema("ashby").map((field) =>
+      field.key === "_systemfield_name"
+        ? { ...field, kind: "date" as const, options: null }
+        : field,
+    );
+    const report = await run(dom, "ashby", {
+      fields: plan(schema, { _systemfield_name: { kind: "date", iso: "2026-01-01" } }),
+      draft: async (gaps) => {
+        drafted.push(gaps);
+        return gaps
+          .filter((gap) => gap.key === "_systemfield_name")
+          .map((gap) => ({ key: gap.key, answer: ready({ kind: "text", text: "Ada Lovelace" }) }));
+      },
+    });
+    expect(drafted.flat().find((gap) => gap.key === "_systemfield_name")).toMatchObject({
       kind: "text",
       source: "page",
     });
-    expect(reported(report, "phone")).toMatchObject({
+    expect(reported(report, "_systemfield_name")).toMatchObject({
       status: "verified",
-      observed: { kind: "text", text: "+14165550134" },
+      observed: { kind: "text", text: "Ada Lovelace" },
     });
   });
 

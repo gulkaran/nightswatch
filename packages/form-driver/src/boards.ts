@@ -1,6 +1,6 @@
 import type { SourceId } from "@nightswatch/shared";
 import { CONFIRMATION_PATH } from "@nightswatch/shared/submission-url";
-import { collapse, isInput, isRendered, selectorFor } from "./dom.js";
+import { collapse, isInput, isRendered, queryAllDeep, selectorFor } from "./dom.js";
 
 /**
  * Where a control's platform id lives: an attribute of the control itself, or of the nearest
@@ -125,8 +125,9 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
     ],
   },
   ashby: {
-    // Ashby renders no <form>; this container holds every field entry and the submit button.
-    formRoot: ".ashby-application-form-container",
+    // Ashby renders no <form>; the main application form and each survey/EEOC section live in
+    // sibling containers inside #form, keeping the resume-autofill uploader outside both.
+    formRoot: ".ashby-application-form-container, .ashby-survey-form-container",
     submitButton: ".ashby-application-form-submit-button",
     controlKey: [{ closest: "[data-field-path]", attribute: "data-field-path" }],
     questionLabel: {
@@ -261,7 +262,32 @@ export function submissionConfirmed(
     )
   )
     return false;
-  return (!layout.generic && isConfirmed(doc, layout)) || isConfirmed(doc, GENERIC_BOARD_LAYOUT);
+  if (!layout.generic && isConfirmed(doc, layout)) return true;
+  // Never mistake a sign-in wall or a still-active application form step (for example Workday's
+  // welcome copy after login) for a completed submission receipt.
+  if (
+    queryAllDeep<HTMLInputElement>(doc, 'input[type="password"]').some(
+      (input) => !input.disabled && isRendered(input),
+    )
+  ) {
+    return false;
+  }
+  if (!layout.generic && layout.formRoot) {
+    const activeFormControls = queryAllDeep(doc, layout.formRoot).some(
+      (root) =>
+        isRendered(root) &&
+        queryAllDeep(
+          root,
+          'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], button[aria-haspopup="listbox"]',
+        ).some(
+          (control) =>
+            !control.matches(":disabled, [aria-disabled=true]") &&
+            isRendered(control.parentElement ?? control),
+        ),
+    );
+    if (activeFormControls) return false;
+  }
+  return isConfirmed(doc, GENERIC_BOARD_LAYOUT);
 }
 
 const GENERIC_VERIFICATION_CODE_SELECTOR =
