@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Software Engineer II - Backend (Remote)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #222; }
+  main { max-width: 820px; margin: 24px auto; background: #fff; padding: 24px 36px; }
+  .wd-hidden { display: none; }
+  [data-automation-id="activeListContainer"] { position: absolute; background: #fff; border: 1px solid #999; z-index: 10; min-width: 280px; }
+  [role="listbox"]:not([data-automation-id="selectedItemList"]) { position: absolute; background: #fff; border: 1px solid #999; z-index: 10; list-style: none; padding: 4px 0; margin: 0; }
+  [role="option"], [data-automation-id="promptOption"] { padding: 6px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <div data-automation-id="applyFlowPage">
+    <h2 data-automation-id="jobTitleHeading">Software Engineer II - Backend (Remote)</h2>
+    <ol data-automation-id="progressBar">
+      <li data-automation-id="progressBarActiveStep">Autofill with Resume</li>
+      <li data-automation-id="progressBarInactiveStep">My Information</li>
+      <li data-automation-id="progressBarInactiveStep">My Experience</li>
+      <li data-automation-id="progressBarInactiveStep">Application Questions</li>
+      <li data-automation-id="progressBarInactiveStep">Voluntary Disclosures</li>
+      <li data-automation-id="progressBarInactiveStep">Review</li>
+    </ol>
+    <div id="step"></div>
+    <div data-automation-id="pageFooter">
+      <button type="button" data-automation-id="pageFooterNextButton">Continue</button>
+    </div>
+  </div>
+</main>
+
+<template data-step="Autofill with Resume">
+  <div data-automation-id="applyFlowAutoFillPage">
+    <div data-automation-id="instructionalText"><p>Please upload a resume to speed up the application process.</p></div>
+    <div data-automation-id="formField-">
+      <div>Upload either DOC, DOCX, HTML, PDF, or TXT file types (5MB max)</div>
+      <div data-automation-id="resumeUpload">
+        <div class="wd-drop-wrap">
+          <div data-automation-id="file-upload-drop-zone">
+            <div>Drop file here</div>
+            <div>or <button type="button" data-automation-id="select-files" id="input-4">Select file</button></div>
+          </div>
+          <input data-automation-id="file-upload-input-ref" type="file" class="wd-hidden" style="display: none;">
+        </div>
+        <div class="wd-file-list"></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template data-step="My Information">
+  <div data-automation-id="applyFlowMyInfoPage">
+    <div data-automation-id="formField-source" data-fkit-id="source--source">
+      <label for="source--source"><span>How Did You Hear About Us?<abbr aria-hidden="true">*</abbr></span></label>
+      <div data-automation-id="multiSelectContainer">
+        <div data-automation-id="multiselectInputContainer">
+          <input id="source--source" type="text" placeholder="Search" aria-required="true" autocomplete="off">
+          <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected"></ul>
+        </div>
+      </div>
+    </div>
+    <div data-automation-id="formField-country" data-fkit-id="country--country">
+      <label for="country--country"><span>Country<abbr aria-hidden="true">*</abbr></span></label>
+      <div>
+        <button aria-haspopup="listbox" type="button" aria-label="Country Canada Required" name="country" id="country--country" data-options="Select One|Canada|United States of America" data-required-dropdown="true">Canada</button>
+        <input type="text" class="wd-hidden" style="display: none;" value="canada-id">
+      </div>
+    </div>
+    <div data-automation-id="formField-legalName--firstName" data-fkit-id="name--legalName--firstName">
+      <label for="name--legalName--firstName"><span>First Name<abbr aria-hidden="true">*</abbr></span></label>
+      <input type="text" id="name--legalName--firstName" name="legalName--firstName" aria-required="true" value="Ada">
+    </div>
+    <div data-automation-id="formField-legalName--lastName" data-fkit-id="name--legalName--lastName">
+      <label for="name--legalName--lastName"><span>Last Name<abbr aria-hidden="true">*</abbr></span></label>
+      <input type="text" id="name--legalName--lastName" name="legalName--lastName" aria-required="true" value="Lovelace">
+    </div>
+    <div data-automation-id="formField-countryRegion" data-fkit-id="address--countryRegion">
+      <label for="address--countryRegion"><span>Province or Territory<abbr aria-hidden="true">*</abbr></span></label>
+      <div>
+        <button aria-haspopup="listbox" type="button" aria-label="Province or Territory Select One Required" name="countryRegion" id="address--countryRegion" data-options="Select One|Alberta|Ontario|Quebec" data-required-dropdown="true">Select One</button>
+        <input type="text" class="wd-hidden" style="display: none;" value="">
+      </div>
+    </div>
+    <div role="group">
+      <div data-automation-id="formField-phoneType" data-fkit-id="phoneNumber--phoneType">
+        <label for="phoneNumber--phoneType"><span>Phone Device Type<abbr aria-hidden="true">*</abbr></span></label>
+        <div>
+          <button aria-haspopup="listbox" type="button" aria-label="Phone Device Type Select One Required" name="phoneType" id="phoneNumber--phoneType" data-options="Select One|Landline|Mobile" data-required-dropdown="true">Select One</button>
+          <input type="text" class="wd-hidden" style="display: none;" value="">
+        </div>
+      </div>
+      <div data-automation-id="formField-countryPhoneCode" data-fkit-id="phoneNumber--countryPhoneCode">
+        <label for="phoneNumber--countryPhoneCode"><span>Country Phone Code<abbr aria-hidden="true">*</abbr></span></label>
+        <div data-automation-id="multiSelectContainer">
+          <div data-automation-id="multiselectInputContainer">
+            <input id="phoneNumber--countryPhoneCode" type="text" placeholder="Search" aria-required="true" autocomplete="off">
+            <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected">
+              <li role="presentation" data-automation-id="menuItem">
+                <div role="option" data-automation-id="selectedItem">
+                  <p data-automation-id="promptOption" data-automation-label="Canada (+1)">Canada (+1)</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div data-automation-id="formField-phoneNumber" data-fkit-id="phoneNumber--phoneNumber">
+        <label for="phoneNumber--phoneNumber"><span>Phone Number<abbr aria-hidden="true">*</abbr></span></label>
+        <div><div><input type="text" id="phoneNumber--phoneNumber" name="phoneNumber" aria-required="true" value=""></div></div>
+      </div>
+      <div data-automation-id="formField-extension" data-fkit-id="phoneNumber--extension">
+        <label for="phoneNumber--extension">Phone Extension</label>
+        <input type="text" id="phoneNumber--extension" name="extension" value="">
+      </div>
+    </div>
+  </div>
+</template>
+
+<template data-step="My Experience">
+  <div data-automation-id="applyFlowMyExpPage">
+    <div role="group" aria-labelledby="Work-Experience-1-panel">
+      <h4 id="Work-Experience-1-panel">Work Experience 1</h4>
+      <div data-automation-id="formField-jobTitle" data-fkit-id="workExperience-11--jobTitle">
+        <label for="workExperience-11--jobTitle"><span>Job Title<abbr aria-hidden="true">*</abbr></span></label>
+        <input type="text" id="workExperience-11--jobTitle" name="jobTitle" aria-required="true" value="Software Engineer II">
+      </div>
+      <div data-automation-id="formField-companyName" data-fkit-id="workExperience-11--companyName">
+        <label for="workExperience-11--companyName"><span>Company<abbr aria-hidden="true">*</abbr></span></label>
+        <input type="text" id="workExperience-11--companyName" name="companyName" aria-required="true" value="Acme Corp">
+      </div>
+      <div data-automation-id="formField-currentlyWorkHere" data-fkit-id="workExperience-11--currentlyWorkHere">
+        <label for="workExperience-11--currentlyWorkHere">I currently work here</label>
+        <input type="checkbox" id="workExperience-11--currentlyWorkHere" name="currentlyWorkHere" value="on">
+      </div>
+      <div data-automation-id="formField-startDate" data-fkit-id="workExperience-11--startDate">
+        <fieldset>
+          <legend><label id="label40"><span>From<abbr aria-hidden="true">*</abbr></span></label></legend>
+          <div>
+            <div aria-hidden="true" id="hiddenDateValueId-workExperience-11--startDate">current value is 9/2025</div>
+            <div id="workExperience-11--startDate" aria-labelledby="hiddenDateValueId-workExperience-11--startDate" role="group" data-automation-id="dateInputWrapper">
+              <div id="workExperience-11--startDate-dateSectionMonth">
+                <div aria-hidden="true" data-automation-id="dateSectionMonth-display">09</div>
+                <input role="spinbutton" aria-label="Month" aria-valuemax="12" aria-valuemin="1" aria-valuenow="9" aria-required="true" id="workExperience-11--startDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" value="9">
+              </div>
+              <div>/</div>
+              <div id="workExperience-11--startDate-dateSectionYear">
+                <div aria-hidden="true" data-automation-id="dateSectionYear-display">2025</div>
+                <input role="spinbutton" aria-label="Year" aria-valuemax="9999" aria-valuemin="1" aria-valuenow="2025" aria-required="true" id="workExperience-11--startDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" value="2025">
+              </div>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+      <div data-automation-id="formField-endDate" data-fkit-id="workExperience-11--endDate">
+        <fieldset>
+          <legend><label id="label41"><span>To<abbr aria-hidden="true">*</abbr></span></label></legend>
+          <div>
+            <div aria-hidden="true" id="hiddenDateValueId-workExperience-11--endDate">current value is 11/2026</div>
+            <div id="workExperience-11--endDate" aria-labelledby="hiddenDateValueId-workExperience-11--endDate" role="group" data-automation-id="dateInputWrapper">
+              <div id="workExperience-11--endDate-dateSectionMonth">
+                <div aria-hidden="true" data-automation-id="dateSectionMonth-display">11</div>
+                <input role="spinbutton" aria-label="Month" aria-valuemax="12" aria-valuemin="1" aria-valuenow="11" aria-required="true" id="workExperience-11--endDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" value="11">
+              </div>
+              <div>/</div>
+              <div id="workExperience-11--endDate-dateSectionYear">
+                <div aria-hidden="true" data-automation-id="dateSectionYear-display">2026</div>
+                <input role="spinbutton" aria-label="Year" aria-valuemax="9999" aria-valuemin="1" aria-valuenow="2026" aria-required="true" id="workExperience-11--endDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" value="2026">
+              </div>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+      <div data-automation-id="formField-roleDescription" data-fkit-id="workExperience-11--roleDescription">
+        <label for="workExperience-11--roleDescription">Role Description</label>
+        <textarea id="workExperience-11--roleDescription">Built CI status APIs in Go and PostgreSQL.</textarea>
+      </div>
+    </div>
+
+    <div role="group" aria-labelledby="Work-Experience-2-panel">
+      <h4 id="Work-Experience-2-panel">Work Experience 2</h4>
+      <div data-automation-id="formField-jobTitle" data-fkit-id="workExperience-12--jobTitle">
+        <label for="workExperience-12--jobTitle"><span>Job Title<abbr aria-hidden="true">*</abbr></span></label>
+        <input type="text" id="workExperience-12--jobTitle" name="jobTitle" aria-required="true" value="Software Engineering Intern">
+      </div>
+      <div data-automation-id="formField-companyName" data-fkit-id="workExperience-12--companyName">
+        <label for="workExperience-12--companyName"><span>Company<abbr aria-hidden="true">*</abbr></span></label>
+        <input type="text" id="workExperience-12--companyName" name="companyName" aria-required="true" value="Beta Systems">
+      </div>
+      <div data-automation-id="formField-currentlyWorkHere" data-fkit-id="workExperience-12--currentlyWorkHere">
+        <label for="workExperience-12--currentlyWorkHere">I currently work here</label>
+        <input type="checkbox" id="workExperience-12--currentlyWorkHere" name="currentlyWorkHere" value="on">
+      </div>
+      <div data-automation-id="formField-startDate" data-fkit-id="workExperience-12--startDate">
+        <fieldset>
+          <legend><label id="label42"><span>From<abbr aria-hidden="true">*</abbr></span></label></legend>
+          <div id="workExperience-12--startDate" role="group" data-automation-id="dateInputWrapper">
+            <input role="spinbutton" aria-label="Month" aria-required="true" id="workExperience-12--startDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" value="">
+            <input role="spinbutton" aria-label="Year" aria-required="true" id="workExperience-12--startDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" value="">
+          </div>
+        </fieldset>
+      </div>
+    </div>
+
+    <div role="group" aria-labelledby="Education-1-panel">
+      <h4 id="Education-1-panel">Education 1</h4>
+      <div data-automation-id="formField-school" data-fkit-id="education-52--school">
+        <label for="education-52--school"><span>School or University<abbr aria-hidden="true">*</abbr></span></label>
+        <div data-automation-id="multiSelectContainer">
+          <div data-automation-id="multiselectInputContainer">
+            <input id="education-52--school" type="text" placeholder="Search" aria-required="true" autocomplete="off">
+            <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected">
+              <li role="presentation" data-automation-id="menuItem">
+                <div role="option" data-automation-id="selectedItem">
+                  <p data-automation-id="promptOption" data-automation-label="McMaster University">McMaster University</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div data-automation-id="formField-fieldOfStudy" data-fkit-id="education-52--fieldOfStudy">
+        <label for="education-52--fieldOfStudy">Field of Study</label>
+        <div data-automation-id="multiSelectContainer">
+          <div data-automation-id="multiselectInputContainer">
+            <input id="education-52--fieldOfStudy" type="text" placeholder="Search" autocomplete="off">
+            <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected"></ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div data-automation-id="formField-skills" data-fkit-id="skills--skills">
+      <label for="skills--skills">Type to Add Skills</label>
+      <div data-automation-id="multiSelectContainer">
+        <div data-automation-id="multiselectInputContainer">
+          <input id="skills--skills" type="text" placeholder="Search" autocomplete="off">
+          <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected"></ul>
+        </div>
+      </div>
+    </div>
+
+    <div role="group" aria-labelledby="Resume/CV-section">
+      <h4 id="Resume/CV-section">Resume/CV</h4>
+      <div data-fkit-id="resumeAttachments--null">
+        <div data-automation-id="formField-" data-fkit-id="resumeAttachments--attachments">
+          <label id="label67"><span>Upload a file (5MB max)<abbr aria-hidden="true">*</abbr></span></label>
+          <div data-automation-id="attachments-FileUpload" aria-labelledby="label67">
+            <div class="wd-drop-wrap">
+              <div data-automation-id="file-upload-drop-zone">
+                <div>Drop files here</div>
+                <div>or <button type="button" data-automation-id="select-files" id="resumeAttachments--attachments">Select files</button></div>
+              </div>
+              <input data-automation-id="file-upload-input-ref" type="file" multiple class="wd-hidden" style="display: none;">
+            </div>
+            <div class="wd-file-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div data-automation-id="formField-url" data-fkit-id="webAddress-9--url">
+      <label for="webAddress-9--url"><span>URL<abbr aria-hidden="true">*</abbr></span></label>
+      <input type="text" id="webAddress-9--url" name="url" aria-required="true" value="https://github.com/adalovelace">
+    </div>
+    <div data-automation-id="formField-url" data-fkit-id="webAddress-10--url">
+      <label for="webAddress-10--url"><span>URL<abbr aria-hidden="true">*</abbr></span></label>
+      <input type="text" id="webAddress-10--url" name="url" aria-required="true" value="https://ada.dev/">
+    </div>
+    <div data-automation-id="formField-linkedInAccount" data-fkit-id="socialNetworkAccounts--linkedInAccount">
+      <label for="socialNetworkAccounts--linkedInAccount">LinkedIn</label>
+      <input type="text" id="socialNetworkAccounts--linkedInAccount" name="linkedInAccount" value="https://linkedin.com/in/adalovelace">
+    </div>
+  </div>
+</template>
+
+<template data-step="Application Questions">
+  <div data-automation-id="applyFlowPrimaryQuestionsPage">
+    <div data-automation-id="formField-1a9bef852e7a1030bd495bd25fdb0000" data-fkit-id="primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000">
+      <fieldset>
+        <legend>
+          <div id="rich-label277">
+            <div data-automation-id="richText">
+              <p><i>Are you currently, or have you previously been employed by The Home Depot, or any of our subsidiaries? For a complete listing of subsidiaries, please click </i><a href="https://example.com/subsidiaries.pdf" target="_blank"><i>here</i></a><i>. This does not apply if you are an active contractor, former contractor, or Military Fellow.<abbr title="required" class="requiredAsterisk">*</abbr></i></p>
+            </div>
+          </div>
+        </legend>
+        <div>
+          <button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="1a9bef852e7a1030bd495bd25fdb0000" id="primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000" data-options="Select One|Current Associate with The Home Depot|Current Associate with a subsidiary of The Home Depot|Former Associate of The Home Depot, or subsidiary|Not Applicable" data-required-dropdown="true">Select One</button>
+          <input type="text" class="wd-hidden" style="display: none;" value="">
+        </div>
+      </fieldset>
+    </div>
+    <div data-automation-id="formField-1a9bef852e7a1030bd495d058fce0000" data-fkit-id="primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0000">
+      <fieldset>
+        <legend>
+          <div id="rich-label279">
+            <div data-automation-id="richText"><p>Preferred Contact Method</p></div>
+          </div>
+        </legend>
+        <div>
+          <button aria-haspopup="listbox" type="button" value="" aria-label=" Select One" name="1a9bef852e7a1030bd495d058fce0000" id="primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0000" data-options="Select One|E-mail|Home Phone|Cell Phone">Select One</button>
+          <input type="text" class="wd-hidden" style="display: none;" value="">
+        </div>
+      </fieldset>
+    </div>
+    <div data-automation-id="formField-1a9bef852e7a1030bd495d058fce0005" data-fkit-id="primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005">
+      <fieldset>
+        <legend>
+          <div id="rich-label281">
+            <div data-automation-id="richText"><p>Are you currently eligible to work in the United States and authorized to work for The Home Depot?<abbr title="required" class="requiredAsterisk">*</abbr> </p></div>
+          </div>
+        </legend>
+        <div>
+          <button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="1a9bef852e7a1030bd495d058fce0005" id="primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005" data-options="Select One|Yes|No" data-required-dropdown="true">Select One</button>
+          <input type="text" class="wd-hidden" style="display: none;" value="">
+        </div>
+      </fieldset>
+    </div>
+  </div>
+</template>
+
+<template data-step="Voluntary Disclosures">
+  <div data-automation-id="applyFlowVoluntaryDisclosuresPage">
+    <div data-automation-id="formField-gender" data-fkit-id="personalInfoUS--gender">
+      <label for="personalInfoUS--gender"><span>Gender<abbr aria-hidden="true">*</abbr></span></label>
+      <div>
+        <button aria-haspopup="listbox" type="button" value="" aria-label="Gender Select One Required" name="gender" id="personalInfoUS--gender" data-options="Select One|Choose not to Disclose|Female|Male" data-required-dropdown="true">Select One</button>
+        <input type="text" class="wd-hidden" style="display: none;" value="">
+      </div>
+    </div>
+    <div data-automation-id="formField-hispanicOrLatino" data-fkit-id="personalInfoUS--hispanicOrLatino">
+      <label for="personalInfoUS--hispanicOrLatino">Are you Hispanic or Latino?</label>
+      <div>
+        <button aria-haspopup="listbox" type="button" value="" name="hispanicOrLatino" id="personalInfoUS--hispanicOrLatino" data-options="Select One|Yes|No">Select One</button>
+        <input type="text" class="wd-hidden" style="display: none;" value="">
+      </div>
+    </div>
+    <div data-automation-id="formField-ethnicity" data-fkit-id="personalInfoUS--ethnicity">
+      <label for="personalInfoUS--ethnicity"><span>Race<abbr aria-hidden="true">*</abbr></span></label>
+      <div>
+        <button aria-haspopup="listbox" type="button" value="" aria-label="Race Select One Required" name="ethnicity" id="personalInfoUS--ethnicity" data-options="Select One|Asian (Not Hispanic or Latino) (United States of America)|Two or More Races (Not Hispanic or Latino) (United States of America)|White (Not Hispanic or Latino) (United States of America)" data-required-dropdown="true">Select One</button>
+        <input type="text" class="wd-hidden" style="display: none;" value="">
+      </div>
+    </div>
+    <div data-automation-id="formField-acceptTermsAndAgreements" data-fkit-id="termsAndConditions--acceptTermsAndAgreements">
+      <label for="termsAndConditions--acceptTermsAndAgreements"><span>I willingly accept the Terms and Conditions for submitting an application with this employer.<abbr aria-hidden="true">*</abbr></span></label>
+      <input id="termsAndConditions--acceptTermsAndAgreements" type="checkbox" name="acceptTermsAndAgreements" aria-required="true">
+    </div>
+  </div>
+</template>
+
+<script>
+(() => {
+  const steps = Array.from(document.querySelectorAll("template[data-step]"));
+  const holder = document.getElementById("step");
+  const next = document.querySelector('[data-automation-id="pageFooterNextButton"]');
+  let index = 0;
+  let uploadedResumeName = null;
+
+  const renderUploadedItem = (list, name) => {
+    list.innerHTML = "";
+    const item = document.createElement("div");
+    item.setAttribute("data-automation-id", "file-upload-item");
+    const fileName = document.createElement("div");
+    fileName.setAttribute("data-automation-id", "file-upload-item-name");
+    fileName.textContent = name;
+    const status = document.createElement("div");
+    status.setAttribute("data-automation-id", "file-upload-successful");
+    status.textContent = "Successfully Uploaded!";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.setAttribute("data-automation-id", "delete-file");
+    del.setAttribute("aria-label", `Delete ${name}`);
+    item.append(fileName, status, del);
+    list.append(item);
+  };
+
+  const closeLists = () => {
+    for (const list of document.querySelectorAll('[data-automation-id="activeListContainer"], [data-wd-listbox="true"]')) list.remove();
+    for (const button of document.querySelectorAll('button[aria-expanded="true"]')) button.setAttribute("aria-expanded", "false");
+  };
+
+  const show = () => {
+    closeLists();
+    holder.replaceChildren(steps[index].content.cloneNode(true));
+    if (uploadedResumeName) {
+      const attachList = holder.querySelector('[data-automation-id="attachments-FileUpload"] .wd-file-list');
+      if (attachList) renderUploadedItem(attachList, uploadedResumeName);
+    }
+    next.textContent = index === 0 ? "Continue" : "Save and Continue";
+  };
+
+  next.addEventListener("click", () => {
+    if (index < steps.length - 1) {
+      index += 1;
+      show();
+    }
+  });
+
+  const addChip = (field, label) => {
+    const list = field.querySelector('[data-automation-id="selectedItemList"]');
+    if (!list) return;
+    if (Array.from(list.querySelectorAll('[data-automation-id="selectedItem"]')).some((el) => el.textContent.trim() === label)) return;
+    const li = document.createElement("li");
+    li.setAttribute("role", "presentation");
+    li.setAttribute("data-automation-id", "menuItem");
+    const chip = document.createElement("div");
+    chip.setAttribute("role", "option");
+    chip.setAttribute("data-automation-id", "selectedItem");
+    const p = document.createElement("p");
+    p.setAttribute("data-automation-id", "promptOption");
+    p.setAttribute("data-automation-label", label);
+    p.textContent = label;
+    chip.append(p);
+    li.append(chip);
+    list.append(li);
+  };
+
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const button = target.closest('button[aria-haspopup="listbox"]');
+    if (button) {
+      closeLists();
+      const list = document.createElement("ul");
+      list.setAttribute("role", "listbox");
+      list.setAttribute("data-wd-listbox", "true");
+      const listId = `${button.id}-list`;
+      list.id = listId;
+      button.setAttribute("aria-controls", listId);
+      button.setAttribute("aria-expanded", "true");
+      const requiredDropdown = button.dataset.requiredDropdown === "true";
+      for (const label of (button.dataset.options || "").split("|")) {
+        const opt = document.createElement("li");
+        opt.setAttribute("role", "option");
+        opt.textContent = label;
+        if (requiredDropdown && label === "Select One") {
+          opt.setAttribute("aria-disabled", "true");
+        } else {
+          opt.addEventListener("click", () => {
+            button.textContent = label;
+            const currentAria = button.getAttribute("aria-label") || "";
+            if (currentAria.startsWith(" ")) {
+              button.setAttribute(
+                "aria-label",
+                ` ${label}${/\bRequired$/i.test(currentAria) ? " Required" : ""}`,
+              );
+            }
+            closeLists();
+          });
+        }
+        list.append(opt);
+      }
+      document.body.append(list);
+      return;
+    }
+    if (!target.closest('[data-automation-id="activeListContainer"], [data-wd-listbox="true"]')) {
+      closeLists();
+    }
+  });
+
+  const SOURCES = [
+    { label: "LinkedIn" },
+    { label: "LinkedIn" },
+    { label: "Careers.Homedepot.com" },
+    { label: "Other" },
+  ];
+  const FIELDS_OF_STUDY = ["Computer and Information Science", "Electrical Engineering", "Mathematics"];
+  const SKILLS = [
+    "Python (Programming Language)",
+    "Python IDLE",
+    "Maya Python",
+    "TypeScript",
+    "Go (Programming Language)",
+    "PostgreSQL",
+  ];
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeLists();
+      return;
+    }
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.closest('[data-automation-id="multiSelectContainer"]')) return;
+    if (event.keyCode !== 13) return;
+    const query = input.value.trim().toLowerCase();
+    const field = input.closest('[data-automation-id^="formField-"]');
+    closeLists();
+
+    if (input.id === "education-52--fieldOfStudy") {
+      // Real Workday auto-commits the unique catalog match on Enter without keeping a popup open.
+      const matches = FIELDS_OF_STUDY.filter(
+        (item) =>
+          item.toLowerCase().includes(query) ||
+          (query === "computer science" && item === "Computer and Information Science"),
+      );
+      if (matches.length === 1) {
+        addChip(field, matches[0]);
+        input.value = "";
+        return;
+      }
+    }
+
+    const catalog =
+      input.id === "source--source"
+        ? SOURCES.map((s) => s.label)
+        : input.id === "skills--skills"
+          ? SKILLS
+          : FIELDS_OF_STUDY;
+    const matches = catalog.filter((item) => item.toLowerCase().includes(query));
+    if (matches.length === 0) return;
+
+    const box = document.createElement("div");
+    box.setAttribute("data-automation-id", "activeListContainer");
+    box.setAttribute("role", "listbox");
+    for (const label of matches) {
+      const row = document.createElement("div");
+      row.setAttribute("data-automation-id", "menuItem");
+      row.setAttribute("role", "option");
+      const opt = document.createElement("div");
+      opt.setAttribute("data-automation-id", "promptOption");
+      opt.setAttribute("data-automation-label", label);
+      opt.textContent = label;
+      opt.addEventListener("click", () => {
+        addChip(field, label);
+        if (input.id !== "skills--skills") {
+          input.value = "";
+          closeLists();
+        }
+      });
+      row.append(opt);
+      box.append(row);
+    }
+    document.body.append(box);
+  });
+
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "file" || !input.files?.[0]) return;
+    const name = input.files[0].name;
+    uploadedResumeName = name;
+    const resumeUpload = input.closest('[data-automation-id="resumeUpload"]');
+    if (resumeUpload) {
+      // Real Workday Step 1 removes the dropzone and file input once upload lands.
+      resumeUpload.querySelector(".wd-drop-wrap")?.remove();
+      const list = resumeUpload.querySelector(".wd-file-list");
+      if (list) renderUploadedItem(list, name);
+      return;
+    }
+    const attach = input.closest('[data-automation-id="attachments-FileUpload"]');
+    if (attach) {
+      const list = attach.querySelector(".wd-file-list");
+      if (list) renderUploadedItem(list, name);
+    }
+  });
+
+  show();
+})();
+</script>
+</body>
+</html>

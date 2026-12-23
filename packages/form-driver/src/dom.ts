@@ -147,8 +147,10 @@ export function textWithout(el: Element, exclude: string): string {
   return collapse(parts.join(" "));
 }
 
-/** True when a label shows a required mark: Lever's ✱, or a trailing asterisk. */
 export function hasRequiredMark(el: Element): boolean {
+  if (el.querySelector('abbr[title="required" i], .requiredAsterisk') !== null) {
+    return true;
+  }
   const text = collapse(el.textContent);
   return text.includes("✱") || text.endsWith("*") || text.startsWith("*");
 }

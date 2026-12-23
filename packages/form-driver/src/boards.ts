@@ -23,12 +23,14 @@ export type ConfirmationMarker =
 export interface FileUploadLayout {
   /** The uploader's root, rendered before, during, and after an upload. */
   container: string;
-  /** The container attribute naming the field: the field key follows `prefix`. */
-  key: { attribute: string; prefix: string };
+  /** Optional container attribute naming the field: the field key follows `prefix`. */
+  key?: { attribute: string; prefix: string };
   /** Shown while the file uploads. */
   busy: string;
   /** Shows the uploaded file's name once the upload lands. */
   filename: string;
+  /** Fallback label when the uploader renders without a descriptive heading or label. */
+  defaultLabel?: string;
 }
 
 /** A dropdown that is a button opening a listbox of options, such as Workday's. */
@@ -160,13 +162,23 @@ export const BOARD_LAYOUTS: Readonly<Partial<Record<SourceId, BoardLayout>>> = O
       '[data-automation-id^="applyFlow"][data-automation-id$="Page"]:not([data-automation-id="applyFlowPage"])',
     // "Save and Continue" on every step and "Submit" on the last: each click records the step.
     submitButton: '[data-automation-id="pageFooterNextButton"]',
-    // Radios share a name. Other controls carry ids such as `name--legalName--firstName`. The
-    // resume's file input has neither; its section names it.
+    // Workday formField wrappers carry a unique data-fkit-id per repeated card (e.g.
+    // workExperience-11--jobTitle vs workExperience-12--jobTitle) and share one across a radio group.
     controlKey: [
+      { closest: "[data-fkit-id]", attribute: "data-fkit-id" },
       { attribute: "name" },
       { attribute: "id" },
       { closest: '[role="group"][aria-labelledby]', attribute: "aria-labelledby" },
+      { closest: '[data-automation-id="resumeUpload"]', attribute: "data-automation-id" },
+      { attribute: "data-automation-id" },
     ],
+    fileUpload: {
+      container:
+        '[data-automation-id="resumeUpload"], [data-automation-id="attachments-FileUpload"]',
+      busy: '[data-automation-id="file-upload-progress-bar"], [role="progressbar"], [aria-busy="true"]',
+      filename: '[data-automation-id="file-upload-item-name"]',
+      defaultLabel: "Resume",
+    },
     listButton: { button: 'button[aria-haspopup="listbox"]', placeholder: "Select One" },
     prompt: {
       container: '[data-automation-id="multiSelectContainer"]',

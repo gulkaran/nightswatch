@@ -282,3 +282,261 @@ describe("Workday's apply flow", () => {
     });
   });
 });
+
+function loadRealWorkday(): JSDOM {
+  const html = readFileSync(new URL("./fixtures/workday-homedepot-apply.html", import.meta.url));
+  return new JSDOM(html.toString(), {
+    url: "https://homedepot.wd5.myworkdayjobs.com/en-US/CareerDepot/job/GEORGIA---VIRTUAL---GA01/Software-Engineer-II---Backend--Remote-_Req197124/apply/autofillWithResume",
+    runScripts: "dangerously",
+  });
+}
+
+describe("Workday live Canvas Kit DOM extraction and uploads", () => {
+  it("extracts and verifies the Autofill with Resume uploader after Workday removes its file input", async () => {
+    const dom = loadRealWorkday();
+    const form = extract(dom.window.document, WORKDAY);
+
+    expect(form?.fields.map(({ field, widget }) => [field.key, field.label, widget.kind])).toEqual([
+      ["resumeUpload", "Resume", "file"],
+    ]);
+
+    const report = await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      fields: PROFILE,
+      actuator: fileActuator(dom),
+      timing: FAST,
+      files: { tailored_resume: RESUME },
+      draft: async (gaps) =>
+        gaps
+          .filter((gap) => gap.kind === "file")
+          .map((gap) => ({
+            key: gap.key,
+            answer: ready({ kind: "file", asset: "tailored_resume" }),
+          })),
+    });
+
+    expect(dom.window.document.querySelectorAll('input[type="file"]').length).toBe(0);
+    expect(reported(report, "resumeUpload")).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+  });
+
+  it("keeps repeated Work Experience cards and URLs distinct, models date spinbuttons as dates, and reads existing Resume/CV uploads", async () => {
+    const dom = loadRealWorkday();
+    await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      fields: PROFILE,
+      actuator: fileActuator(dom),
+      timing: FAST,
+      files: { tailored_resume: RESUME },
+      draft: async (gaps) =>
+        gaps
+          .filter((gap) => gap.kind === "file")
+          .map((gap) => ({
+            key: gap.key,
+            answer: ready({ kind: "file", asset: "tailored_resume" }),
+          })),
+    });
+    nextStep(dom);
+    nextStep(dom);
+
+    const form = extract(dom.window.document, WORKDAY);
+    const byKey = new Map(form?.fields.map((entry) => [entry.field.key, entry]));
+
+    expect(byKey.get("workExperience-11--jobTitle")?.field).toMatchObject({
+      label: "Job Title",
+      kind: "text",
+      required: true,
+    });
+    expect(byKey.get("workExperience-12--jobTitle")?.field).toMatchObject({
+      label: "Job Title",
+      kind: "text",
+      required: true,
+    });
+    expect(byKey.get("workExperience-11--currentlyWorkHere")?.field).toMatchObject({
+      label: "I currently work here",
+      kind: "boolean",
+    });
+    expect(byKey.get("workExperience-12--currentlyWorkHere")?.field).toMatchObject({
+      label: "I currently work here",
+      kind: "boolean",
+    });
+    expect(byKey.get("workExperience-11--startDate")).toMatchObject({
+      field: { label: "From", kind: "date", required: true },
+      widget: { kind: "date_sections" },
+    });
+    expect(byKey.get("workExperience-11--endDate")).toMatchObject({
+      field: { label: "To", kind: "date", required: true },
+      widget: { kind: "date_sections" },
+    });
+    expect(
+      form?.fields.some(({ field }) => field.label === "Month" || field.label === "Year"),
+    ).toBe(false);
+    expect(byKey.get("webAddress-9--url")?.field).toMatchObject({ label: "URL", kind: "text" });
+    expect(byKey.get("webAddress-10--url")?.field).toMatchObject({ label: "URL", kind: "text" });
+    expect(byKey.get("resumeAttachments--attachments")).toMatchObject({
+      field: { label: "Resume/CV", kind: "file", required: true },
+      widget: { kind: "file" },
+    });
+
+    const checked = check({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      files: { tailored_resume: RESUME },
+      fields: [
+        {
+          field: (() => {
+            const found = byKey.get("workExperience-11--startDate");
+            if (!found) throw new Error("Missing workExperience-11--startDate");
+            return found.field;
+          })(),
+          answer: ready({ kind: "date", iso: "2025-09-01" }),
+        },
+        {
+          field: (() => {
+            const found = byKey.get("resumeAttachments--attachments");
+            if (!found) throw new Error("Missing resumeAttachments--attachments");
+            return found.field;
+          })(),
+          answer: ready({ kind: "file", asset: "tailored_resume" }),
+        },
+      ],
+    });
+    expect(reported(checked, "workExperience-11--startDate")).toMatchObject({
+      status: "verified",
+      observed: { kind: "date", iso: "2025-09-01" },
+    });
+    expect(reported(checked, "resumeAttachments--attachments")).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+
+    const startDate2 = byKey.get("workExperience-12--startDate");
+    if (!startDate2) throw new Error("Missing workExperience-12--startDate");
+    const filledDates = await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      actuator: domActuator(),
+      timing: FAST,
+      fields: [
+        {
+          field: startDate2.field,
+          answer: ready({ kind: "date", iso: "2024-05-01" }),
+        },
+      ],
+    });
+    expect(reported(filledDates, "workExperience-12--startDate")).toMatchObject({
+      status: "verified",
+      observed: { kind: "date", iso: "2024-05-01" },
+    });
+    expect(
+      dom.window.document.querySelector<HTMLInputElement>(
+        "#workExperience-12--startDate-dateSectionMonth-input",
+      )?.value,
+    ).toBe("05");
+    expect(
+      dom.window.document.querySelector<HTMLInputElement>(
+        "#workExperience-12--startDate-dateSectionYear-input",
+      )?.value,
+    ).toBe("2024");
+  });
+
+  it("extracts rich-text Application Questions instead of Select One Required and strips Select One from static options", async () => {
+    const dom = loadRealWorkday();
+    nextStep(dom);
+    nextStep(dom);
+    nextStep(dom);
+
+    const asked: FormField[] = [];
+    const report = await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      fields: [],
+      actuator: domActuator(),
+      timing: FAST,
+      draft: async (gaps) => {
+        asked.push(...gaps);
+        return [
+          {
+            key: "primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000",
+            answer: ready({ kind: "choice", optionIds: ["Not Applicable"] }),
+          },
+          {
+            key: "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0000",
+            answer: ready({ kind: "choice", optionIds: ["E-mail"] }),
+          },
+          {
+            key: "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005",
+            answer: ready({ kind: "choice", optionIds: ["Yes"] }),
+          },
+        ];
+      },
+    });
+
+    const employment = asked.find(
+      (f) => f.key === "primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000",
+    );
+    expect(employment?.label).toContain("previously been employed by The Home Depot");
+    expect(employment?.required).toBe(true);
+    expect(employment?.options).toEqual({
+      mode: "static",
+      options: [
+        {
+          id: "Current Associate with The Home Depot",
+          label: "Current Associate with The Home Depot",
+        },
+        {
+          id: "Current Associate with a subsidiary of The Home Depot",
+          label: "Current Associate with a subsidiary of The Home Depot",
+        },
+        {
+          id: "Former Associate of The Home Depot, or subsidiary",
+          label: "Former Associate of The Home Depot, or subsidiary",
+        },
+        { id: "Not Applicable", label: "Not Applicable" },
+      ],
+    });
+
+    const contact = asked.find(
+      (f) => f.key === "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0000",
+    );
+    expect(contact?.label).toBe("Preferred Contact Method");
+    expect(contact?.required).toBe(false);
+    expect(contact?.options).toEqual({
+      mode: "static",
+      options: [
+        { id: "E-mail", label: "E-mail" },
+        { id: "Home Phone", label: "Home Phone" },
+        { id: "Cell Phone", label: "Cell Phone" },
+      ],
+    });
+
+    const auth = asked.find(
+      (f) => f.key === "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005",
+    );
+    expect(auth?.label).toContain("eligible to work in the United States");
+    expect(auth?.required).toBe(true);
+
+    expect(reported(report, "primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000").status).toBe(
+      "verified",
+    );
+    expect(reported(report, "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0000").status).toBe(
+      "verified",
+    );
+    expect(reported(report, "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005").status).toBe(
+      "verified",
+    );
+
+    const after = extract(dom.window.document, WORKDAY);
+    const afterByKey = new Map(after?.fields.map((entry) => [entry.field.key, entry.field]));
+    expect(
+      afterByKey.get("primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000")?.label,
+    ).toContain("previously been employed by The Home Depot");
+    expect(
+      afterByKey.get("primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005")?.label,
+    ).toContain("eligible to work in the United States");
+  });
+});

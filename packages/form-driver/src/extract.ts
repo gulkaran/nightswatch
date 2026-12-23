@@ -35,6 +35,13 @@ export type Widget =
   /** intl-tel-input, with the board's own country picker when it hides the widget's. */
   | { kind: "intl_phone"; input: HTMLInputElement; iti: Element; country: HTMLElement | null }
   | { kind: "date"; input: HTMLInputElement }
+  | {
+      kind: "date_sections";
+      wrapper: HTMLElement;
+      month: HTMLInputElement;
+      year: HTMLInputElement;
+      day?: HTMLInputElement;
+    }
   /**
    * A file input, inside the board's uploader when it has one. The uploader removes the input
    * while a file uploads and shows the file's name instead once it lands.
@@ -78,6 +85,8 @@ export function widgetAnchor(widget: Widget): HTMLElement {
       return widget.yes;
     case "list_button":
       return widget.button;
+    case "date_sections":
+      return widget.wrapper;
     case "file":
       return (
         widget.zone?.container ?? widget.uploader?.container ?? (widget.input as HTMLInputElement)
@@ -293,13 +302,19 @@ function ownLabel(el: Control): QuestionLabel | null {
     return fromLabelElement(labelled);
   }
   const aria = collapse(el.getAttribute("aria-label"));
+  const strippedAria = normalizeLabel(aria).replace(/\s+required$/, "");
+  const buttonText =
+    el.tagName === "BUTTON" && el.getAttribute("aria-haspopup") === "listbox"
+      ? normalizeLabel(collapse(el.textContent))
+      : "";
   if (
     /^(?:select(?: one| an option)?|choose(?: one)?|text ?box|(?:text )?input|combobox|dropdown|search|enter text)$/.test(
-      normalizeLabel(aria),
-    )
+      strippedAria,
+    ) ||
+    (buttonText !== "" && strippedAria === buttonText)
   )
     return null;
-  return aria ? { text: aria, required: false } : null;
+  return aria ? { text: aria, required: /\brequired$/i.test(aria) } : null;
 }
 
 /**
@@ -534,7 +549,8 @@ function fieldFor(
       controls.some(
         (control) =>
           (control as HTMLInputElement).required ||
-          control.getAttribute("aria-required") === "true",
+          control.getAttribute("aria-required") === "true" ||
+          /\brequired$/i.test(collapse(control.getAttribute("aria-label"))),
       ),
     source: "page" as const,
   };
@@ -568,6 +584,7 @@ function fieldFor(
     case "intl_phone":
       return { ...base, kind: "phone", options: null };
     case "date":
+    case "date_sections":
       return { ...base, kind: "date", options: null };
     case "file":
       return { ...base, kind: "file", options: null };
@@ -921,6 +938,21 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
       for (const button of queryAllDeep<HTMLElement>(root, listButton.button)) {
         if (usable(button, root, generic)) {
           claimed.add(button);
+          // Workday renders a hidden backing <input> sibling inside the listbox button wrapper.
+          const wrap = parentDeep(button);
+          if (wrap) {
+            for (const sib of Array.from(wrap.children)) {
+              if (
+                isInput(sib) &&
+                sib.type === "text" &&
+                !sib.id &&
+                !sib.name &&
+                !sib.getAttribute("aria-label")
+              ) {
+                claimed.add(sib);
+              }
+            }
+          }
           add(keyOf(button, root, layout), { kind: "list_button", button, layout: listButton }, [
             button,
           ]);
@@ -928,12 +960,72 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
       }
     }
 
+    for (const wrapper of queryAllDeep<HTMLElement>(
+      root,
+      '[data-automation-id="dateInputWrapper"]',
+    )) {
+      if (!isRendered(wrapper)) continue;
+      const month = queryDeep<HTMLInputElement>(
+        wrapper,
+        '[data-automation-id="dateSectionMonth-input"]',
+      );
+      const year = queryDeep<HTMLInputElement>(
+        wrapper,
+        '[data-automation-id="dateSectionYear-input"]',
+      );
+      if (!month || !year) continue;
+      const day =
+        queryDeep<HTMLInputElement>(wrapper, '[data-automation-id="dateSectionDay-input"]') ??
+        undefined;
+      for (const inner of queryAllDeep(wrapper, CONTROLS)) {
+        claimed.add(inner);
+      }
+      const fieldset = closestDeep(wrapper, "fieldset");
+      const legend = fieldset
+        ? Array.from(fieldset.children).find((child) => child.tagName === "LEGEND")
+        : null;
+      const fieldWrap = closestDeep(wrapper, '[data-automation-id^="formField-"]');
+      const dateLabel =
+        fromLabelElement(legend) ??
+        fromLabelElement(fieldWrap ? queryDeep(fieldWrap, "label") : null);
+      add(
+        keyOf(wrapper, root, layout),
+        { kind: "date_sections", wrapper, month, year, day },
+        [month, year, ...(day ? [day] : [])],
+        dateLabel,
+      );
+    }
+
     if (layout.fileUpload) {
       const upload = layout.fileUpload;
       for (const container of queryAllDeep<HTMLElement>(root, upload.container)) {
-        const named = collapse(container.getAttribute(upload.key.attribute));
-        if (!named.startsWith(upload.key.prefix) || !isRendered(container)) {
+        if (!isRendered(container)) {
           continue;
+        }
+        let uploadKey: string | null = null;
+        let uploadLabel: QuestionLabel | null = null;
+        if (upload.key) {
+          const named = collapse(container.getAttribute(upload.key.attribute));
+          if (!named.startsWith(upload.key.prefix)) {
+            continue;
+          }
+          uploadKey = named.slice(upload.key.prefix.length) || null;
+          uploadLabel = fromLabelElement(firstReferenced(container, upload.key.attribute));
+        } else {
+          uploadKey = keyOf(container, root, layout);
+          const ownRef = fromLabelElement(firstReferenced(container, "aria-labelledby"));
+          const group = closestDeep(container, '[role="group"][aria-labelledby]');
+          const groupLabel =
+            group && containsDeep(root, group) ? ownLabel(group as HTMLElement) : null;
+          const required = Boolean(ownRef?.required || groupLabel?.required);
+          const chosen =
+            (ownRef && /\b(resume|cv|cover letter|transcript|portfolio)\b/i.test(ownRef.text)
+              ? ownRef
+              : null) ??
+            groupLabel ??
+            ownRef ??
+            (upload.defaultLabel ? { text: upload.defaultLabel, required } : null);
+          uploadLabel = chosen ? { text: chosen.text, required } : null;
         }
         // Only the file input: "Enter manually" renders a text field of its own in the uploader.
         const input = queryDeep<HTMLInputElement>(container, 'input[type="file"]');
@@ -941,10 +1033,10 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
           claimed.add(input);
         }
         add(
-          named.slice(upload.key.prefix.length) || null,
+          uploadKey,
           { kind: "file", input, uploader: { container, layout: upload } },
           [container],
-          fromLabelElement(firstReferenced(container, upload.key.attribute)),
+          uploadLabel,
         );
       }
     }
