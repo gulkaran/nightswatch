@@ -3,13 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>Software Engineer II - Backend (Remote)</title>
-<!--
-  Sanitized multi-step Workday Canvas Kit fixture derived from live inspection of
-  homedepot.wd5.myworkdayjobs.com across all five application steps:
-  applyFlowAutoFillPage, applyFlowMyInfoPage, applyFlowMyExpPage,
-  applyFlowPrimaryQuestionsPage, and applyFlowVoluntaryDisclosuresPage.
-  All candidate values are synthetic.
--->
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #222; }
   main { max-width: 820px; margin: 24px auto; background: #fff; padding: 24px 36px; }
@@ -448,6 +441,13 @@
         } else {
           opt.addEventListener("click", () => {
             button.textContent = label;
+            const currentAria = button.getAttribute("aria-label") || "";
+            if (currentAria.startsWith(" ")) {
+              button.setAttribute(
+                "aria-label",
+                ` ${label}${/\bRequired$/i.test(currentAria) ? " Required" : ""}`,
+              );
+            }
             closeLists();
           });
         }

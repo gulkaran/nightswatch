@@ -77,6 +77,7 @@ const HOLDS: Readonly<Record<WidgetKind, readonly AnswerKind[]>> = {
   combobox: ["choice", "search_choice", "boolean", "text"],
   intl_phone: ["phone"],
   date: ["date"],
+  date_sections: ["date"],
   file: ["file"],
   yes_no_buttons: ["boolean", "choice", "search_choice"],
   button_group: ["choice", "search_choice", "boolean"],
@@ -288,6 +289,55 @@ function dateAdapter(input: HTMLInputElement): Adapter {
     },
     read() {
       return /^\d{4}-\d{2}-\d{2}$/.test(input.value) ? { kind: "date", iso: input.value } : null;
+    },
+  };
+}
+
+function dateSectionsAdapter(widget: Extract<Widget, { kind: "date_sections" }>): Adapter {
+  const { month, year, day } = widget;
+  const readPart = (el: HTMLInputElement): number | null => {
+    const raw = el.value.trim();
+    if (!/^\d+$/.test(raw)) return null;
+    const num = Number(raw);
+    return Number.isInteger(num) ? num : null;
+  };
+  return {
+    async write(value, actuator) {
+      if (value.kind !== "date") {
+        return cannot(`A date input can't hold a ${value.kind} answer`);
+      }
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.iso);
+      const y = match?.[1];
+      const m = match?.[2];
+      const d = match?.[3];
+      if (!y || !m || !d) return cannot(`Invalid date "${value.iso}"`);
+      const setSection = async (el: HTMLInputElement, text: string) => {
+        if (el.value.trim().padStart(text.length, "0") === text) return;
+        el.focus();
+        await actuator.setValue(el, text);
+        el.blur();
+      };
+      await setSection(month, m);
+      if (day) await setSection(day, d);
+      await setSection(year, y);
+      return OK;
+    },
+    read() {
+      const m = readPart(month);
+      const y = readPart(year);
+      if (m === null || m < 1 || m > 12 || y === null || y < 1900 || y > 2999) {
+        return null;
+      }
+      let d = 1;
+      if (day) {
+        const parsedDay = readPart(day);
+        if (parsedDay === null || parsedDay < 1 || parsedDay > 31) return null;
+        d = parsedDay;
+      }
+      return {
+        kind: "date",
+        iso: `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+      };
     },
   };
 }
@@ -669,10 +719,13 @@ async function openList(button: HTMLElement, actuator: Actuator, timing: Timing)
   }
 }
 
-function offeredOptions(input: HTMLElement): FieldOption[] {
+function offeredOptions(input: HTMLElement, placeholder?: string): FieldOption[] {
   const rows = optionsOf(input);
   if (rows.some((row) => Number(row.getAttribute("aria-setsize")) > rows.length)) return [];
-  const labels = rows.map(optionText).filter(Boolean);
+  const skip = placeholder ? normalizeLabel(placeholder) : "";
+  const labels = rows
+    .map(optionText)
+    .filter((label) => Boolean(label) && (!skip || normalizeLabel(label) !== skip));
   return new Set(labels).size === labels.length
     ? labels.map((label) => ({ id: label, label }))
     : [];
@@ -688,11 +741,12 @@ export async function listOptions(
   timing: Timing,
 ): Promise<FieldOption[]> {
   const button = widget.kind === "combobox" ? widget.input : widget.button;
+  const placeholder = widget.kind === "list_button" ? widget.layout.placeholder : undefined;
   const probe = widget.kind === "combobox" ? { ...timing, timeoutMs: timing.quietMs } : timing;
-  if (isOpen(button)) return offeredOptions(button);
+  if (isOpen(button)) return offeredOptions(button, placeholder);
   try {
     await openList(button, actuator, probe);
-    return offeredOptions(button);
+    return offeredOptions(button, placeholder);
   } finally {
     await actuator.press(button, "Escape");
     await waitUntil(() => optionsOf(button).length === 0, probe);
@@ -830,6 +884,8 @@ export function adapterFor(widget: Widget, field: FormField, env: AdapterEnv): A
       return textAdapter(widget, field, env);
     case "date":
       return dateAdapter(widget.input);
+    case "date_sections":
+      return dateSectionsAdapter(widget);
     case "select":
       return selectAdapter(widget.select, field);
     case "radio_group":

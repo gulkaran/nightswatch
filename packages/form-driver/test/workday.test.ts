@@ -325,7 +325,6 @@ describe("Workday live Canvas Kit DOM extraction and uploads", () => {
 
   it("keeps repeated Work Experience cards and URLs distinct, models date spinbuttons as dates, and reads existing Resume/CV uploads", async () => {
     const dom = loadRealWorkday();
-    // Upload on step 1, then move to step 2 (My Information) and step 3 (My Experience).
     await fill({
       doc: dom.window.document,
       layout: WORKDAY,
@@ -365,7 +364,6 @@ describe("Workday live Canvas Kit DOM extraction and uploads", () => {
       label: "I currently work here",
       kind: "boolean",
     });
-    // Month and Year spinbuttons are one composite date field, never separate Month/Year text inputs.
     expect(byKey.get("workExperience-11--startDate")).toMatchObject({
       field: { label: "From", kind: "date", required: true },
       widget: { kind: "date_sections" },
@@ -416,7 +414,6 @@ describe("Workday live Canvas Kit DOM extraction and uploads", () => {
       observed: { kind: "file", asset: "tailored_resume" },
     });
 
-    // Empty date sections on Work Experience 2 can be written and read back.
     const startDate2 = byKey.get("workExperience-12--startDate");
     if (!startDate2) throw new Error("Missing workExperience-12--startDate");
     const filledDates = await fill({
@@ -532,5 +529,14 @@ describe("Workday live Canvas Kit DOM extraction and uploads", () => {
     expect(reported(report, "primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005").status).toBe(
       "verified",
     );
+
+    const after = extract(dom.window.document, WORKDAY);
+    const afterByKey = new Map(after?.fields.map((entry) => [entry.field.key, entry.field]));
+    expect(
+      afterByKey.get("primaryQuestionnaire--1a9bef852e7a1030bd495bd25fdb0000")?.label,
+    ).toContain("previously been employed by The Home Depot");
+    expect(
+      afterByKey.get("primaryQuestionnaire--1a9bef852e7a1030bd495d058fce0005")?.label,
+    ).toContain("eligible to work in the United States");
   });
 });

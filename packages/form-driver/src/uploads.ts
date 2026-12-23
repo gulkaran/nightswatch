@@ -197,12 +197,16 @@ export function fileAdapter(widget: FileWidget, env: AdapterEnv): Adapter {
     for (const asset of Object.keys(env.files) as AnswerAsset[]) {
       const name = env.files[asset]?.name;
       if (!name) continue;
-      const shown = uploader && queryDeep(uploader.container, uploader.layout.filename);
+      const shown =
+        uploader &&
+        queryAllDeep(uploader.container, uploader.layout.filename).find(
+          (el) => labelText(el) === name,
+        );
       const accepted =
         zone && !zone.native
           ? indicator(zone.container, name)
           : uploader
-            ? shown && labelText(shown) === name
+            ? Boolean(shown)
             : fileInput(widget)?.files?.[0]?.name === name;
       if (!accepted) continue;
       // A failed upload can leave an accepted-looking card and report the error in a toast.
