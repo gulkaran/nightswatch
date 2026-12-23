@@ -5,7 +5,11 @@ import {
   type NormalizedAtsPosting,
   type RemotePolicyKind,
 } from "@nightswatch/shared";
-import { locationCountries } from "../boards/north-america.js";
+import {
+  EXCLUDES_US_TERMS,
+  hasForeignLocation,
+  locationCountries,
+} from "../boards/north-america.js";
 
 export type FilterablePosting = Pick<
   NormalizedAtsPosting,
@@ -30,62 +34,23 @@ const LOCATION_ALIAS_GROUPS: readonly (readonly string[])[] = [
   ["european union", "eu", "europe"],
 ];
 
-const UNRESTRICTED_TERMS = ["north america", "americas", "global", "worldwide", "anywhere"];
+const GLOBAL_UNRESTRICTED_TERMS = ["worldwide", "global", "anywhere"];
 
-const LOCATION_RESTRICTION_TERMS = [
-  "united states",
-  "us",
-  "usa",
-  "eu",
-  "europe",
-  "european union",
-  "emea",
-  "apac",
-  "latam",
-  "uk",
-  "united kingdom",
-  "great britain",
-  "england",
-  "scotland",
-  "ireland",
-  "canada",
-  "germany",
-  "france",
-  "spain",
-  "italy",
-  "netherlands",
-  "sweden",
-  "switzerland",
-  "poland",
-  "portugal",
-  "brazil",
-  "mexico",
-  "india",
-  "australia",
-  "new zealand",
-  "japan",
-  "singapore",
-  "korea",
-  "china",
-  "israel",
-  "london",
-  "berlin",
-  "paris",
-  "toronto",
-  "vancouver",
-  "montreal",
-  "dublin",
-  "amsterdam",
-  "sydney",
-  "melbourne",
-  "tokyo",
-  "bangalore",
-  "bengaluru",
-  "non us",
-  "outside us",
-  "outside the us",
-  "international only",
+const NORTH_AMERICA_UNRESTRICTED_TERMS = ["north america", "americas"];
+
+const UNRESTRICTED_TERMS = [...NORTH_AMERICA_UNRESTRICTED_TERMS, ...GLOBAL_UNRESTRICTED_TERMS];
+
+const NORTH_AMERICA_COUNTRY_TERMS = ["united states", "us", "usa", "canada"];
+
+const REMOTE_LOCATION_TERMS = [
+  "work from home",
+  "remote",
+  "distributed",
+  "wfh",
+  ...GLOBAL_UNRESTRICTED_TERMS,
 ];
+
+const REMOTE_LOCATION_CONNECTOR_PATTERN = /\b(?:hybrid|or|and|fully|100)\b/gu;
 
 const NON_ANNUAL_RATE_PATTERN =
   /\b(?:per\s+(?:hour|hr|month|mo|week|wk|day)|hourly|monthly|weekly|daily)\b|\/\s*(?:hr|hour|h|mo|month|wk|week|day)\b/i;
@@ -112,20 +77,36 @@ function tokenizeWords(input: string): string[] {
   return tokens ?? [];
 }
 
-function compilePhraseBoundaryPattern(normalizedNeedle: string): RegExp | null {
+function compilePhraseBoundaryPattern(
+  normalizedNeedle: string,
+  flags: "u" | "gu" = "u",
+): RegExp | null {
   if (normalizedNeedle.length === 0) {
     return null;
   }
-  return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(normalizedNeedle)}(?![\\p{L}\\p{N}])`, "u");
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escapeRegExp(normalizedNeedle)}(?![\\p{L}\\p{N}])`,
+    flags,
+  );
 }
 
-const UNRESTRICTED_PATTERNS: readonly RegExp[] = UNRESTRICTED_TERMS.map((term) =>
-  compilePhraseBoundaryPattern(term),
-).filter((pattern): pattern is RegExp => pattern !== null);
+function compilePhrasePatterns(
+  terms: readonly string[],
+  flags: "u" | "gu" = "u",
+): readonly RegExp[] {
+  return terms
+    .map((term) => compilePhraseBoundaryPattern(term, flags))
+    .filter((pattern): pattern is RegExp => pattern !== null);
+}
 
-const LOCATION_RESTRICTION_PATTERNS: readonly RegExp[] = LOCATION_RESTRICTION_TERMS.map((term) =>
-  compilePhraseBoundaryPattern(term),
-).filter((pattern): pattern is RegExp => pattern !== null);
+const UNRESTRICTED_PATTERNS = compilePhrasePatterns(UNRESTRICTED_TERMS);
+const NORTH_AMERICA_COUNTRY_PATTERNS = compilePhrasePatterns(NORTH_AMERICA_COUNTRY_TERMS);
+const EXCLUDES_US_GLOBAL_PATTERNS = compilePhrasePatterns(EXCLUDES_US_TERMS, "gu");
+const REMOTE_LOCATION_GLOBAL_PATTERNS = compilePhrasePatterns(REMOTE_LOCATION_TERMS, "gu");
+const NORTH_AMERICA_UNRESTRICTED_GLOBAL_PATTERNS = compilePhrasePatterns(
+  NORTH_AMERICA_UNRESTRICTED_TERMS,
+  "gu",
+);
 
 function buildTitleTerms(title: string): Set<string> | null {
   const titleTokens = tokenizeWords(title);
@@ -224,16 +205,76 @@ function expandLocationAliases(normalizedTarget: string): string[] {
   return [...candidates];
 }
 
-function hasExplicitLocationRestriction(normalizedLocation: string, hasCountry: boolean): boolean {
+function stripUsExclusions(normalizedLocation: string): string {
+  let result = normalizedLocation;
+  for (const pattern of EXCLUDES_US_GLOBAL_PATTERNS) {
+    result = result.replace(pattern, " ");
+  }
+  return result.replace(/\s+/g, " ").trim();
+}
+
+function isUnrestrictedRemoteLocation(
+  normalizedLocation: string,
+  allowsNorthAmerica: boolean,
+): boolean {
   if (normalizedLocation.length === 0) {
     return false;
   }
-  if (UNRESTRICTED_PATTERNS.some((pattern) => pattern.test(normalizedLocation))) {
+  let remaining = normalizedLocation;
+  let matchedRemote = false;
+  for (const pattern of REMOTE_LOCATION_GLOBAL_PATTERNS) {
+    const next = remaining.replace(pattern, " ");
+    if (next !== remaining) {
+      matchedRemote = true;
+      remaining = next;
+    }
+  }
+  if (allowsNorthAmerica) {
+    for (const pattern of NORTH_AMERICA_UNRESTRICTED_GLOBAL_PATTERNS) {
+      const next = remaining.replace(pattern, " ");
+      if (next !== remaining) {
+        matchedRemote = true;
+        remaining = next;
+      }
+    }
+  }
+  if (!matchedRemote) {
     return false;
   }
+  return remaining.replace(REMOTE_LOCATION_CONNECTOR_PATTERN, " ").trim().length === 0;
+}
+
+function isPartRestricted(part: string, normalizedPart: string): boolean {
   return (
-    hasCountry || LOCATION_RESTRICTION_PATTERNS.some((pattern) => pattern.test(normalizedLocation))
+    hasForeignLocation(part) ||
+    locationCountries(part).length > 0 ||
+    NORTH_AMERICA_COUNTRY_PATTERNS.some((pattern) => pattern.test(normalizedPart))
   );
+}
+
+function hasExplicitLocationRestriction(rawLocation: string, hasInferredCountry: boolean): boolean {
+  const parts = rawLocation
+    .split(/[;|\n]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length === 0) {
+    return false;
+  }
+  let restricted = hasInferredCountry;
+  for (const part of parts) {
+    const normalizedPart = normalizeLocationText(part);
+    if (normalizedPart.length === 0) {
+      continue;
+    }
+    const partRestricted = isPartRestricted(part, normalizedPart);
+    if (!partRestricted && UNRESTRICTED_PATTERNS.some((pattern) => pattern.test(normalizedPart))) {
+      return false;
+    }
+    if (partRestricted) {
+      restricted = true;
+    }
+  }
+  return restricted;
 }
 
 function extractUsdSegment(input: string): string | null {
@@ -452,14 +493,20 @@ export function compilePostingFilter(
 
     if (hasTargetLocations) {
       const normalizedLocation = normalizeLocationText(posting.location);
+      const matchableLocation =
+        normalizedLocation.length > 0 ? stripUsExclusions(normalizedLocation) : "";
       const locationMatched =
-        normalizedLocation.length > 0 &&
-        targetLocationPatterns.some((pattern) => pattern.test(normalizedLocation));
+        matchableLocation.length > 0 &&
+        targetLocationPatterns.some((pattern) => pattern.test(matchableLocation));
 
       const inferred =
         !locationMatched && countries.size > 0 ? locationCountries(posting.location) : [];
       if (!locationMatched && !inferred.some((country) => countries.has(country))) {
-        const canPassAsRemote = normalizedPolicy === "remote" && remoteAllowed;
+        const canPassAsRemote =
+          remoteAllowed &&
+          (normalizedPolicy === "remote" ||
+            (normalizedPolicy !== "onsite" &&
+              isUnrestrictedRemoteLocation(normalizedLocation, countries.size > 0)));
 
         if (!canPassAsRemote) {
           return {
@@ -470,7 +517,7 @@ export function compilePostingFilter(
 
         if (
           countries.size > 0 &&
-          hasExplicitLocationRestriction(normalizedLocation, inferred.length > 0)
+          hasExplicitLocationRestriction(posting.location, inferred.length > 0)
         ) {
           return {
             verdict: "skipped",
