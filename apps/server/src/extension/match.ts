@@ -19,6 +19,7 @@ import {
 import { submissionUrl } from "@nightswatch/shared/submission-url";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { TENANTS } from "../ats/tenants/index.js";
+import { resolveSmartRecruitersPostingId } from "../ats/tenants/smartrecruiters.js";
 import { type PostingRef, parsePostingRef, workdayJobKey } from "../ats/url-parser.js";
 import type { AppDatabase } from "../db/client.js";
 import { listApplicationFields } from "../db/fields-repo.js";
@@ -146,15 +147,52 @@ export function loadExtensionApplication(
   });
 }
 
-function resolvePosting(
+export interface MatchTabOptions {
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+}
+
+function hasSmartRecruitersPostings(db: AppDatabase): boolean {
+  return (
+    db
+      .select({ id: jobPostings.id })
+      .from(jobPostings)
+      .where(eq(jobPostings.source, "smartrecruiters"))
+      .limit(1)
+      .get() !== undefined
+  );
+}
+
+async function resolvePosting(
   db: AppDatabase,
   urls: readonly string[],
   applicationId?: string,
-): MatchedPosting | null {
+  options?: MatchTabOptions,
+): Promise<MatchedPosting | null> {
+  let hasSrPostings: boolean | undefined;
   for (const url of urls) {
     const ref = parsePostingRef(url);
-    const posting = ref ? findPosting(db, ref) : null;
+    if (!ref) continue;
+    const posting = findPosting(db, ref);
     if (posting) return posting;
+    if (
+      ref.source === "smartrecruiters" &&
+      ref.boardToken !== null &&
+      !/^\d+$/.test(ref.externalId)
+    ) {
+      hasSrPostings ??= hasSmartRecruitersPostings(db);
+      if (hasSrPostings) {
+        const resolvedId = await resolveSmartRecruitersPostingId(
+          ref.boardToken,
+          ref.externalId,
+          options,
+        );
+        if (resolvedId) {
+          const resolved = findPosting(db, { ...ref, externalId: resolvedId });
+          if (resolved) return resolved;
+        }
+      }
+    }
   }
 
   // A generic receipt URL can be reused by many jobs. Prefer this tab's binding on a tie.
@@ -231,13 +269,14 @@ export function loadExtensionProfileSnapshot(db: AppDatabase): ExtensionProfileS
   });
 }
 
-export function matchTab(
+export async function matchTab(
   db: AppDatabase,
   dataDir: string,
   urls: readonly string[],
   applicationId?: string,
-): MatchTabResponse {
-  const posting = resolvePosting(db, urls, applicationId);
+  options?: MatchTabOptions,
+): Promise<MatchTabResponse> {
+  const posting = await resolvePosting(db, urls, applicationId, options);
   if (!posting) return { match: "unknown" };
   const app = db
     .select({ id: applications.id, status: applications.status, prepare: prepareJobs.status })

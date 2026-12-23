@@ -835,8 +835,6 @@ describe("slotted Shadow DOM widgets and DataDome blockers", () => {
     emailHost.attachShadow({ mode: "open" }).innerHTML =
       '<label for="email-input">Email*</label><input id="email-input" type="email">';
 
-    // SmartRecruiters-style slotted autocomplete: menu is slotted inside a display:none wrapper when closed,
-    // and each option's [role="option"] wraps a <slot> inside a nested shadow root.
     const cityHost = required(doc.querySelector("#city-auto"));
     const cityShadow = cityHost.attachShadow({ mode: "open" });
     cityShadow.innerHTML =
@@ -872,8 +870,6 @@ describe("slotted Shadow DOM widgets and DataDome blockers", () => {
       }
     });
 
-    // SmartRecruiters-style spl-phone-field: country trigger uses <slot name="triggerPrefix"> with Lit
-    // comments splitting "+1", and the phone input sits inside a nested <spl-input> shadow root.
     const phoneHost = required(doc.querySelector("#phone-field"));
     const phoneShadow = phoneHost.attachShadow({ mode: "open" });
     phoneShadow.innerHTML =

@@ -54,6 +54,7 @@ export interface ExtensionApiDependencies {
   config: ServerConfig;
 
   prepareDeps: PrepareDependencies;
+  fetchImpl?: typeof fetch;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -224,11 +225,12 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
       return body.response;
     }
     return c.json(
-      matchTab(
+      await matchTab(
         db,
         config.dataDir,
         [body.data.tabUrl, ...body.data.frameUrls],
         body.data.applicationId,
+        { fetchImpl: deps.fetchImpl },
       ),
       200,
     );

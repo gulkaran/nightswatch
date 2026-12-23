@@ -98,16 +98,19 @@ export function referenced(el: Element, attribute: string): Element[] {
 /** A selected combobox may hide only its editor with opacity while the selected label remains visible. */
 export function isRendered(el: Element): boolean {
   const view = el.ownerDocument.defaultView;
-  for (let node: Element | null = el; node; node = parentDeep(node)) {
+  for (let node: Element | null = el; node; node = node.assignedSlot ?? parentDeep(node)) {
     if (node.hasAttribute("hidden")) {
       return false;
     }
+    const inline = node.getRootNode() !== node.ownerDocument ? (node as HTMLElement).style : null;
     const style = view?.getComputedStyle(node);
+    const display = inline?.display || style?.display;
+    const visibility = inline?.visibility || style?.visibility;
+    const opacity = inline?.opacity || style?.opacity;
     if (
-      style?.display === "none" ||
-      (node === el && style?.visibility === "hidden") ||
-      (style?.opacity === "0" &&
-        !(node === el && isInput(el) && el.getAttribute("role") === "combobox"))
+      display === "none" ||
+      (node === el && visibility === "hidden") ||
+      (opacity === "0" && !(node === el && isInput(el) && el.getAttribute("role") === "combobox"))
     ) {
       return false;
     }
@@ -129,21 +132,51 @@ export function labelText(el: Element): string {
 }
 
 export function textWithout(el: Element, exclude: string): string {
+  const seen = new Set<Node>();
   const parts: string[] = [];
+  let run = "";
+  const flush = () => {
+    if (run) {
+      parts.push(run);
+      run = "";
+    }
+  };
   function visit(node: Node) {
-    if (node.nodeType === 3) parts.push(node.textContent ?? "");
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (node.nodeType === 3) {
+      run += node.textContent ?? "";
+      return;
+    }
     if (node.nodeType === 1) {
+      flush();
       const element = node as Element;
       if (
         element !== el &&
         element.matches(`[aria-hidden="true"], [hidden], svg, style, script, ${exclude}`)
       )
         return;
-      if (element.shadowRoot) visit(element.shadowRoot);
+      if (element.tagName === "SLOT") {
+        const assigned = (element as HTMLSlotElement).assignedNodes({ flatten: true });
+        if (assigned.length > 0) {
+          for (const assignedNode of assigned) visit(assignedNode);
+          flush();
+          return;
+        }
+      }
+      if (element.shadowRoot) {
+        visit(element.shadowRoot);
+        flush();
+        return;
+      }
+      for (const child of element.childNodes) visit(child);
+      flush();
+      return;
     }
     for (const child of node.childNodes) visit(child);
   }
   visit(el);
+  flush();
   return collapse(parts.join(" "));
 }
 

@@ -613,7 +613,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       authenticateMobile: (token) => authenticateMobileDevice(db, token),
     }),
   );
-  mountExtensionApi(app, { db, config, prepareDeps });
+  mountExtensionApi(app, { db, config, prepareDeps, fetchImpl: deps.fetchImpl });
   mountEvalsApi(app, {
     db,
     config,

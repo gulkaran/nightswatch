@@ -23,11 +23,13 @@ import {
   nonPlaceholderOptionElements,
   optionLabelText,
   ownLabelElement,
+  parentDeep,
   placeholderOption,
   queryAllDeep,
   queryDeep,
   referenced,
   sleep,
+  textWithout,
   waitUntil,
 } from "./dom.js";
 import { type Widget, type WidgetKind, buttonLabel } from "./extract.js";
@@ -180,20 +182,23 @@ function chooseOptions<T>(
 
 function adjacentPlusOne(input: HTMLInputElement): boolean {
   let node: HTMLElement | null = input;
-  for (let depth = 0; depth < 4 && node; depth += 1, node = node.parentElement) {
+  for (let depth = 0; depth < 6 && node; depth += 1, node = parentDeep(node)) {
     if (node.matches('form, main, body, [data-automation-id^="applyFlow"]')) break;
     for (const sibling of [node.previousElementSibling, node.nextElementSibling]) {
       if (!sibling || !isRendered(sibling)) continue;
       const selector = 'select, [role="combobox"], [data-automation-id="selectedItem"]';
-      const picker = sibling.matches(selector) ? sibling : sibling.querySelector(selector);
+      const picker = sibling.matches(selector)
+        ? sibling
+        : (queryAllDeep(sibling, selector).find(isRendered) ?? null);
       const text =
         picker && isSelect(picker)
           ? picker.selectedOptions[0]?.label
-          : picker && isInput(picker)
-            ? shownLabels(picker).join(" ")
-            : picker
-              ? picker.textContent
-              : sibling.textContent;
+          : picker && (isInput(picker) || picker.getAttribute("role") === "combobox")
+            ? shownLabels(picker as HTMLElement).join(" ")
+            : textWithout(
+                picker ?? sibling,
+                '[role="listbox"], [role="menu"], [slot="menu"], spl-select-option, svg, style, script',
+              );
       if (text && /\+1\b/.test(text)) return true;
     }
   }

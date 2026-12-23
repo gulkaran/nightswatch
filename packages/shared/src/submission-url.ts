@@ -14,14 +14,14 @@ export function postingPath(path: string): string {
 /** OneClick identifies the application page by company and publication, often a UUID. */
 export function smartRecruitersOneClick(url: URL) {
   if (
-    url.host !== "jobs.smartrecruiters.com" ||
+    (url.host !== "jobs.smartrecruiters.com" && url.host !== "careers.smartrecruiters.com") ||
     !/^https?:$/.test(url.protocol) ||
     url.username ||
     url.password
   )
     return null;
-  const match = /^\/oneclick-ui\/company\/([\w-][\w.-]*)\/publication\/([\w-]+)\/?$/.exec(
-    url.pathname,
+  const match = /^\/oneclick-ui\/company\/([\w-][\w.-]*)\/publication\/([\w-]+)$/.exec(
+    postingPath(url.pathname),
   );
   return match?.[1] && match[2] ? { boardToken: match[1], externalId: match[2] } : null;
 }
