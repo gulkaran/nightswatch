@@ -540,3 +540,127 @@ describe("Workday live Canvas Kit DOM extraction and uploads", () => {
     ).toContain("eligible to work in the United States");
   });
 });
+
+describe("Workday phone national digits and multi-select prompts", () => {
+  it("writes national digits into Phone Number beside Country Phone Code and picks LinkedIn despite other chips and duplicate matches", async () => {
+    const dom = loadRealWorkday();
+    nextStep(dom);
+
+    const report = await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      fields: [],
+      actuator: domActuator(),
+      timing: FAST,
+      draft: async (gaps) =>
+        gaps.flatMap((gap) => {
+          if (gap.key === "source--source") {
+            return [
+              {
+                key: gap.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "LinkedIn",
+                  accept: ["LinkedIn", "LinkedIn Jobs"],
+                  fallbackOptionLabel: "Other",
+                }),
+              },
+            ];
+          }
+          if (gap.key === "phoneNumber--phoneNumber") {
+            return [{ key: gap.key, answer: ready({ kind: "text", text: "+16475128096" }) }];
+          }
+          return [];
+        }),
+    });
+
+    expect(
+      dom.window.document.querySelector<HTMLInputElement>("#phoneNumber--phoneNumber")?.value,
+    ).toBe("6475128096");
+    expect(reported(report, "phoneNumber--phoneNumber")).toMatchObject({
+      status: "verified",
+      observed: { kind: "text", text: "6475128096" },
+    });
+    expect(reported(report, "source--source")).toMatchObject({
+      status: "verified",
+      observed: { kind: "search_choice", query: "LinkedIn", accept: ["LinkedIn"] },
+    });
+    expect(
+      text(dom, '[data-automation-id="formField-source"] [data-automation-id="selectedItem"]'),
+    ).toBe("LinkedIn");
+  });
+
+  it("handles Field of Study auto-commit on Enter and adds multiple skills into Type to Add Skills", async () => {
+    const dom = loadRealWorkday();
+    nextStep(dom);
+    nextStep(dom);
+
+    const form = extract(dom.window.document, WORKDAY);
+    const skillsField = form?.fields.find(({ field }) => field.key === "skills--skills")?.field;
+    expect(skillsField).toMatchObject({
+      label: "Type to Add Skills",
+      kind: "multi_choice",
+      options: { mode: "search" },
+    });
+
+    const report = await fill({
+      doc: dom.window.document,
+      layout: WORKDAY,
+      fields: [],
+      actuator: domActuator(),
+      timing: FAST,
+      draft: async (gaps) =>
+        gaps.flatMap((gap) => {
+          if (gap.key === "education-52--fieldOfStudy") {
+            return [
+              {
+                key: gap.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "Computer Science",
+                  accept: ["Computer Science", "Computer and Information Science"],
+                }),
+              },
+            ];
+          }
+          if (gap.key === "skills--skills") {
+            return [
+              {
+                key: gap.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "Python",
+                  accept: ["Python", "TypeScript", "Go", "NonExistentSkill"],
+                }),
+              },
+            ];
+          }
+          return [];
+        }),
+    });
+
+    expect(reported(report, "education-52--fieldOfStudy")).toMatchObject({
+      status: "verified",
+      observed: {
+        kind: "search_choice",
+        query: "Computer and Information Science",
+        accept: ["Computer and Information Science"],
+      },
+    });
+
+    const skillChips = Array.from(
+      dom.window.document.querySelectorAll(
+        '[data-automation-id="formField-skills"] [data-automation-id="selectedItem"]',
+      ),
+    ).map((el) => el.textContent?.trim());
+    expect(skillChips).toEqual([
+      "Python (Programming Language)",
+      "TypeScript",
+      "Go (Programming Language)",
+    ]);
+    expect(reported(report, "skills--skills").status).toBe("verified");
+    expect(
+      dom.window.document.querySelector('[data-automation-id="activeListContainer"]'),
+    ).toBeNull();
+  });
+});
