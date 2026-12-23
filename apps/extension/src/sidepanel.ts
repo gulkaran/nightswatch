@@ -1,15 +1,18 @@
 import {
   type ExtensionApplication,
   type ExtensionProfile,
+  type ExtensionProfileSnapshot,
   type FillReport,
   type MatchedPosting,
   type PrepareJobStatus,
+  type ResumeDocument,
   formatLocationPill,
   formatRelativeTime,
   isApplicationReadOnly,
   resumeFileName,
 } from "@nightswatch/shared";
 import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
+import { createCompanyLogos } from "./lib/company-logos.js";
 import {
   type ConnectionState,
   type StoredConnection,
@@ -24,6 +27,7 @@ import {
   type Connection,
   EngineError,
   companyLogo,
+  fetchProfile,
   matchTab,
   preparePosting,
   resumePdf,
@@ -41,6 +45,7 @@ import {
   errorText,
   tellExtension,
 } from "./lib/messages.js";
+import { metadataIcon, renderProfileTab, tabIcon } from "./lib/profile-view.js";
 import { missingFields, resumeAttached } from "./lib/reports.js";
 
 const CONNECTION_POLL_MS = 5_000;
@@ -58,6 +63,8 @@ interface PreparedView {
   posting: MatchedPosting;
   application: ExtensionApplication;
   profile: ExtensionProfile | null;
+  resume: ResumeDocument | null;
+  companyLogos: Record<string, string>;
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
   attempted: Set<string>;
@@ -66,9 +73,20 @@ interface PreparedView {
   confirmingSubmit: boolean;
 }
 
+interface SubmittedView {
+  kind: "submitted";
+  applicationId: string;
+  posting: MatchedPosting;
+  profile: ExtensionProfile | null;
+  resume: ResumeDocument | null;
+  companyLogos: Record<string, string>;
+  unsubmitting?: boolean;
+  error?: string;
+}
+
 type View =
   | { kind: "loading" }
-  | { kind: "submitted"; posting: MatchedPosting }
+  | SubmittedView
   | { kind: "connection"; state: ConnectionState }
   | { kind: "closed" }
   | { kind: "not_web" }
@@ -82,6 +100,8 @@ type View =
   | { kind: "error"; text: string }
   | PreparedView;
 
+type PanelTab = "autofill" | "profile";
+
 GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("pdf.worker.mjs");
 
 const root = document.getElementById("app") as HTMLElement;
@@ -89,6 +109,12 @@ let tabId = 0;
 let stored: StoredConnection = { engineUrl: "", pairing: null };
 
 let view: View = { kind: "loading" };
+let activeTab: PanelTab = "autofill";
+let profileSnapshot: {
+  status: "idle" | "loading" | "loaded" | "error";
+  data: ExtensionProfileSnapshot | null;
+  error?: string;
+} = { status: "idle", data: null };
 let resumeCache: {
   applicationId: string;
   file: WireFile;
@@ -106,7 +132,17 @@ function setView(next: View): void {
     resumeCache = null;
   }
   view = next;
+  retainLogos();
   render();
+}
+
+function retainLogos(): void {
+  const paths = new Set(Object.values(profileSnapshot.data?.companyLogos ?? {}));
+  if ("posting" in view && view.posting.companyLogoUrl) paths.add(view.posting.companyLogoUrl);
+  if ("companyLogos" in view) {
+    for (const path of Object.values(view.companyLogos)) paths.add(path);
+  }
+  logos.retain(paths);
 }
 
 function prepared(): PreparedView | null {
@@ -127,6 +163,32 @@ function connection(): Connection {
     throw new Error("Pair the extension first");
   }
   return paired;
+}
+
+const logos = createCompanyLogos(async (path) => companyLogo(connection(), path));
+
+async function ensureProfileSnapshot(force = false): Promise<void> {
+  if (!force && (profileSnapshot.status === "loading" || profileSnapshot.status === "loaded")) {
+    return;
+  }
+  profileSnapshot = { status: "loading", data: profileSnapshot.data };
+  render();
+  try {
+    const data = await fetchProfile(connection());
+    profileSnapshot = { status: "loaded", data };
+  } catch (error) {
+    profileSnapshot = { status: "error", data: null, error: errorText(error) };
+  }
+  render();
+}
+
+function selectTab(next: PanelTab): void {
+  if (activeTab === next) return;
+  activeTab = next;
+  if (next === "profile" && view.kind !== "prepared" && view.kind !== "submitted") {
+    void ensureProfileSnapshot();
+  }
+  render();
 }
 
 function openInApp(path: string): void {
@@ -195,6 +257,9 @@ const reconnecting = h(
   { class: "notice notice--info", role: "status", hidden: true },
   "Reconnecting to Nightswatch…",
 );
+const chromeBar = h("div", { class: "chrome" });
+const main = h("main", { class: "main" }, reconnecting);
+root.replaceChildren(chromeBar, main);
 let failures = 0;
 let poll: ReturnType<typeof setTimeout>;
 let generation = 0;
@@ -291,7 +356,14 @@ async function rematch(): Promise<void> {
       return;
     case "prepared": {
       if (isApplicationReadOnly(result.application.status)) {
-        setView({ kind: "submitted", posting: result.posting });
+        setView({
+          kind: "submitted",
+          applicationId: result.application.id,
+          posting: result.posting,
+          profile: result.profile,
+          resume: result.resume,
+          companyLogos: result.companyLogos,
+        });
         return;
       }
       const same = prepared()?.application.id === result.application.id ? prepared() : null;
@@ -300,6 +372,8 @@ async function rematch(): Promise<void> {
         posting: result.posting,
         application: result.application,
         profile: result.profile,
+        resume: result.resume,
+        companyLogos: result.companyLogos,
         tab: same?.tab ?? null,
         attempted: same?.attempted ?? new Set(),
         busy: same?.busy ?? null,
@@ -417,10 +491,30 @@ async function markAsSubmitted(): Promise<void> {
   try {
     const { tabUrl } = await askWorker({ kind: "tab.urls", tabId });
     await askWorker({ kind: "tab.submit", tabId, applicationId, confirmationUrl: tabUrl });
-    if (prepared()?.application.id === applicationId)
-      setView({ kind: "submitted", posting: current.posting });
+    if (prepared()?.application.id === applicationId) {
+      setView({
+        kind: "submitted",
+        applicationId,
+        posting: current.posting,
+        profile: current.profile,
+        resume: current.resume,
+        companyLogos: current.companyLogos,
+      });
+    }
   } catch (error) {
     patch(applicationId, { busy: null, notice: { tone: "error", text: errorText(error) } });
+  }
+}
+
+async function markAsNotSubmitted(current: SubmittedView): Promise<void> {
+  setView({ ...current, unsubmitting: true, error: undefined });
+  try {
+    await askWorker({ kind: "tab.unsubmit", tabId, applicationId: current.applicationId });
+    await rematch();
+  } catch (error) {
+    if (view.kind === "submitted" && view.applicationId === current.applicationId) {
+      setView({ ...current, unsubmitting: false, error: errorText(error) });
+    }
   }
 }
 
@@ -502,41 +596,17 @@ function renderConnection(state: ConnectionState): HTMLElement {
   );
 }
 
-let logo: { path: string; image: HTMLImageElement } | null = null;
-
 function postingHeading(posting: MatchedPosting): HTMLElement {
-  const { company, companyLogoUrl: path, postedAt, salaryRange } = posting;
+  const { company, companyLogoUrl, postedAt, salaryRange } = posting;
   const location = formatLocationPill(posting.location, posting.remotePolicy);
   const age = postedAt ? formatRelativeTime(postedAt) : "";
-  if (path !== logo?.path) {
-    if (logo?.image.src.startsWith("blob:")) URL.revokeObjectURL(logo.image.src);
-    logo = null;
-    if (path) {
-      const image = h("img", {
-        alt: "",
-        hidden: true,
-        referrerpolicy: "no-referrer",
-        onload: () => {
-          image.hidden = false;
-        },
-      });
-      logo = { path, image };
-      void companyLogo(connection(), path)
-        .then((src) => {
-          image.src = src;
-        })
-        .catch(() => {
-          image.remove();
-        });
-    }
-  }
   return h(
     "div",
     { class: "posting" },
     h(
       "div",
       { class: "job" },
-      h("span", { class: "avatar" }, company.slice(0, 1).toUpperCase(), logo?.image),
+      logos.avatar(company, companyLogoUrl),
       h(
         "div",
         {},
@@ -553,8 +623,9 @@ function postingHeading(posting: MatchedPosting): HTMLElement {
       h(
         "div",
         { class: "pills" },
-        location && h("span", { class: "pill" }, location),
-        salaryRange && h("span", { class: "pill" }, salaryRange),
+        location && h("span", { class: "pill" }, metadataIcon("location"), h("span", {}, location)),
+        salaryRange &&
+          h("span", { class: "pill" }, metadataIcon("salary"), h("span", {}, salaryRange)),
       ),
   );
 }
@@ -649,9 +720,6 @@ function formStatus(current: PreparedView): Node | null {
       "The employer shows its confirmation. Press Mark as Submitted to record it in Nightswatch.",
       "callout callout--success",
     );
-  }
-  if (tab.forms.length === 0) {
-    return paragraph("Open the application form and sign in if prompted.", "callout");
   }
   return null;
 }
@@ -764,8 +832,73 @@ function renderPrepared(current: PreparedView): HTMLElement {
   );
 }
 
+function renderSubmitted(current: SubmittedView): HTMLElement {
+  return h(
+    "div",
+    {},
+    postingHeading(current.posting),
+    submittedStatus(),
+    current.error && paragraph(current.error, "notice notice--error"),
+    button(
+      current.unsubmitting ? "Reverting…" : "Mark as not submitted",
+      () => void markAsNotSubmitted(current),
+      { disabled: current.unsubmitting },
+    ),
+  );
+}
+
+function renderTabs(): HTMLElement {
+  const makeTab = (tab: PanelTab, label: string) =>
+    h(
+      "button",
+      {
+        type: "button",
+        role: "tab",
+        class: activeTab === tab ? "tab tab--active" : "tab",
+        "aria-selected": activeTab === tab ? "true" : "false",
+        onclick: () => selectTab(tab),
+      },
+      tabIcon(tab),
+      label,
+    );
+  return h(
+    "nav",
+    { class: "tabs", role: "tablist", "aria-label": "Extension views" },
+    makeTab("autofill", "Autofill"),
+    makeTab("profile", "Profile"),
+  );
+}
+
+function showTabs(): boolean {
+  return view.kind !== "loading" && view.kind !== "connection" && view.kind !== "closed";
+}
+
+function renderProfileBody(): HTMLElement {
+  const avatarFrom = (companyLogos: Record<string, string>) => (company: string) =>
+    logos.avatar(company, companyLogos[company], "avatar avatar--entry");
+  if (view.kind === "prepared" || view.kind === "submitted") {
+    return renderProfileTab({
+      profile: view.profile,
+      resume: view.resume,
+      companyAvatar: avatarFrom(view.companyLogos),
+    });
+  }
+  return renderProfileTab({
+    profile: profileSnapshot.data?.profile ?? null,
+    resume: profileSnapshot.data?.resume ?? null,
+    companyAvatar: avatarFrom(profileSnapshot.data?.companyLogos ?? {}),
+    loading: profileSnapshot.status === "loading" || profileSnapshot.status === "idle",
+    error: profileSnapshot.status === "error" ? profileSnapshot.error : undefined,
+    onRetry: () => void ensureProfileSnapshot(true),
+  });
+}
+
 function render(): void {
+  const tabsVisible = showTabs();
   const body = (() => {
+    if (tabsVisible && activeTab === "profile") {
+      return renderProfileBody();
+    }
     switch (view.kind) {
       case "loading":
         return paragraph("Loading…", "text text--muted");
@@ -793,7 +926,7 @@ function render(): void {
           ),
         );
       case "submitted":
-        return h("div", {}, postingHeading(view.posting), submittedStatus());
+        return renderSubmitted(view);
       case "prepared":
         return renderPrepared(view);
       default: {
@@ -802,25 +935,21 @@ function render(): void {
       }
     }
   })();
-  root.replaceChildren(header(), h("main", { class: "main" }, reconnecting, body));
+  chromeBar.replaceChildren(header(), ...(tabsVisible ? [renderTabs()] : []));
+  main.replaceChildren(reconnecting, body);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------------------------
 
-function sendToPage(kind: "panel.bind" | "panel.close" | "panel.resize", height?: number) {
-  return chrome.tabs.sendMessage(
-    tabId,
-    { kind, key: location.hash.slice(1), height },
-    { frameId: 0 },
-  );
+function sendToPage(kind: "panel.bind" | "panel.close") {
+  return chrome.tabs.sendMessage(tabId, { kind, key: location.hash.slice(1) }, { frameId: 0 });
 }
 
 async function mount() {
   tabId = await tellExtension({ kind: "frame.tab" });
   if (!(await sendToPage("panel.bind"))) return;
-  new ResizeObserver(() => void sendToPage("panel.resize", root.offsetHeight)).observe(root);
   chrome.runtime.onMessage.addListener((message: WorkerEvent | FrameEvent, sender) => {
     if (sender.id !== chrome.runtime.id) {
       return false;
@@ -870,7 +999,10 @@ async function mount() {
   });
 
   onConnectionChanged((next) => {
-    if (next.pairing?.token !== stored.pairing?.token) setView({ kind: "loading" });
+    if (next.pairing?.token !== stored.pairing?.token) {
+      profileSnapshot = { status: "idle", data: null };
+      setView({ kind: "loading" });
+    }
     void refreshConnection();
   });
 

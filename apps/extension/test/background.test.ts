@@ -364,3 +364,45 @@ it("stops after five draft rounds and releases the tab queue when new questions 
   expect(await read).toMatchObject({ ok: true, value: { reached: true } });
   expect(rounds).toBe(5);
 });
+
+it("unsubmits a submitted application, forgets remembered URLs, and lets bind clear stale submitted state", async () => {
+  await send({ kind: "tab.submit", tabId: 17, applicationId: "app-1", confirmationUrl: receipt });
+  expect(session["tab:17"]).toMatchObject({ phase: "submitted" });
+  expect(local.submitted).toMatchObject({ [receipt]: { applicationId: "app-1" } });
+
+  const unsubmitFetch = vi
+    .fn()
+    .mockResolvedValue(Response.json({ application: { ...application, status: "needs_input" } }));
+  vi.stubGlobal("fetch", unsubmitFetch);
+
+  expect(await send({ kind: "tab.unsubmit", tabId: 17, applicationId: "app-1" })).toEqual({
+    ok: true,
+    value: null,
+  });
+  expect(unsubmitFetch).toHaveBeenCalledWith(
+    "http://localhost:3000/api/extension/applications/app-1/unsubmit",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(session["tab:17"]).toMatchObject({ phase: "matched" });
+  expect(local.submitted).toEqual({});
+
+  await send({
+    kind: "tab.bind",
+    tabId: 17,
+    applicationId: "app-1",
+    source: "greenhouse",
+    submitted: true,
+    tabUrl: frameUrl,
+  });
+  expect(session["tab:17"]).toMatchObject({ phase: "submitted" });
+  await send({
+    kind: "tab.bind",
+    tabId: 17,
+    applicationId: "app-1",
+    source: "greenhouse",
+    submitted: false,
+    tabUrl: frameUrl,
+  });
+  expect(session["tab:17"]).toMatchObject({ phase: "matched" });
+  expect(local.submitted).toEqual({});
+});

@@ -155,6 +155,11 @@ function usable(el: Control, root: Element, generic = false): boolean {
   if (isInput(el) && el.type === "file" && !isRendered(el)) {
     return !!dropzoneOf(el, root) || (!generic && isRendered(parentDeep(el) ?? el));
   }
+  if (isCheckable(el)) {
+    if (isRendered(parentDeep(el) ?? el)) return true;
+    const label = ownLabelElement(el);
+    return label !== null && isRendered(label);
+  }
   return isRendered(nativeHidden ? (parentDeep(el) ?? el) : el);
 }
 
@@ -227,15 +232,12 @@ function qualifiesAsGenericForm(controls: Control[]): boolean {
   );
 }
 
-/**
- * Finds the application form container. Recorded board layouts match their exact `formRoot`
- * selector; the generic layout picks the largest non-login, non-search `<form>` with application
- * form signals, or falls back to `<main>` / `<body>` for form-less SPAs once at least 3
- * substantive controls are rendered.
- */
-function findFormRoot(doc: Document, layout: BoardLayout): Element | null {
+function findFormRoots(doc: Document, layout: BoardLayout): Element[] {
   if (!layout.generic) {
-    return queryDeep(doc, layout.formRoot);
+    const matched = queryAllDeep(doc, layout.formRoot);
+    return matched.filter(
+      (el) => !matched.some((other) => other !== el && containsDeep(other, el)),
+    );
   }
   let bestForm: Element | null = null;
   let bestCount = 0;
@@ -254,18 +256,18 @@ function findFormRoot(doc: Document, layout: BoardLayout): Element | null {
     }
   }
   if (bestForm) {
-    return bestForm;
+    return [bestForm];
   }
   const fallback = queryDeep(doc, 'main, [role="main"]') ?? doc.body;
   if (!fallback || !isRendered(fallback)) {
-    return null;
+    return [];
   }
   const controls = candidateControlsIn(fallback, layout);
-  if (isLoginForm(fallback, controls)) return null;
+  if (isLoginForm(fallback, controls)) return [];
   const substantive = controls.filter(
     (el) => !(isInput(el) && (el.type === "checkbox" || el.type === "radio")),
   );
-  return substantive.length >= 3 ? fallback : null;
+  return substantive.length >= 3 ? [fallback] : [];
 }
 
 interface QuestionLabel {
@@ -587,32 +589,79 @@ function fieldFor(
   }
 }
 
-function* buttonGroups(root: Element) {
+function* buttonGroups(root: Element, includeNativeButtons = true) {
   const groups = new Set<HTMLElement>();
-  for (const button of queryAllDeep<HTMLElement>(
-    root,
-    '[role="radio"]:not(input), button[type="button"]',
-  )) {
-    const group = closestDeep<HTMLElement>(button, '[role="radiogroup"]') ?? parentDeep(button);
+  const candidateSelector = includeNativeButtons
+    ? '[role="radio"]:not(input), button[type="button"], button[aria-pressed], button:not([type])'
+    : '[role="radio"]:not(input)';
+  const isNativeOptionButton = (el: HTMLElement): boolean => {
+    if (el.matches('[role="radio"]:not(input)')) return false;
+    if (el.matches('[aria-haspopup], [role="combobox"]')) return false;
+    if (el.tagName !== "BUTTON") return false;
+    const type = el.getAttribute("type");
+    if (type === "button" || el.hasAttribute("aria-pressed")) return true;
+    return (
+      type === null &&
+      (el as HTMLButtonElement).form === null &&
+      !el.hasAttribute("form") &&
+      closestDeep(el, "form") === null
+    );
+  };
+  for (const button of queryAllDeep<HTMLElement>(root, candidateSelector)) {
+    const isAriaRadio = button.matches('[role="radio"]:not(input)');
+    if (!isAriaRadio && !isNativeOptionButton(button)) continue;
     if (
-      !group ||
-      groups.has(group) ||
-      !usable(button, root, true) ||
+      !usable(button, root, includeNativeButtons) ||
       closestDeep(
         button,
         '[role="menu"], [role="listbox"], [role="option"], [role="toolbar"], [role="combobox"]',
       )
     )
       continue;
-    groups.add(group);
+    let group = closestDeep<HTMLElement>(button, '[role="radiogroup"]') ?? parentDeep(button);
+    if (!group) continue;
     const aria = group.matches('[role="radiogroup"]');
+    if (!aria) {
+      const direct = queryAllDeep<HTMLElement>(
+        group,
+        'button[type="button"], button[aria-pressed], button:not([type])',
+      ).filter(
+        (el) => parentDeep(el) === group && isNativeOptionButton(el) && usable(el, root, true),
+      );
+      if (direct.length < 2) {
+        const outer = parentDeep(group);
+        if (
+          outer &&
+          outer !== root &&
+          containsDeep(root, outer) &&
+          !outer.matches("form,main,body")
+        ) {
+          group = outer;
+        }
+      }
+    }
+    if (groups.has(group)) continue;
+    groups.add(group);
     const buttons = queryAllDeep<HTMLElement>(
       group,
       aria
         ? '[role="radio"]:not(input)'
-        : 'button[type="button"]:not([aria-haspopup]):not([role="combobox"])',
-    ).filter((el) => (aria || parentDeep(el) === group) && usable(el, root, true));
-    if (buttons.length < 2 || (!aria && buttons.length > 6)) continue;
+        : 'button[type="button"], button[aria-pressed], button:not([type])',
+    ).filter((el) => {
+      if (!usable(el, root, includeNativeButtons)) return false;
+      if (aria) return true;
+      if (!isNativeOptionButton(el)) return false;
+      const p = parentDeep(el);
+      return p === group || (p !== null && parentDeep(p) === group);
+    });
+    if (buttons.length < 2 || (!aria && buttons.length > 10)) continue;
+    if (
+      aria &&
+      queryAllDeep<HTMLElement>(group, 'input[type="radio"]').some((radio) =>
+        usable(radio, root, includeNativeButtons),
+      )
+    )
+      continue;
     if (
       !aria &&
       queryAllDeep<HTMLElement>(group, CONTROLS).some(
@@ -627,7 +676,7 @@ function* buttonGroups(root: Element) {
       new Set(labels).size !== labels.length ||
       (!aria &&
         labels.some((label) =>
-          /^(back|next|cancel|submit|apply|save|upload|remove|delete|continue|add|clear|reset|browse)\b/i.test(
+          /^(back|next|cancel|submit|apply|save|upload|remove|delete|continue|add|clear|reset|browse|sign\s*in|log\s*in)\b/i.test(
             label,
           ),
         ))
@@ -646,17 +695,16 @@ function* buttonGroups(root: Element) {
 }
 
 /**
- * Reads the application form this frame renders into fields, scoped to the board's form root so
+ * Reads the application form this frame renders into fields, scoped to the board's form root(s) so
  * a job-alert signup beside the application is never read or written. Null when this frame
  * doesn't render the board's form.
  */
 export function extract(doc: Document, layout: BoardLayout): PageForm | null {
-  const root = findFormRoot(doc, layout);
-  if (!root) {
+  const roots = findFormRoots(doc, layout);
+  if (roots.length === 0) {
     return null;
   }
   const generic = layout.generic === true;
-  const fileInputs = generic ? queryAllDeep<HTMLInputElement>(root, 'input[type="file"]') : [];
   const claimed = new Set<Element>();
   const usedKeys = new Set<string>();
   const fields: PageField[] = [];
@@ -675,167 +723,177 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
     return `${base}_${suffix}`;
   };
 
-  const add = (
-    key: string | null,
-    widget: Widget,
-    controls: Control[],
-    knownLabel?: QuestionLabel | null,
-  ) => {
-    if (controls.length === 0) {
-      return;
-    }
-    if (key === null && !generic) {
-      return;
-    }
-    const own = new Set<Element>(controls);
-    const holdsOthers = (container: Element) =>
-      queryAllDeep<Control>(container, CONTROLS).some(
-        (el) =>
-          !own.has(el) &&
-          !claimed.has(el) &&
-          usable(el, root, generic) &&
-          (key === null || keyOf(el, root, layout) !== key),
-      );
-    let label = knownLabel ?? questionLabel(controls, layout, root, holdsOthers);
-    if (generic && widget.kind === "text") {
-      const { input } = widget;
-      widget.showsPlusOne = /\+1\b/.test(`${label.text} ${input.placeholder}`);
-      const phone =
-        input.type === "tel" || input.autocomplete === "tel" || /phone/i.test(input.name);
-      if (
-        (phone && (!label.text || /^\+1\b/.test(label.text))) ||
-        /^(?:phone|mobile|cell|telephone)(?: number)?\s*\(?\+1\)?$/i.test(label.text)
-      ) {
-        label = { ...label, text: "Phone number" };
-      }
-    }
-    if (generic && widget.kind === "file" && widget.input) {
-      const input = widget.input;
-      const card = widget.zone?.container;
-      const hints = normalizeLabel(
-        [label.text, input.name, input.id, input.getAttribute("aria-label"), card?.textContent]
-          .join(" ")
-          .replace(/([a-z])([A-Z])/g, "$1 $2"),
-      );
-      const other = /\b(cover ?letter|transcript|portfolio|photo|headshot|image|passport)\b/.exec(
-        hints,
-      );
-      const resume = /\b(resume|cv|curriculum vitae)\b/.test(hints);
-      const acceptsDocument = !input.accept || /pdf|doc|text|rtf|\*\/\*/i.test(input.accept);
-      if (other) label = { ...label, text: other[0] };
-      else if (resume || (fileInputs.length === 1 && acceptsDocument)) {
-        label = { text: "Resume", required: label.required || (!!card && hasRequiredMark(card)) };
-      }
-    }
-    const resolvedKey = key && !usedKeys.has(key) ? key : syntheticKey(label);
-    usedKeys.add(resolvedKey);
-    const field = fieldFor(resolvedKey, widget, label, controls);
-    const help = controls.flatMap((control) => referenced(control, "aria-describedby"));
-    let container = parentDeep(controls[0] as Control);
-    while (container && container !== root && !holdsOthers(container)) {
-      const hints = queryAllDeep(
-        container,
-        'small,blockquote,[class*="help" i],[class*="hint" i],[class*="description" i],[class*="instruction" i]',
-      ).filter((el) => isRendered(el) && !queryDeep(el, CONTROLS));
-      if (hints.length) {
-        help.push(...hints);
-        break;
-      }
-      container = parentDeep(container);
-    }
-    const text = [...new Set(help.map(labelText).filter((text) => text && text !== field.label))]
-      .join(" ")
-      .slice(0, 2000);
-    if (text) field.helpText = text;
-    if (widget.kind === "file" && widget.zone) uploadFields.set(widget.zone.container, field);
-    fields.push({ field, widget });
-  };
+  for (const root of roots) {
+    const fileInputs = generic ? queryAllDeep<HTMLInputElement>(root, 'input[type="file"]') : [];
 
-  // Composite widgets first, so their inner controls are never read as fields of their own.
-  for (const iti of queryAllDeep(root, ".iti")) {
-    const input = queryDeep<HTMLInputElement>(iti, 'input[type="tel"]');
-    if (!input || !usable(input, root, generic)) {
-      continue;
-    }
-    for (const inner of queryAllDeep(iti, CONTROLS)) {
-      claimed.add(inner);
-    }
-    const country = layout.phoneCountry ? queryDeep<HTMLElement>(root, layout.phoneCountry) : null;
-    if (country) {
-      claimed.add(country);
-    }
-    add(keyOf(input, root, layout), { kind: "intl_phone", input, iti, country }, [input]);
-  }
-  if (layout.yesNoButtons) {
-    const { container: selector, yes: yesSelector, no: noSelector } = layout.yesNoButtons;
-    for (const container of queryAllDeep(root, selector)) {
-      const yes = queryDeep<HTMLElement>(container, yesSelector);
-      const no = queryDeep<HTMLElement>(container, noSelector);
-      if (!yes || !no || !isRendered(container)) {
+    const add = (
+      key: string | null,
+      widget: Widget,
+      controls: Control[],
+      knownLabel?: QuestionLabel | null,
+    ) => {
+      if (controls.length === 0) {
+        return;
+      }
+      if (key === null && !generic) {
+        return;
+      }
+      const own = new Set<Element>(controls);
+      const holdsOthers = (container: Element) =>
+        queryAllDeep<Control>(container, CONTROLS).some(
+          (el) =>
+            !own.has(el) &&
+            !claimed.has(el) &&
+            usable(el, root, generic) &&
+            (key === null || keyOf(el, root, layout) !== key),
+        );
+      let label = knownLabel ?? questionLabel(controls, layout, root, holdsOthers);
+      if (widget.kind === "text") {
+        const { input } = widget;
+        widget.showsPlusOne = /\+1\b/.test(`${label.text} ${input.placeholder}`);
+        if (generic) {
+          const phone =
+            input.type === "tel" || input.autocomplete === "tel" || /phone/i.test(input.name);
+          if (
+            (phone && (!label.text || /^\+1\b/.test(label.text))) ||
+            /^(?:phone|mobile|cell|telephone)(?: number)?\s*\(?\+1\)?$/i.test(label.text)
+          ) {
+            label = { ...label, text: "Phone number" };
+          }
+        }
+      }
+      if (generic && widget.kind === "file" && widget.input) {
+        const input = widget.input;
+        const card = widget.zone?.container;
+        const hints = normalizeLabel(
+          [label.text, input.name, input.id, input.getAttribute("aria-label"), card?.textContent]
+            .join(" ")
+            .replace(/([a-z])([A-Z])/g, "$1 $2"),
+        );
+        const other = /\b(cover ?letter|transcript|portfolio|photo|headshot|image|passport)\b/.exec(
+          hints,
+        );
+        const resume = /\b(resume|cv|curriculum vitae)\b/.test(hints);
+        const acceptsDocument = !input.accept || /pdf|doc|text|rtf|\*\/\*/i.test(input.accept);
+        if (other) label = { ...label, text: other[0] };
+        else if (resume || (fileInputs.length === 1 && acceptsDocument)) {
+          label = { text: "Resume", required: label.required || (!!card && hasRequiredMark(card)) };
+        }
+      }
+      const resolvedKey = key && !usedKeys.has(key) ? key : syntheticKey(label);
+      usedKeys.add(resolvedKey);
+      const field = fieldFor(resolvedKey, widget, label, controls);
+      const help = controls.flatMap((control) => referenced(control, "aria-describedby"));
+      let container = parentDeep(controls[0] as Control);
+      while (container && container !== root && !holdsOthers(container)) {
+        const hints = queryAllDeep(
+          container,
+          'small,blockquote,[class*="help" i],[class*="hint" i],[class*="description" i],[class*="instruction" i]',
+        ).filter((el) => isRendered(el) && !queryDeep(el, CONTROLS));
+        if (hints.length) {
+          help.push(...hints);
+          break;
+        }
+        container = parentDeep(container);
+      }
+      const text = [...new Set(help.map(labelText).filter((text) => text && text !== field.label))]
+        .join(" ")
+        .slice(0, 2000);
+      if (text) field.helpText = text;
+      if (widget.kind === "file" && widget.zone) uploadFields.set(widget.zone.container, field);
+      fields.push({ field, widget });
+    };
+
+    // Composite widgets first, so their inner controls are never read as fields of their own.
+    for (const iti of queryAllDeep(root, ".iti")) {
+      const input = queryDeep<HTMLInputElement>(iti, 'input[type="tel"]');
+      if (!input || !usable(input, root, generic)) {
         continue;
       }
-      for (const inner of queryAllDeep(container, CONTROLS)) {
+      for (const inner of queryAllDeep(iti, CONTROLS)) {
         claimed.add(inner);
       }
-      add(keyOf(container, root, layout), { kind: "yes_no_buttons", yes, no }, [yes, no]);
+      const country = layout.phoneCountry
+        ? queryDeep<HTMLElement>(root, layout.phoneCountry)
+        : null;
+      if (country) {
+        claimed.add(country);
+      }
+      add(keyOf(input, root, layout), { kind: "intl_phone", input, iti, country }, [input]);
     }
-  }
+    if (layout.yesNoButtons) {
+      const { container: selector, yes: yesSelector, no: noSelector } = layout.yesNoButtons;
+      for (const container of queryAllDeep(root, selector)) {
+        const yes = queryDeep<HTMLElement>(container, yesSelector);
+        const no = queryDeep<HTMLElement>(container, noSelector);
+        if (!yes || !no || !isRendered(container)) {
+          continue;
+        }
+        for (const inner of queryAllDeep(container, CONTROLS)) {
+          claimed.add(inner);
+        }
+        add(keyOf(container, root, layout), { kind: "yes_no_buttons", yes, no }, [yes, no]);
+      }
+    }
 
-  for (const container of queryAllDeep<HTMLElement>(root, "*")) {
-    const previous = uploadedField(container);
-    if (previous) {
-      const widget: Widget = {
-        kind: "file",
-        input: null,
-        uploader: null,
-        zone: { container, target: container },
-      };
-      fields.push({ widget, field: previous });
-      usedKeys.add(previous.key);
-    }
-  }
-  if (generic) {
-    // A labelled attachment menu can render its file picker in a portal outside the form.
-    for (const button of queryAllDeep<HTMLButtonElement>(
-      root,
-      'button[type="button"]:is([aria-haspopup="true"],[aria-haspopup="menu"])',
-    )) {
-      const label = ownLabel(button);
-      if (
-        !label ||
-        !/^(?:add |attach |upload )?(?:resume|cv)$/i.test(normalizeLabel(label.text)) ||
-        !usable(button, root, true)
-      )
-        continue;
-      const heading = firstReferenced(button, "aria-labelledby");
-      const container = heading?.parentElement ?? parentDeep(button);
-      if (
-        !container ||
-        container === root ||
-        !containsDeep(container, button) ||
-        queryDeep(container, 'input[type="file"]') ||
-        uploadedField(container)
-      )
-        continue;
-      add(
-        null,
-        {
+    for (const container of queryAllDeep<HTMLElement>(root, "*")) {
+      const previous = uploadedField(container);
+      if (previous) {
+        const widget: Widget = {
           kind: "file",
           input: null,
           uploader: null,
-          zone: { container, target: button, menuButton: button },
-        },
-        [button],
-        { ...label, text: "Resume" },
-      );
+          zone: { container, target: container },
+        };
+        fields.push({ widget, field: previous });
+        usedKeys.add(previous.key);
+      }
     }
-    for (const { container: group, buttons, yes, no, question } of buttonGroups(root)) {
+    if (generic) {
+      // A labelled attachment menu can render its file picker in a portal outside the form.
+      for (const button of queryAllDeep<HTMLButtonElement>(
+        root,
+        'button[type="button"]:is([aria-haspopup="true"],[aria-haspopup="menu"])',
+      )) {
+        const label = ownLabel(button);
+        if (
+          !label ||
+          !/^(?:add |attach |upload )?(?:resume|cv)$/i.test(normalizeLabel(label.text)) ||
+          !usable(button, root, true)
+        )
+          continue;
+        const heading = firstReferenced(button, "aria-labelledby");
+        const container = heading?.parentElement ?? parentDeep(button);
+        if (
+          !container ||
+          container === root ||
+          !containsDeep(container, button) ||
+          queryDeep(container, 'input[type="file"]') ||
+          uploadedField(container)
+        )
+          continue;
+        add(
+          null,
+          {
+            kind: "file",
+            input: null,
+            uploader: null,
+            zone: { container, target: button, menuButton: button },
+          },
+          [button],
+          { ...label, text: "Resume" },
+        );
+      }
+    }
+    for (const { container: group, buttons, yes, no, question } of buttonGroups(root, generic)) {
+      const groupKey = keyOf(group, root, layout) ?? keyOf(buttons[0] as HTMLElement, root, layout);
+      if (!generic && groupKey === null) continue;
       for (const button of buttons) {
         claimed.add(button);
         for (const inner of queryAllDeep(button, CONTROLS)) claimed.add(inner);
       }
       add(
-        keyOf(group, root, layout),
+        groupKey,
         yes && no && buttons.length === 2
           ? { kind: "yes_no_buttons", yes, no }
           : { kind: "button_group", buttons },
@@ -843,172 +901,174 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
         question,
       );
     }
-  }
 
-  if (layout.prompt) {
-    const prompt = layout.prompt;
-    for (const container of queryAllDeep(root, prompt.container)) {
-      const input = queryDeep<HTMLInputElement>(container, "input");
-      if (!input || !usable(input, root, generic)) {
-        continue;
-      }
-      for (const inner of queryAllDeep(container, CONTROLS)) {
-        claimed.add(inner);
-      }
-      const field = closestDeep(container, prompt.field) ?? container;
-      add(keyOf(input, root, layout), { kind: "prompt", input, field, layout: prompt }, [input]);
-    }
-  }
-  if (layout.listButton) {
-    const listButton = layout.listButton;
-    for (const button of queryAllDeep<HTMLElement>(root, listButton.button)) {
-      if (usable(button, root, generic)) {
-        claimed.add(button);
-        add(keyOf(button, root, layout), { kind: "list_button", button, layout: listButton }, [
-          button,
-        ]);
+    if (layout.prompt) {
+      const prompt = layout.prompt;
+      for (const container of queryAllDeep(root, prompt.container)) {
+        const input = queryDeep<HTMLInputElement>(container, "input");
+        if (!input || !usable(input, root, generic)) {
+          continue;
+        }
+        for (const inner of queryAllDeep(container, CONTROLS)) {
+          claimed.add(inner);
+        }
+        const field = closestDeep(container, prompt.field) ?? container;
+        add(keyOf(input, root, layout), { kind: "prompt", input, field, layout: prompt }, [input]);
       }
     }
-  }
-
-  if (layout.fileUpload) {
-    const upload = layout.fileUpload;
-    for (const container of queryAllDeep<HTMLElement>(root, upload.container)) {
-      const named = collapse(container.getAttribute(upload.key.attribute));
-      if (!named.startsWith(upload.key.prefix) || !isRendered(container)) {
-        continue;
+    if (layout.listButton) {
+      const listButton = layout.listButton;
+      for (const button of queryAllDeep<HTMLElement>(root, listButton.button)) {
+        if (usable(button, root, generic)) {
+          claimed.add(button);
+          add(keyOf(button, root, layout), { kind: "list_button", button, layout: listButton }, [
+            button,
+          ]);
+        }
       }
-      // Only the file input: "Enter manually" renders a text field of its own in the uploader.
-      const input = queryDeep<HTMLInputElement>(container, 'input[type="file"]');
-      if (input) {
-        claimed.add(input);
-      }
-      add(
-        named.slice(upload.key.prefix.length) || null,
-        { kind: "file", input, uploader: { container, layout: upload } },
-        [container],
-        fromLabelElement(firstReferenced(container, upload.key.attribute)),
-      );
     }
-  }
 
-  if (generic) {
-    for (const heading of queryAllDeep<HTMLElement>(
-      root,
-      'legend,h1,h2,h3,h4,h5,h6,[role="heading"],[role="group"][aria-label],[role="group"][aria-labelledby],label',
-    )) {
-      const group = heading.matches('[role="group"]');
-      const question = group ? ownLabel(heading) : fromLabelElement(heading);
-      if (!question || !/\b(race|ethnicity|racial|ethnic)\b/i.test(question.text)) continue;
-      let container: Element | null = group ? heading : parentDeep(heading);
-      while (container && container !== root) {
-        const controls = queryAllDeep<Control>(container, CONTROLS).filter(
+    if (layout.fileUpload) {
+      const upload = layout.fileUpload;
+      for (const container of queryAllDeep<HTMLElement>(root, upload.container)) {
+        const named = collapse(container.getAttribute(upload.key.attribute));
+        if (!named.startsWith(upload.key.prefix) || !isRendered(container)) {
+          continue;
+        }
+        // Only the file input: "Enter manually" renders a text field of its own in the uploader.
+        const input = queryDeep<HTMLInputElement>(container, 'input[type="file"]');
+        if (input) {
+          claimed.add(input);
+        }
+        add(
+          named.slice(upload.key.prefix.length) || null,
+          { kind: "file", input, uploader: { container, layout: upload } },
+          [container],
+          fromLabelElement(firstReferenced(container, upload.key.attribute)),
+        );
+      }
+    }
+
+    if (generic) {
+      for (const heading of queryAllDeep<HTMLElement>(
+        root,
+        'legend,h1,h2,h3,h4,h5,h6,[role="heading"],[role="group"][aria-label],[role="group"][aria-labelledby],label',
+      )) {
+        const group = heading.matches('[role="group"]');
+        const question = group ? ownLabel(heading) : fromLabelElement(heading);
+        if (!question || !/\b(race|ethnicity|racial|ethnic)\b/i.test(question.text)) continue;
+        let container: Element | null = group ? heading : parentDeep(heading);
+        while (container && container !== root) {
+          const controls = queryAllDeep<Control>(container, CONTROLS).filter(
+            (c) => !claimed.has(c) && usable(c, root, true),
+          );
+          if (!controls.every((c) => isInput(c) && c.type === "checkbox")) break;
+          if (controls.length >= 2) {
+            for (const box of controls) claimed.add(box);
+            add(keyOf(container, root, layout), widgetFor(controls, root), controls, question);
+            break;
+          }
+          container = parentDeep(container);
+        }
+      }
+    }
+    const groups = new Map<string, Control[]>();
+    const namelessRadioGroups = new Map<Element, HTMLInputElement[]>();
+    const standalone: Array<{ key: string | null; control: Control }> = [];
+
+    const namelessRadioContainer = (radio: HTMLInputElement): Element | null => {
+      let best: Element | null = null;
+      let cur = parentDeep(radio);
+      for (let depth = 0; depth < 4 && cur && cur !== root; depth++, cur = parentDeep(cur)) {
+        const all = queryAllDeep<Control>(cur, CONTROLS).filter(
           (c) => !claimed.has(c) && usable(c, root, true),
         );
-        if (!controls.every((c) => isInput(c) && c.type === "checkbox")) break;
-        if (controls.length >= 2) {
-          for (const box of controls) claimed.add(box);
-          add(keyOf(container, root, layout), widgetFor(controls, root), controls, question);
+        if (all.length === 0) {
+          continue;
+        }
+        const allNamelessRadios = all.every(
+          (c) => isInput(c) && c.type === "radio" && !collapse(c.getAttribute("name")),
+        );
+        if (!allNamelessRadios) {
           break;
         }
-        container = parentDeep(container);
+        if (all.length >= 2) {
+          best = cur;
+        }
       }
-    }
-  }
-  const groups = new Map<string, Control[]>();
-  const namelessRadioGroups = new Map<Element, HTMLInputElement[]>();
-  const standalone: Array<{ key: string | null; control: Control }> = [];
+      return best;
+    };
 
-  const namelessRadioContainer = (radio: HTMLInputElement): Element | null => {
-    let best: Element | null = null;
-    let cur = parentDeep(radio);
-    for (let depth = 0; depth < 4 && cur && cur !== root; depth++, cur = parentDeep(cur)) {
-      const all = queryAllDeep<Control>(cur, CONTROLS).filter(
-        (c) => !claimed.has(c) && usable(c, root, true),
-      );
-      if (all.length === 0) {
+    for (const el of queryAllDeep<Control>(root, CONTROLS)) {
+      if (claimed.has(el) || !usable(el, root, generic)) {
         continue;
       }
-      const allNamelessRadios = all.every(
-        (c) => isInput(c) && c.type === "radio" && !collapse(c.getAttribute("name")),
-      );
-      if (!allNamelessRadios) {
-        break;
+      if (generic && isInput(el) && el.type === "radio" && !collapse(el.getAttribute("name"))) {
+        const container = namelessRadioContainer(el);
+        if (container) {
+          const list = namelessRadioGroups.get(container);
+          if (list) {
+            list.push(el);
+          } else {
+            namelessRadioGroups.set(container, [el]);
+          }
+          continue;
+        }
       }
-      if (all.length >= 2) {
-        best = cur;
-      }
-    }
-    return best;
-  };
-
-  for (const el of queryAllDeep<Control>(root, CONTROLS)) {
-    if (claimed.has(el) || !usable(el, root, generic)) {
-      continue;
-    }
-    if (generic && isInput(el) && el.type === "radio" && !collapse(el.getAttribute("name"))) {
-      const container = namelessRadioContainer(el);
-      if (container) {
-        const list = namelessRadioGroups.get(container);
-        if (list) {
-          list.push(el);
-        } else {
-          namelessRadioGroups.set(container, [el]);
+      if (generic && isInput(el) && closestDeep(parentDeep(el) ?? el, '[role="combobox"]'))
+        continue;
+      const key = keyOf(el, root, layout);
+      if (key === null) {
+        if (generic) {
+          standalone.push({ key: null, control: el });
         }
         continue;
       }
-    }
-    if (generic && isInput(el) && closestDeep(parentDeep(el) ?? el, '[role="combobox"]')) continue;
-    const key = keyOf(el, root, layout);
-    if (key === null) {
-      if (generic) {
-        standalone.push({ key: null, control: el });
-      }
-      continue;
-    }
-    const group = groups.get(key);
-    if (group) {
-      if (generic && !isCheckable(el)) {
-        // Repeated non-checkable controls sharing a name/testid (e.g. two `school` inputs) are
-        // distinct fields, not a choice group.
-        standalone.push({ key, control: el });
+      const group = groups.get(key);
+      if (group) {
+        if (generic && !isCheckable(el)) {
+          // Repeated non-checkable controls sharing a name/testid (e.g. two `school` inputs) are
+          // distinct fields, not a choice group.
+          standalone.push({ key, control: el });
+        } else {
+          group.push(el);
+        }
       } else {
-        group.push(el);
+        groups.set(key, [el]);
       }
-    } else {
-      groups.set(key, [el]);
     }
-  }
-  for (const [key, controls] of groups) {
-    add(key, widgetFor(controls, root), controls);
-  }
-  for (const radios of namelessRadioGroups.values()) {
-    add(null, widgetFor(radios, root), radios);
-  }
-  for (const { key, control } of standalone) {
-    if (key !== null && usedKeys.has(key)) {
-      let suffix = 2;
-      while (usedKeys.has(`${key}#${suffix}`)) {
-        suffix += 1;
+    for (const [key, controls] of groups) {
+      add(key, widgetFor(controls, root), controls);
+    }
+    for (const radios of namelessRadioGroups.values()) {
+      add(null, widgetFor(radios, root), radios);
+    }
+    for (const { key, control } of standalone) {
+      if (key !== null && usedKeys.has(key)) {
+        let suffix = 2;
+        while (usedKeys.has(`${key}#${suffix}`)) {
+          suffix += 1;
+        }
+        add(`${key}#${suffix}`, widgetFor([control], root), [control]);
+      } else {
+        add(key, widgetFor([control], root), [control]);
       }
-      add(`${key}#${suffix}`, widgetFor([control], root), [control]);
-    } else {
-      add(key, widgetFor([control], root), [control]);
     }
-  }
 
-  if (generic) {
-    const labels = fields.map(({ field }) => normalizeLabel(field.label));
-    for (const { field, widget } of fields) {
-      const label = normalizeLabel(field.label);
-      if (labels.indexOf(label) === labels.lastIndexOf(label)) continue;
-      const section = closestDeep(
-        widgetAnchor(widget),
-        'section,fieldset,[role="group"],[role="region"]',
-      );
-      if (!section || section === root) continue;
-      const context = ownLabel(section as HTMLElement)?.text ?? labelTextOfHeading(section);
-      if (context && normalizeLabel(context) !== label) field.label = `${context} - ${field.label}`;
+    if (generic) {
+      const labels = fields.map(({ field }) => normalizeLabel(field.label));
+      for (const { field, widget } of fields) {
+        const label = normalizeLabel(field.label);
+        if (labels.indexOf(label) === labels.lastIndexOf(label)) continue;
+        const section = closestDeep(
+          widgetAnchor(widget),
+          'section,fieldset,[role="group"],[role="region"]',
+        );
+        if (!section || section === root) continue;
+        const context = ownLabel(section as HTMLElement)?.text ?? labelTextOfHeading(section);
+        if (context && normalizeLabel(context) !== label)
+          field.label = `${context} - ${field.label}`;
+      }
     }
   }
   if (fields.length === 0 && generic) {

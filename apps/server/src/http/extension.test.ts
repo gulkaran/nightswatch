@@ -6,6 +6,7 @@ import {
   ConnectionSecretsResponseSchema,
   DraftPageFieldsResponseSchema,
   ExtensionPairingCodeSchema,
+  ExtensionProfileSnapshotSchema,
   ExtensionStatusResponseSchema,
   FieldChatResponseSchema,
   type FillReport,
@@ -17,12 +18,13 @@ import {
   ResolveProfileResponseSchema,
   ReviseFieldResponseSchema,
   type SseEvent,
+  UnsubmitExtensionApplicationResponseSchema,
   fieldKeyForShape,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { applications, companyLogos, jobPostings } from "../db/schema.js";
+import { applications, companyLogos, jobPostings, tailoredResumes } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createPairingCode, pairExtension } from "../extension/pairing.js";
@@ -856,15 +858,15 @@ describe("extension engine API", () => {
     const { pair, extensionRequest, draftPrompts, researchPrompts, events, app } = createHarness();
     const { token } = await pair();
     const preferred = textField("Preferred first name", true);
-    const heard = textField("How did you hear about Acme Robotics?", true);
+    const motivation = textField("Why do you want to work at Acme Robotics?", true);
     const route = "/api/extension/applications/app-acme-senior-swe/draft";
 
-    const res = await extensionRequest(route, { token, body: { fields: [heard, preferred] } });
+    const res = await extensionRequest(route, { token, body: { fields: [motivation, preferred] } });
     expect(res.status).toBe(200);
     const drafted = DraftPageFieldsResponseSchema.parse(await res.json()).fields;
     expect(drafted.map((entry) => [entry.field.key, entry.field.source, entry.answer])).toEqual([
       [
-        heard.key,
+        motivation.key,
         "page",
         {
           status: "ready",
@@ -878,9 +880,8 @@ describe("extension engine API", () => {
         { status: "ready", value: { kind: "text", text: "Alex" }, origin: "profile" },
       ],
     ]);
-    // Only the custom question reached the model; the profile answered the name.
     expect(draftPrompts).toHaveLength(1);
-    expect(draftPrompts[0]).toContain("How did you hear about Acme Robotics?");
+    expect(draftPrompts[0]).toContain("Why do you want to work at Acme Robotics?");
     expect(draftPrompts[0]).toContain("Builds robotics software.");
     expect(researchPrompts).toHaveLength(1);
     expect(events).toContainEqual(
@@ -890,19 +891,21 @@ describe("extension engine API", () => {
       }),
     );
 
-    const repeat = await extensionRequest(route, { token, body: { fields: [heard] } });
+    const repeat = await extensionRequest(route, { token, body: { fields: [motivation] } });
     expect(repeat.status).toBe(200);
     expect(draftPrompts).toHaveLength(1);
 
     const detail = ApplicationDetailSchema.parse(
       await (await app.request("/api/applications/app-acme-senior-swe")).json(),
     );
-    expect(detail.fields.find((entry) => entry.field.key === heard.key)?.answer.origin).toBe("ai");
+    expect(detail.fields.find((entry) => entry.field.key === motivation.key)?.answer.origin).toBe(
+      "ai",
+    );
     expect(detail.traceSteps.map((step) => step.stage)).toContain("draft_answers");
 
     const notPage = await extensionRequest(route, {
       token,
-      body: { fields: [{ ...heard, source: "api" }] },
+      body: { fields: [{ ...motivation, source: "api" }] },
     });
     expect(notPage.status).toBe(400);
   });
@@ -1104,5 +1107,158 @@ describe("extension engine API", () => {
         expect(parsed.application.id).toBe("app-vor-gem");
       }
     }
+  });
+
+  it("returns the standalone profile and base resume snapshot, and tailored resume on matched applications", async () => {
+    const { handle, pair, extensionRequest, match } = createHarness();
+    expect((await extensionRequest("/api/extension/profile")).status).toBe(401);
+    const { token } = await pair();
+
+    const profileRes = await extensionRequest("/api/extension/profile", { token });
+    expect(profileRes.status).toBe(200);
+    const snapshot = ExtensionProfileSnapshotSchema.parse(await profileRes.json());
+    expect(snapshot.profile?.fullName).toBe("Alex Rivera");
+    expect(snapshot.resumeSource).toBe("base");
+    expect(snapshot.resume?.header.name).toBe("Alex Rivera");
+    const employers = snapshot.resume?.experience.map(({ company }) => company) ?? [];
+    expect(employers.length).toBeGreaterThan(0);
+    expect(Object.keys(snapshot.companyLogos).sort()).toEqual([...new Set(employers)].sort());
+
+    const tailoredResume = {
+      header: {
+        name: "Alex Rivera",
+        phone: "415-555-0199",
+        email: "alex.rivera@example.com",
+        linkedin: "https://linkedin.com/in/alexrivera",
+        github: "https://github.com/alexrivera",
+        website: "https://alexrivera.dev",
+      },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Shopify",
+          location: "San Francisco, CA",
+          roles: [
+            {
+              id: "role-1",
+              title: "Staff Frontend Engineer",
+              dates: "Jan 2023 - Present",
+              bullets: [{ id: "b1", text: "Built **fast** financial dashboards." }],
+            },
+          ],
+        },
+        {
+          id: "exp-2",
+          company: "???",
+          location: "",
+          roles: [
+            {
+              id: "role-2",
+              title: "Engineer",
+              dates: "2022",
+              bullets: [{ id: "b2", text: "Shipped." }],
+            },
+          ],
+        },
+      ],
+      projects: [],
+      education: [],
+      skills: [{ id: "sk-1", category: "Core", items: ["TypeScript", "React"] }],
+    };
+    handle.db
+      .update(tailoredResumes)
+      .set({ resumeJson: JSON.stringify(tailoredResume) })
+      .where(eq(tailoredResumes.applicationId, "app-ramp-senior-fe"))
+      .run();
+
+    const matched = await match(token, GREENHOUSE_EMBED_TAB);
+    expect(matched.match).toBe("prepared");
+    if (matched.match === "prepared") {
+      expect(matched.resumeSource).toBe("tailored");
+      expect(matched.resume?.experience[0]?.company).toBe("Shopify");
+      expect(matched.companyLogos).toEqual({
+        Shopify: "/api/extension/logos/shopify.com?v=hunter",
+      });
+    }
+  });
+
+  it("unsubmits a submitted application from the extension or web API, restoring edits and clearing confirmation state", async () => {
+    const { app, handle, pair, extensionRequest, events } = createHarness();
+    const { token } = await pair();
+    const id = "app-acme-senior-swe";
+    const receipt = "https://acme.wd5.myworkdayjobs.com/External_Careers/thank-you";
+
+    await extensionRequest(`/api/extension/applications/${id}/resolve-profile`, {
+      token,
+      body: { fields: [textField("First name", true)] },
+    });
+    const markRes = await extensionRequest(`/api/extension/applications/${id}/submitted`, {
+      token,
+      body: { reports: [], confirmationUrl: receipt },
+    });
+    expect(markRes.status).toBe(200);
+
+    const unsubmitRes = await extensionRequest(`/api/extension/applications/${id}/unsubmit`, {
+      token,
+      method: "POST",
+    });
+    expect(unsubmitRes.status).toBe(200);
+    const { application } = UnsubmitExtensionApplicationResponseSchema.parse(
+      await unsubmitRes.json(),
+    );
+    expect(application).toMatchObject({
+      id,
+      status: "needs_input",
+      needsInputReason: "extension_required",
+      submittedAt: null,
+    });
+    expect(application.fields[0]?.submittedValue).toBeNull();
+    expect(
+      handle.sqlite.prepare("SELECT confirmation_url FROM applications WHERE id = ?").get(id),
+    ).toEqual({ confirmation_url: null });
+    expect(events.at(-1)).toMatchObject({
+      type: "application.updated",
+      applicationId: id,
+      status: "needs_input",
+    });
+
+    expect(
+      (
+        await extensionRequest(`/api/extension/applications/${id}/unsubmit`, {
+          token,
+          method: "POST",
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await extensionRequest("/api/extension/applications/missing/unsubmit", {
+          token,
+          method: "POST",
+        })
+      ).status,
+    ).toBe(404);
+
+    expect(
+      (await app.request(`/api/applications/${id}/submitted`, { method: "POST" })).status,
+    ).toBe(200);
+    const webUnsubmit = await app.request(`/api/applications/${id}/unsubmit`, { method: "POST" });
+    expect(webUnsubmit.status).toBe(200);
+    const detail = ApplicationDetailSchema.parse(await webUnsubmit.json());
+    expect(detail.application).toMatchObject({
+      status: "needs_input",
+      submittedAt: null,
+    });
+    const fieldKey = detail.fields[0]?.field.key;
+    expect(fieldKey).toBeTruthy();
+    const edit = await app.request(
+      `/api/applications/${id}/fields/${encodeURIComponent(fieldKey as string)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: { kind: "text", text: "Alexander" } }),
+      },
+    );
+    expect(edit.status).toBe(200);
   });
 });

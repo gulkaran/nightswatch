@@ -1,4 +1,10 @@
-import { markSubmitted, queryKeys, submitApplication, submitVerificationCode } from "@/lib/api";
+import {
+  markSubmitted,
+  queryKeys,
+  submitApplication,
+  submitVerificationCode,
+  unsubmitApplication,
+} from "@/lib/api";
 import type { SubmitOutcome, SubmitRunStatus } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -68,6 +74,17 @@ export function useMarkSubmitted() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: markSubmitted,
+    onSuccess: (detail) => {
+      queryClient.setQueryData(queryKeys.application(detail.application.id), detail);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+    },
+  });
+}
+
+export function useUnsubmitApplication() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: unsubmitApplication,
     onSuccess: (detail) => {
       queryClient.setQueryData(queryKeys.application(detail.application.id), detail);
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });

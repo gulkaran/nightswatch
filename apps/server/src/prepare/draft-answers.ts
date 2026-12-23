@@ -388,24 +388,34 @@ export function resolveProfileAnswers(
   input: ApplicationInput & { fieldKeys?: readonly string[]; refreshProfile?: boolean },
 ) {
   const { profile, posting } = loadCandidateAndPosting(input);
+  const { doc: resumeDoc } = loadApplicationResume(input.db, input.applicationId);
   const fields = listApplicationFields(input.db, input.applicationId);
   const requested = input.fieldKeys ? new Set(input.fieldKeys) : null;
 
   const decided = new Map<string, FieldAnswer>();
   const toDraft: FormField[] = [];
   let priorCountries: Country[] = [];
+  const usedLinks = new Set<string>();
 
   for (const { field, answer } of fields) {
     const isTarget = requested ? requested.has(field.key) : answer.origin === null;
     let effectiveValue = answer.value;
     if (isTarget && !(input.refreshProfile && answer.origin === "user")) {
-      const plan = planProfileAnswer(field, profile, { ...posting, priorCountries });
+      const plan = planProfileAnswer(field, profile, {
+        ...posting,
+        priorCountries,
+        resumeDoc,
+        usedLinks,
+      });
       if (plan.kind === "decided") {
         decided.set(field.key, plan.answer);
         effectiveValue = plan.answer.value;
       } else if (!input.refreshProfile || answer.origin === null) {
         toDraft.push(field);
       }
+    }
+    if (effectiveValue?.kind === "text" && /^https?:\/\//i.test(effectiveValue.text.trim())) {
+      usedLinks.add(effectiveValue.text.trim());
     }
     if (isLocationCountryField(field)) {
       priorCountries = countriesFromAnsweredField(field, effectiveValue);
@@ -578,11 +588,17 @@ export async function draftAnswersForSnapshot(
   const profileKeys: string[] = [];
   const toDraft: FormField[] = [];
   let priorCountries: Country[] = [];
+  const usedLinks = new Set<string>();
 
   for (const field of input.fields) {
     const plan = planProfileAnswer(field, input.profile, {
+      company: input.posting.company,
       location: input.posting.location,
+      salaryRange: input.posting.salaryRange,
+      description: input.posting.description,
       priorCountries,
+      resumeDoc: input.resumeDoc,
+      usedLinks,
     });
     let effectiveValue: AnswerValue | null = null;
     if (plan.kind === "decided") {
@@ -592,6 +608,9 @@ export async function draftAnswersForSnapshot(
     } else {
       answersByKey.set(field.key, UNRESOLVED_ANSWER);
       toDraft.push(field);
+    }
+    if (effectiveValue?.kind === "text" && /^https?:\/\//i.test(effectiveValue.text.trim())) {
+      usedLinks.add(effectiveValue.text.trim());
     }
     if (isLocationCountryField(field)) {
       priorCountries = countriesFromAnsweredField(field, effectiveValue);

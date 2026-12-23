@@ -656,6 +656,14 @@ export function markSubmitted(applicationId: string): Promise<ApplicationDetail>
   });
 }
 
+export function unsubmitApplication(applicationId: string): Promise<ApplicationDetail> {
+  return requestJson({
+    url: `${API_ENDPOINTS.application(applicationId)}/unsubmit`,
+    method: "POST",
+    parse: (payload) => parseApiResponse(ApplicationDetailSchema, payload, "unsubmit application"),
+  });
+}
+
 /** Queues the Submit Runner for a prepared application on an automatic board. */
 export function submitApplication(
   applicationId: string,

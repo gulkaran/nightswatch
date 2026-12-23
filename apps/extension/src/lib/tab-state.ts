@@ -55,6 +55,17 @@ export function rememberSubmission(state: TabState & { phase: "submitted" }): Pr
   return write;
 }
 
+export function forgetSubmission(applicationId: string): Promise<void> {
+  const write = writing.then(async () => {
+    const entries = Object.entries(await history()).filter(
+      ([, receipt]) => receipt.applicationId !== applicationId,
+    );
+    await chrome.storage.local.set({ submitted: Object.fromEntries(entries) });
+  });
+  writing = write.catch(() => {});
+  return write;
+}
+
 /** Never carry a previous job onto an unrelated page in a reused tab. */
 export async function applicationHint(tabId: number, url: string): Promise<string | undefined> {
   const key = submissionUrl(url);

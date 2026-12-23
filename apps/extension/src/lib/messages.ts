@@ -92,6 +92,7 @@ export type PanelRequest =
       submitted: boolean;
     }
   | { kind: "tab.submit"; tabId: number; applicationId: string; confirmationUrl: string }
+  | { kind: "tab.unsubmit"; tabId: number; applicationId: string }
   | { kind: "tab.read"; tabId: number; job: FrameJob }
   | { kind: "tab.fill"; tabId: number; job: FrameJob; files: WireFiles };
 
@@ -99,6 +100,7 @@ export interface PanelResponses {
   "tab.urls": TabUrls;
   "tab.bind": null;
   "tab.submit": null;
+  "tab.unsubmit": null;
   "tab.read": TabForms;
   "tab.fill": TabForms & { uploadFailed: boolean; draftError?: string };
 }

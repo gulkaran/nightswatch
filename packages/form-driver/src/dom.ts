@@ -174,10 +174,30 @@ export function ownLabelElement(el: Element): Element | null {
   return label && labelText(label) ? label : null;
 }
 
-/** The text that names one option control, such as a radio's "Yes". Falls back to its value. */
 export function optionLabelText(el: HTMLInputElement): string {
   const label = ownLabelElement(el);
-  return label ? labelText(label) : collapse(el.getAttribute("aria-label")) || el.value;
+  if (label) {
+    return labelText(label);
+  }
+  const aria = collapse(el.getAttribute("aria-label"));
+  if (aria) {
+    return aria;
+  }
+  let container = parentDeep(el);
+  for (let depth = 0; depth < 2 && container; depth += 1, container = parentDeep(container)) {
+    const others = queryAllDeep(
+      container,
+      'input:not([type="hidden"]), select, textarea, [role="combobox"]',
+    ).filter((control) => control !== el);
+    if (others.length > 0) {
+      break;
+    }
+    const text = labelText(container);
+    if (text && text.length <= 160) {
+      return text;
+    }
+  }
+  return el.value;
 }
 
 export function sleep(ms: number): Promise<void> {

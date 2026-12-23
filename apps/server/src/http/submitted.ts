@@ -1,7 +1,7 @@
 import type { FillReport } from "@nightswatch/shared";
 import type { Context } from "hono";
 import { type PrepareDependencies, publishApplicationState } from "../prepare/run.js";
-import { recordSubmission } from "../submit/record.js";
+import { recordSubmission, unsubmitApplication } from "../submit/record.js";
 
 export function markSubmitted(
   c: Context,
@@ -36,6 +36,25 @@ export function markSubmitted(
       }
       return null;
     case "already_submitted":
+      return null;
+  }
+}
+
+export function unsubmit(c: Context, deps: PrepareDependencies, applicationId: string) {
+  const result = unsubmitApplication(deps.db, applicationId);
+  switch (result.kind) {
+    case "not_found":
+      return c.json({ error: "Application not found" }, 404);
+    case "not_submitted":
+      return c.json(
+        {
+          error: `Application in status "${result.status}" is not submitted`,
+          status: result.status,
+        },
+        409,
+      );
+    case "unsubmitted":
+      publishApplicationState(deps, applicationId);
       return null;
   }
 }

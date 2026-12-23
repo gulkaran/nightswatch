@@ -1087,3 +1087,311 @@ describe("profile facts on generic forms", () => {
     ).toMatchObject({ answer: { value: { optionIds: ["2"] } } });
   });
 });
+
+describe("deterministic contact, link, resume, experience, and survey rules", () => {
+  const resumeDoc = {
+    header: {
+      name: "Alex Rivera",
+      email: "alex@example.com",
+      phone: "416-555-0199",
+      linkedin: "linkedin.com/in/alex-resume",
+      github: "github.com/alex-resume",
+      website: "alex.dev",
+    },
+    experience: [
+      {
+        id: "exp-1",
+        company: "Acme Robotics Inc.",
+        location: "Toronto, ON",
+        roles: [
+          {
+            id: "role-1",
+            title: "Senior Software Engineer",
+            dates: "Mar 2022 - Present",
+            bullets: [{ id: "b1", text: "Built distributed fleet systems." }],
+          },
+        ],
+      },
+    ],
+    projects: [],
+    education: [
+      {
+        id: "edu-1",
+        school: "University of Waterloo",
+        degree: "B.ASc. Computer Engineering",
+        location: "Waterloo, ON",
+        dates: "2016 - 2021",
+        gpa: "3.9/4.0",
+      },
+    ],
+    skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript", "Go"] }],
+  };
+
+  const richProfile = profileWith({
+    fullName: "Alex Rivera",
+    email: "alex@example.com",
+    phone: "+1 (416) 555-0199 ext 42",
+    location: "Toronto, ON",
+    linkedin: "https://linkedin.com/in/alex",
+    github: "https://github.com/alex",
+    twitter: "https://x.com/alex",
+    website: "https://alex.dev",
+    yearsExperience: 6,
+    noticePeriod: "2 weeks",
+  });
+
+  const text = (label: string, required = false, key = "q"): FormField => ({
+    key,
+    label,
+    kind: "text",
+    required,
+    source: "page",
+    options: null,
+  });
+
+  it("resolves phone numbers, formats, device type, country code, and extension deterministically", () => {
+    const phoneField: FormField = {
+      key: "phone",
+      label: "Mobile Phone Number",
+      kind: "phone",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(phoneField, richProfile)).toMatchObject({
+      kind: "decided",
+      answer: {
+        origin: "profile",
+        value: { kind: "phone", e164: "+14165550199", region: "CA" },
+      },
+    });
+    expect(planProfileAnswer(text("Primary Telephone", true), richProfile)).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "text", text: "+14165550199" } },
+    });
+    expect(
+      planProfileAnswer(text("Contact Number", true), profileWith({ phone: "" }), { resumeDoc }),
+    ).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "text", text: "+14165550199" } },
+    });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("dev", "Phone Device Type", [
+          ["home", "Home"],
+          ["mob", "Mobile"],
+        ]),
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["mob"] } },
+    });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("code", "Country Phone Code", [
+          ["us", "United States (+1)"],
+          ["ca", "Canada (+1)"],
+        ]),
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["ca"] } },
+    });
+    expect(planProfileAnswer(text("Phone Extension", false), richProfile)).toMatchObject({
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+  });
+
+  it("resolves social, portfolio, other links, and optional unknown social sites without AI", () => {
+    expect(planProfileAnswer(text("LinkedIn URL"), richProfile)).toMatchObject({
+      answer: { origin: "profile", value: { text: "https://linkedin.com/in/alex" } },
+    });
+    expect(
+      planProfileAnswer(text("Where can we find samples of your code?"), richProfile),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { text: "https://github.com/alex" } },
+    });
+    expect(planProfileAnswer(text("X / Twitter Profile"), richProfile)).toMatchObject({
+      answer: { origin: "profile", value: { text: "https://x.com/alex" } },
+    });
+    expect(planProfileAnswer(text("Portfolio / Personal Website"), richProfile)).toMatchObject({
+      answer: { origin: "profile", value: { text: "https://alex.dev" } },
+    });
+
+    const usedLinks = new Set(["https://linkedin.com/in/alex", "https://alex.dev"]);
+    expect(planProfileAnswer(text("Other Links"), richProfile, { usedLinks })).toMatchObject({
+      answer: { origin: "profile", value: { text: "https://github.com/alex" } },
+    });
+    const allUsed = new Set([
+      "https://linkedin.com/in/alex",
+      "https://alex.dev",
+      "https://github.com/alex",
+      "https://x.com/alex",
+    ]);
+    expect(
+      planProfileAnswer(text("Other Website", false), richProfile, { usedLinks: allUsed }),
+    ).toMatchObject({
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(planProfileAnswer(text("Dribbble Profile", false), richProfile)).toMatchObject({
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(planProfileAnswer(text("GitHub Profile"), profileWith({}), { resumeDoc })).toMatchObject(
+      {
+        answer: { origin: "profile", value: { text: "https://github.com/alex-resume" } },
+      },
+    );
+  });
+
+  it("answers employer history, dates, and prior-worker checks from the resume", () => {
+    expect(planProfileAnswer(text("Current Company"), richProfile, { resumeDoc })).toMatchObject({
+      answer: { origin: "profile", value: { text: "Acme Robotics Inc." } },
+    });
+    expect(
+      planProfileAnswer(text("Most Recent Job Title"), richProfile, { resumeDoc }),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { text: "Senior Software Engineer" } },
+    });
+    expect(planProfileAnswer(text("Start Date Month"), richProfile, { resumeDoc })).toMatchObject({
+      answer: { origin: "profile", value: { text: "March" } },
+    });
+    expect(planProfileAnswer(text("Start Date Year"), richProfile, { resumeDoc })).toMatchObject({
+      answer: { origin: "profile", value: { text: "2022" } },
+    });
+    expect(
+      planProfileAnswer(text("End Date Year", false), richProfile, { resumeDoc }),
+    ).toMatchObject({
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(
+      planProfileAnswer(
+        {
+          key: "cur",
+          label: "I currently work here",
+          kind: "boolean",
+          required: false,
+          source: "page",
+          options: null,
+        },
+        richProfile,
+        { resumeDoc },
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "boolean", value: true } },
+    });
+
+    const priorWorker = staticChoiceField(
+      "candidateIsPreviousWorker",
+      "Have you previously worked for Acme Robotics?",
+      [
+        ["y", "Yes"],
+        ["n", "No"],
+      ],
+    );
+    expect(
+      planProfileAnswer(priorWorker, richProfile, { company: "Acme Robotics", resumeDoc }),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["y"] } },
+    });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("worked", "Have you previously worked for Linear?", [
+          ["y", "Yes"],
+          ["n", "No"],
+        ]),
+        richProfile,
+        { company: "Linear", resumeDoc },
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["n"] } },
+    });
+  });
+
+  it("answers general years of experience, agreements, diversity age brackets, and source fields", () => {
+    expect(planProfileAnswer(text("Total Years of Experience", true), richProfile)).toMatchObject({
+      answer: { origin: "profile", value: { text: "6" } },
+    });
+    expect(
+      planProfileAnswer(
+        staticChoiceField("yoe", "How many years of relevant experience do you have?", [
+          ["a", "0-2 years"],
+          ["b", "3-5 years"],
+          ["c", "5-7 years"],
+          ["d", "8+ years"],
+        ]),
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["c"] } },
+    });
+    expect(
+      planProfileAnswer(text("Years of experience with Kubernetes", true), richProfile),
+    ).toEqual({
+      kind: "draft",
+    });
+
+    expect(
+      planProfileAnswer(
+        staticChoiceField("arb", "Applicant Arbitration Agreement Acknowledgement", [
+          ["agree", "I agree to the Arbitration Agreement"],
+          ["disagree", "I disagree"],
+        ]),
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["agree"] } },
+    });
+
+    const ageSurvey = staticChoiceField(
+      "age",
+      "What is your current age?",
+      [
+        ["1", "18-24"],
+        ["2", "25-34"],
+        ["3", "35-44"],
+        ["d", "I prefer not to answer"],
+      ],
+      false,
+    );
+    expect(planProfileAnswer(ageSurvey, richProfile)).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["d"] } },
+    });
+
+    expect(
+      planProfileAnswer(
+        staticChoiceField("hear", "How did you hear about us?", [
+          ["li", "LinkedIn"],
+          ["other", "Other"],
+        ]),
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "choice", optionIds: ["li"] } },
+    });
+    expect(
+      planProfileAnswer(
+        {
+          key: "heard",
+          label: "Please let us know where you heard about this job opening?",
+          kind: "single_choice",
+          required: true,
+          source: "page",
+          options: { mode: "search" },
+        },
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { kind: "search_choice", query: "LinkedIn" } },
+    });
+    expect(planProfileAnswer(text("If referred, employee name", false), richProfile)).toMatchObject(
+      {
+        answer: { status: "ready", origin: "profile", value: null },
+      },
+    );
+    expect(
+      planProfileAnswer(text("When can you start a new role?", true), richProfile),
+    ).toMatchObject({
+      answer: { origin: "profile", value: { text: "2 weeks" } },
+    });
+  });
+});

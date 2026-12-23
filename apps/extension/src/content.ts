@@ -1,5 +1,7 @@
 import {
   detectVerificationCode,
+  extract,
+  isLoginForm,
   layoutForSource,
   queryAllDeep,
   submissionConfirmed,
@@ -130,13 +132,14 @@ function submitIntent(event: Event) {
     return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  const root =
-    target.closest("form") ??
-    (layout?.formRoot ? document.querySelector(layout.formRoot) : null) ??
-    document;
-  controls = [
-    ...queryAllDeep(root, 'input:not([type="hidden"]), textarea, select, [role="combobox"]'),
-  ];
+  const roots = layout?.formRoot ? queryAllDeep(document, layout.formRoot) : [];
+  const root = target.closest("form") ?? roots[0] ?? document.body;
+  if (root && isLoginForm(root)) return;
+  if (layout && !layout.generic && !extract(document, layout)) return;
+  const scope = roots.length > 0 ? roots : [root ?? document];
+  controls = scope.flatMap((el) => [
+    ...queryAllDeep(el, 'input:not([type="hidden"]), textarea, select, [role="combobox"]'),
+  ]);
   if (layout && submissionConfirmed(document, layout, controls)) return;
   confirmationObserver?.disconnect();
   confirmationObserver = undefined;

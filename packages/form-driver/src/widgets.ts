@@ -9,6 +9,7 @@ import {
   bestMatchingOption,
   locationQueries,
   normalizeLabel,
+  parsePhoneFlexible,
   parsePhoneForRegion,
   placeScore,
 } from "@nightswatch/shared";
@@ -21,6 +22,7 @@ import {
   isSelect,
   nonPlaceholderOptionElements,
   optionLabelText,
+  ownLabelElement,
   placeholderOption,
   queryAllDeep,
   queryDeep,
@@ -47,6 +49,7 @@ export const DEFAULT_TIMING: Timing = Object.freeze({ pollMs: 50, quietMs: 400, 
 export interface AdapterEnv {
   files: Partial<Record<AnswerAsset, FileRef>>;
   timing: Timing;
+  phoneRegion?: string;
 }
 
 /** `ok: false` means the page offers nothing that answers the value, so nothing was chosen. */
@@ -66,7 +69,7 @@ function cannot(reason: string): WriteResult {
 
 /** The answer kinds each widget can hold. */
 const HOLDS: Readonly<Record<WidgetKind, readonly AnswerKind[]>> = {
-  text: ["text", "search_choice"],
+  text: ["text", "search_choice", "phone"],
   textarea: ["text"],
   select: ["choice", "search_choice", "boolean"],
   radio_group: ["choice", "search_choice", "boolean"],
@@ -138,7 +141,18 @@ function chooseOptions<T>(
   }
   const chosen: T[] = [];
   for (const label of labels) {
-    const option = pickByLabel(options, labelOf, normalizeLabel(label));
+    const normalized = normalizeLabel(label);
+    let option = pickByLabel(options, labelOf, normalized);
+    if (!option && value.kind === "boolean") {
+      const alt = value.value ? "true" : "false";
+      const candidates = options.filter((candidate) => {
+        const candidateLabel = normalizeLabel(labelOf(candidate));
+        return candidateLabel.startsWith(`${normalized} `) || candidateLabel === alt;
+      });
+      if (candidates.length === 1) {
+        option = candidates[0] as T;
+      }
+    }
     if (!option) {
       return `The page offers no option "${label}"`;
     }
@@ -167,14 +181,43 @@ function adjacentPlusOne(input: HTMLInputElement): boolean {
   return false;
 }
 
+function formatPhoneForTextInput(
+  widget: Extract<Widget, { kind: "text" }>,
+  value: Extract<AnswerValue, { kind: "phone" }>,
+): string {
+  const { input } = widget;
+  const code = PHONE_CALLING_CODES[value.region];
+  const national =
+    code && value.e164.startsWith(`+${code}`)
+      ? value.e164.slice(code.length + 1)
+      : value.e164.replace(/^\+/, "");
+  const wantsNational =
+    widget.showsPlusOne ||
+    adjacentPlusOne(input) ||
+    (input.maxLength > 0 &&
+      input.maxLength < value.e164.length &&
+      national.length <= input.maxLength) ||
+    (code === "1" &&
+      /^(?:\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}|\d{10})$/.test(input.placeholder.trim()));
+  return wantsNational ? national : value.e164;
+}
+
 function textAdapter(
   widget: Extract<Widget, { kind: "text" | "textarea" }>,
   field: FormField,
-  timing: Timing,
+  env: AdapterEnv,
 ): Adapter {
   const { input } = widget;
+  const { timing } = env;
   return {
     async write(value, actuator) {
+      if (value.kind === "phone" && widget.kind === "text") {
+        const formatted = formatPhoneForTextInput(widget, value);
+        if (input.value !== formatted) {
+          await actuator.setValue(input, formatted);
+        }
+        return OK;
+      }
       if (value.kind !== "text" && value.kind !== "search_choice") {
         return cannot(`A text box can't hold a ${value.kind} answer`);
       }
@@ -222,6 +265,9 @@ function textAdapter(
       return OK;
     },
     read() {
+      if (field.kind === "phone" && widget.kind === "text") {
+        return input.value.trim() ? parsePhoneFlexible(input.value, env.phoneRegion ?? "US") : null;
+      }
       if (field.kind === "single_choice")
         return input.value ? valueFromLabels(field, [input.value]) : null;
       return input.value ? { kind: "text", text: input.value } : null;
@@ -270,6 +316,17 @@ function selectAdapter(select: HTMLSelectElement, field: FormField): Adapter {
   };
 }
 
+async function clickCheckable(control: HTMLInputElement, actuator: Actuator): Promise<void> {
+  const before = control.checked;
+  await actuator.click(control);
+  if (control.checked === before) {
+    const label = ownLabelElement(control);
+    if (label && isRendered(label)) {
+      await actuator.click(label);
+    }
+  }
+}
+
 function radioAdapter(radios: HTMLInputElement[], field: FormField): Adapter {
   return {
     async write(value, actuator) {
@@ -279,7 +336,7 @@ function radioAdapter(radios: HTMLInputElement[], field: FormField): Adapter {
       }
       const [radio] = chosen as [HTMLInputElement];
       if (!radio.checked) {
-        await actuator.click(radio);
+        await clickCheckable(radio, actuator);
       }
       return OK;
     },
@@ -305,7 +362,7 @@ function checkboxAdapter(boxes: HTMLInputElement[], field: FormField): Adapter {
       }
       for (const box of boxes) {
         if (box.checked !== wanted.includes(box)) {
-          await actuator.click(box);
+          await clickCheckable(box, actuator);
         }
       }
       return OK;
@@ -770,7 +827,7 @@ export function adapterFor(widget: Widget, field: FormField, env: AdapterEnv): A
   switch (widget.kind) {
     case "text":
     case "textarea":
-      return textAdapter(widget, field, env.timing);
+      return textAdapter(widget, field, env);
     case "date":
       return dateAdapter(widget.input);
     case "select":

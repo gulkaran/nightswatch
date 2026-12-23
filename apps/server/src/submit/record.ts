@@ -4,12 +4,15 @@ import {
   ApplicationStatusSchema,
   type FillReport,
   type FormField,
+  SOURCE_REGISTRY,
+  SourceIdSchema,
+  preparedNeedsInputReason,
 } from "@nightswatch/shared";
 import { submissionUrl } from "@nightswatch/shared/submission-url";
 import { eq } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
-import { recordSubmittedValues } from "../db/fields-repo.js";
-import { applications, jobPostings } from "../db/schema.js";
+import { listApplicationFields, recordSubmittedValues } from "../db/fields-repo.js";
+import { applicationFields, applications, jobPostings } from "../db/schema.js";
 
 export type RecordSubmissionResult =
   | { kind: "not_found" }
@@ -91,5 +94,56 @@ export function recordSubmission(
       .where(eq(jobPostings.id, row.postingId))
       .run();
     return { kind: "submitted", restoredPostingId: row.postingId } as const;
+  });
+}
+
+export type UnsubmitResult =
+  | { kind: "not_found" }
+  | { kind: "not_submitted"; status: ApplicationStatus }
+  | { kind: "unsubmitted" };
+
+export function unsubmitApplication(
+  db: AppDatabase,
+  applicationId: string,
+  options: { now?: Date } = {},
+): UnsubmitResult {
+  return db.transaction(() => {
+    const row = db
+      .select({
+        status: applications.status,
+        source: jobPostings.source,
+      })
+      .from(applications)
+      .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
+      .where(eq(applications.id, applicationId))
+      .get();
+    if (!row) {
+      return { kind: "not_found" } as const;
+    }
+    const status = ApplicationStatusSchema.parse(row.status);
+    if (status !== "submitted") {
+      return { kind: "not_submitted", status } as const;
+    }
+    const at = (options.now ?? new Date()).toISOString();
+    const fields = listApplicationFields(db, applicationId);
+    const needsInputReason = preparedNeedsInputReason(
+      SOURCE_REGISTRY[SourceIdSchema.parse(row.source)].submitMode,
+      fields,
+    );
+    db.update(applicationFields)
+      .set({ submittedValueJson: null, updatedAt: at })
+      .where(eq(applicationFields.applicationId, applicationId))
+      .run();
+    db.update(applications)
+      .set({
+        status: "needs_input",
+        needsInputReason,
+        submittedAt: null,
+        confirmationUrl: null,
+        updatedAt: at,
+      })
+      .where(eq(applications.id, applicationId))
+      .run();
+    return { kind: "unsubmitted" } as const;
   });
 }

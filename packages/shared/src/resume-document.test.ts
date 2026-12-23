@@ -6,6 +6,8 @@ import {
   applyResumeOps,
   diffResumeDocuments,
   extractResumePlainText,
+  parseResumeDateRange,
+  stripResumeFormatting,
 } from "./resume-document.js";
 
 const SAMPLE_DOC: ResumeDocument = {
@@ -315,5 +317,52 @@ describe("diffResumeDocuments", () => {
     expect(text).toContain("Alex Rivera");
     expect(text).toContain("10k RPS");
     expect(text).not.toContain("**");
+  });
+});
+
+describe("parseResumeDateRange and stripResumeFormatting", () => {
+  it("parses standard, en-dash, LaTeX double-hyphen, and numeric date ranges", () => {
+    expect(parseResumeDateRange("Apr 2021 - Aug 2022")).toEqual({
+      start: "Apr 2021",
+      end: "Aug 2022",
+      startMonth: "April",
+      startYear: "2021",
+      endMonth: "August",
+      endYear: "2022",
+      current: false,
+    });
+    expect(parseResumeDateRange("May 2023 -- Present")).toEqual({
+      start: "May 2023",
+      end: "Present",
+      startMonth: "May",
+      startYear: "2023",
+      endMonth: null,
+      endYear: null,
+      current: true,
+    });
+    expect(parseResumeDateRange("09/2020 – 04/2024")).toEqual({
+      start: "09/2020",
+      end: "04/2024",
+      startMonth: "September",
+      startYear: "2020",
+      endMonth: "April",
+      endYear: "2024",
+      current: false,
+    });
+    expect(parseResumeDateRange("2021-2023")).toEqual({
+      start: "2021",
+      end: "2023",
+      startMonth: null,
+      startYear: "2021",
+      endMonth: null,
+      endYear: "2023",
+      current: false,
+    });
+  });
+
+  it("strips markdown bold markers from resume bullets", () => {
+    expect(stripResumeFormatting("Built **10k RPS** checkout in **Go**.")).toBe(
+      "Built 10k RPS checkout in Go.",
+    );
   });
 });

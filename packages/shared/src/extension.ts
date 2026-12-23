@@ -13,6 +13,7 @@ import {
   FillReportSchema,
   FormFieldSchema,
 } from "./form.js";
+import { ResumeDocumentSchema } from "./resume-document.js";
 
 const TimestampSchema = z.string().datetime({ offset: true });
 
@@ -95,7 +96,7 @@ export const ExtensionApplicationSchema = z.object({
 });
 export type ExtensionApplication = z.infer<typeof ExtensionApplicationSchema>;
 
-/** The contact details a form asks for beside its questions. */
+/** The contact and profile details the extension fills and exposes for quick copy. */
 export const ExtensionProfileSchema = CandidateProfileSchema.pick({
   fullName: true,
   email: true,
@@ -105,8 +106,26 @@ export const ExtensionProfileSchema = CandidateProfileSchema.pick({
   github: true,
   twitter: true,
   website: true,
+  address: true,
+  skills: true,
+  education: true,
 });
 export type ExtensionProfile = z.infer<typeof ExtensionProfileSchema>;
+
+export const ExtensionResumeSourceSchema = z.enum(["tailored", "base"]);
+export type ExtensionResumeSource = z.infer<typeof ExtensionResumeSourceSchema>;
+
+/** Engine logo paths for the resume's employers, keyed by company name. */
+const CompanyLogosSchema = z.record(z.string(), z.string()).default({});
+
+/** Standalone profile + base resume payload for the extension's Profile tab on any page. */
+export const ExtensionProfileSnapshotSchema = z.object({
+  profile: ExtensionProfileSchema.nullable(),
+  resume: ResumeDocumentSchema.nullable(),
+  resumeSource: ExtensionResumeSourceSchema.nullable(),
+  companyLogos: CompanyLogosSchema,
+});
+export type ExtensionProfileSnapshot = z.infer<typeof ExtensionProfileSnapshotSchema>;
 
 /**
  * What Nightswatch knows about the posting in a tab. `prepared` covers an application waiting in
@@ -119,6 +138,9 @@ export const MatchTabResponseSchema = z.discriminatedUnion("match", [
     posting: MatchedPostingSchema,
     application: ExtensionApplicationSchema,
     profile: ExtensionProfileSchema.nullable(),
+    resume: ResumeDocumentSchema.nullable().default(null),
+    resumeSource: ExtensionResumeSourceSchema.nullable().default(null),
+    companyLogos: CompanyLogosSchema,
   }),
   z.object({
     match: z.literal("not_prepared"),
@@ -193,3 +215,10 @@ export const MarkSubmittedResponseSchema = z.object({
   application: ExtensionApplicationSchema,
 });
 export type MarkSubmittedResponse = z.infer<typeof MarkSubmittedResponseSchema>;
+
+export const UnsubmitExtensionApplicationResponseSchema = z.object({
+  application: ExtensionApplicationSchema,
+});
+export type UnsubmitExtensionApplicationResponse = z.infer<
+  typeof UnsubmitExtensionApplicationResponseSchema
+>;

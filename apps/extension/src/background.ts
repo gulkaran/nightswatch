@@ -12,6 +12,7 @@ import {
   matchTab,
   resolveProfileFields,
   reviseField,
+  unsubmitApplication,
 } from "./lib/engine.js";
 import { launcherJob } from "./lib/launcher.js";
 import {
@@ -39,6 +40,7 @@ import {
   INTENT_MS,
   type TabState,
   applicationHint,
+  forgetSubmission,
   rememberSubmission,
   saveTab,
   tabState,
@@ -202,6 +204,10 @@ async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelR
           throw new Error("The application changed");
         return finishSubmission(request.tabId, state, request.confirmationUrl);
       });
+    case "tab.unsubmit":
+      return queueFor(request.tabId).run(() =>
+        revertSubmission(request.tabId, request.applicationId),
+      );
     case "tab.urls": {
       const tab = await chrome.tabs.get(request.tabId);
       const frames = await framesOf(request.tabId);
@@ -281,12 +287,7 @@ async function bindTab(request: Bind): Promise<null> {
   const { tabId, applicationId, source, tabUrl, submitted } = request;
   const previous = await tabState(tabId);
   const same = previous?.applicationId === applicationId ? previous : undefined;
-  if (
-    !submitted &&
-    same &&
-    (same.phase === "submitted" ||
-      (same.phase === "submitting" && Date.now() - same.updatedAt <= INTENT_MS))
-  )
+  if (!submitted && same && same.phase === "submitting" && Date.now() - same.updatedAt <= INTENT_MS)
     return null;
   if (previous?.phase === "submitting") await chrome.alarms.clear(`submit:${tabId}`);
   const postingUrl = same?.postingUrl ?? tabUrl;
@@ -306,7 +307,29 @@ async function bindTab(request: Bind): Promise<null> {
     await saveTab(tabId, state);
     await rememberSubmission(state);
   } else {
+    if (same?.phase === "submitted") await forgetSubmission(applicationId);
     await saveTab(tabId, { ...binding, phase: "matched" });
+  }
+  return null;
+}
+
+async function revertSubmission(tabId: number, applicationId: string): Promise<null> {
+  const connection = pairedConnection(await loadConnection());
+  if (!connection) throw new Error("Pair the extension first");
+  await unsubmitApplication(connection, applicationId);
+  await forgetSubmission(applicationId);
+  await chrome.alarms.clear(`submit:${tabId}`);
+  const state = await tabState(tabId);
+  if (state?.applicationId === applicationId) {
+    const { source, postingUrl, origin } = state;
+    await saveTab(tabId, {
+      applicationId,
+      source,
+      postingUrl,
+      origin,
+      phase: "matched",
+      updatedAt: Date.now(),
+    });
   }
   return null;
 }

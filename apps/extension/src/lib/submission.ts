@@ -6,6 +6,8 @@ export type ConfirmationState = "waiting" | "confirmed" | "unrelated";
 
 const ACTION = /\b(?:submit|apply|send\s+(?:my\s+|your\s+)?application|complete|finish)\b/i;
 const STEP = /\b(?:back|previous|cancel|save(?:\s+as)?\s+draft|next|continue)\b/i;
+const AUTH =
+  /\b(?:sign\s*in|log\s*in|login|sign\s*up|create\s*account|register|verify|forgot\s*password|reset\s*password)\b/i;
 
 export function isSubmitIntent(
   event: Pick<Event, "type" | "target" | "isTrusted"> & { submitter?: HTMLElement | null },
@@ -24,6 +26,7 @@ export function isSubmitIntent(
     button.getAttribute("value"),
     button.getAttribute("alt"),
   ].join(" ");
+  if (AUTH.test(label)) return false;
   if (STEP.test(label) && !/\bsubmit\b/i.test(label)) return false;
   return submit || ACTION.test(label) || Boolean(selector && button.matches(selector));
 }

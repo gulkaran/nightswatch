@@ -8,6 +8,7 @@ import {
   describeAnswerMismatch,
   fieldKeyForShape,
   formatAnswerValue,
+  parsePhoneFlexible,
   parsePhoneForRegion,
   preparedNeedsInputReason,
 } from "./index.js";
@@ -150,6 +151,24 @@ describe("parsePhoneForRegion", () => {
     expect(parsePhoneForRegion("+44 20 7946 0958", "CA")).toBeNull();
     expect(parsePhoneForRegion("512-8096", "US")).toBeNull();
     expect(parsePhoneForRegion("020 7946 0958", "GB")?.e164).toBe("+442079460958");
+  });
+
+  it("strips extensions and parses weird formats flexibly", () => {
+    expect(parsePhoneForRegion("(647) 512.8096 ext. 42", "CA")).toEqual({
+      kind: "phone",
+      e164: "+16475128096",
+      region: "CA",
+    });
+    expect(parsePhoneFlexible("+44 20 7946 0958", "CA")).toEqual({
+      kind: "phone",
+      e164: "+442079460958",
+      region: "GB",
+    });
+    expect(parsePhoneFlexible("1-416-555-0134 x9", "CA")).toEqual({
+      kind: "phone",
+      e164: "+14165550134",
+      region: "CA",
+    });
   });
 });
 

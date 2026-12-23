@@ -8,6 +8,8 @@ import {
   type FieldAnswer,
   type FieldOption,
   type FormField,
+  PHONE_CALLING_CODES,
+  type ResumeDocument,
   UNRESOLVED_ANSWER,
   type YesNoUnknown,
   bestMatchingOption,
@@ -16,7 +18,8 @@ import {
   knownCityFor,
   locationQueries,
   normalizeLabel,
-  parsePhoneForRegion,
+  parsePhoneFlexible,
+  parseResumeDateRange,
   profileLinks,
   subdivisionNamed,
 } from "@nightswatch/shared";
@@ -200,6 +203,9 @@ const DECLINE_PATTERN =
 const EEO_PATTERN =
   /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latinx|latine|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
 
+const AGE_BRACKET_PATTERN =
+  /\b(?:current\s+age|age\s+(?:group|range|bracket)|which\s+age\s+(?:group|range|bracket)|what\s+is\s+your\s+(?:current\s+)?age)\b/;
+
 const RACE_OPTION =
   /^(?:(?:south |east |south east |southeast )?asian|white|caucasian|black(?: or african american)?|african american|american indian or alaska native|native hawaiian or (?:other )?pacific islander|two or more races|middle eastern or north african)$/;
 
@@ -317,6 +323,8 @@ export function isSensitiveField(field: FormField): boolean {
   return (
     !!addressPart(label) ||
     (field.kind === "boolean" && RACE_OPTION.test(label)) ||
+    ((field.kind === "single_choice" || field.kind === "multi_choice") &&
+      AGE_BRACKET_PATTERN.test(label)) ||
     SENSITIVE_PATTERNS.some((pattern) => mentions(field, pattern))
   );
 }
@@ -728,16 +736,111 @@ function residenceAnswer(field: FormField, label: string, profile: CandidateProf
   return UNRESOLVED;
 }
 
-function phoneAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
-  if (profile.phone.trim().length === 0) {
+function phoneAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ProfilePlan {
+  const raw = (profile.phone ?? "").trim() || (posting?.resumeDoc?.header.phone ?? "").trim();
+  if (raw.length === 0) {
     return blankOrUnresolved(field);
   }
-  const region = regionForLocation(profile.location) ?? "US";
-  const parsed = parsePhoneForRegion(profile.phone, region);
+  const region = regionForLocation(profile.location, profile.address?.country) ?? "US";
+  const parsed = parsePhoneFlexible(raw, region);
   if (field.kind === "phone") {
     return parsed ? fromProfile(parsed) : blankOrUnresolved(field);
   }
-  return textAnswer(field, parsed?.e164 ?? profile.phone);
+  return textAnswer(field, parsed?.e164 ?? raw);
+}
+
+function phoneDeviceTypeAnswer(field: FormField): ProfilePlan {
+  if (field.kind === "text") {
+    return fromProfile({ kind: "text", text: "Mobile" });
+  }
+  if (field.kind === "single_choice" || field.kind === "multi_choice") {
+    if (field.options.mode === "search") {
+      return fromProfile({
+        kind: "search_choice",
+        query: "Mobile",
+        accept: ["Mobile", "Cell", "Mobile Phone", "Home"],
+      });
+    }
+    const option = pickOptionByLayers(field, [
+      (l) => l === "mobile" || l === "mobile phone",
+      (l) => /\b(mobile|cell)\b/.test(l),
+      (l) => l === "home" || l === "personal",
+    ]);
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : DRAFT;
+  }
+  return DRAFT;
+}
+
+function phoneCountryCodeAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
+  const region = regionForLocation(profile.location, profile.address?.country) ?? "US";
+  const code = PHONE_CALLING_CODES[region];
+  const country = COUNTRIES.find((entry) => entry.region === region);
+  if (!code || !country) {
+    return DRAFT;
+  }
+  if (field.kind === "text") {
+    return fromProfile({ kind: "text", text: `+${code}` });
+  }
+  if (field.kind === "single_choice" || field.kind === "multi_choice") {
+    if (field.options.mode === "search") {
+      return fromProfile({
+        kind: "search_choice",
+        query: `${country.displayName} (+${code})`,
+        accept: [`${country.displayName} (+${code})`, country.displayName, `+${code}`],
+      });
+    }
+    const option = pickOptionByLayers(field, [
+      (l) =>
+        country.names.some((name) => name !== "ca" && containsWord(l, name)) &&
+        containsWord(l, code),
+      (l) => country.names.some((name) => name !== "ca" && containsWord(l, name)),
+      (l) => l === code,
+    ]);
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : DRAFT;
+  }
+  return DRAFT;
+}
+
+function normalizeUrlCandidate(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/.*)?$/i.test(trimmed)) return `https://${trimmed}`;
+  return trimmed;
+}
+
+function canonicalLinkKey(url: string): string {
+  return url
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(?:www\.)?/, "")
+    .replace(/\/+$/, "");
+}
+
+function candidateUrls(profile: CandidateProfile, posting?: PostingContext) {
+  const header = posting?.resumeDoc?.header;
+  return {
+    linkedin: normalizeUrlCandidate(profile.linkedin || header?.linkedin),
+    github: normalizeUrlCandidate(profile.github || header?.github),
+    twitter: normalizeUrlCandidate(profile.twitter),
+    website: normalizeUrlCandidate(profile.website || header?.website),
+  };
+}
+
+function nextUnusedLink(profile: CandidateProfile, posting?: PostingContext): string {
+  const urls = candidateUrls(profile, posting);
+  const pool = [
+    ...new Set([urls.website, urls.github, urls.linkedin, urls.twitter].filter(Boolean)),
+  ];
+  if (!posting?.usedLinks || posting.usedLinks.size === 0) {
+    return pool[0] ?? "";
+  }
+  const used = new Set([...posting.usedLinks].map(canonicalLinkKey));
+  return pool.find((url) => !used.has(canonicalLinkKey(url))) ?? "";
 }
 
 /** Degree level a free-text degree names, so "B.S. Computer Science" meets "Bachelor's Degree". */
@@ -756,8 +859,12 @@ function degreeLevel(text: string): string | null {
   return null;
 }
 
-function degreeAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
-  const degree = profile.education[0]?.degree ?? "";
+function degreeAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ProfilePlan {
+  const degree = profile.education?.[0]?.degree || posting?.resumeDoc?.education[0]?.degree || "";
   if (degree.trim().length === 0) {
     return DRAFT;
   }
@@ -769,8 +876,12 @@ function degreeAnswer(field: FormField, profile: CandidateProfile): ProfilePlan 
   return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : DRAFT;
 }
 
-function schoolAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
-  const school = profile.education[0]?.school ?? "";
+function schoolAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ProfilePlan {
+  const school = profile.education?.[0]?.school || posting?.resumeDoc?.education[0]?.school || "";
   if (school.trim().length === 0) {
     return DRAFT;
   }
@@ -789,6 +900,135 @@ function schoolAnswer(field: FormField, profile: CandidateProfile): ProfilePlan 
   return textAnswer(field, school);
 }
 
+function yearsExperienceAnswer(field: FormField, profile: CandidateProfile): ProfilePlan | null {
+  if (typeof profile.yearsExperience !== "number" || !Number.isFinite(profile.yearsExperience)) {
+    return null;
+  }
+  const yoe = profile.yearsExperience;
+  if (field.kind === "text") {
+    return fromProfile({ kind: "text", text: String(yoe) });
+  }
+  const options = staticOptions(field);
+  if (!options) return null;
+  const matches = options.filter((option) => {
+    const text = option.label.toLowerCase();
+    const range = /\b(\d+)\s*(?:[-–—]|to)\s*(\d+)\b/.exec(text);
+    if (range?.[1] && range[2]) {
+      return yoe >= Number(range[1]) && yoe <= Number(range[2]);
+    }
+    const plus = /\b(\d+)\s*(?:\+|or more|plus)\b/.exec(text);
+    if (plus?.[1]) {
+      return yoe >= Number(plus[1]);
+    }
+    const lessThan = /\b(?:less than|under|<)\s*(\d+)\b/.exec(text);
+    if (lessThan?.[1]) {
+      return yoe < Number(lessThan[1]);
+    }
+    const exact = /^\s*(\d+)(?:\s*years?)?\s*$/.exec(text);
+    if (exact?.[1]) {
+      return yoe === Number(exact[1]);
+    }
+    return false;
+  });
+  if (matches.length === 1 && matches[0]) {
+    return fromProfile({ kind: "choice", optionIds: [matches[0].id] });
+  }
+  return null;
+}
+
+function companyNamesMatch(a: string, b: string): boolean {
+  const stripSuffix = (value: string) =>
+    normalizeLabel(value)
+      .replace(/\b(?:inc|llc|ltd|corp|corporation|co|company|lp|plc|gmbh)\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const left = stripSuffix(a);
+  const right = stripSuffix(b);
+  if (!left || !right) return false;
+  return left === right || containsWord(left, right) || containsWord(right, left);
+}
+
+function previousEmployerAnswer(
+  field: FormField,
+  label: string,
+  posting?: PostingContext,
+): ProfilePlan | null {
+  const experience = posting?.resumeDoc?.experience;
+  const company = posting?.company?.trim();
+  if (!experience || experience.length === 0 || !company) {
+    return null;
+  }
+  if (/\b(interview\w*|applied|application|relative|family|friend|spouse|partner)\b/.test(label)) {
+    return null;
+  }
+  const asksPriorWork =
+    /\b(?:have\s+you\s+(?:ever\s+|previously\s+)?(?:worked|been\s+employed)|previous(?:ly)?\s+(?:worked|employed)|former\s+(?:employee|worker)|current\s+or\s+former\s+(?:employee|worker))\b/.test(
+      label,
+    ) || /previousworker/i.test(field.key);
+  if (!asksPriorWork) return null;
+  const companyNormalized = normalizeLabel(company);
+  const refersToEmployer =
+    /previousworker/i.test(field.key) ||
+    containsWord(label, companyNormalized) ||
+    /\b(?:us|this\s+company|our\s+company|our\s+organization|any\s+subsidiar\w*|affiliate)\b/.test(
+      label,
+    );
+  if (!refersToEmployer) return null;
+
+  const workedBefore = experience.some((exp) => companyNamesMatch(exp.company, company));
+  const yesNo = yesNoAnswer(field, workedBefore);
+  if (yesNo) return yesNo;
+
+  const option = pickOptionByLayers(
+    field,
+    workedBefore
+      ? [
+          (l) => /\b(former|previous|current)\b/.test(l) && !/\b(never|not|no)\b/.test(l),
+          (l) => /\b(worked|employed)\b/.test(l) && !/\b(never|not|no)\b/.test(l),
+        ]
+      : [
+          (l) =>
+            /\b(never\s+worked|never\s+been\s+employed|not\s+(?:a\s+)?(?:current|former|previous)|have\s+not\s+worked)\b/.test(
+              l,
+            ),
+          (l) => /\bno\b/.test(l) && !/\byes\b/.test(l),
+        ],
+  );
+  return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : null;
+}
+
+const HEAR_ABOUT_PATTERN =
+  /\b(?:(?:how|where)\s+(?:did\s+you\s+|you\s+)?(?:hear|heard|find\s+out|found\s+out|learn|learned)|how\s+(?:were\s+you|did\s+you\s+become)\s+(?:made\s+)?aware|referral\s+source)\b|^(?:source|application\s+source|lead\s+source)$/;
+
+function hearAboutAnswer(field: FormField, posting?: PostingContext): ProfilePlan {
+  if (field.kind === "text") {
+    return fromProfile({ kind: "text", text: "LinkedIn" });
+  }
+  if (field.kind === "single_choice" || field.kind === "multi_choice") {
+    if (field.options.mode === "search") {
+      return fromProfile({
+        kind: "search_choice",
+        query: "LinkedIn",
+        accept: ["LinkedIn", "LinkedIn Jobs"],
+        fallbackOptionLabel: "Other",
+      });
+    }
+    const company = posting?.company ? normalizeLabel(posting.company) : "";
+    const option = pickOptionByLayers(field, [
+      (l) =>
+        /\b(?:career\s*(?:site|page)|company\s*(?:site|website|career))\b/.test(l) ||
+        (company.length > 0 &&
+          containsWord(l, company) &&
+          /\b(?:site|career|website|job)\b/.test(l)),
+      (l) => /\blinkedin\b/.test(l),
+      (l) => /\b(?:job\s*board|online\s*job|online|internet|website)\b/.test(l),
+      (l) => l === "other" || l.startsWith("other "),
+    ]);
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : DRAFT;
+  }
+  return DRAFT;
+}
+
 export function isGovernmentIdField(field: FormField): boolean {
   return mentions(field, GOVERNMENT_ID_PATTERN);
 }
@@ -805,20 +1045,45 @@ const CONSENT_TOPICS = [
   /\b(sms|text messages?|recruit(er|ing|ment) (contact|updates?|communications?))\b/,
   /\bcontact(ed)? (me )?(about|regarding) (my|this|your) application\b/,
   /\bbackground (check|screening)s?\b/,
+  /\b(arbitration agreement|at will|consumer report|drug screen|employee handbook|trade secrets)\b/,
 ];
 const ACKNOWLEDGEMENT =
   /\b(consent|agree(?:ment)?|accept|acknowledg\w*|certif(?:y|ication)|confirm|understand|authorize|read|permission|opt in|receive)\b/;
 
+function agreementOptionAnswer(field: FormField, accept: boolean): ProfilePlan | null {
+  const yesNo = yesNoAnswer(field, accept);
+  if (yesNo) return yesNo;
+  const options = staticOptions(field);
+  if (!options) return null;
+  const negative = /\b(disagree|do not|don t|decline|opt out|refuse|no)\b/;
+  const positive = /\b(agree|accept|acknowledge|confirm|consent|certify|understand)\b/;
+  const option = pickOption(field, (l) =>
+    accept ? positive.test(l) && !negative.test(l) : negative.test(l),
+  );
+  return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : null;
+}
+
+function isAgreementChoice(field: FormField): boolean {
+  const options = staticOptions(field);
+  if (!options) return false;
+  return options.some((option) =>
+    /\b(agree|accept|acknowledge|confirm|consent)\b/.test(normalizeLabel(option.label)),
+  );
+}
+
 function consentAnswer(field: FormField, label: string): ProfilePlan | null {
-  if (field.kind !== "boolean" && !(field.kind === "single_choice" && isYesNoChoice(field)))
-    return null;
+  const supportsConsent =
+    field.kind === "boolean" ||
+    ((field.kind === "single_choice" || field.kind === "multi_choice") &&
+      (isYesNoChoice(field) || isAgreementChoice(field)));
+  if (!supportsConsent) return null;
   if (mentions(field, EXCLUDED_CONSENT)) {
     if (
       /\b(experience (in|with)|worked (in|with)|years of)\b/.test(label) &&
       !ACKNOWLEDGEMENT.test(label)
     )
       return null;
-    return yesNoAnswer(field, false) ?? UNRESOLVED;
+    return agreementOptionAnswer(field, false) ?? UNRESOLVED;
   }
   const accuracy =
     /\b(information|answers|statements|application|details)\b/.test(label) &&
@@ -827,20 +1092,23 @@ function consentAnswer(field: FormField, label: string): ProfilePlan | null {
   if (!topic || /\b(opt out|do not|don t|decline|disagree)\b/.test(label)) return null;
   if (
     ACKNOWLEDGEMENT.test(label) ||
-    /^(?:candidate )?(?:privacy (?:policy|notice)|gdpr|terms of service|terms and conditions)$/.test(
+    /^(?:candidate )?(?:privacy (?:policy|notice)|gdpr|terms of service|terms and conditions|arbitration agreement|agreement to arbitrate)$/.test(
       label,
     )
   ) {
-    return yesNoAnswer(field, true);
+    return agreementOptionAnswer(field, true);
   }
   return null;
 }
 
-interface PostingContext {
+export interface PostingContext {
+  company?: string;
   salaryRange?: string | null;
   description?: string;
   location?: string | null;
   priorCountries?: readonly Country[];
+  resumeDoc?: ResumeDocument | null;
+  usedLinks?: ReadonlySet<string>;
 }
 
 function salaryMidpoint(input: string | null | undefined): number | null {
@@ -913,6 +1181,10 @@ const RULES: readonly Rule[] = [
     /^(legal )?(last name|surname|family name)$|^last$/.test(label)
       ? textAnswer(field, splitName(profile.fullName).last)
       : null,
+  (field, label) =>
+    /^(middle (name|initial)|name suffix|suffix)$/.test(label) && !field.required
+      ? blankOrUnresolved(field)
+      : null,
   (field, label, profile) =>
     /^preferred (first )?name$/.test(label)
       ? textAnswer(field, splitName(profile.fullName).first)
@@ -923,26 +1195,87 @@ const RULES: readonly Rule[] = [
       : null,
   (field, label, profile) =>
     /^e ?mail( address)?$/.test(label) ? textAnswer(field, profile.email) : null,
-  (field, label, profile) =>
-    field.kind === "phone" || /^(phone|mobile|cell)( phone)?( number)?$/.test(label)
-      ? phoneAnswer(field, profile)
+  (field, label) =>
+    /^(phone )?(device )?type$|^phone device type$/.test(label)
+      ? phoneDeviceTypeAnswer(field)
       : null,
   (field, label, profile) =>
-    /\blinkedin\b/.test(label) ? textAnswer(field, profile.linkedin) : null,
-  (field, label, profile) => (/\bgithub\b/.test(label) ? textAnswer(field, profile.github) : null),
-  (field, label, profile) =>
-    /\btwitter\b|^x( profile| handle)?( url| link)?$/.test(label)
-      ? textAnswer(field, profile.twitter)
+    /^(country phone code|phone country code|dial(ing)? code)$/.test(label)
+      ? phoneCountryCodeAnswer(field, profile)
       : null,
-  (field, label, profile) =>
-    /^(personal )?(website|portfolio|site)( url| link)?$|^portfolio website$|^other website$/.test(
+  (field, label) => (/^(phone )?ext(ension)?$/.test(label) ? blankOrUnresolved(field) : null),
+  (field, label, profile, posting) =>
+    field.kind === "phone" ||
+    /^(contact|telephone) number$/.test(label) ||
+    (/\b(phone|telephone|mobile|cell)\b/.test(label) &&
+      label.length <= 60 &&
+      !/\b(type|code|ext(ension)?|screen|interview|call|consent|sms|text message|opt|receive|contact you)\b/.test(
+        label,
+      ))
+      ? phoneAnswer(field, profile, posting)
+      : null,
+  (field, label, profile, posting) =>
+    /\blinkedin\b/.test(label) && !/\b(hear|heard|find|found|learn|discover|source)\b/.test(label)
+      ? textAnswer(field, candidateUrls(profile, posting).linkedin)
+      : null,
+  (field, label, profile, posting) =>
+    (/\b(github|gitlab|bitbucket)\b/.test(label) ||
+      /^(code repository|source code|code samples?|where can we find samples of your code)$/.test(
+        label,
+      )) &&
+    !/\b(hear|heard|experience|years|proficien\w*)\b/.test(label)
+      ? textAnswer(
+          field,
+          candidateUrls(profile, posting).github ||
+            (/\bportfolio\b/.test(label) ? candidateUrls(profile, posting).website : ""),
+        )
+      : null,
+  (field, label, profile, posting) =>
+    /\btwitter\b|^x( com)?( profile| handle| url| link| account)?$|\btwitter x\b|\bx twitter\b/.test(
       label,
-    )
-      ? textAnswer(field, profile.website)
+    ) && !/\b(hear|heard|experience|years)\b/.test(label)
+      ? textAnswer(field, candidateUrls(profile, posting).twitter)
       : null,
-  (field, label, profile) => {
-    const slot = /^(?:link|url|website) ?(\d+)$/.exec(label);
-    return slot ? textAnswer(field, profileLinks(profile)[Number(slot[1]) - 1] ?? "") : null;
+  (field, label, profile, posting) => {
+    const slot = /^(?:link|url|website|social link|other link|portfolio link) ?(\d+)$/.exec(label);
+    if (!slot) return null;
+    const urls = candidateUrls(profile, posting);
+    return textAnswer(field, profileLinks(urls)[Number(slot[1]) - 1] ?? "");
+  },
+  (field, label, profile, posting) => {
+    if (
+      field.kind !== "text" ||
+      label.length > 80 ||
+      /\b(why|describe|explain|favorite|favourite|tell us|hear|heard)\b/.test(label)
+    ) {
+      return null;
+    }
+    if (
+      /^(?:(?:other|additional|extra|relevant|social(?: media)?|personal|online|professional|external|second|secondary) )?(?:link|links|url|urls|website|websites|social profile|social account|web address|profile url|profile link)s?$/.test(
+        label,
+      )
+    ) {
+      return textAnswer(field, nextUnusedLink(profile, posting));
+    }
+    if (
+      /\b(website|portfolio|personal site|homepage|home page|web url|personal url|blog)\b/.test(
+        label,
+      ) ||
+      /^where can we learn more about you$/.test(label)
+    ) {
+      const urls = candidateUrls(profile, posting);
+      return textAnswer(field, urls.website || (/\bportfolio\b/.test(label) ? urls.github : ""));
+    }
+    if (
+      !field.required &&
+      label.length <= 60 &&
+      /\b(dribbble|behance|stack ?overflow|kaggle|medium|substack|hugging ?face|leetcode|google scholar|orcid|angellist|wellfound|instagram|facebook|tiktok|youtube|vimeo|codepen|devpost|bluesky|mastodon|threads)\b/.test(
+        label,
+      )
+    ) {
+      return blankOrUnresolved(field);
+    }
+    return null;
   },
   addressAnswer,
   (field, label, profile) =>
@@ -951,19 +1284,89 @@ const RULES: readonly Rule[] = [
     ) && field.kind !== "boolean"
       ? locationAnswer(field, profile.location)
       : null,
-  (field, label, profile) =>
+  (field, label, profile, posting) =>
     /^(school|university|college|institution)( name)?$/.test(label)
-      ? schoolAnswer(field, profile)
+      ? schoolAnswer(field, profile, posting)
       : null,
-  (field, label, profile) =>
+  (field, label, profile, posting) =>
     /^(degree|degree type|highest degree|highest level of education)$/.test(label)
-      ? degreeAnswer(field, profile)
+      ? degreeAnswer(field, profile, posting)
       : null,
   (field, label, profile) =>
     /^(discipline|major|field of study|area of study)$/.test(label)
-      ? profile.education[0]?.field
+      ? profile.education?.[0]?.field
         ? textAnswer(field, profile.education[0].field)
         : DRAFT
+      : null,
+  (field, label, profile, posting) => {
+    if (!/^gpa$|^grade point average$/.test(label)) return null;
+    const gpa = profile.education?.[0]?.gpa || posting?.resumeDoc?.education[0]?.gpa || "";
+    return gpa ? textAnswer(field, gpa) : blankOrUnresolved(field);
+  },
+  (field, label, _profile, posting) => {
+    const exp = posting?.resumeDoc?.experience[0];
+    const role = exp?.roles[0];
+    if (!exp || !role) return null;
+    if (
+      /^(?:(?:current|most recent|latest|previous|last|present)(?: or (?:most recent|previous|last))? )?(?:company|employer|organization)(?: name)?$|^who is your (?:current|most recent)(?: or previous)? employer$/.test(
+        label,
+      )
+    ) {
+      return textAnswer(field, exp.company);
+    }
+    if (
+      /^(?:(?:current|most recent|latest|previous|last|present)(?: or (?:most recent|previous|last))? )?(?:job )?title$|^what is your (?:current|most recent)(?: or previous)? (?:job )?title$/.test(
+        label,
+      )
+    ) {
+      return textAnswer(field, role.title);
+    }
+    const dates = parseResumeDateRange(role.dates);
+    if (/^start date month$/.test(label) && dates.startMonth) {
+      return textAnswer(field, dates.startMonth);
+    }
+    if (/^start date year$/.test(label) && dates.startYear) {
+      return textAnswer(field, dates.startYear);
+    }
+    if (/^end date month$/.test(label)) {
+      return dates.current
+        ? blankOrUnresolved(field)
+        : dates.endMonth
+          ? textAnswer(field, dates.endMonth)
+          : null;
+    }
+    if (/^end date year$/.test(label)) {
+      return dates.current
+        ? blankOrUnresolved(field)
+        : dates.endYear
+          ? textAnswer(field, dates.endYear)
+          : null;
+    }
+    if (/^(current role|i currently work here)$/.test(label) && field.kind === "boolean") {
+      return fromProfile({ kind: "boolean", value: dates.current });
+    }
+    return null;
+  },
+  (field, label, _profile, posting) => previousEmployerAnswer(field, label, posting),
+  (field, label, profile) =>
+    /^(?:(?:total )?years? of (?:(?:relevant|professional|work|full ?time|software engineering|industry) )?experience|how many years? of (?:(?:relevant|professional|work|full ?time) )?experience(?: do you have)?(?: outside internships academia)?)$/.test(
+      label,
+    )
+      ? yearsExperienceAnswer(field, profile)
+      : null,
+  (field, label, _profile, posting) =>
+    HEAR_ABOUT_PATTERN.test(label) ? hearAboutAnswer(field, posting) : null,
+  (field, label) =>
+    !field.required &&
+    /\b(if (?:referral|referred|you selected other|above question is other|other)|referrer(?: name)?|referred by|employee referral name)\b/.test(
+      label,
+    )
+      ? blankOrUnresolved(field)
+      : null,
+  (field, label) =>
+    (field.kind === "single_choice" || field.kind === "multi_choice") &&
+    AGE_BRACKET_PATTERN.test(label)
+      ? eeoDeclineOrBlank(field)
       : null,
   (field, _label, profile) => (mentions(field, EEO_PATTERN) ? eeoAnswer(field, profile) : null),
   (field, label, profile) =>
@@ -984,7 +1387,11 @@ const RULES: readonly Rule[] = [
     return willing === null ? DRAFT : (yesNoAnswer(field, willing) ?? DRAFT);
   },
   (field, label, profile) =>
-    /\bnotice period\b/.test(label) && profile.noticePeriod.trim().length > 0
+    (/\bnotice period\b/.test(label) ||
+      /^(availability|earliest start date|when can you start(?: a new role)?|available start date)$/.test(
+        label,
+      )) &&
+    (profile.noticePeriod ?? "").trim().length > 0
       ? textAnswer(field, profile.noticePeriod)
       : null,
 ];

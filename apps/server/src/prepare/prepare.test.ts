@@ -331,11 +331,14 @@ describe("Prepare", () => {
       value: { kind: "choice", optionIds: ["32770984004"] },
       origin: "profile",
     });
-    // Choice answers the model drafted name one of the field's option ids.
     const years = fields.get("question_10174615004");
     expect(years?.answer).toMatchObject({
+      origin: "profile",
+      value: { kind: "choice", optionIds: ["32770959004"] },
+    });
+    expect(fields.get("question_10174611004")?.answer).toMatchObject({
       origin: "ai",
-      value: { kind: "choice", optionIds: ["32770960004"] },
+      value: { kind: "text", text: "Drafted from the resume." },
     });
     expect(
       prepared.fields.filter((row) => row.field.required && row.answer.status === "unresolved"),
@@ -383,7 +386,7 @@ describe("Prepare", () => {
     const unresolved = await harness.settled(automatic.applicationId);
     expect(unresolved.application.needsInputReason).toBe("unresolved_fields");
     expect(
-      unresolved.fields.find((row) => row.field.key === "question_10174618004")?.answer.status,
+      unresolved.fields.find((row) => row.field.key === "question_10174611004")?.answer.status,
     ).toBe("unresolved");
   });
 

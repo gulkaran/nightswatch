@@ -48,9 +48,14 @@ export function valueFromLabels(field: FormField, shown: readonly string[]): Ans
   const normalized = shown.map(normalizeLabel);
   if (field.kind === "boolean") {
     const [only] = normalized;
-    return normalized.length === 1 && (only === YES || only === NO)
-      ? { kind: "boolean", value: only === YES }
-      : null;
+    if (normalized.length !== 1 || !only) return null;
+    if (only === YES || only.startsWith(`${YES} `) || only === "true") {
+      return { kind: "boolean", value: true };
+    }
+    if (only === NO || only.startsWith(`${NO} `) || only === "false") {
+      return { kind: "boolean", value: false };
+    }
+    return null;
   }
   if (field.kind !== "single_choice" && field.kind !== "multi_choice") {
     return null;

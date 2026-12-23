@@ -10,6 +10,7 @@ import {
   useMarkSubmitted,
   useSubmitApplication,
   useSubmitVerificationCode,
+  useUnsubmitApplication,
 } from "@/lib/submit";
 import type { ActiveApplicationSection } from "@/routes/ApplicationLayout";
 import {
@@ -36,6 +37,7 @@ import {
   Lock,
   Mail,
   MessageSquareText,
+  RotateCcw,
   Send,
   Sparkles,
   XCircle,
@@ -237,6 +239,50 @@ function MarkSubmittedRow({ applicationId }: { applicationId: string }) {
           size="sm"
           disabled={mutation.isPending}
           onClick={() => mutation.mutate(applicationId)}
+        >
+          Confirm
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={mutation.isPending}
+          onClick={() => setConfirming(false)}
+        >
+          Cancel
+        </Button>
+      </div>
+      {mutation.isError && (
+        <p role="alert" className="text-error-foreground">
+          {mutation.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function UnsubmitRow({ applicationId }: { applicationId: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const mutation = useUnsubmitApplication();
+  if (!confirming) {
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-foreground/90 hover:bg-accent/60"
+      >
+        <RotateCcw className="h-4 w-4 text-icon-muted" aria-hidden="true" />
+        Mark as not submitted
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-2 px-4 py-2">
+      <p>Move back to Needs Your Input so you can edit or autofill it again?</p>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={mutation.isPending}
+          onClick={() => mutation.mutate(applicationId, { onSuccess: () => setConfirming(false) })}
         >
           Confirm
         </Button>
@@ -513,6 +559,9 @@ export function FloatingContextCard({
           <SubmitRow detail={detail} />
           {detail.application.status === "needs_input" && (
             <MarkSubmittedRow key={detail.application.id} applicationId={detail.application.id} />
+          )}
+          {detail.application.status === "submitted" && (
+            <UnsubmitRow key={detail.application.id} applicationId={detail.application.id} />
           )}
 
           {detail.application.submittedAt && (
