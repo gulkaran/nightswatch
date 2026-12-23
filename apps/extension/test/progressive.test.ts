@@ -505,3 +505,46 @@ it("skips AI drafting and overlays for pre-populated fields and never overlays s
     }),
   );
 });
+
+it("overwrites truncated Workday roleDescription text with a deterministic profile answer without AI drafting or crow badge", async () => {
+  const fullBullets =
+    "- Engineered payment form checkout and retry state machine.\n- Reduced failed checkouts by 35%.";
+  document.body.innerHTML = `<div data-automation-id="applyFlowMyExpPage">
+    <div data-automation-id="formField-roleDescription" data-fkit-id="workExperience-11--roleDescription">
+      <label for="workExperience-11--roleDescription">Role Description</label>
+      <textarea id="workExperience-11--roleDescription">Engineered payment form</textarea>
+    </div>
+  </div>`;
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") {
+      return {
+        fields: event.fields.map((field) => ({
+          field,
+          answer:
+            field.key === "workExperience-11--roleDescription"
+              ? answer(fullBullets, "profile")
+              : UNRESOLVED_ANSWER,
+        })),
+        pendingAiKeys: [],
+      };
+    }
+  });
+
+  const result = await send({
+    kind: "frame.fill",
+    job: { ...job, source: "workday" },
+    files: {},
+  });
+  animate(0);
+
+  expect(input("workExperience-11--roleDescription").value).toBe(fullBullets);
+  expect(result.pending).toBe(0);
+  expect(
+    result.report?.fields.find(({ field }) => field.key === "workExperience-11--roleDescription"),
+  ).toMatchObject({
+    status: "verified",
+    observed: { kind: "text", text: fullBullets },
+  });
+  expect(requests).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "frame.draft" }));
+  expect(document.querySelector("nightswatch-field-overlays")).toBeNull();
+});

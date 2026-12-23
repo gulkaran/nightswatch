@@ -297,6 +297,254 @@ describe("planProfileAnswer for a residence question", () => {
     expect(planFor(searchField("home_address", "Home address"), "Toronto, ON")).toEqual(unresolved);
     expect(planFor(searchField("where_empty", "Where are you located?"), "")).toEqual(unresolved);
   });
+
+  describe("posting-country residence and relocation questions", () => {
+    const label =
+      "Are you located in or willing to relocate to the country for which you are applying?";
+    const unresolved = {
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    };
+    const tailscaleStatic = staticChoiceField("question_9375958005", label, [
+      ["25501183005", "Yes, I live in the country for which I am applying."],
+      ["25501184005", "No, but I am willing to relocate."],
+      ["25501185005", "No, and I am not willing to relocate."],
+    ]);
+    const canadaPosting = { location: "Remote (Canada)" };
+    const canadian = profileWith({ location: "Toronto, ON", willingToRelocate: "unknown" });
+    const usWilling = profileWith({ location: "San Francisco, CA", willingToRelocate: "yes" });
+    const usUnwilling = profileWith({ location: "San Francisco, CA", willingToRelocate: "no" });
+    const usUnknown = profileWith({ location: "San Francisco, CA", willingToRelocate: "unknown" });
+
+    it("never emits a country name in search mode", () => {
+      const tailscaleSearch: FormField = {
+        key: "question_9375958005",
+        label,
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      };
+
+      expect(
+        planProfileAnswer(
+          tailscaleSearch,
+          profileWith({ location: "Toronto, ON", willingToRelocate: "no" }),
+          canadaPosting,
+        ),
+      ).toEqual(unresolved);
+      expect(planProfileAnswer(tailscaleSearch, usWilling, canadaPosting)).toEqual(unresolved);
+    });
+
+    it("selects the matching Tailscale 3-way residence or relocation option", () => {
+      expect(planProfileAnswer(tailscaleStatic, canadian, canadaPosting)).toEqual({
+        kind: "decided",
+        answer: {
+          status: "ready",
+          value: { kind: "choice", optionIds: ["25501183005"] },
+          origin: "profile",
+        },
+      });
+      expect(planProfileAnswer(tailscaleStatic, usWilling, canadaPosting)).toEqual({
+        kind: "decided",
+        answer: {
+          status: "ready",
+          value: { kind: "choice", optionIds: ["25501184005"] },
+          origin: "profile",
+        },
+      });
+      expect(planProfileAnswer(tailscaleStatic, usUnwilling, canadaPosting)).toEqual({
+        kind: "decided",
+        answer: {
+          status: "ready",
+          value: { kind: "choice", optionIds: ["25501185005"] },
+          origin: "profile",
+        },
+      });
+      expect(planProfileAnswer(tailscaleStatic, usUnknown, canadaPosting)).toEqual(unresolved);
+    });
+
+    it("uses posting location unless the question refers to a prior selected country", () => {
+      expect(
+        planProfileAnswer(tailscaleStatic, usUnwilling, {
+          location: "Remote (Canada)",
+          priorCountries: [
+            {
+              region: "US",
+              displayName: "United States",
+              names: ["us", "united states"],
+              demonyms: ["american"],
+            },
+          ],
+        }),
+      ).toEqual({
+        kind: "decided",
+        answer: {
+          status: "ready",
+          value: { kind: "choice", optionIds: ["25501185005"] },
+          origin: "profile",
+        },
+      });
+
+      const selectedAbove = staticChoiceField(
+        "selected_above_relocate",
+        "Are you located in or willing to relocate to the country you selected above?",
+        [
+          ["25501183005", "Yes, I live in the country for which I am applying."],
+          ["25501184005", "No, but I am willing to relocate."],
+          ["25501185005", "No, and I am not willing to relocate."],
+        ],
+      );
+      expect(
+        planProfileAnswer(selectedAbove, usWilling, {
+          location: "Remote",
+          priorCountries: [
+            {
+              region: "CA",
+              displayName: "Canada",
+              names: ["canada", "ca"],
+              demonyms: ["canadian"],
+            },
+          ],
+        }),
+      ).toEqual({
+        kind: "decided",
+        answer: {
+          status: "ready",
+          value: { kind: "choice", optionIds: ["25501184005"] },
+          origin: "profile",
+        },
+      });
+    });
+
+    it("stays unresolved when the posting lists no single country", () => {
+      expect(planProfileAnswer(tailscaleStatic, canadian, { location: "Remote" })).toEqual(
+        unresolved,
+      );
+      expect(
+        planProfileAnswer(tailscaleStatic, canadian, {
+          location: "San Francisco, CA; Toronto, ON",
+        }),
+      ).toEqual(unresolved);
+    });
+
+    it("resolves alternative 3-way, 2-way, and boolean relocation controls", () => {
+      const altThreeWay = staticChoiceField("alt_relocate", label, [
+        ["live", "Yes, I live there"],
+        ["relocate", "Yes, I am willing to relocate"],
+        ["no", "No"],
+      ]);
+      const twoWay = staticChoiceField("two_way_relocate", label, [
+        ["y", "Yes"],
+        ["n", "No"],
+      ]);
+      const boolField: FormField = {
+        key: "bool_relocate",
+        label,
+        kind: "boolean",
+        required: true,
+        source: "api",
+        options: null,
+      };
+
+      expect(planProfileAnswer(altThreeWay, canadian, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "choice", optionIds: ["live"] } },
+      });
+      expect(planProfileAnswer(altThreeWay, usWilling, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "choice", optionIds: ["relocate"] } },
+      });
+      expect(planProfileAnswer(altThreeWay, usUnwilling, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "choice", optionIds: ["no"] } },
+      });
+      expect(planProfileAnswer(altThreeWay, usUnknown, canadaPosting)).toEqual(unresolved);
+
+      expect(planProfileAnswer(twoWay, canadian, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "choice", optionIds: ["y"] } },
+      });
+      expect(planProfileAnswer(twoWay, usWilling, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "choice", optionIds: ["y"] } },
+      });
+      expect(planProfileAnswer(twoWay, usUnwilling, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "choice", optionIds: ["n"] } },
+      });
+      expect(planProfileAnswer(twoWay, usUnknown, canadaPosting)).toEqual(unresolved);
+
+      expect(planProfileAnswer(boolField, canadian, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "boolean", value: true } },
+      });
+      expect(planProfileAnswer(boolField, usWilling, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "boolean", value: true } },
+      });
+      expect(planProfileAnswer(boolField, usUnwilling, canadaPosting)).toMatchObject({
+        answer: { status: "ready", value: { kind: "boolean", value: false } },
+      });
+      expect(planProfileAnswer(boolField, usUnknown, canadaPosting)).toEqual(unresolved);
+    });
+  });
+
+  it("keeps polar non-country text questions unresolved and answers non-relocation posting-country residence questions safely", () => {
+    const unresolved = {
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    };
+    const nycText: FormField = {
+      key: "nyc_reloc",
+      label: "Are you based in NYC or open to relocation?",
+      kind: "text",
+      required: true,
+      source: "api",
+      options: null,
+    };
+    expect(planFor(nycText, "Toronto, ON")).toEqual(unresolved);
+
+    const postingCountryLabel =
+      "Do you currently reside in the country where this position is located?";
+    const postingCountryStatic = staticChoiceField("reside_posting_country", postingCountryLabel, [
+      ["y", "Yes"],
+      ["n", "No"],
+    ]);
+    const postingCountrySearch: FormField = {
+      key: "reside_posting_country_search",
+      label: postingCountryLabel,
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const postingCountryText: FormField = {
+      key: "reside_posting_country_text",
+      label: postingCountryLabel,
+      kind: "text",
+      required: true,
+      source: "page",
+      options: null,
+    };
+
+    expect(
+      planProfileAnswer(postingCountryStatic, profileWith({ location: "Toronto, ON" }), {
+        location: "Remote (Canada)",
+      }),
+    ).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["y"] }, origin: "profile" },
+    });
+    expect(
+      planProfileAnswer(postingCountryStatic, profileWith({ location: "San Francisco, CA" }), {
+        location: "Remote (Canada)",
+      }),
+    ).toMatchObject({
+      answer: { status: "ready", value: { kind: "choice", optionIds: ["n"] }, origin: "profile" },
+    });
+    expect(
+      planProfileAnswer(postingCountrySearch, profileWith({ location: "Toronto, ON" }), {
+        location: "Remote (Canada)",
+      }),
+    ).toEqual(unresolved);
+    expect(
+      planProfileAnswer(postingCountryText, profileWith({ location: "Toronto, ON" }), {
+        location: "Remote (Canada)",
+      }),
+    ).toEqual(unresolved);
+  });
 });
 
 describe("planProfileAnswer for passport and government ID fields", () => {
@@ -1753,6 +2001,133 @@ describe("Workday deterministic profile rules", () => {
     ).toMatchObject({
       kind: "decided",
       answer: { origin: "profile", value: { kind: "date", iso: "2025-09-01" } },
+    });
+  });
+
+  it("formats Workday workExperience roleDescription bullets per role index and falls through on out-of-range or empty bullets", () => {
+    const richResume = {
+      ...resumeDoc,
+      experience: [
+        {
+          id: "exp-1",
+          company: "Shopify",
+          location: "Toronto, ON",
+          roles: [
+            {
+              id: "role-1",
+              title: "Software Engineer II",
+              dates: "Sep 2025 - Nov 2026",
+              bullets: [
+                { id: "b1", text: "Built **distributed** checkout APIs in **Go**." },
+                { id: "b2", text: "- Cut p99 latency by **42%** across 50M requests/day." },
+                { id: "b3", text: "   " },
+              ],
+            },
+            {
+              id: "role-2",
+              title: "Software Engineering Intern",
+              dates: "May 2025 - Sep 2025",
+              bullets: [
+                { id: "b4", text: "• Engineered payment form validation in **TypeScript**." },
+                { id: "b5", text: "Shipped automated release pipelines." },
+              ],
+            },
+            {
+              id: "role-3",
+              title: "Teaching Assistant",
+              dates: "Jan 2024 - Apr 2024",
+              bullets: [],
+            },
+          ],
+        },
+      ],
+    };
+    const roleDesc1: FormField = {
+      key: "workExperience-11--roleDescription",
+      label: "Role Description",
+      kind: "textarea",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    const roleDesc2: FormField = {
+      key: "workExperience-12--roleDescription",
+      label: "Role Description",
+      kind: "textarea",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    const roleDesc3: FormField = {
+      key: "workExperience-13--roleDescription",
+      label: "Role Description",
+      kind: "textarea",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    const roleDesc4: FormField = {
+      key: "workExperience-14--roleDescription",
+      label: "Role Description",
+      kind: "textarea",
+      required: false,
+      source: "page",
+      options: null,
+    };
+
+    expect(
+      planProfileAnswer(roleDesc1, workdayProfile, { resumeDoc: richResume, experienceIndex: 0 }),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "text",
+          text: "- Built distributed checkout APIs in Go.\n- Cut p99 latency by 42% across 50M requests/day.",
+        },
+      },
+    });
+    expect(
+      planProfileAnswer(roleDesc2, workdayProfile, { resumeDoc: richResume, experienceIndex: 1 }),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "text",
+          text: "• Engineered payment form validation in TypeScript.\n- Shipped automated release pipelines.",
+        },
+      },
+    });
+    expect(
+      planProfileAnswer(roleDesc3, workdayProfile, { resumeDoc: richResume, experienceIndex: 2 }),
+    ).toEqual({ kind: "draft" });
+    expect(
+      planProfileAnswer(roleDesc4, workdayProfile, { resumeDoc: richResume, experienceIndex: 3 }),
+    ).toEqual({ kind: "draft" });
+  });
+
+  it("fills Position Description textareas from the first resume role", () => {
+    const positionDesc: FormField = {
+      key: "position_description",
+      label: "Position Description",
+      kind: "textarea",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(positionDesc, workdayProfile, { resumeDoc })).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "text",
+          text: "- Built APIs.",
+        },
+      },
     });
   });
 });
