@@ -211,6 +211,15 @@ function loadExtensionResume(
   return { resume: null, resumeSource: null };
 }
 
+function experienceLogos(db: AppDatabase, resume: ResumeDocument | null): Record<string, string> {
+  const logos: Record<string, string> = {};
+  for (const { company } of resume?.experience ?? []) {
+    const path = extensionLogoUrl(db, company, null);
+    if (path) logos[company] = path;
+  }
+  return logos;
+}
+
 export function loadExtensionProfileSnapshot(db: AppDatabase): ExtensionProfileSnapshot {
   const profile = getCandidateProfile(db);
   const { resume, resumeSource } = loadExtensionResume(db);
@@ -218,6 +227,7 @@ export function loadExtensionProfileSnapshot(db: AppDatabase): ExtensionProfileS
     profile: profile ? ExtensionProfileSchema.parse(profile) : null,
     resume,
     resumeSource,
+    companyLogos: experienceLogos(db, resume),
   });
 }
 
@@ -245,6 +255,7 @@ export function matchTab(
       profile: profile ? ExtensionProfileSchema.parse(profile) : null,
       resume,
       resumeSource,
+      companyLogos: experienceLogos(db, resume),
     });
   }
   return MatchTabResponseSchema.parse({

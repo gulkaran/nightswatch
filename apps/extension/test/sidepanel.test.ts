@@ -156,8 +156,19 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
       observe() {}
     },
   );
-  vi.stubGlobal("fetch", async (url: string) =>
-    url.endsWith("/status")
+  const logoFetches: string[] = [];
+  const createObjectURL = vi.fn(() => "blob:shopify");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+  vi.stubGlobal("fetch", async (url: string) => {
+    const { pathname } = new URL(url);
+    if (pathname.startsWith("/api/extension/logos/")) {
+      logoFetches.push(pathname);
+      return pathname.endsWith("/shopify.com")
+        ? new Response("logo", { headers: { "Content-Type": "image/png" } })
+        : Response.json({ error: "Logo not found" }, { status: 404 });
+    }
+    return pathname.endsWith("/status")
       ? Response.json({
           extension: {
             id: "ext",
@@ -196,10 +207,23 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
             github: "https://github.com/alex",
             twitter: "",
             website: "https://alex.dev",
+            address: {
+              line1: "123 Example Street",
+              line2: "Unit 4",
+              city: "Kleinburg",
+              region: "Ontario",
+              postalCode: "L4H 4W1",
+              country: "Canada",
+              county: "",
+            },
             skills: ["SQL", "TypeScript"],
             education: [],
           },
           resumeSource: "tailored",
+          companyLogos: {
+            "ByteKode Hackathon": "/api/extension/logos/bytekodehackathon.com?v=hunter",
+            Shopify: "/api/extension/logos/shopify.com?v=hunter",
+          },
           resume: {
             header: {
               name: "Alex Rivera",
@@ -223,6 +247,15 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
                   },
                 ],
               },
+              {
+                id: "exp-2",
+                company: "Shopify",
+                location: "",
+                roles: [
+                  { id: "role-2", title: "Engineer II", dates: "2025", bullets: [] },
+                  { id: "role-3", title: "Engineer I", dates: "2024", bullets: [] },
+                ],
+              },
             ],
             projects: [
               {
@@ -236,8 +269,8 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
             education: [],
             skills: [{ id: "sk-1", category: "Tech", items: ["TypeScript", "Docker"] }],
           },
-        }),
-  );
+        });
+  });
 
   await import("../src/sidepanel.js");
   await vi.advanceTimersByTimeAsync(1);
@@ -255,6 +288,34 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
   );
   expect(cardOrder).toEqual(["Contact", "Experience", "Projects", "Links", "Skills"]);
 
+  const addressLines = [...document.querySelectorAll(".contact-address .token-line")];
+  expect(addressLines.map((line) => line.textContent)).toEqual([
+    "123 Example Street, Unit 4",
+    "Kleinburg, Ontario L4H 4W1, Canada",
+  ]);
+
+  const avatars = () =>
+    [...document.querySelectorAll(".profile-card .avatar")].map((avatar) => ({
+      card: avatar.closest("section")?.getAttribute("aria-label"),
+      initial: avatar.textContent,
+      logo: avatar.querySelector("img")?.getAttribute("src") ?? null,
+    }));
+  const expectedAvatars = [
+    { card: "Experience", initial: "B", logo: null },
+    { card: "Experience", initial: "S", logo: "blob:shopify" },
+    { card: "Experience", initial: "S", logo: "blob:shopify" },
+  ];
+  await vi.waitFor(() => expect(avatars()).toEqual(expectedAvatars));
+  document.querySelector<HTMLButtonElement>('button[role="tab"]:nth-child(1)')?.click();
+  document.querySelector<HTMLButtonElement>('button[role="tab"]:nth-child(2)')?.click();
+  expect(avatars()).toEqual(expectedAvatars);
+  expect(logoFetches).toEqual([
+    "/api/extension/logos/bytekodehackathon.com",
+    "/api/extension/logos/shopify.com",
+  ]);
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+  expect(revokeObjectURL).not.toHaveBeenCalled();
+
   const clickByAria = (label: string) => {
     const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     expect(button, `Expected button "${label}"`).toBeTruthy();
@@ -264,6 +325,16 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
   clickByAria("Copy first name: Alex");
   clickByAria("Copy last name: Rivera");
   clickByAria("Copy email: alex@example.com");
+  for (const part of [
+    "address line 1: 123 Example Street",
+    "address line 2: Unit 4",
+    "city: Kleinburg",
+    "state or province: Ontario",
+    "postal code: L4H 4W1",
+    "country: Canada",
+  ]) {
+    clickByAria(`Copy ${part}`);
+  }
   clickByAria("Copy LinkedIn: https://linkedin.com/in/alex");
   clickByAria("Copy job title");
   clickByAria("Copy location");
@@ -276,6 +347,12 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
     "Alex",
     "Rivera",
     "alex@example.com",
+    "123 Example Street",
+    "Unit 4",
+    "Kleinburg",
+    "Ontario",
+    "L4H 4W1",
+    "Canada",
     "https://linkedin.com/in/alex",
     "Software Developer & Organizer",
     "Toronto, ON, Canada",

@@ -1120,6 +1120,9 @@ describe("extension engine API", () => {
     expect(snapshot.profile?.fullName).toBe("Alex Rivera");
     expect(snapshot.resumeSource).toBe("base");
     expect(snapshot.resume?.header.name).toBe("Alex Rivera");
+    const employers = snapshot.resume?.experience.map(({ company }) => company) ?? [];
+    expect(employers.length).toBeGreaterThan(0);
+    expect(Object.keys(snapshot.companyLogos).sort()).toEqual([...new Set(employers)].sort());
 
     const tailoredResume = {
       header: {
@@ -1133,7 +1136,7 @@ describe("extension engine API", () => {
       experience: [
         {
           id: "exp-1",
-          company: "Tailored Corp",
+          company: "Shopify",
           location: "San Francisco, CA",
           roles: [
             {
@@ -1141,6 +1144,19 @@ describe("extension engine API", () => {
               title: "Staff Frontend Engineer",
               dates: "Jan 2023 - Present",
               bullets: [{ id: "b1", text: "Built **fast** financial dashboards." }],
+            },
+          ],
+        },
+        {
+          id: "exp-2",
+          company: "???",
+          location: "",
+          roles: [
+            {
+              id: "role-2",
+              title: "Engineer",
+              dates: "2022",
+              bullets: [{ id: "b2", text: "Shipped." }],
             },
           ],
         },
@@ -1159,7 +1175,10 @@ describe("extension engine API", () => {
     expect(matched.match).toBe("prepared");
     if (matched.match === "prepared") {
       expect(matched.resumeSource).toBe("tailored");
-      expect(matched.resume?.experience[0]?.company).toBe("Tailored Corp");
+      expect(matched.resume?.experience[0]?.company).toBe("Shopify");
+      expect(matched.companyLogos).toEqual({
+        Shopify: "/api/extension/logos/shopify.com?v=hunter",
+      });
     }
   });
 

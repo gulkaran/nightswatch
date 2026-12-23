@@ -11,13 +11,15 @@ let key = "";
 const host = document.createElement("nightswatch-panel");
 const root = host.attachShadow({ mode: "closed" });
 const space = new CSSStyleSheet();
-space.replaceSync(
-  `@media (min-width: 1120px) { html { margin-right: ${PANEL_WIDTH_PX}px !important; } }`,
-);
+space.replaceSync(`
+  html { scrollbar-width: none !important; }
+  @media (min-width: 1120px) { html { margin-right: ${PANEL_WIDTH_PX}px !important; } }
+`);
 const style = document.createElement("style");
 style.textContent = `
   :host {
     all: initial;
+    color-scheme: light dark;
     box-sizing: border-box;
     display: block;
     position: fixed;
@@ -30,6 +32,7 @@ style.textContent = `
     height: 100dvh;
     overflow: hidden;
     border-left: 1px solid #80808033;
+    background: light-dark(#ffffff, #18181b);
     box-shadow: -4px 0 24px #00000024;
   }
   iframe {

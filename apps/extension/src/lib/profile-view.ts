@@ -245,30 +245,62 @@ function splitName(fullName: string): { first: string; last: string } {
   return { first: parts[0] ?? "", last: parts.slice(1).join(" ") };
 }
 
+interface LinePart {
+  token: HTMLElement;
+  /** Punctuation kept tight against the token when another part follows. */
+  after?: string;
+}
+
+/** Copy tokens that read as one line of text, with punctuation attached to the token before it. */
+function tokenLine(...parts: (LinePart | "" | false)[]): HTMLElement {
+  const shown = parts.filter((part) => part !== "" && part !== false);
+  return h(
+    "div",
+    { class: "token-line" },
+    ...shown.flatMap(({ token, after }, index) =>
+      index === shown.length - 1
+        ? [token]
+        : [h("span", { class: "token-line__part" }, token, after), " "],
+    ),
+  );
+}
+
 function renderDateParts(dates: string): HTMLElement | null {
   const trimmed = dates.trim();
   if (!trimmed) return null;
   const parsed = parseResumeDateRange(trimmed);
+  const dateToken = (value: string, ariaLabel: string) =>
+    copyButton(value, { className: "copy-token copy-token--muted", ariaLabel });
   if (!parsed.start || !parsed.end) {
-    return h(
-      "div",
-      { class: "entry__dates" },
-      copyButton(trimmed, { className: "copy-token copy-token--muted", ariaLabel: "dates" }),
-    );
+    return tokenLine({ token: dateToken(trimmed, "dates") });
   }
-  return h(
-    "div",
-    { class: "entry__dates" },
-    copyButton(parsed.start, {
-      className: "copy-token copy-token--muted",
-      ariaLabel: "start date",
-    }),
-    h("span", { class: "entry__sep", "aria-hidden": "true" }, "–"),
-    copyButton(parsed.end, {
-      className: "copy-token copy-token--muted",
-      ariaLabel: "end date",
-    }),
+  return tokenLine(
+    { token: dateToken(parsed.start, "start date"), after: " –" },
+    { token: dateToken(parsed.end, "end date") },
   );
+}
+
+function renderAddress(address: ExtensionProfile["address"]): HTMLElement | null {
+  if (!address) return null;
+  const part = (value: string, ariaLabel: string, after = ",") =>
+    value && {
+      token: copyButton(value, {
+        className: "copy-token copy-token--contact",
+        ariaLabel: `${ariaLabel}: ${value}`,
+      }),
+      after,
+    };
+  const lines = [
+    [part(address.line1, "address line 1"), part(address.line2, "address line 2")],
+    [
+      part(address.city, "city"),
+      part(address.region, "state or province", address.postalCode ? "" : ","),
+      part(address.postalCode, "postal code"),
+      part(address.country, "country"),
+    ],
+  ].filter((line) => line.some(Boolean));
+  if (lines.length === 0) return null;
+  return h("div", { class: "contact-address" }, ...lines.map((line) => tokenLine(...line)));
 }
 
 function renderContactCard(
@@ -280,32 +312,19 @@ function renderContactCard(
   const email = profile?.email?.trim() || resume?.header.email?.trim() || "";
   const phone = profile?.phone?.trim() || resume?.header.phone?.trim() || "";
   const location = profile?.location?.trim() || "";
-  const address = profile?.address;
-  const addressParts: Array<{ ariaLabel: string; value: string }> = [
-    ...(address?.line1 ? [{ ariaLabel: "address line 1", value: address.line1 }] : []),
-    ...(address?.line2 ? [{ ariaLabel: "address line 2", value: address.line2 }] : []),
-    ...(address?.city ? [{ ariaLabel: "city", value: address.city }] : []),
-    ...(address?.region ? [{ ariaLabel: "state or province", value: address.region }] : []),
-    ...(address?.postalCode ? [{ ariaLabel: "postal code", value: address.postalCode }] : []),
-    ...(address?.country ? [{ ariaLabel: "country", value: address.country }] : []),
-  ];
+  const address = renderAddress(profile?.address);
 
   const rows: HTMLElement[] = [];
-  if (first || last) {
+  if (first) {
+    const nameToken = (value: string, ariaLabel: string) =>
+      copyButton(value, {
+        className: "copy-token copy-token--name",
+        ariaLabel: `${ariaLabel}: ${value}`,
+      });
     rows.push(
-      h(
-        "div",
-        { class: "contact-name" },
-        first &&
-          copyButton(first, {
-            className: "copy-token copy-token--name",
-            ariaLabel: `first name: ${first}`,
-          }),
-        last &&
-          copyButton(last, {
-            className: "copy-token copy-token--name",
-            ariaLabel: `last name: ${last}`,
-          }),
+      tokenLine(
+        { token: nameToken(first, "first name") },
+        last && { token: nameToken(last, "last name") },
       ),
     );
   }
@@ -348,23 +367,13 @@ function renderContactCard(
       ),
     );
   }
-  if (addressParts.length > 0) {
-    const tokens: (Node | string)[] = [];
-    addressParts.forEach((part, index) => {
-      if (index > 0) tokens.push(h("span", { class: "entry__sep", "aria-hidden": "true" }, ","));
-      tokens.push(
-        copyButton(part.value, {
-          className: "copy-token copy-token--muted",
-          ariaLabel: `${part.ariaLabel}: ${part.value}`,
-        }),
-      );
-    });
+  if (address) {
     rows.push(
       h(
         "div",
         { class: "contact-row contact-row--top" },
         lucideSvg("home", "contact-row__icon"),
-        h("div", { class: "contact-row__parts" }, ...tokens),
+        address,
       ),
     );
   }
@@ -430,11 +439,15 @@ function renderLinksCard(
   );
 }
 
-function renderExperienceCard(resume: ResumeDocument | null): HTMLElement | null {
+function renderExperienceCard(
+  resume: ResumeDocument | null,
+  companyAvatar: (company: string) => HTMLElement,
+): HTMLElement | null {
   if (!resume || resume.experience.length === 0) return null;
 
   const entries: HTMLElement[] = [];
   for (const exp of resume.experience) {
+    const location = exp.location.trim();
     for (const role of exp.roles) {
       const bullets = role.bullets
         .map((bullet) => stripResumeFormatting(bullet.text))
@@ -444,25 +457,35 @@ function renderExperienceCard(resume: ResumeDocument | null): HTMLElement | null
         h(
           "article",
           { class: "entry" },
-          copyButton(role.title, {
-            className: "copy-token copy-token--title",
-            ariaLabel: "job title",
-          }),
           h(
-            "div",
-            { class: "entry__sub" },
-            copyButton(exp.company, {
-              className: "copy-token copy-token--muted",
-              ariaLabel: "company",
-            }),
-            exp.location.trim() && h("span", { class: "entry__sep", "aria-hidden": "true" }, "·"),
-            exp.location.trim() &&
-              copyButton(exp.location.trim(), {
-                className: "copy-token copy-token--muted",
-                ariaLabel: "location",
+            "header",
+            { class: "entry__header" },
+            companyAvatar(exp.company),
+            h(
+              "div",
+              { class: "entry__heading" },
+              copyButton(role.title, {
+                className: "copy-token copy-token--title",
+                ariaLabel: "job title",
               }),
+              tokenLine(
+                {
+                  token: copyButton(exp.company, {
+                    className: "copy-token copy-token--company",
+                    ariaLabel: "company",
+                  }),
+                  after: " ·",
+                },
+                location && {
+                  token: copyButton(location, {
+                    className: "copy-token copy-token--muted",
+                    ariaLabel: "location",
+                  }),
+                },
+              ),
+              renderDateParts(role.dates),
+            ),
           ),
-          renderDateParts(role.dates),
           bullets.length > 0 &&
             h(
               "ul",
@@ -538,43 +561,37 @@ function renderEducationCard(
             ariaLabel: "school",
           }),
           (ed.degree || ed.field) &&
-            h(
-              "div",
-              { class: "entry__sub" },
-              ed.degree &&
-                copyButton(ed.degree, {
+            tokenLine(
+              ed.degree && {
+                token: copyButton(ed.degree, {
                   className: "copy-token copy-token--muted",
                   ariaLabel: "degree",
                 }),
-              ed.degree &&
-                ed.field &&
-                h("span", { class: "entry__sep", "aria-hidden": "true" }, "·"),
-              ed.field &&
-                copyButton(ed.field, {
+                after: " ·",
+              },
+              ed.field && {
+                token: copyButton(ed.field, {
                   className: "copy-token copy-token--muted",
                   ariaLabel: "field of study",
                 }),
+              },
             ),
           ed.location &&
-            h(
-              "div",
-              { class: "entry__sub" },
-              copyButton(ed.location, {
+            tokenLine({
+              token: copyButton(ed.location, {
                 className: "copy-token copy-token--muted",
                 ariaLabel: "education location",
               }),
-            ),
+            }),
           renderDateParts(ed.dates),
           ed.gpa &&
-            h(
-              "div",
-              { class: "entry__sub" },
-              copyButton(ed.gpa, {
+            tokenLine({
+              token: copyButton(ed.gpa, {
                 className: "copy-token copy-token--muted",
                 display: `GPA ${ed.gpa}`,
                 ariaLabel: "GPA",
               }),
-            ),
+            }),
         ),
       ),
     ),
@@ -604,23 +621,19 @@ function renderProjectsCard(resume: ResumeDocument | null): HTMLElement | null {
             ariaLabel: "project name",
           }),
           project.stack &&
-            h(
-              "div",
-              { class: "entry__sub" },
-              copyButton(project.stack, {
+            tokenLine({
+              token: copyButton(project.stack, {
                 className: "copy-token copy-token--muted",
                 ariaLabel: "project stack",
               }),
-            ),
+            }),
           project.link &&
-            h(
-              "div",
-              { class: "entry__sub" },
-              copyButton(project.link, {
+            tokenLine({
+              token: copyButton(project.link, {
                 className: "copy-token copy-token--link",
                 ariaLabel: "project link",
               }),
-            ),
+            }),
           bullets.length > 0 &&
             h(
               "ul",
@@ -694,6 +707,7 @@ function renderSkillsCard(
 export function renderProfileTab(input: {
   profile: ExtensionProfile | null;
   resume: ResumeDocument | null;
+  companyAvatar: (company: string) => HTMLElement;
   loading?: boolean;
   error?: string;
   onRetry?: () => void;
@@ -718,7 +732,7 @@ export function renderProfileTab(input: {
 
   const cards = [
     renderContactCard(input.profile, input.resume),
-    renderExperienceCard(input.resume),
+    renderExperienceCard(input.resume, input.companyAvatar),
     renderEducationCard(input.profile, input.resume),
     renderProjectsCard(input.resume),
     renderLinksCard(input.profile, input.resume),

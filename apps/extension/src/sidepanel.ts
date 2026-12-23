@@ -12,6 +12,7 @@ import {
   resumeFileName,
 } from "@nightswatch/shared";
 import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
+import { createCompanyLogos } from "./lib/company-logos.js";
 import {
   type ConnectionState,
   type StoredConnection,
@@ -63,6 +64,7 @@ interface PreparedView {
   application: ExtensionApplication;
   profile: ExtensionProfile | null;
   resume: ResumeDocument | null;
+  companyLogos: Record<string, string>;
   /** The tab's frames as the last read or fill found them. Null until the first read. */
   tab: TabForms | null;
   attempted: Set<string>;
@@ -77,6 +79,7 @@ interface SubmittedView {
   posting: MatchedPosting;
   profile: ExtensionProfile | null;
   resume: ResumeDocument | null;
+  companyLogos: Record<string, string>;
   unsubmitting?: boolean;
   error?: string;
 }
@@ -129,7 +132,17 @@ function setView(next: View): void {
     resumeCache = null;
   }
   view = next;
+  retainLogos();
   render();
+}
+
+function retainLogos(): void {
+  const paths = new Set(Object.values(profileSnapshot.data?.companyLogos ?? {}));
+  if ("posting" in view && view.posting.companyLogoUrl) paths.add(view.posting.companyLogoUrl);
+  if ("companyLogos" in view) {
+    for (const path of Object.values(view.companyLogos)) paths.add(path);
+  }
+  logos.retain(paths);
 }
 
 function prepared(): PreparedView | null {
@@ -151,6 +164,8 @@ function connection(): Connection {
   }
   return paired;
 }
+
+const logos = createCompanyLogos(async (path) => companyLogo(connection(), path));
 
 async function ensureProfileSnapshot(force = false): Promise<void> {
   if (!force && (profileSnapshot.status === "loading" || profileSnapshot.status === "loaded")) {
@@ -242,6 +257,9 @@ const reconnecting = h(
   { class: "notice notice--info", role: "status", hidden: true },
   "Reconnecting to Nightswatch…",
 );
+const chromeBar = h("div", { class: "chrome" });
+const main = h("main", { class: "main" }, reconnecting);
+root.replaceChildren(chromeBar, main);
 let failures = 0;
 let poll: ReturnType<typeof setTimeout>;
 let generation = 0;
@@ -344,6 +362,7 @@ async function rematch(): Promise<void> {
           posting: result.posting,
           profile: result.profile,
           resume: result.resume,
+          companyLogos: result.companyLogos,
         });
         return;
       }
@@ -354,6 +373,7 @@ async function rematch(): Promise<void> {
         application: result.application,
         profile: result.profile,
         resume: result.resume,
+        companyLogos: result.companyLogos,
         tab: same?.tab ?? null,
         attempted: same?.attempted ?? new Set(),
         busy: same?.busy ?? null,
@@ -478,6 +498,7 @@ async function markAsSubmitted(): Promise<void> {
         posting: current.posting,
         profile: current.profile,
         resume: current.resume,
+        companyLogos: current.companyLogos,
       });
     }
   } catch (error) {
@@ -575,41 +596,17 @@ function renderConnection(state: ConnectionState): HTMLElement {
   );
 }
 
-let logo: { path: string; image: HTMLImageElement } | null = null;
-
 function postingHeading(posting: MatchedPosting): HTMLElement {
-  const { company, companyLogoUrl: path, postedAt, salaryRange } = posting;
+  const { company, companyLogoUrl, postedAt, salaryRange } = posting;
   const location = formatLocationPill(posting.location, posting.remotePolicy);
   const age = postedAt ? formatRelativeTime(postedAt) : "";
-  if (path !== logo?.path) {
-    if (logo?.image.src.startsWith("blob:")) URL.revokeObjectURL(logo.image.src);
-    logo = null;
-    if (path) {
-      const image = h("img", {
-        alt: "",
-        hidden: true,
-        referrerpolicy: "no-referrer",
-        onload: () => {
-          image.hidden = false;
-        },
-      });
-      logo = { path, image };
-      void companyLogo(connection(), path)
-        .then((src) => {
-          image.src = src;
-        })
-        .catch(() => {
-          image.remove();
-        });
-    }
-  }
   return h(
     "div",
     { class: "posting" },
     h(
       "div",
       { class: "job" },
-      h("span", { class: "avatar" }, company.slice(0, 1).toUpperCase(), logo?.image),
+      logos.avatar(company, companyLogoUrl),
       h(
         "div",
         {},
@@ -877,15 +874,19 @@ function showTabs(): boolean {
 }
 
 function renderProfileBody(): HTMLElement {
+  const avatarFrom = (companyLogos: Record<string, string>) => (company: string) =>
+    logos.avatar(company, companyLogos[company], "avatar avatar--entry");
   if (view.kind === "prepared" || view.kind === "submitted") {
     return renderProfileTab({
       profile: view.profile,
       resume: view.resume,
+      companyAvatar: avatarFrom(view.companyLogos),
     });
   }
   return renderProfileTab({
     profile: profileSnapshot.data?.profile ?? null,
     resume: profileSnapshot.data?.resume ?? null,
+    companyAvatar: avatarFrom(profileSnapshot.data?.companyLogos ?? {}),
     loading: profileSnapshot.status === "loading" || profileSnapshot.status === "idle",
     error: profileSnapshot.status === "error" ? profileSnapshot.error : undefined,
     onRetry: () => void ensureProfileSnapshot(true),
@@ -934,8 +935,8 @@ function render(): void {
       }
     }
   })();
-  const top = h("div", { class: "chrome" }, header(), tabsVisible && renderTabs());
-  root.replaceChildren(top, h("main", { class: "main" }, reconnecting, body));
+  chromeBar.replaceChildren(header(), ...(tabsVisible ? [renderTabs()] : []));
+  main.replaceChildren(reconnecting, body);
 }
 
 // ---------------------------------------------------------------------------------------------

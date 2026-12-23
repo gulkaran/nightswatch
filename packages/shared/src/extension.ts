@@ -115,11 +115,15 @@ export type ExtensionProfile = z.infer<typeof ExtensionProfileSchema>;
 export const ExtensionResumeSourceSchema = z.enum(["tailored", "base"]);
 export type ExtensionResumeSource = z.infer<typeof ExtensionResumeSourceSchema>;
 
+/** Engine logo paths for the resume's employers, keyed by company name. */
+const CompanyLogosSchema = z.record(z.string(), z.string()).default({});
+
 /** Standalone profile + base resume payload for the extension's Profile tab on any page. */
 export const ExtensionProfileSnapshotSchema = z.object({
   profile: ExtensionProfileSchema.nullable(),
   resume: ResumeDocumentSchema.nullable(),
   resumeSource: ExtensionResumeSourceSchema.nullable(),
+  companyLogos: CompanyLogosSchema,
 });
 export type ExtensionProfileSnapshot = z.infer<typeof ExtensionProfileSnapshotSchema>;
 
@@ -136,6 +140,7 @@ export const MatchTabResponseSchema = z.discriminatedUnion("match", [
     profile: ExtensionProfileSchema.nullable(),
     resume: ResumeDocumentSchema.nullable().default(null),
     resumeSource: ExtensionResumeSourceSchema.nullable().default(null),
+    companyLogos: CompanyLogosSchema,
   }),
   z.object({
     match: z.literal("not_prepared"),
