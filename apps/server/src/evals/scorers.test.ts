@@ -82,7 +82,6 @@ describe("scoreTailoredResume", () => {
     expect(score.summaryMetrics.changedBullets).toBe(2);
     expect(score.summaryMetrics.unverifiedSkills).toBe(0);
     expect(score.summaryMetrics.inventedNumbers).toBe(0);
-    expect(score.summaryMetrics.slopHits).toBe(0);
   });
 
   it("fails when PDF layout violates page count, fill %, overlaps, or margins", () => {
@@ -187,12 +186,12 @@ describe("scoreTailoredResume", () => {
     expect(score.passed).toBe(false);
   });
 
-  it("detects unclosed markdown bold, raw LaTeX, slop buzzwords, and scores validation attempts", () => {
+  it("detects unclosed markdown bold, raw LaTeX, and scores validation attempts", () => {
     const messy = applyResumeOps(EVAL_BASE_RESUME, [
       {
         op: "update_bullet",
         bulletId: "b2",
-        text: "Leveraged crucial \\textbf{React} patterns to showcase **62% regression drop across **18 squads**.",
+        text: "Built \\textbf{React} patterns for **62% regression drop across **18 squads**.",
       },
     ]);
 
@@ -205,11 +204,33 @@ describe("scoreTailoredResume", () => {
     });
 
     expect(score.checks.find((c) => c.id === "markdown_latex_clean")?.passed).toBe(false);
-    expect(score.checks.find((c) => c.id === "no_ai_slop_buzzwords")?.passed).toBe(false);
-    expect(Number(score.summaryMetrics.slopHits)).toBeGreaterThanOrEqual(3);
     expect(score.checks.find((c) => c.id === "validation_attempts")?.score).toBe(25);
     expect(score.efficiency).toBe(25);
     expect(score.passed).toBe(false);
+  });
+
+  it("does not enforce the draft_answers banned buzzword list on tailored resume bullets", () => {
+    const tailored = applyResumeOps(EVAL_BASE_RESUME, [
+      {
+        op: "update_bullet",
+        bulletId: "b3",
+        text: "Drove checkout enhancements and leveraged SQLite local caching to cut p95 latency from **840ms to 190ms**.",
+      },
+    ]);
+
+    const score = scoreTailoredResume({
+      baseResume: EVAL_BASE_RESUME,
+      tailoredResume: tailored,
+      metrics: CLEAN_METRICS,
+      validationAttempts: 1,
+      targetKeywords: [{ keyword: "SQLite", importance: "required" }],
+      verifiedHardSkills: EVAL_EVIDENCE_BANK.verifiedHardSkills,
+    });
+
+    expect(score.passed).toBe(true);
+    expect(score.violations).toBe(0);
+    expect(score.checks.some((c) => c.id === "no_ai_slop_buzzwords")).toBe(false);
+    expect(score.summaryMetrics.slopHits).toBeUndefined();
   });
 
   it("ignores bold-only bullet edits when counting changedBullets and scoring bullet_edit_discipline", () => {
