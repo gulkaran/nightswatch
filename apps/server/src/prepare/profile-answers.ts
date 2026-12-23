@@ -219,7 +219,7 @@ const ADDRESS_PARTS: readonly [RegExp, keyof NonNullable<CandidateProfile["addre
     "postalCode",
   ],
   [
-    /^(?:state|province|region|state province|province state|state province region|province territory)$/,
+    /^(?:state|province|region|state (?:or )?province|province (?:or )?state|state province region|province (?:or )?territory)$/,
     "region",
   ],
   [/^county$/, "county"],
@@ -808,9 +808,12 @@ function phoneCountryCodeAnswer(field: FormField, profile: CandidateProfile): Pr
 function normalizeUrlCandidate(raw: string | undefined): string {
   const trimmed = (raw ?? "").trim();
   if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/.*)?$/i.test(trimmed)) return `https://${trimmed}`;
-  return trimmed;
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/.*)?$/i.test(trimmed)
+      ? `https://${trimmed}`
+      : trimmed;
+  return withScheme.replace(/^(https?:\/\/)linkedin\.com(?=\/|$)/i, "$1www.linkedin.com");
 }
 
 function canonicalLinkKey(url: string): string {
@@ -936,6 +939,91 @@ function yearsExperienceAnswer(field: FormField, profile: CandidateProfile): Pro
   return null;
 }
 
+const FIELD_OF_STUDY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "computer science": ["Computer and Information Science"],
+  "software engineering": ["Computer Software Engineering", "Computer and Information Science"],
+  "computer engineering": ["Computer Engineering"],
+};
+
+function stripFieldMinor(raw: string): string {
+  return raw
+    .replace(/\s*(?:,\s*|\(\s*|\s+with\s+(?:a\s+)?)minor\b.*$/i, "")
+    .replace(/\s*\(\s*concentration\b.*$/i, "")
+    .trim();
+}
+
+function fieldOfStudyAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
+  const raw = (profile.education?.[0]?.field ?? "").trim();
+  if (!raw) return DRAFT;
+  const primary = stripFieldMinor(raw) || raw;
+  const aliases = FIELD_OF_STUDY_ALIASES[normalizeLabel(primary)] ?? [];
+  const candidates = [...new Set([primary, ...aliases, raw])];
+  if (
+    (field.kind === "single_choice" || field.kind === "multi_choice") &&
+    field.options.mode === "search"
+  ) {
+    return fromProfile({ kind: "search_choice", query: primary, accept: candidates });
+  }
+  if (field.kind === "single_choice" || field.kind === "multi_choice") {
+    for (const candidate of candidates) {
+      const wanted = normalizeLabel(candidate);
+      const option = pickOption(field, (label) => label === wanted);
+      if (option) return fromProfile({ kind: "choice", optionIds: [option.id] });
+    }
+    return DRAFT;
+  }
+  return textAnswer(field, primary);
+}
+
+const MAX_PROFILE_SKILLS = 10;
+
+function skillsAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ProfilePlan | null {
+  if (field.kind !== "multi_choice" || field.options.mode !== "search") {
+    return null;
+  }
+  const seen = new Set<string>();
+  const skills: string[] = [];
+  for (const raw of [
+    ...(posting?.resumeDoc?.skills.flatMap((group) => group.items) ?? []),
+    ...(profile.skills ?? []),
+  ]) {
+    const cleaned = raw.trim();
+    const key = cleaned.toLowerCase();
+    if (!cleaned || seen.has(key)) continue;
+    seen.add(key);
+    skills.push(cleaned);
+    if (skills.length >= MAX_PROFILE_SKILLS) break;
+  }
+  const first = skills[0];
+  if (!first) return DRAFT;
+  return fromProfile({ kind: "search_choice", query: first, accept: skills });
+}
+
+const MONTH_INDEX: Readonly<Record<string, string>> = {
+  january: "01",
+  february: "02",
+  march: "03",
+  april: "04",
+  may: "05",
+  june: "06",
+  july: "07",
+  august: "08",
+  september: "09",
+  october: "10",
+  november: "11",
+  december: "12",
+};
+
+function monthYearIso(month: string | null, year: string | null): string | null {
+  if (!month || !year || !/^\d{4}$/.test(year)) return null;
+  const num = MONTH_INDEX[month.toLowerCase()];
+  return num ? `${year}-${num}-01` : null;
+}
+
 function companyNamesMatch(a: string, b: string): boolean {
   const stripSuffix = (value: string) =>
     normalizeLabel(value)
@@ -945,7 +1033,16 @@ function companyNamesMatch(a: string, b: string): boolean {
   const left = stripSuffix(a);
   const right = stripSuffix(b);
   if (!left || !right) return false;
-  return left === right || containsWord(left, right) || containsWord(right, left);
+  if (left === right || containsWord(left, right) || containsWord(right, left)) return true;
+  const leftCompact = left.replace(/\s+/g, "");
+  const rightCompact = right.replace(/\s+/g, "");
+  return (
+    leftCompact.length >= 4 &&
+    rightCompact.length >= 4 &&
+    (leftCompact === rightCompact ||
+      leftCompact.includes(rightCompact) ||
+      rightCompact.includes(leftCompact))
+  );
 }
 
 function previousEmployerAnswer(
@@ -967,9 +1064,12 @@ function previousEmployerAnswer(
     ) || /previousworker/i.test(field.key);
   if (!asksPriorWork) return null;
   const companyNormalized = normalizeLabel(company);
+  const companyCompact = companyNormalized.replace(/\s+/g, "");
+  const labelCompact = label.replace(/\s+/g, "");
   const refersToEmployer =
     /previousworker/i.test(field.key) ||
     containsWord(label, companyNormalized) ||
+    (companyCompact.length >= 4 && labelCompact.includes(companyCompact)) ||
     /\b(?:us|this\s+company|our\s+company|our\s+organization|any\s+subsidiar\w*|affiliate)\b/.test(
       label,
     );
@@ -992,6 +1092,7 @@ function previousEmployerAnswer(
               l,
             ),
           (l) => /\bno\b/.test(l) && !/\byes\b/.test(l),
+          (l) => /^(?:not applicable|n a|none(?: of the above)?)$/.test(l),
         ],
   );
   return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : null;
@@ -1109,6 +1210,7 @@ export interface PostingContext {
   priorCountries?: readonly Country[];
   resumeDoc?: ResumeDocument | null;
   usedLinks?: ReadonlySet<string>;
+  experienceIndex?: number;
 }
 
 function salaryMidpoint(input: string | null | undefined): number | null {
@@ -1294,9 +1396,11 @@ const RULES: readonly Rule[] = [
       : null,
   (field, label, profile) =>
     /^(discipline|major|field of study|area of study)$/.test(label)
-      ? profile.education?.[0]?.field
-        ? textAnswer(field, profile.education[0].field)
-        : DRAFT
+      ? fieldOfStudyAnswer(field, profile)
+      : null,
+  (field, label, profile, posting) =>
+    /^(?:type to add |add )?skills$/.test(label) || /\bskills\b/i.test(field.key)
+      ? skillsAnswer(field, profile, posting)
       : null,
   (field, label, profile, posting) => {
     if (!/^gpa$|^grade point average$/.test(label)) return null;
@@ -1304,15 +1408,19 @@ const RULES: readonly Rule[] = [
     return gpa ? textAnswer(field, gpa) : blankOrUnresolved(field);
   },
   (field, label, _profile, posting) => {
-    const exp = posting?.resumeDoc?.experience[0];
-    const role = exp?.roles[0];
-    if (!exp || !role) return null;
+    const roles =
+      posting?.resumeDoc?.experience.flatMap((exp) =>
+        exp.roles.map((role) => ({ company: exp.company, role })),
+      ) ?? [];
+    const entry = roles[posting?.experienceIndex ?? 0];
+    if (!entry) return null;
+    const { company, role } = entry;
     if (
       /^(?:(?:current|most recent|latest|previous|last|present)(?: or (?:most recent|previous|last))? )?(?:company|employer|organization)(?: name)?$|^who is your (?:current|most recent)(?: or previous)? employer$/.test(
         label,
       )
     ) {
-      return textAnswer(field, exp.company);
+      return textAnswer(field, company);
     }
     if (
       /^(?:(?:current|most recent|latest|previous|last|present)(?: or (?:most recent|previous|last))? )?(?:job )?title$|^what is your (?:current|most recent)(?: or previous)? (?:job )?title$/.test(
@@ -1322,6 +1430,15 @@ const RULES: readonly Rule[] = [
       return textAnswer(field, role.title);
     }
     const dates = parseResumeDateRange(role.dates);
+    if (field.kind === "date" && /workExperience-\d+--startDate/i.test(field.key)) {
+      const iso = monthYearIso(dates.startMonth, dates.startYear);
+      return iso ? fromProfile({ kind: "date", iso }) : null;
+    }
+    if (field.kind === "date" && /workExperience-\d+--endDate/i.test(field.key)) {
+      if (dates.current) return blankOrUnresolved(field);
+      const iso = monthYearIso(dates.endMonth, dates.endYear);
+      return iso ? fromProfile({ kind: "date", iso }) : null;
+    }
     if (/^start date month$/.test(label) && dates.startMonth) {
       return textAnswer(field, dates.startMonth);
     }

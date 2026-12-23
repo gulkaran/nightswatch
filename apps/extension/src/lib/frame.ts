@@ -194,6 +194,26 @@ function resumeField(doc: Document, job: FrameJob) {
 
 // A filename alone cannot distinguish two tailored PDFs for the same person.
 const uploads = new WeakMap<File | Element, string>();
+const uploadedSteps = new Map<string, { name: string; fieldKey: string }>();
+
+function rememberUpload(held: File | Element | null, job: FrameJob, fieldKey: string | undefined) {
+  if (held) uploads.set(held, job.applicationId);
+  const name = job.fileNames.tailored_resume;
+  if (name && fieldKey) {
+    uploadedSteps.set(job.applicationId, { name, fieldKey });
+  }
+}
+
+function isCarriedStepUpload(prior: File | Element, job: FrameJob, fieldKey: string): boolean {
+  if (!("textContent" in prior)) return false;
+  const recorded = uploadedSteps.get(job.applicationId);
+  return (
+    recorded !== undefined &&
+    recorded.fieldKey !== fieldKey &&
+    recorded.name === job.fileNames.tailored_resume &&
+    (prior.textContent ?? "").includes(recorded.name)
+  );
+}
 
 function heldResume(doc: Document, job: FrameJob) {
   if (!job.fileNames.tailored_resume) return null;
@@ -215,17 +235,21 @@ function verifyResume(
   if (!entry || entry.status === "missing") return;
   if (!prior) {
     if (uploaded && entry.status === "verified") {
-      const held = heldResume(doc, job);
-      if (held) uploads.set(held, job.applicationId);
+      rememberUpload(heldResume(doc, job), job, entry.field.key);
     }
     return;
   }
-  if (uploads.get(prior) !== job.applicationId) {
-    entry.observed = null;
-    entry.status = "mismatch";
-    entry.unverifiedFile = true;
-    entry.detail = "Remove the existing file to attach the tailored resume.";
+  if (uploads.get(prior) === job.applicationId) {
+    return;
   }
+  if (isCarriedStepUpload(prior, job, entry.field.key)) {
+    uploads.set(prior, job.applicationId);
+    return;
+  }
+  entry.observed = null;
+  entry.status = "mismatch";
+  entry.unverifiedFile = true;
+  entry.detail = "Remove the existing file to attach the tailored resume.";
 }
 
 /**
@@ -271,8 +295,7 @@ export async function attachInFrame(
     after &&
     answersMatch(RESUME, adapterFor(after.entry.page.widget, after.entry.field, env).read())
   ) {
-    const held = heldResume(doc, job);
-    if (held) uploads.set(held, job.applicationId);
+    rememberUpload(heldResume(doc, job), job, after.entry.field.key);
     flashVerified(target);
     return { kind: "verified" };
   }
@@ -304,8 +327,7 @@ export async function awaitUpload(doc: Document, job: FrameJob): Promise<boolean
       found &&
       answersMatch(RESUME, adapterFor(found.entry.page.widget, found.entry.field, env).read())
     ) {
-      const held = heldResume(doc, job);
-      if (held) uploads.set(held, job.applicationId);
+      rememberUpload(heldResume(doc, job), job, found.entry.field.key);
       flashVerified(visibleTarget(widgetAnchor(found.entry.page.widget)));
       return true;
     }

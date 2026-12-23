@@ -329,7 +329,8 @@ export function syncOverlays(
     if (
       field.source === "profile" ||
       (field.kind !== "text" && field.kind !== "textarea") ||
-      (widget.kind !== "text" && widget.kind !== "textarea")
+      (widget.kind !== "text" && widget.kind !== "textarea") ||
+      widget.input.getAttribute("role") === "spinbutton"
     )
       continue;
     const answer = answers.get(field.key);

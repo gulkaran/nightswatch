@@ -99,3 +99,96 @@ describe("reading a Workday step after drafting it", () => {
     );
   });
 });
+
+describe("Workday cross-step resume recognition", () => {
+  it("recognizes a resume uploaded on Autofill with Resume when rendered on My Experience for the same application", async () => {
+    const { JSDOM } = await import("jsdom");
+    const realFixture = path.join(
+      import.meta.dirname,
+      "../../../packages/form-driver/test/fixtures/workday-homedepot-apply.html",
+    );
+    const dom = new JSDOM(readFileSync(realFixture, "utf8"), {
+      url: "https://homedepot.wd5.myworkdayjobs.com/en-US/CareerDepot/job/GEORGIA/SWE_Req1/apply/autofillWithResume",
+      runScripts: "dangerously",
+    });
+    const doc = dom.window.document;
+    const win = dom.window;
+
+    class Transfer {
+      files: File[] = [];
+      items = { add: (file: File) => this.files.push(file) };
+    }
+    let currentFiles: File[] = [];
+    Object.assign(win, { DataTransfer: Transfer });
+    Object.defineProperty(win.HTMLInputElement.prototype, "files", {
+      configurable: true,
+      get: () => currentFiles,
+      set: (value: File[]) => {
+        currentFiles = value;
+      },
+    });
+    win.HTMLElement.prototype.scrollIntoView = () => {};
+
+    const resumeJob: FrameJob = {
+      applicationId: "app-wd-1",
+      source: "workday",
+      fields: [],
+      fileNames: { tailored_resume: "Ada-Lovelace-Resume.pdf" },
+    };
+    const pdf = {
+      tailored_resume: {
+        name: "Ada-Lovelace-Resume.pdf",
+        type: "application/pdf",
+        base64: Buffer.from("%PDF-1.4").toString("base64"),
+      },
+    };
+    const step1 = await fillFrame(doc, resumeJob, pdf, {
+      draft: async (gaps) =>
+        gaps
+          .filter((g) => g.kind === "file")
+          .map((g) => ({
+            key: g.key,
+            answer: {
+              status: "ready",
+              origin: "profile",
+              value: { kind: "file", asset: "tailored_resume" },
+            },
+          })),
+    });
+    expect(step1.reply.report?.fields.find((f) => f.field.key === "resumeUpload")?.status).toBe(
+      "verified",
+    );
+
+    doc.querySelector<HTMLElement>('[data-automation-id="pageFooterNextButton"]')?.click();
+    doc.querySelector<HTMLElement>('[data-automation-id="pageFooterNextButton"]')?.click();
+
+    const step3Job: FrameJob = {
+      ...step1.job,
+      fields: [
+        ...step1.job.fields,
+        {
+          field: {
+            key: "resumeAttachments--attachments",
+            label: "Resume/CV",
+            kind: "file",
+            required: true,
+            source: "page",
+            options: null,
+          },
+          answer: {
+            status: "ready",
+            origin: "profile",
+            value: { kind: "file", asset: "tailored_resume" },
+          },
+        },
+      ],
+    };
+    const readStep3 = readFrame(doc, step3Job);
+    expect(
+      readStep3.report?.fields.find((f) => f.field.key === "resumeAttachments--attachments"),
+    ).toMatchObject({
+      status: "verified",
+      observed: { kind: "file", asset: "tailored_resume" },
+    });
+  });
+});

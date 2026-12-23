@@ -458,3 +458,50 @@ it("keeps manually entered links while filling empty rows", async () => {
   expect(input("one").value).toBe("https://manual.example");
   expect(input("two").value).toBe("https://profile.example");
 });
+
+it("skips AI drafting and overlays for pre-populated fields and never overlays spinbuttons", async () => {
+  document.body.innerHTML = `<form id="application-form">
+    <div class="field"><label for="first_name">First Name*</label><input id="first_name" name="first_name"></div>
+    <div class="field"><label for="role_desc">Role Description</label><textarea id="role_desc" name="role_desc">Already parsed from resume.</textarea></div>
+    <div class="field"><label for="month_spin">Month</label><input id="month_spin" name="month_spin" role="spinbutton" value=""></div>
+    <div class="field"><label for="question_9">Why us?*</label><textarea id="question_9" name="question_9"></textarea></div>
+  </form>`;
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") {
+      return {
+        fields: event.fields.map((field) => ({
+          field,
+          answer: field.key === "first_name" ? answer("Ada", "profile") : UNRESOLVED_ANSWER,
+        })),
+        pendingAiKeys: event.fields
+          .filter((field) => field.key !== "first_name")
+          .map((field) => field.key),
+      };
+    }
+    if (event.kind === "frame.draft") {
+      return event.fields.map((field) => ({
+        key: field.key,
+        answer: answer("Drafted value"),
+      }));
+    }
+  });
+
+  const first = await send({ kind: "frame.fill", job, files: {} });
+  expect(input("role_desc").value).toBe("Already parsed from resume.");
+  expect(first.report?.fields.find(({ field }) => field.key === "role_desc")).toMatchObject({
+    status: "verified",
+    observed: { kind: "text", text: "Already parsed from resume." },
+  });
+  animate(0);
+  const badges = [...root.querySelectorAll("button")];
+  expect(badges).toHaveLength(1);
+
+  await send({ kind: "frame.fill_drafts", applicationId: job.applicationId, files: {} });
+  expect(input("role_desc").value).toBe("Already parsed from resume.");
+  expect(requests).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "frame.draft",
+      fields: expect.arrayContaining([expect.objectContaining({ key: "role_desc" })]),
+    }),
+  );
+});
