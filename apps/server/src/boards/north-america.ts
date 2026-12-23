@@ -215,8 +215,14 @@ const ISO_FOREIGN_PREFIX_CODES = new Set(
   ),
 );
 
-/** Phrases that name the US only to exclude it, as in "Remote (non-US)". */
-const EXCLUDES_US_TERMS = ["non us", "outside us", "outside the us", "outside of the us", "ex us"];
+export const EXCLUDES_US_TERMS = [
+  "non us",
+  "outside us",
+  "outside the us",
+  "outside of the us",
+  "ex us",
+  "international only",
+] as const;
 
 const FOREIGN_TERMS = [
   "europe",
@@ -614,6 +620,11 @@ function countryForPart(part: string): Country | undefined {
   }
 
   return undefined;
+}
+
+export function hasForeignLocation(location: string): boolean {
+  const normalized = normalize(location.replace(/\b([A-Za-z])\./g, "$1"));
+  return mentionsAny(normalized, EXCLUDES_US) || mentionsAny(normalized, FOREIGN);
 }
 
 export function locationCountries(location: string): Country[] {

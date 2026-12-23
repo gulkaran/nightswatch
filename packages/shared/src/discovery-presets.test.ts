@@ -18,7 +18,15 @@ describe("discovery presets registry", () => {
 
     const swe = ROLE_PRESETS.find((preset) => preset.id === "software_engineering");
     expect(swe).toBeDefined();
-    expect(swe?.targetRoles).toHaveLength(16);
+    expect(swe?.targetRoles).toHaveLength(20);
+    expect(swe?.targetRoles).toEqual(
+      expect.arrayContaining([
+        "Member of Technical Staff",
+        "Founding Engineer",
+        "Agent Engineer",
+        "Machine Learning Engineer",
+      ]),
+    );
     expect(swe?.targetRoles.some((role) => role.toLowerCase().includes("new grad"))).toBe(false);
 
     const custom = ROLE_PRESETS.find((preset) => preset.id === "custom");
@@ -31,6 +39,7 @@ describe("discovery presets registry", () => {
     expect(matchCareerLevelPreset(DEFAULT_ONBOARDING_DISCOVERY)).toBe("entry");
     expect(DEFAULT_ONBOARDING_DISCOVERY.maxRequiredExperienceYears).toBe(4);
     expect(DEFAULT_ONBOARDING_DISCOVERY.excludedTitleKeywords).toContain("Manager");
+    expect(DEFAULT_ONBOARDING_DISCOVERY.excludedTitleKeywords).toContain("Staff");
   });
 });
 
@@ -61,6 +70,30 @@ describe("filterConflictingExclusions", () => {
       "VP",
     ]);
     expect(filterConflictingExclusions(["Co-op", "Lead"], ["Engineering Co op"])).toEqual(["Lead"]);
+  });
+
+  it("preserves Staff exclusion when targeting Member of Technical Staff while dropping direct conflicts", () => {
+    expect(
+      filterConflictingExclusions(
+        ["Intern", "Staff", "Senior", "Principal"],
+        [
+          "Member of Technical Staff",
+          "Member of the Technical Staff",
+          "Members of Technical Staff",
+        ],
+      ),
+    ).toEqual(["Intern", "Staff", "Senior", "Principal"]);
+
+    expect(
+      filterConflictingExclusions(["Intern", "Staff", "Senior"], ["Staff Software Engineer"]),
+    ).toEqual(["Intern", "Senior"]);
+
+    expect(
+      filterConflictingExclusions(
+        ["Intern", "Staff", "Member of Technical Staff"],
+        ["Member of Technical Staff"],
+      ),
+    ).toEqual(["Intern", "Staff"]);
   });
 });
 

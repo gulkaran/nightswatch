@@ -33,6 +33,7 @@ describe("isNorthAmericaPosting", () => {
     "Remote - EMEA",
     "Remote (Europe)",
     "Remote, non-US",
+    "Remote - International Only",
     "Singapore",
     "São Paulo, Brazil",
     "Mexico City, Mexico",

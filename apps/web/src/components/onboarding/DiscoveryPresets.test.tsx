@@ -284,6 +284,7 @@ describe("onboarding step 4 & 5 preset integration", () => {
     const patch = onChange.mock.lastCall?.[0] as Partial<ProfileFormState>;
     expect(patch.targetRoles).toEqual(["Senior Security Engineer"]);
     expect(patch.excludedKeywords).not.toContain("Senior");
+    expect(patch.excludedKeywords).toContain("Staff");
 
     onChange.mockClear();
     await renderStep({ ...form, ...patch }, onChange);
@@ -295,6 +296,25 @@ describe("onboarding step 4 & 5 preset integration", () => {
       remove?.click();
     });
     expect(onChange).toHaveBeenCalledWith({ targetRoles: [] });
+  });
+
+  it("keeps Staff excluded when adding Member of Technical Staff as a custom role", async () => {
+    const form = { ...makeFormState(), targetRoles: [] };
+    const onChange = await renderStep(form);
+
+    const input = container.querySelector<HTMLInputElement>("#onboard-custom-roles");
+    expect(input).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, "Member of Technical Staff");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const patch = onChange.mock.lastCall?.[0] as Partial<ProfileFormState>;
+    expect(patch.targetRoles).toEqual(["Member of Technical Staff"]);
+    expect(patch.excludedKeywords).toContain("Staff");
   });
 
   it("omits the slider on step 5 and preserves step 4 experience limit when requested", async () => {
