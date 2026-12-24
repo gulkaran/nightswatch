@@ -26,16 +26,17 @@ export function CompanyAvatar({
   const { scheme } = useTheme();
 
   const sources: LogoSource[] = [];
+  const directUrl = companyLogoUrl?.trim();
+  if (directUrl) {
+    // Third-party hosts must never receive the device token.
+    sources.push({ uri: directUrl });
+  }
   const domain = deriveCompanyDomain(company, postingUrl);
   if (client && domain && logoVersion) {
     sources.push({
       uri: client.logoUrl(domain, logoVersion, scheme),
       headers: client.buildAuthorizedHeaders(),
     });
-  }
-  const directUrl = companyLogoUrl?.trim();
-  if (directUrl) {
-    sources.push({ uri: directUrl });
   }
 
   return (

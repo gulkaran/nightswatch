@@ -40,16 +40,14 @@ function isPrepared(status: ApplicationStatus): boolean {
 }
 
 function extensionLogoUrl(db: AppDatabase, company: string, logoUrl: string | null): string | null {
-  const domain = LogoDomainSchema.safeParse(deriveCompanyDomain(company));
-  if (domain.success) {
-    const { logoVersion } = getConnectionSecretsStatus(db);
-    return `/api/extension/logos/${domain.data}?v=${encodeURIComponent(logoVersion)}`;
-  }
   const url = logoUrl && URL.parse(logoUrl);
   if (url && url.protocol === "https:" && !url.username && !url.password) {
     return url.href;
   }
-  return null;
+  const domain = LogoDomainSchema.safeParse(deriveCompanyDomain(company));
+  if (!domain.success) return null;
+  const { logoVersion } = getConnectionSecretsStatus(db);
+  return `/api/extension/logos/${domain.data}?v=${encodeURIComponent(logoVersion)}`;
 }
 
 function postingQuery(db: AppDatabase) {

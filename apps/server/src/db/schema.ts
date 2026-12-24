@@ -186,9 +186,6 @@ export const jobPostings = sqliteTable(
       .where(
         sql`${table.closedAt} IS NULL AND (${table.filterVerdict} = 'passed' OR ${table.filterReason} GLOB 'Requires *')`,
       ),
-    index("idx_job_postings_company_logo_url")
-      .on(table.company, table.url, table.companyLogoUrl)
-      .where(sql`${table.companyLogoUrl} IS NOT NULL`),
     check(
       "job_postings_closure",
       sql`(${table.closedAt} IS NULL) = (${table.closedReason} IS NULL)`,

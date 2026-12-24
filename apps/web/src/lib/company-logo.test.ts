@@ -33,7 +33,7 @@ describe("company-logo", () => {
     );
   });
 
-  it("tries the themed server logo route first, then the direct posting logo URL as fallback", () => {
+  it("tries the posting logo first, then the server logo route for the derived domain", () => {
     expect(
       buildCompanyLogoCandidates({
         company: "Stripe",
@@ -42,8 +42,8 @@ describe("company-logo", () => {
         postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
       }),
     ).toEqual([
-      "/api/logos/stripe.com?theme=light&v=2026-12-16T01%3A02%3A03Z",
       "https://cdn.example.com/stripe.png",
+      "/api/logos/stripe.com?theme=light&v=2026-12-16T01%3A02%3A03Z",
     ]);
 
     expect(
@@ -55,8 +55,8 @@ describe("company-logo", () => {
         postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
       }),
     ).toEqual([
-      "/api/logos/stripe.com?theme=dark&v=2026-12-16T01%3A02%3A03Z",
       "https://cdn.example.com/stripe.png",
+      "/api/logos/stripe.com?theme=dark&v=2026-12-16T01%3A02%3A03Z",
     ]);
   });
 

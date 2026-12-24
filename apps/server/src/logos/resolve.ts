@@ -25,16 +25,14 @@ export const LogoDomainSchema = z
   .brand<"LogoDomain">();
 export type LogoDomain = z.infer<typeof LogoDomainSchema>;
 
-export type LogoProviderId = "logo_dev" | "board" | "hunter" | "favicon" | "ashby";
-export type DirectLogoProviderId = Exclude<LogoProviderId, "ashby" | "board">;
+export type LogoProviderId = "logo_dev" | "hunter" | "favicon" | "ashby";
 
 export interface LogoCredentials {
   logoDevKey: string | null;
 }
 
 interface LogoProvider {
-  id: DirectLogoProviderId;
-  /** The image URL for the domain, or null when the provider cannot be used. */
+  id: Exclude<LogoProviderId, "ashby">;
   url(domain: LogoDomain, theme: LogoTheme, credentials: LogoCredentials): string | null;
   timeoutMs: number;
 }
@@ -124,11 +122,10 @@ async function readPrefixText(response: Response, maxBytes: number): Promise<str
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export function isSafePublicHttpUrl(rawUrl: string): boolean {
+function isSafePublicHttpUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    if (parsed.username || parsed.password) return false;
     return LogoDomainSchema.safeParse(parsed.hostname.toLowerCase()).success;
   } catch {
     return false;
@@ -282,13 +279,9 @@ export async function resolveLogo(
   theme: LogoTheme,
   credentials: LogoCredentials,
   fetchImpl: typeof fetch,
-  providerIds?: readonly DirectLogoProviderId[],
 ): Promise<LogoResolution> {
-  const providers = providerIds
-    ? LOGO_PROVIDERS.filter((provider) => providerIds.includes(provider.id))
-    : LOGO_PROVIDERS;
   let answered = false;
-  for (const provider of providers) {
+  for (const provider of LOGO_PROVIDERS) {
     const url = provider.url(domain, theme, credentials);
     if (url === null) {
       continue;

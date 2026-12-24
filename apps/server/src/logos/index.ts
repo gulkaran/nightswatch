@@ -1,16 +1,14 @@
 import { type LogoTheme, deriveCompanyDomain } from "@nightswatch/shared";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
-import { boards, companyLogos, jobPostings } from "../db/schema.js";
+import { boards, companyLogos } from "../db/schema.js";
 import { getConnectionSecret } from "../settings/secrets.js";
-import { ensureLogoContrast } from "./contrast.js";
 import {
   type LogoDomain,
   type LogoImage,
   type LogoResolution,
   extractAshbyBoardBrand,
   fetchLogoImage,
-  isSafePublicHttpUrl,
   resolveLogo,
 } from "./resolve.js";
 
@@ -55,8 +53,7 @@ export function createLogoService(deps: {
   const inFlight = new Map<string, Promise<LogoLookupResult>>();
   const memoryCache = new Map<string, MemoryCacheEntry>();
   let cachedLogoDevKey: string | null | undefined;
-  // clearCache bumps this so a resolution that started under the old providers is not stored.
-  let generation = 0;
+  let cacheEpoch = 0;
 
   function setMemoryCache(key: string, image: LogoImage | null, expiresAt: number): void {
     memoryCache.delete(key);
@@ -74,58 +71,6 @@ export function createLogoService(deps: {
       cachedLogoDevKey = getConnectionSecret(db, "logo_dev");
     }
     return cachedLogoDevKey;
-  }
-
-  async function resolveBoardLogoFallback(
-    domain: LogoDomain,
-  ): Promise<{ resolution: LogoResolution | null; answered: boolean }> {
-    const candidateUrls = new Set<string>();
-
-    const activeBoards = db
-      .select({
-        company: boards.company,
-        companyLogoUrl: boards.companyLogoUrl,
-      })
-      .from(boards)
-      .where(and(eq(boards.status, "active"), isNotNull(boards.companyLogoUrl)))
-      .all();
-    for (const board of activeBoards) {
-      const url = board.companyLogoUrl?.trim();
-      if (url && isSafePublicHttpUrl(url) && deriveCompanyDomain(board.company) === domain) {
-        candidateUrls.add(url);
-      }
-    }
-
-    const postingRows = db
-      .select({
-        company: jobPostings.company,
-        url: jobPostings.url,
-        companyLogoUrl: jobPostings.companyLogoUrl,
-      })
-      .from(jobPostings)
-      .where(isNotNull(jobPostings.companyLogoUrl))
-      .all();
-    for (const row of postingRows) {
-      const url = row.companyLogoUrl?.trim();
-      if (url && isSafePublicHttpUrl(url) && deriveCompanyDomain(row.company, row.url) === domain) {
-        candidateUrls.add(url);
-      }
-    }
-
-    let answered = false;
-    for (const url of candidateUrls) {
-      const outcome = await fetchLogoImage(url, fetchImpl);
-      if (outcome.kind === "found") {
-        return {
-          resolution: { kind: "found", provider: "board", image: outcome.image },
-          answered: true,
-        };
-      }
-      if (outcome.kind === "rejected") {
-        answered = true;
-      }
-    }
-    return { resolution: null, answered };
   }
 
   async function resolveAshbyFallback(
@@ -147,8 +92,14 @@ export function createLogoService(deps: {
     if (!match) {
       return null;
     }
+    if (match.companyLogoUrl) {
+      const existing = await fetchLogoImage(match.companyLogoUrl, fetchImpl);
+      if (existing.kind === "found") {
+        return { kind: "found", provider: "ashby", image: existing.image };
+      }
+    }
     const brand = await extractAshbyBoardBrand(match.boardToken, fetchImpl);
-    if (brand.logoUrl && brand.logoUrl !== match.companyLogoUrl) {
+    if (brand.logoUrl) {
       const fetched = await fetchLogoImage(brand.logoUrl, fetchImpl);
       if (fetched.kind === "found") {
         db.update(boards)
@@ -177,56 +128,25 @@ export function createLogoService(deps: {
     theme: LogoTheme,
   ): Promise<LogoResolution> {
     const credentials = { logoDevKey: readLogoDevKey() };
-    let answered = false;
-
-    if (credentials.logoDevKey !== null) {
-      const logoDev = await resolveLogo(domain, theme, credentials, fetchImpl, ["logo_dev"]);
-      if (logoDev.kind === "found") {
-        return logoDev;
-      }
-      if (logoDev.kind === "missing") {
-        answered = true;
-      }
+    const primary = await resolveLogo(domain, theme, credentials, fetchImpl);
+    if (primary.kind !== "missing") {
+      return primary;
     }
-
-    const boardLogo = await resolveBoardLogoFallback(domain);
-    if (boardLogo.resolution?.kind === "found") {
-      return boardLogo.resolution;
-    }
-    if (boardLogo.answered) {
-      answered = true;
-    }
-
-    const fallback = await resolveLogo(domain, theme, credentials, fetchImpl, [
-      "hunter",
-      "favicon",
-    ]);
-    if (fallback.kind === "found") {
-      return fallback;
-    }
-    if (fallback.kind === "missing") {
-      answered = true;
-    }
-
-    if (!answered) {
-      return { kind: "unreachable" };
-    }
-
     const ashby = await resolveAshbyFallback(domain, theme, credentials);
     if (ashby?.kind === "found") {
       return ashby;
     }
-    return { kind: "missing" };
+    return primary;
   }
 
   async function resolveAndStore(domain: LogoDomain, theme: LogoTheme): Promise<LogoLookupResult> {
-    const startedIn = generation;
+    const startedEpoch = cacheEpoch;
     const resolution = await resolveWithFallbacks(domain, theme);
     if (resolution.kind === "unreachable") {
       return { kind: "unreachable" };
     }
-    const image = resolution.kind === "found" ? ensureLogoContrast(resolution.image, theme) : null;
-    if (startedIn === generation) {
+    const image = resolution.kind === "found" ? resolution.image : null;
+    if (startedEpoch === cacheEpoch) {
       const fetchedAtMs = now();
       const row = {
         provider: resolution.kind === "found" ? resolution.provider : null,
@@ -298,7 +218,7 @@ export function createLogoService(deps: {
       return result.kind === "found" ? result.image : null;
     },
     clearCache() {
-      generation += 1;
+      cacheEpoch += 1;
       inFlight.clear();
       memoryCache.clear();
       cachedLogoDevKey = undefined;

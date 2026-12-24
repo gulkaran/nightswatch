@@ -599,14 +599,14 @@ describe("extension engine API", () => {
     });
   });
 
-  it("prefers the published date and the server logo route for derivable companies, falling back to credential-free HTTPS URLs otherwise", async () => {
+  it("prefers the published date and a credential-free HTTPS logo on prepared postings", async () => {
     const { handle, pair, match } = createHarness();
     const { token } = await pair();
     const publishedAt = "2026-04-01T00:00:00.000Z";
-    const directLogoUrl = "https://cdn.example.com/ramp.png";
+    const companyLogoUrl = "https://cdn.example.com/ramp.png";
     handle.db
       .update(jobPostings)
-      .set({ publishedAt, companyLogoUrl: directLogoUrl })
+      .set({ publishedAt, companyLogoUrl })
       .where(eq(jobPostings.id, "job-ramp-senior-fe"))
       .run();
     expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
@@ -615,26 +615,8 @@ describe("extension engine API", () => {
         remotePolicy: "Hybrid",
         salaryRange: "$220k - $280k + equity",
         postedAt: publishedAt,
-        companyLogoUrl: "/api/extension/logos/ramp.com?v=hunter",
+        companyLogoUrl,
       },
-    });
-
-    handle.db
-      .update(jobPostings)
-      .set({ company: "???", companyLogoUrl: directLogoUrl })
-      .where(eq(jobPostings.id, "job-ramp-senior-fe"))
-      .run();
-    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
-      posting: { companyLogoUrl: directLogoUrl },
-    });
-
-    handle.db
-      .update(jobPostings)
-      .set({ companyLogoUrl: "https://user:pass@example.com/logo" })
-      .where(eq(jobPostings.id, "job-ramp-senior-fe"))
-      .run();
-    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
-      posting: { companyLogoUrl: null },
     });
   });
 
@@ -680,6 +662,10 @@ describe("extension engine API", () => {
     expect(response.headers.get("Content-Type")).toBe("image/png");
     expect(response.headers.get("Cache-Control")).toBe("private, max-age=2592000");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+
+    const lightResponse = await extensionRequest(`${route}&theme=light`, { token });
+    expect(lightResponse.status).toBe(200);
+    expect(Buffer.from(await lightResponse.arrayBuffer())).toEqual(bytes);
 
     const darkResponse = await extensionRequest(`${route}&theme=dark`, { token });
     expect(darkResponse.status).toBe(200);

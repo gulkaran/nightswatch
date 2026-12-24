@@ -111,8 +111,6 @@ function CompanyAvatarSurface({
       aria-hidden="true"
       className={cn(
         "relative flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-sidebar-row-active text-3xs font-semibold text-sidebar-foreground",
-        isLoaded &&
-          "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/8 dark:after:ring-white/12",
         className,
       )}
     >
