@@ -2,10 +2,12 @@ import { FloatingContextCard } from "@/components/FloatingContextCard";
 import { LeftSectionToc } from "@/components/LeftSectionToc";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
+import { EmbeddedBrowserPane } from "@/components/browser/EmbeddedBrowserPane";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError, fetchApplicationDetail, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { desktopBrowser } from "@/lib/desktop";
 import { canPrepare, usePreparePosting } from "@/lib/prepare";
 import { AnswersSection } from "@/routes/AnswersSection";
 import { JobPostingSection } from "@/routes/JobPostingSection";
@@ -117,6 +119,9 @@ export function ApplicationLayout() {
   const activeSection = resolveActiveSection(pathname);
   const activeIndex = SECTION_ORDER.indexOf(activeSection);
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const [browserOpenFor, setBrowserOpenFor] = useState<string | null>(null);
+  const browserAvailable = desktopBrowser() !== undefined;
+  const browserOpen = browserAvailable && browserOpenFor === id;
   const [visitedState, setVisitedState] = useState<{
     appId: string;
     sections: ReadonlySet<ActiveApplicationSection>;
@@ -142,6 +147,15 @@ export function ApplicationLayout() {
       return { appId: id, sections: next };
     });
   }, [id, activeSection]);
+
+  // The narrow context card covers the embedded browser, so it cannot stay open once CSS hides it.
+  useEffect(() => {
+    if (!browserOpen) return;
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const close = () => setMobileContextOpen(false);
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, [browserOpen]);
 
   const panelRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
   const prevAppIdRef = useRef<string>(id);
@@ -516,25 +530,63 @@ export function ApplicationLayout() {
 
             {/* Panel 2: Application Answers */}
             <div
-              ref={(el) => {
-                panelRefs.current[2] = el;
-              }}
               data-section="answers"
               aria-hidden={activeSection !== "answers"}
               inert={activeSection !== "answers"}
-              onWheel={(event) => handlePanelWheel(2, event)}
-              className="h-full w-full overflow-y-auto overscroll-y-contain"
+              className="flex h-full w-full"
             >
-              <div className="mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12 lg:pr-[324px]">
-                <div className="mx-auto max-w-[720px]">
-                  {visitedSections.has("answers") ? <AnswersSection /> : null}
+              <div
+                ref={(el) => {
+                  panelRefs.current[2] = el;
+                }}
+                onWheel={(event) => handlePanelWheel(2, event)}
+                className={cn(
+                  "h-full min-w-0 overflow-y-auto overscroll-y-contain",
+                  browserOpen ? "hidden flex-2 lg:block" : "flex-1",
+                )}
+              >
+                <div
+                  className={cn(
+                    "mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12",
+                    !browserOpen && "lg:pr-[324px]",
+                  )}
+                >
+                  <div className="mx-auto max-w-[720px]">
+                    {visitedSections.has("answers") ? (
+                      <AnswersSection
+                        browser={
+                          browserAvailable
+                            ? {
+                                open: browserOpen,
+                                onToggle: () => setBrowserOpenFor(browserOpen ? null : id),
+                              }
+                            : undefined
+                        }
+                      />
+                    ) : null}
+                  </div>
                 </div>
               </div>
+              {browserOpen ? (
+                <EmbeddedBrowserPane
+                  applicationId={id}
+                  postingUrl={detail.jobPosting.url}
+                  active={activeSection === "answers" && !mobileContextOpen}
+                  readOnly={detail.readOnly}
+                  onClose={() => setBrowserOpenFor(null)}
+                  className="flex-3 border-border lg:border-l"
+                />
+              ) : null}
             </div>
           </div>
 
           {/* Floating Right Context Box */}
-          <div className="pointer-events-none absolute top-5 right-5 z-20 hidden lg:block">
+          <div
+            className={cn(
+              "pointer-events-none absolute top-5 right-5 z-20 hidden",
+              !(browserOpen && activeSection === "answers") && "lg:block",
+            )}
+          >
             <FloatingContextCard
               detail={detail}
               prepareAction={prepareAction}
