@@ -1,3 +1,4 @@
+import type { LogoTheme } from "@nightswatch/shared";
 import { z } from "zod";
 
 const RESERVED_TLDS = new Set([
@@ -32,8 +33,7 @@ export interface LogoCredentials {
 
 interface LogoProvider {
   id: Exclude<LogoProviderId, "ashby">;
-  /** The image URL for the domain, or null when the provider cannot be used. */
-  url(domain: LogoDomain, credentials: LogoCredentials): string | null;
+  url(domain: LogoDomain, theme: LogoTheme, credentials: LogoCredentials): string | null;
   timeoutMs: number;
 }
 
@@ -48,10 +48,10 @@ const LOGO_PROVIDERS: readonly LogoProvider[] = [
   {
     id: "logo_dev",
     // fallback=404 turns logo.dev's generated monogram into a miss. png keeps transparency.
-    url: (domain, { logoDevKey }) =>
+    url: (domain, theme, { logoDevKey }) =>
       logoDevKey === null
         ? null
-        : `https://img.logo.dev/${domain}?${new URLSearchParams({ token: logoDevKey, format: "png", fallback: "404" })}`,
+        : `https://img.logo.dev/${domain}?${new URLSearchParams({ token: logoDevKey, format: "png", theme, fallback: "404" })}`,
     timeoutMs: LOGO_FETCH_TIMEOUT_MS,
   },
   // Hunter answers 404 text/plain for a domain it has no logo for.
@@ -276,12 +276,13 @@ export async function extractAshbyBoardBrand(
 
 export async function resolveLogo(
   domain: LogoDomain,
+  theme: LogoTheme,
   credentials: LogoCredentials,
   fetchImpl: typeof fetch,
 ): Promise<LogoResolution> {
   let answered = false;
   for (const provider of LOGO_PROVIDERS) {
-    const url = provider.url(domain, credentials);
+    const url = provider.url(domain, theme, credentials);
     if (url === null) {
       continue;
     }

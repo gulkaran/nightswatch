@@ -28,6 +28,7 @@ function mount(node: React.ReactElement) {
 
 afterEach(() => {
   clearLogoStatusCache();
+  document.documentElement.classList.remove("dark");
   document.body.innerHTML = "";
 });
 
@@ -65,5 +66,54 @@ describe("CompanyAvatar caching", () => {
     );
     expect(refreshed.container.querySelector("img")).not.toBeNull();
     refreshed.unmount();
+  });
+});
+
+describe("CompanyAvatar theming", () => {
+  it("requests ?theme=dark when mounted in dark mode", () => {
+    document.documentElement.classList.add("dark");
+    const view = mount(
+      <LogoVersionContext.Provider value="v1">
+        <CompanyAvatar company="Anthropic" />
+      </LogoVersionContext.Provider>,
+    );
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=dark&v=v1",
+    );
+
+    view.unmount();
+  });
+
+  it("switches logo URLs reactively between ?theme=light and ?theme=dark when .dark toggles on documentElement", async () => {
+    const view = mount(
+      <LogoVersionContext.Provider value="v1">
+        <CompanyAvatar company="Anthropic" />
+      </LogoVersionContext.Provider>,
+    );
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=light&v=v1",
+    );
+
+    await act(async () => {
+      document.documentElement.classList.add("dark");
+      await Promise.resolve();
+    });
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=dark&v=v1",
+    );
+
+    await act(async () => {
+      document.documentElement.classList.remove("dark");
+      await Promise.resolve();
+    });
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=light&v=v1",
+    );
+
+    view.unmount();
   });
 });

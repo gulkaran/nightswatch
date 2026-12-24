@@ -1,3 +1,4 @@
+import { useResolvedTheme } from "@/lib/appearance";
 import { cn } from "@/lib/cn";
 import { buildCompanyLogoCandidates } from "@/lib/company-logo";
 import { createContext, useContext, useMemo, useState } from "react";
@@ -40,9 +41,10 @@ export function CompanyAvatar({
   className?: string;
 }) {
   const logoVersion = useContext(LogoVersionContext);
+  const theme = useResolvedTheme();
   const candidates = useMemo(
-    () => buildCompanyLogoCandidates({ company, logoUrl, postingUrl, logoVersion }),
-    [company, logoUrl, postingUrl, logoVersion],
+    () => buildCompanyLogoCandidates({ company, logoUrl, postingUrl, logoVersion, theme }),
+    [company, logoUrl, postingUrl, logoVersion, theme],
   );
   const candidatesKey = candidates.join("\0");
   const initial = company.trim().charAt(0).toUpperCase() || "?";

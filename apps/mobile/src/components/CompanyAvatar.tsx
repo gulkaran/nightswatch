@@ -23,6 +23,7 @@ export function CompanyAvatar({
 }) {
   const { client } = useSession();
   const logoVersion = useLogoVersion();
+  const { scheme } = useTheme();
 
   const sources: LogoSource[] = [];
   const directUrl = companyLogoUrl?.trim();
@@ -33,7 +34,7 @@ export function CompanyAvatar({
   const domain = deriveCompanyDomain(company, postingUrl);
   if (client && domain && logoVersion) {
     sources.push({
-      uri: client.logoUrl(domain, logoVersion),
+      uri: client.logoUrl(domain, logoVersion, scheme),
       headers: client.buildAuthorizedHeaders(),
     });
   }

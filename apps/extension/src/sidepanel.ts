@@ -3,6 +3,7 @@ import {
   type ExtensionProfile,
   type ExtensionProfileSnapshot,
   type FillReport,
+  type LogoTheme,
   type MatchedPosting,
   type PrepareJobStatus,
   type ResumeDocument,
@@ -107,6 +108,16 @@ GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("pdf.worker.mjs");
 const root = document.getElementById("app") as HTMLElement;
 let tabId = 0;
 let stored: StoredConnection = { engineUrl: "", pairing: null };
+const colorSchemeQuery =
+  typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : null;
+let logoTheme: LogoTheme = colorSchemeQuery?.matches ? "dark" : "light";
+
+function themedLogoPath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  if (!path.startsWith("/api/extension/logos/")) return path;
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}theme=${logoTheme}`;
+}
 
 let view: View = { kind: "loading" };
 let activeTab: PanelTab = "autofill";
@@ -137,10 +148,15 @@ function setView(next: View): void {
 }
 
 function retainLogos(): void {
-  const paths = new Set(Object.values(profileSnapshot.data?.companyLogos ?? {}));
-  if ("posting" in view && view.posting.companyLogoUrl) paths.add(view.posting.companyLogoUrl);
+  const paths = new Set<string>();
+  const add = (path: string | null | undefined) => {
+    const themed = themedLogoPath(path);
+    if (themed) paths.add(themed);
+  };
+  for (const path of Object.values(profileSnapshot.data?.companyLogos ?? {})) add(path);
+  if ("posting" in view) add(view.posting.companyLogoUrl);
   if ("companyLogos" in view) {
-    for (const path of Object.values(view.companyLogos)) paths.add(path);
+    for (const path of Object.values(view.companyLogos)) add(path);
   }
   logos.retain(paths);
 }
@@ -606,7 +622,7 @@ function postingHeading(posting: MatchedPosting): HTMLElement {
     h(
       "div",
       { class: "job" },
-      logos.avatar(company, companyLogoUrl),
+      logos.avatar(company, themedLogoPath(companyLogoUrl)),
       h(
         "div",
         {},
@@ -875,7 +891,7 @@ function showTabs(): boolean {
 
 function renderProfileBody(): HTMLElement {
   const avatarFrom = (companyLogos: Record<string, string>) => (company: string) =>
-    logos.avatar(company, companyLogos[company], "avatar avatar--entry");
+    logos.avatar(company, themedLogoPath(companyLogos[company]), "avatar avatar--entry");
   if (view.kind === "prepared" || view.kind === "submitted") {
     return renderProfileTab({
       profile: view.profile,
@@ -1010,6 +1026,14 @@ async function mount() {
     if (document.visibilityState === "visible") {
       void readForms();
     }
+  });
+
+  colorSchemeQuery?.addEventListener?.("change", (event) => {
+    const next: LogoTheme = event.matches ? "dark" : "light";
+    if (next === logoTheme) return;
+    logoTheme = next;
+    retainLogos();
+    render();
   });
 
   render();

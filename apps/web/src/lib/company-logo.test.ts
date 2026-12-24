@@ -43,17 +43,30 @@ describe("company-logo", () => {
       }),
     ).toEqual([
       "https://cdn.example.com/stripe.png",
-      "/api/logos/stripe.com?v=2026-12-16T01%3A02%3A03Z",
+      "/api/logos/stripe.com?theme=light&v=2026-12-16T01%3A02%3A03Z",
+    ]);
+
+    expect(
+      buildCompanyLogoCandidates({
+        company: "Stripe",
+        logoVersion: "2026-12-16T01:02:03Z",
+        theme: "dark",
+        logoUrl: "https://cdn.example.com/stripe.png",
+        postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
+      }),
+    ).toEqual([
+      "https://cdn.example.com/stripe.png",
+      "/api/logos/stripe.com?theme=dark&v=2026-12-16T01%3A02%3A03Z",
     ]);
   });
 
   it("changes the provider URL when the key changes", () => {
     const company = "Linear";
     expect(buildCompanyLogoCandidates({ company, logoVersion: "first" })).toEqual([
-      "/api/logos/linear.app?v=first",
+      "/api/logos/linear.app?theme=light&v=first",
     ]);
     expect(buildCompanyLogoCandidates({ company, logoVersion: "second" })).toEqual([
-      "/api/logos/linear.app?v=second",
+      "/api/logos/linear.app?theme=light&v=second",
     ]);
   });
 

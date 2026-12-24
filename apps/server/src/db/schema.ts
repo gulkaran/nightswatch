@@ -532,17 +532,19 @@ export const mobileTokens = sqliteTable(
   (table) => [uniqueIndex("idx_mobile_tokens_token_hash").on(table.tokenHash)],
 );
 
-/** One row per domain. Null bytes remember that every logo provider missed. */
 export const companyLogos = sqliteTable(
   "company_logos",
   {
-    domain: text("domain").primaryKey(),
+    domain: text("domain").notNull(),
+    theme: text("theme").notNull(),
     provider: text("provider"),
     contentType: text("content_type"),
     bytes: blob("bytes", { mode: "buffer" }),
     fetchedAt: text("fetched_at").notNull(),
   },
   (table) => [
+    primaryKey({ columns: [table.domain, table.theme] }),
+    check("company_logos_theme", sql`${table.theme} IN ('light', 'dark')`),
     check(
       "company_logos_image",
       sql`(${table.provider} IS NULL) = (${table.bytes} IS NULL) AND (${table.contentType} IS NULL) = (${table.bytes} IS NULL)`,

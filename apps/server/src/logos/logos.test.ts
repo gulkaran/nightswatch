@@ -9,6 +9,7 @@ import { createApp } from "../http/app.js";
 import { LogoDomainSchema, createLogoService } from "./index.js";
 
 const LOGO_DEV_PNG = Buffer.from("logo.dev png bytes");
+const LOGO_DEV_DARK_PNG = Buffer.from("logo.dev dark png bytes");
 const HUNTER_AVIF = Buffer.from("hunter avif bytes");
 const FAVICON_ICO = Buffer.from("favicon ico bytes");
 
@@ -115,7 +116,39 @@ describe("GET /api/logos/:domain", () => {
     const requested = new URL(web.calls[0] ?? "");
     expect(`${requested.origin}${requested.pathname}`).toBe("https://img.logo.dev/stripe.com");
     expect(requested.searchParams.get("token")).toBe("pk_live_key");
+    expect(requested.searchParams.get("theme")).toBe("light");
     expect(requested.searchParams.get("fallback")).toBe("404");
+  });
+
+  it("passes theme=dark and theme=light to logo.dev and caches each theme independently", async () => {
+    const web = fakeWeb((url) => {
+      if (url.hostname === "img.logo.dev") {
+        return url.searchParams.get("theme") === "dark"
+          ? image(LOGO_DEV_DARK_PNG, "image/png")
+          : image(LOGO_DEV_PNG, "image/png");
+      }
+      return hunterMiss();
+    });
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+    await saveLogoDevKey("pk_live_key");
+
+    await expectImage(await getLogo("stripe.com?theme=light"), LOGO_DEV_PNG, "image/png");
+    await expectImage(await getLogo("stripe.com?theme=dark"), LOGO_DEV_DARK_PNG, "image/png");
+    await expectImage(await getLogo("stripe.com?theme=light"), LOGO_DEV_PNG, "image/png");
+    await expectImage(await getLogo("stripe.com?theme=dark"), LOGO_DEV_DARK_PNG, "image/png");
+
+    expect(web.calls).toHaveLength(2);
+    expect(new URL(web.calls[0] ?? "").searchParams.get("theme")).toBe("light");
+    expect(new URL(web.calls[1] ?? "").searchParams.get("theme")).toBe("dark");
+  });
+
+  it("rejects an invalid theme query parameter with HTTP 400", async () => {
+    const web = fakeWeb(() => image(HUNTER_AVIF, "image/avif"));
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    const res = await getLogo("stripe.com?theme=sepia");
+    expect(res.status).toBe(400);
+    expect(web.calls).toEqual([]);
   });
 
   it("falls through to Hunter when logo.dev misses or rejects the key", async () => {

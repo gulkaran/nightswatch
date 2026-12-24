@@ -629,15 +629,27 @@ describe("extension engine API", () => {
       .where(eq(jobPostings.id, "job-ramp-senior-fe"))
       .run();
     const bytes = Buffer.from([137, 80, 78, 71]);
+    const darkBytes = Buffer.from([137, 80, 78, 71, 1]);
     handle.db
       .insert(companyLogos)
-      .values({
-        domain: "ramp.com",
-        provider: "hunter",
-        contentType: "image/png",
-        bytes,
-        fetchedAt: new Date().toISOString(),
-      })
+      .values([
+        {
+          domain: "ramp.com",
+          theme: "light",
+          provider: "hunter",
+          contentType: "image/png",
+          bytes,
+          fetchedAt: new Date().toISOString(),
+        },
+        {
+          domain: "ramp.com",
+          theme: "dark",
+          provider: "hunter",
+          contentType: "image/png",
+          bytes: darkBytes,
+          fetchedAt: new Date().toISOString(),
+        },
+      ])
       .run();
     const route = "/api/extension/logos/ramp.com?v=hunter";
     expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
@@ -650,6 +662,16 @@ describe("extension engine API", () => {
     expect(response.headers.get("Content-Type")).toBe("image/png");
     expect(response.headers.get("Cache-Control")).toBe("private, max-age=2592000");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+
+    const lightResponse = await extensionRequest(`${route}&theme=light`, { token });
+    expect(lightResponse.status).toBe(200);
+    expect(Buffer.from(await lightResponse.arrayBuffer())).toEqual(bytes);
+
+    const darkResponse = await extensionRequest(`${route}&theme=dark`, { token });
+    expect(darkResponse.status).toBe(200);
+    expect(Buffer.from(await darkResponse.arrayBuffer())).toEqual(darkBytes);
+
+    expect((await extensionRequest(`${route}&theme=sepia`, { token })).status).toBe(400);
 
     const saved = await app.request("/api/connections/secrets/logo_dev", {
       method: "PUT",
