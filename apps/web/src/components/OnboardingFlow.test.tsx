@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import * as api from "@/lib/api";
 import {
+  type MissionControlResponse,
   type OnboardingAgentKind,
   OnboardingAgentRunSchema,
   type OnboardingAgentStatus,
@@ -19,6 +20,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   fetchOnboardingState: vi.fn(),
   fetchOnboardingAgents: vi.fn(() => new Promise(() => {})),
   startOnboardingAgents: vi.fn(),
+  completeOnboarding: vi.fn(),
 }));
 // The dropzone draws on a canvas, which jsdom does not have.
 vi.mock("@/components/ui/magnetic-dropzone", () => ({
@@ -94,12 +96,12 @@ function run(kind: OnboardingAgentKind, status: OnboardingAgentStatus) {
   });
 }
 
-async function renderFlow(state: OnboardingStateResponse) {
+async function renderFlow(state: OnboardingStateResponse, onCompleted = vi.fn()) {
   vi.mocked(api.fetchOnboardingState).mockResolvedValue(state);
   await act(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
-        <OnboardingFlow onCompleted={() => {}} />
+        <OnboardingFlow onCompleted={onCompleted} />
       </QueryClientProvider>,
     );
   });
@@ -136,6 +138,21 @@ async function pushAgents(agents: OnboardingAgentsState) {
     // The query client tells its observers on the next task.
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+async function fillPersonalInfo() {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  for (const [id, value] of [
+    ["fullName", "Jordan Lee"],
+    ["email", "jordan@example.com"],
+    ["location", "Toronto"],
+  ]) {
+    const field = container.querySelector(`#onboard-${id}`);
+    await act(async () => {
+      setter?.call(field, value);
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
 }
 
 describe("OnboardingFlow", () => {
@@ -213,18 +230,7 @@ describe("OnboardingFlow", () => {
     });
     await click("Continue");
     await click("Continue");
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    for (const [id, value] of [
-      ["fullName", "Jordan Lee"],
-      ["email", "jordan@example.com"],
-      ["location", "Toronto"],
-    ]) {
-      const field = container.querySelector(`#onboard-${id}`);
-      await act(async () => {
-        setter?.call(field, value);
-        field?.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    }
+    await fillPersonalInfo();
     await click("Continue");
     expect(heading()).toBe("What roles are you looking for?");
 
@@ -235,6 +241,36 @@ describe("OnboardingFlow", () => {
       research: run("resume_research", "succeeded"),
     });
     expect(button(/^Go to step 4/)?.disabled).toBe(true);
+  });
+
+  it("finishes setup from the free connections step, after supporting documents", async () => {
+    const missionControl = {} as MissionControlResponse;
+    vi.mocked(api.completeOnboarding).mockResolvedValue(missionControl);
+    const onCompleted = vi.fn();
+    await renderFlow(onboardingState(true), onCompleted);
+    await pushAgents({
+      conversion: run("resume_conversion", "succeeded"),
+      research: run("resume_research", "succeeded"),
+    });
+    await click("Continue");
+    await click("Continue");
+    await fillPersonalInfo();
+    await click("Continue");
+    await click("Continue");
+    await click("Continue");
+    expect(heading()).toBe("Supporting documents");
+    expect(button("Finish setup")).toBeUndefined();
+
+    await click("Continue");
+    expect(heading()).toBe("Free add-ons in Settings");
+    expect(container.querySelector('nav[aria-label="Step 7 of 7"]')).not.toBeNull();
+    expect(button("Continue")).toBeUndefined();
+    expect(button("Next step")?.disabled).toBe(true);
+    expect(api.completeOnboarding).not.toHaveBeenCalled();
+
+    await click("Finish setup");
+    await vi.waitFor(() => expect(onCompleted).toHaveBeenCalledWith(missionControl));
+    expect(api.completeOnboarding).toHaveBeenCalledOnce();
   });
 
   it("lets a failed start be tried again for the agent that never began", async () => {
