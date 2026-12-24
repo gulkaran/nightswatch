@@ -1,51 +1,95 @@
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
+import { STEP_CARD_CLASS } from "@/components/onboarding/step-card";
 import type { ProfileFormState } from "@/components/onboarding/types";
+import { SettingsField } from "@/components/settings/SettingsPrimitives";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/cn";
 import { EEO_ETHNICITY_OPTIONS, EEO_GENDER_OPTIONS, EEO_STATUS_OPTIONS } from "@/lib/eeo-options";
 import {
-  type EeoEthnicity,
-  type EeoGender,
-  type EeoStatus,
+  type CandidateDemographics,
   type SalaryCurrency,
   type YesNoUnknown,
   defaultMaxRequiredExperienceYears,
 } from "@nightswatch/shared";
-import { ChevronDown } from "lucide-react";
 
-const CURRENCY_OPTIONS: ReadonlyArray<{
-  code: SalaryCurrency;
-  flag: string;
-  symbol: string;
-}> = [
-  { code: "USD", flag: "🇺🇸", symbol: "$" },
-  { code: "CAD", flag: "🇨🇦", symbol: "$" },
-  { code: "EUR", flag: "🇪🇺", symbol: "€" },
-  { code: "GBP", flag: "🇬🇧", symbol: "£" },
-];
+const CURRENCIES: Record<SalaryCurrency, { flag: string; symbol: string }> = {
+  USD: { flag: "🇺🇸", symbol: "$" },
+  CAD: { flag: "🇨🇦", symbol: "$" },
+  EUR: { flag: "🇪🇺", symbol: "€" },
+  GBP: { flag: "🇬🇧", symbol: "£" },
+};
 
-const YES_NO_OPTIONS: ReadonlyArray<{ value: YesNoUnknown; label: string }> = [
+const YES_NO_OPTIONS: readonly { value: YesNoUnknown; label: string }[] = [
   { value: "yes", label: "Yes" },
   { value: "no", label: "No" },
   { value: "unknown", label: "Unsure" },
 ];
 
-function SegmentedBar<T extends string>({
+const WORK_QUESTIONS = [
+  { key: "workAuthorization", label: "Authorized to work?" },
+  { key: "willingToRelocate", label: "Willing to relocate?" },
+  { key: "sponsorshipNow", label: "Sponsorship now?" },
+  { key: "sponsorshipLater", label: "Sponsorship later?" },
+] as const;
+
+const EEO_FIELDS: readonly {
+  key: keyof CandidateDemographics;
+  id: string;
+  label: string;
+  options: readonly { value: string; label: string }[];
+}[] = [
+  {
+    key: "hispanicLatino",
+    id: "onboard-eeo-hispanic",
+    label: "Hispanic/Latino",
+    options: EEO_STATUS_OPTIONS,
+  },
+  {
+    key: "ethnicity",
+    id: "onboard-eeo-ethnicity",
+    label: "Race / Ethnicity",
+    options: EEO_ETHNICITY_OPTIONS,
+  },
+  { key: "gender", id: "onboard-eeo-gender", label: "Gender", options: EEO_GENDER_OPTIONS },
+  {
+    key: "veteranStatus",
+    id: "onboard-eeo-veteran",
+    label: "Veteran status",
+    options: EEO_STATUS_OPTIONS,
+  },
+  {
+    key: "disabilityStatus",
+    id: "onboard-eeo-disability",
+    label: "Disability status",
+    options: EEO_STATUS_OPTIONS,
+  },
+  { key: "lgbtqStatus", id: "onboard-eeo-lgbtq", label: "LGBTQ+", options: EEO_STATUS_OPTIONS },
+];
+
+function SegmentedBar({
   label,
   value,
-  options,
   onChange,
 }: {
   label: string;
-  value: T;
-  options: ReadonlyArray<{ value: T; label: string }>;
-  onChange: (next: T) => void;
+  value: YesNoUnknown;
+  onChange: (next: YesNoUnknown) => void;
 }) {
   return (
-    <div className="space-y-1.5">
-      <span className="block text-sm font-medium text-foreground">{label}</span>
-      <div className="grid grid-cols-3 gap-1 rounded-lg border border-border/80 bg-background/40 p-1 dark:border-white/10 dark:bg-white/[0.04]">
-        {options.map((option) => {
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-[13px] font-medium text-foreground">{label}</span>
+      <fieldset
+        aria-label={label}
+        className="grid h-8 w-52 shrink-0 grid-cols-3 gap-0.5 rounded-md border border-input bg-card p-0.5 dark:bg-white/[0.04]"
+      >
+        {YES_NO_OPTIONS.map((option) => {
           const selected = value === option.value;
           return (
             <button
@@ -54,17 +98,17 @@ function SegmentedBar<T extends string>({
               aria-pressed={selected}
               onClick={() => onChange(option.value)}
               className={cn(
-                "cursor-pointer rounded-md border px-2 py-1.5 text-sm font-medium transition-colors",
+                "cursor-pointer rounded-sm text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 selected
-                  ? "border-primary/50 bg-info-surface text-info-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
+                  ? "bg-info-surface text-info-foreground ring-1 ring-primary/50"
+                  : "text-muted-foreground hover:text-foreground",
               )}
             >
               {option.label}
             </button>
           );
         })}
-      </div>
+      </fieldset>
     </div>
   );
 }
@@ -89,374 +133,157 @@ export function ExperienceLogisticsStep({
   onChange: (patch: Partial<ProfileFormState>) => void;
   preserveExperienceLimit?: boolean;
 }) {
-  const activeCurrency =
-    CURRENCY_OPTIONS.find((item) => item.code === form.salaryCurrency) ?? CURRENCY_OPTIONS[0];
-
   return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-yoe" className="block text-sm font-medium text-foreground">
-            Your years of experience
-          </label>
-          <Input
-            id="onboard-yoe"
-            type="number"
-            min={0}
-            max={65}
-            variant="subtle"
-            size="lg"
-            value={form.yearsExperienceText}
-            onChange={(event) =>
-              onChange(
-                preserveExperienceLimit
-                  ? { yearsExperienceText: event.target.value }
-                  : withYearsExperienceText(event.target.value),
-              )
-            }
-            placeholder="3"
-          />
-        </div>
+    <div className="space-y-3">
+      <section aria-label="Work and compensation" className={cn(STEP_CARD_CLASS, "space-y-3 p-4")}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <SettingsField
+            label="Years of experience"
+            htmlFor="onboard-yoe"
+            className="sm:col-span-2"
+          >
+            <Input
+              id="onboard-yoe"
+              type="number"
+              min={0}
+              max={65}
+              variant="subtle"
+              size="lg"
+              value={form.yearsExperienceText}
+              onChange={(event) =>
+                onChange(
+                  preserveExperienceLimit
+                    ? { yearsExperienceText: event.target.value }
+                    : withYearsExperienceText(event.target.value),
+                )
+              }
+              placeholder="3"
+            />
+          </SettingsField>
 
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-min-salary" className="block text-sm font-medium text-foreground">
-            Minimum annual salary
-          </label>
-          <div className="flex items-stretch gap-2">
-            <div className="relative flex-1">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-base font-medium text-muted-foreground"
-              >
-                {activeCurrency?.symbol ?? "$"}
-              </span>
-              <input
+          <SettingsField
+            label="Minimum annual salary"
+            htmlFor="onboard-min-salary"
+            className="sm:col-span-4"
+          >
+            <div className="flex gap-2">
+              <Input
                 id="onboard-min-salary"
                 type="number"
                 min={0}
                 step={5000}
+                variant="subtle"
+                size="lg"
+                className="min-w-0 flex-1"
+                startIcon={
+                  <span className="w-4 text-center text-sm">
+                    {CURRENCIES[form.salaryCurrency].symbol}
+                  </span>
+                }
                 value={form.minSalaryText}
                 onChange={(event) => onChange({ minSalaryText: event.target.value })}
                 placeholder="Optional"
-                className="h-10 w-full rounded-md border border-border/80 bg-background/60 pr-3 pl-7 text-base text-foreground placeholder:text-placeholder hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] dark:focus:bg-white/[0.09]"
               />
-            </div>
-            <div className="relative shrink-0">
-              <select
-                aria-label="Salary currency"
+              <Select
                 value={form.salaryCurrency}
-                onChange={(event) =>
-                  onChange({ salaryCurrency: event.target.value as SalaryCurrency })
-                }
-                className="h-10 cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-base font-medium text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+                onValueChange={(next) => onChange({ salaryCurrency: next as SalaryCurrency })}
               >
-                {CURRENCY_OPTIONS.map((currency) => (
-                  <option key={currency.code} value={currency.code}>
-                    {currency.flag} {currency.code}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
+                <SelectTrigger
+                  aria-label="Salary currency"
+                  variant="subtle"
+                  size="lg"
+                  className="shrink-0"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(CURRENCIES).map(([code, { flag }]) => (
+                    <SelectItem key={code} value={code}>
+                      {`${flag} ${code}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          </div>
-        </div>
-      </div>
+          </SettingsField>
 
-      <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <label
+          <SettingsField
+            label="Citizenship"
             htmlFor="onboard-citizenship"
-            className="block text-sm font-medium text-foreground"
+            className="sm:col-span-3"
           >
-            Citizenship / Passport country
-          </label>
-          <Input
-            id="onboard-citizenship"
-            variant="subtle"
-            size="lg"
-            value={form.citizenship}
-            onChange={(event) => onChange({ citizenship: event.target.value })}
-            placeholder="Canada"
-          />
+            <Input
+              id="onboard-citizenship"
+              variant="subtle"
+              size="lg"
+              value={form.citizenship}
+              onChange={(event) => onChange({ citizenship: event.target.value })}
+              placeholder="e.g., Canada"
+            />
+          </SettingsField>
+
+          <SettingsField label="Notice period" htmlFor="onboard-notice" className="sm:col-span-3">
+            <Input
+              id="onboard-notice"
+              variant="subtle"
+              size="lg"
+              value={form.noticePeriod}
+              onChange={(event) => onChange({ noticePeriod: event.target.value })}
+              placeholder="e.g., 2 weeks"
+            />
+          </SettingsField>
         </div>
 
-        <div className="space-y-1.5">
-          <label htmlFor="onboard-notice" className="block text-sm font-medium text-foreground">
-            Notice period
-          </label>
-          <Input
-            id="onboard-notice"
-            variant="subtle"
-            size="lg"
-            value={form.noticePeriod}
-            onChange={(event) => onChange({ noticePeriod: event.target.value })}
-            placeholder="2 weeks"
-          />
-        </div>
-
-        <div className="sm:col-span-2">
-          <TagPillInput
-            id="onboard-auth-countries"
-            label="Authorized countries"
-            tone="blue"
-            values={form.authorizedCountries}
-            placeholder="United States, Canada"
-            onChange={(authorizedCountries) => onChange({ authorizedCountries })}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <SegmentedBar
-          label="Authorized to work?"
-          value={form.workAuthorization}
-          options={YES_NO_OPTIONS}
-          onChange={(next) => onChange({ workAuthorization: next })}
+        <TagPillInput
+          compact
+          id="onboard-auth-countries"
+          label="Authorized countries"
+          tone="blue"
+          values={form.authorizedCountries}
+          placeholder="e.g., United States"
+          onChange={(authorizedCountries) => onChange({ authorizedCountries })}
         />
-        <SegmentedBar
-          label="Willing to relocate?"
-          value={form.willingToRelocate}
-          options={YES_NO_OPTIONS}
-          onChange={(next) => onChange({ willingToRelocate: next })}
-        />
-        <SegmentedBar
-          label="Sponsorship now?"
-          value={form.sponsorshipNow}
-          options={YES_NO_OPTIONS}
-          onChange={(next) => onChange({ sponsorshipNow: next })}
-        />
-        <SegmentedBar
-          label="Sponsorship later?"
-          value={form.sponsorshipLater}
-          options={YES_NO_OPTIONS}
-          onChange={(next) => onChange({ sponsorshipLater: next })}
-        />
-      </div>
 
-      <div className="space-y-3 border-t border-border/60 pt-4 dark:border-white/10">
-        <div>
-          <h3 className="text-sm font-medium text-foreground">
-            Demographics &amp; EEO defaults (optional)
-          </h3>
-          <p className="text-xs text-muted-foreground">
-            Used to autofill voluntary EEO questions. Leave unset to decline on forms.
-          </p>
+        <div className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
+          {WORK_QUESTIONS.map(({ key, label }) => (
+            <SegmentedBar
+              key={key}
+              label={label}
+              value={form[key]}
+              onChange={(next) => onChange({ [key]: next })}
+            />
+          ))}
         </div>
-        <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-eeo-hispanic"
-              className="block text-sm font-medium text-foreground"
-            >
-              Are you Hispanic/Latino?
-            </label>
-            <div className="relative">
-              <select
-                id="onboard-eeo-hispanic"
-                aria-label="Are you Hispanic/Latino?"
-                value={form.demographics.hispanicLatino}
-                onChange={(event) =>
-                  onChange({
-                    demographics: {
-                      ...form.demographics,
-                      hispanicLatino: event.target.value as EeoStatus,
-                    },
-                  })
-                }
-                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                {EEO_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
+      </section>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-eeo-ethnicity"
-              className="block text-sm font-medium text-foreground"
-            >
-              Race / Ethnicity
-            </label>
-            <div className="relative">
-              <select
-                id="onboard-eeo-ethnicity"
-                aria-label="Race / Ethnicity"
-                value={form.demographics.ethnicity}
-                onChange={(event) =>
-                  onChange({
-                    demographics: {
-                      ...form.demographics,
-                      ethnicity: event.target.value as EeoEthnicity,
-                    },
-                  })
+      <section aria-labelledby="onboard-eeo-heading" className={cn(STEP_CARD_CLASS, "p-4")}>
+        <h2 id="onboard-eeo-heading" className="mb-2.5 text-sm font-semibold text-foreground">
+          Demographics &amp; EEO (optional)
+        </h2>
+        <div className="grid grid-cols-1 gap-x-3 gap-y-2.5 sm:grid-cols-3">
+          {EEO_FIELDS.map(({ key, id, label, options }) => (
+            <SettingsField key={key} label={label} htmlFor={id}>
+              <Select
+                value={form.demographics[key]}
+                onValueChange={(next) =>
+                  onChange({ demographics: { ...form.demographics, [key]: next } })
                 }
-                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
               >
-                {EEO_ETHNICITY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-eeo-gender"
-              className="block text-sm font-medium text-foreground"
-            >
-              Gender
-            </label>
-            <div className="relative">
-              <select
-                id="onboard-eeo-gender"
-                aria-label="Gender"
-                value={form.demographics.gender}
-                onChange={(event) =>
-                  onChange({
-                    demographics: {
-                      ...form.demographics,
-                      gender: event.target.value as EeoGender,
-                    },
-                  })
-                }
-                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                {EEO_GENDER_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-eeo-veteran"
-              className="block text-sm font-medium text-foreground"
-            >
-              Veteran status
-            </label>
-            <div className="relative">
-              <select
-                id="onboard-eeo-veteran"
-                aria-label="Veteran status"
-                value={form.demographics.veteranStatus}
-                onChange={(event) =>
-                  onChange({
-                    demographics: {
-                      ...form.demographics,
-                      veteranStatus: event.target.value as EeoStatus,
-                    },
-                  })
-                }
-                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                {EEO_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="onboard-eeo-disability"
-              className="block text-sm font-medium text-foreground"
-            >
-              Disability status
-            </label>
-            <div className="relative">
-              <select
-                id="onboard-eeo-disability"
-                aria-label="Disability status"
-                value={form.demographics.disabilityStatus}
-                onChange={(event) =>
-                  onChange({
-                    demographics: {
-                      ...form.demographics,
-                      disabilityStatus: event.target.value as EeoStatus,
-                    },
-                  })
-                }
-                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                {EEO_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5 sm:col-span-2">
-            <label
-              htmlFor="onboard-eeo-lgbtq"
-              className="block text-sm font-medium text-foreground"
-            >
-              LGBTQ+
-            </label>
-            <div className="relative">
-              <select
-                id="onboard-eeo-lgbtq"
-                aria-label="LGBTQ+"
-                value={form.demographics.lgbtqStatus}
-                onChange={(event) =>
-                  onChange({
-                    demographics: {
-                      ...form.demographics,
-                      lgbtqStatus: event.target.value as EeoStatus,
-                    },
-                  })
-                }
-                className="h-10 w-full cursor-pointer appearance-none rounded-md border border-border/80 bg-background/60 pr-8 pl-3 text-sm text-foreground hover:bg-accent/60 focus:border-ring focus:bg-card focus:outline-none dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
-              >
-                {EEO_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-            </div>
-          </div>
+                <SelectTrigger id={id} variant="subtle" size="lg" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {options.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingsField>
+          ))}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

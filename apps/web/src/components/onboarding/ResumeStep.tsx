@@ -91,8 +91,8 @@ export function ResumeStep({
         onFilesAccepted={handleFilesAccepted}
       />
 
-      {baseResume ? (
-        <div className="flex justify-center pt-1">
+      <div className="flex min-h-[60px] items-center justify-center">
+        {baseResume ? (
           <Attachment className="max-w-full sm:max-w-md">
             <AttachmentIcon filename={baseResume.title} />
             <AttachmentInfo>
@@ -111,8 +111,8 @@ export function ResumeStep({
               />
             ) : null}
           </Attachment>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

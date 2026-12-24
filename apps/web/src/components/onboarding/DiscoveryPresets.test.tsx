@@ -197,16 +197,6 @@ describe("onboarding step 4 & 5 preset integration", () => {
     return onChange;
   }
 
-  function profileToggle(): HTMLButtonElement {
-    const toggle = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Your filter profile"),
-    );
-    if (!toggle) {
-      throw new Error("Missing filter profile toggle");
-    }
-    return toggle;
-  }
-
   it("renders Role and Career level selectors with a unified pill cloud and no slider", async () => {
     const form = makeFormState();
     await renderStep(form);
@@ -220,12 +210,6 @@ describe("onboarding step 4 & 5 preset integration", () => {
     expect(container.querySelector('label[for="onboard-career-level"]')?.textContent).toBe(
       "Career level",
     );
-
-    expect(profileToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(profileToggle().textContent).toContain(
-      `(${form.targetRoles.length} included, ${form.excludedKeywords.length} excluded)`,
-    );
-    expect(profileToggle().textContent).toContain("Up to 4 yrs");
 
     const pills = Array.from(container.querySelectorAll<HTMLElement>("[data-pill]"));
     expect(pills.map((pill) => pill.textContent)).toEqual([
@@ -246,24 +230,9 @@ describe("onboarding step 4 & 5 preset integration", () => {
   it("describes any experience level when the cap is null", async () => {
     await renderStep({ ...makeFormState(), maxRequiredExperienceYears: null });
 
-    expect(profileToggle().textContent).toContain("Any experience");
     expect(container.textContent).toContain(
       "We'll accept jobs at any experience level. You can adjust roles, exclusions, and limits later in Settings.",
     );
-  });
-
-  it("toggles the filter profile card", async () => {
-    await renderStep(makeFormState());
-
-    await act(async () => {
-      profileToggle().click();
-    });
-    expect(profileToggle().getAttribute("aria-expanded")).toBe("false");
-
-    await act(async () => {
-      profileToggle().click();
-    });
-    expect(profileToggle().getAttribute("aria-expanded")).toBe("true");
   });
 
   it("adds and removes custom roles when no preset matches", async () => {
@@ -315,6 +284,30 @@ describe("onboarding step 4 & 5 preset integration", () => {
     const patch = onChange.mock.lastCall?.[0] as Partial<ProfileFormState>;
     expect(patch.targetRoles).toEqual(["Member of Technical Staff"]);
     expect(patch.excludedKeywords).toContain("Staff");
+  });
+
+  it("asks the six EEO questions in one grid with nothing but a heading above them", async () => {
+    await act(async () => {
+      root.render(<ExperienceLogisticsStep form={makeFormState()} onChange={vi.fn()} />);
+    });
+
+    const section = container.querySelector('section[aria-labelledby="onboard-eeo-heading"]');
+    const labels = Array.from(section?.querySelectorAll("label") ?? []);
+    expect(labels.map((label) => label.textContent)).toEqual([
+      "Hispanic/Latino",
+      "Race / Ethnicity",
+      "Gender",
+      "Veteran status",
+      "Disability status",
+      "LGBTQ+",
+    ]);
+    for (const label of labels) {
+      expect(document.getElementById(label.htmlFor)?.textContent).toBe(
+        "Not set (decline on forms)",
+      );
+    }
+    expect(section?.querySelector("h2")?.textContent).toBe("Demographics & EEO (optional)");
+    expect(section?.querySelector("p")).toBeNull();
   });
 
   it("omits the slider on step 5 and preserves step 4 experience limit when requested", async () => {
