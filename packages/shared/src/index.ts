@@ -13,4 +13,5 @@ export * from "./usage.js";
 export * from "./gmail.js";
 export * from "./location.js";
 export * from "./desktop.js";
+export * from "./browser.js";
 export * from "./evals.js";
