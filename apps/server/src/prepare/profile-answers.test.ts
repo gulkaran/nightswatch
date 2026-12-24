@@ -1,6 +1,6 @@
 import type { CandidateProfile, FormField } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
-import { planProfileAnswer } from "./profile-answers.js";
+import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const SEARCH_LOCATION: FormField = {
   key: "candidate-location",
@@ -1372,6 +1372,56 @@ describe("profile facts on generic forms", () => {
       });
     },
   );
+
+  it.each([
+    "Postal/Zip Code",
+    "Postal or Zip Code",
+    "ZIP or Postal Code",
+    "Postal/Zip Code (Optional)",
+  ])("resolves %s from profile and keeps missing values out of drafting", (label) => {
+    const requiredField = text(label);
+    const optionalField: FormField = { ...requiredField, required: false };
+
+    expect(planProfileAnswer(requiredField, profile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text: "K1A 0B1" } },
+    });
+    expect(planProfileAnswer(optionalField, profile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text: "K1A 0B1" } },
+    });
+    expect(planProfileAnswer(requiredField, profileWith({}))).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", origin: null, value: null },
+    });
+    expect(planProfileAnswer(optionalField, profileWith({}))).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+  });
+
+  it("resolves Address Line 2 (Optional) from profile or leaves it blank without drafting", () => {
+    const field: FormField = { ...text("Address Line 2 (Optional)"), required: false };
+    if (!profile.address) throw new Error("Expected a profile address");
+    const withLine2 = { ...profile, address: { ...profile.address, line2: "Apt 4B" } };
+
+    expect(planProfileAnswer(field, withLine2)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text: "Apt 4B" } },
+    });
+    expect(planProfileAnswer(field, profile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+  });
+
+  it("marks Postal/Zip Code and Address Line 2 (Optional) as sensitive but not non-address labels", () => {
+    expect(isSensitiveField(text("Postal/Zip Code"))).toBe(true);
+    expect(isSensitiveField({ ...text("Address Line 2 (Optional)"), required: false })).toBe(true);
+    for (const label of ["Post", "Postal", "Zip file"]) {
+      expect(isSensitiveField(text(label))).toBe(false);
+    }
+  });
 
   it.each([
     ["Canada", "M"],
