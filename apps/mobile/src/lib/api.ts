@@ -6,8 +6,15 @@ import {
   ApplicationDetailSchema,
   type ApplicationField,
   ApplicationFieldSchema,
+  type BrowserApplicationContext,
+  BrowserApplicationContextSchema,
   type DaemonState,
   DismissCompanyRequestSchema,
+  DraftPageFieldsRequestSchema,
+  type DraftPageFieldsResponse,
+  DraftPageFieldsResponseSchema,
+  type FillReport,
+  type FormField,
   type GmailFeed,
   GmailFeedSchema,
   type GmailReview,
@@ -18,6 +25,9 @@ import {
   type IngestJobUrlResponse,
   IngestJobUrlResponseSchema,
   MOBILE_API_VERSION,
+  MarkSubmittedRequestSchema,
+  type MarkSubmittedResponse,
+  MarkSubmittedResponseSchema,
   type MissionControlResponse,
   MissionControlResponseSchema,
   type MobileStatusResponse,
@@ -32,6 +42,8 @@ import {
   PostingDismissalSchema,
   type PreparePostingResponse,
   PreparePostingResponseSchema,
+  type ResolveProfileResponse,
+  ResolveProfileResponseSchema,
   RestorePostingsRequestSchema,
   type RestorePostingsResponse,
   RestorePostingsResponseSchema,
@@ -504,6 +516,72 @@ export class MobileApiClient {
       schema: ScanNowResponseSchema,
       label: "scan now",
     });
+  }
+
+  getBrowserContext(applicationId: string): Promise<BrowserApplicationContext> {
+    return this.authorizedRequest({
+      path: `/api/applications/${encodeURIComponent(applicationId)}/browser/context`,
+      schema: BrowserApplicationContextSchema,
+      label: "browser context",
+    });
+  }
+
+  resolveBrowserProfile(
+    applicationId: string,
+    fields: readonly FormField[],
+  ): Promise<ResolveProfileResponse> {
+    const body = DraftPageFieldsRequestSchema.parse({ fields });
+    return this.authorizedRequest({
+      path: `/api/applications/${encodeURIComponent(applicationId)}/browser/resolve-profile`,
+      method: "POST",
+      body,
+      schema: ResolveProfileResponseSchema,
+      label: "resolve browser profile",
+    });
+  }
+
+  draftBrowserFields(
+    applicationId: string,
+    fields: readonly FormField[],
+  ): Promise<DraftPageFieldsResponse> {
+    const body = DraftPageFieldsRequestSchema.parse({ fields });
+    return this.authorizedRequest({
+      path: `/api/applications/${encodeURIComponent(applicationId)}/browser/draft`,
+      method: "POST",
+      body,
+      schema: DraftPageFieldsResponseSchema,
+      label: "draft browser fields",
+    });
+  }
+
+  markBrowserSubmitted(
+    applicationId: string,
+    reports: readonly FillReport[],
+    confirmationUrl?: string,
+  ): Promise<MarkSubmittedResponse> {
+    const body = MarkSubmittedRequestSchema.parse({ reports, confirmationUrl });
+    return this.authorizedRequest({
+      path: `/api/applications/${encodeURIComponent(applicationId)}/browser/submitted`,
+      method: "POST",
+      body,
+      schema: MarkSubmittedResponseSchema,
+      label: "mark browser submitted",
+    });
+  }
+
+  async fetchResumeBase64(resumeUrl: string): Promise<string | null> {
+    const url = resumeUrl.startsWith("http") ? resumeUrl : `${this.serverUrl}${resumeUrl}`;
+    const fetchFn = this.fetchImpl ?? fetch;
+    const res = await fetchFn(url, { headers: this.buildAuthorizedHeaders() });
+    if (!res.ok) return null;
+    const buffer = await res.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
   }
 
   private authorizedRequest<T>(options: {

@@ -19,7 +19,9 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "NSCameraUsageDescription": "Scan the Nightswatch pairing QR code to connect to your server."
+        "NSCameraUsageDescription": "Scan the Nightswatch pairing QR code to connect to your server.",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true
       }
     },
     "plugins": [
