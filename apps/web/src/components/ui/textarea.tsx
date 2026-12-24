@@ -12,7 +12,7 @@ export const textareaVariants = cva(
         ghost:
           "cursor-pointer resize-none border-transparent bg-transparent hover:bg-accent focus:cursor-text focus:resize-y focus:border-ring focus:bg-muted focus:hover:bg-muted",
         subtle:
-          "resize-none border-border bg-transparent hover:bg-accent/50 focus:resize-y focus:border-ring focus:bg-muted/60 focus:hover:bg-muted/60",
+          "resize-none border-input bg-card transition-colors hover:border-foreground/25 focus:resize-y focus:border-ring dark:bg-white/[0.04] dark:focus:bg-white/[0.06]",
         glass:
           "border-border/80 bg-background/60 hover:bg-accent/60 focus:border-ring focus:bg-card dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] dark:focus:border-ring dark:focus:bg-white/[0.09]",
       },

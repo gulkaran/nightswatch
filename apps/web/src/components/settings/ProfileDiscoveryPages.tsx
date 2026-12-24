@@ -342,7 +342,6 @@ export function ProfileSettingsPage({
           <TagPillInput
             id="settings-skills"
             label="Skills"
-            variant="subtle"
             compact
             values={draft.skills ?? []}
             placeholder="TypeScript, React, Distributed Systems..."
@@ -483,7 +482,6 @@ export function ProfileSettingsPage({
           <TagPillInput
             id="settings-auth-countries"
             label="Authorized countries"
-            variant="subtle"
             compact
             values={draft.authorizedCountries ?? []}
             placeholder="United States, Canada..."
@@ -492,7 +490,6 @@ export function ProfileSettingsPage({
           <TagPillInput
             id="settings-unauth-countries"
             label="Not authorized to work in"
-            variant="subtle"
             tone="gray"
             compact
             values={draft.unauthorizedCountries ?? []}
@@ -738,7 +735,6 @@ export function JobDiscoverySettingsPage({
           <TagPillInput
             id="discovery-target-roles"
             label="Target roles"
-            variant="subtle"
             compact
             values={rules.targetRoles ?? []}
             placeholder="Software Engineer, Product Designer, Product Manager..."
@@ -747,7 +743,6 @@ export function JobDiscoverySettingsPage({
           <TagPillInput
             id="discovery-excluded-keywords"
             label="Excluded title keywords"
-            variant="subtle"
             tone="gray"
             compact
             values={rules.excludedTitleKeywords ?? []}
@@ -789,7 +784,6 @@ export function JobDiscoverySettingsPage({
           <TagPillInput
             id="discovery-locations"
             label="Target locations"
-            variant="subtle"
             compact
             values={rules.targetLocations ?? []}
             placeholder="San Francisco, New York, Remote US..."

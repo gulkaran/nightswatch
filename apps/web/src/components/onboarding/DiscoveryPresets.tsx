@@ -56,7 +56,7 @@ export function DiscoveryPresets({
       compact ? "rounded-md px-2.5 py-1 text-xs" : "rounded-lg px-2.5 py-1.5 text-sm",
       selected
         ? "border-primary/60 bg-info-surface text-info-foreground"
-        : "border-border/80 bg-background/40 text-muted-foreground hover:bg-accent hover:text-foreground dark:border-white/10 dark:bg-white/[0.04]",
+        : "border-input bg-card text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-white/[0.04]",
     );
 
   return (

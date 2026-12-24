@@ -183,7 +183,7 @@
     --accent: --alpha(var(--color-white) / 4%);
     --accent-foreground: var(--color-neutral-100);
     --border: --alpha(var(--color-white) / 8%);
-    --input: --alpha(var(--color-white) / 11%);
+    --input: --alpha(var(--color-white) / 18%);
 
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
@@ -478,6 +478,51 @@
   animation: discovery-pill-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
+@keyframes onboarding-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.onboarding-step-enter {
+  animation: onboarding-step-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes check-badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.check-badge-enter {
+  animation: check-badge-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes star-pop {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(0.7) rotate(-14deg);
+  }
+  60% {
+    transform: scale(1.38) rotate(8deg);
+  }
+  80% {
+    transform: scale(0.94) rotate(-2deg);
+  }
+}
+
+.star-pop {
+  animation: star-pop 380ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 .thinking-shimmer {
   background-image: linear-gradient(
     90deg,
@@ -534,7 +579,10 @@
   .thinking-step-enter,
   .dropzone-shake,
   .attachment-chip-enter,
-  .discovery-pill-enter {
+  .discovery-pill-enter,
+  .onboarding-step-enter,
+  .check-badge-enter,
+  .star-pop {
     animation: none;
   }
 }

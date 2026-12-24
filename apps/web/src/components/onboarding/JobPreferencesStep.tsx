@@ -305,11 +305,9 @@ export function JobPreferencesStep({
 
       <div className="grid grid-cols-1 items-start gap-x-5 gap-y-3.5 sm:grid-cols-[1.25fr_1fr]">
         <TagPillInput
-          variant="subtle"
           compact
           id="onboard-target-locations"
           label="Target locations"
-          hint="Enter to add"
           tone="blue"
           values={form.targetLocations}
           placeholder="Toronto, San Francisco, United States"
@@ -331,7 +329,7 @@ export function JobPreferencesStep({
                     "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors",
                     selected
                       ? "border-primary/60 bg-info-surface text-info-foreground"
-                      : "border-border/80 bg-background/40 text-muted-foreground hover:bg-accent hover:text-foreground dark:border-white/10 dark:bg-white/[0.04]",
+                      : "border-input bg-card text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-white/[0.04]",
                   )}
                 >
                   {selected ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}

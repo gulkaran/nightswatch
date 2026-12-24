@@ -199,10 +199,8 @@ export function ExperienceLogisticsStep({
 
         <div className="sm:col-span-2">
           <TagPillInput
-            variant="subtle"
             id="onboard-auth-countries"
             label="Authorized countries"
-            hint="Enter to add"
             tone="blue"
             values={form.authorizedCountries}
             placeholder="United States, Canada"
