@@ -599,14 +599,14 @@ describe("extension engine API", () => {
     });
   });
 
-  it("prefers the published date and a credential-free HTTPS logo on prepared postings", async () => {
+  it("prefers the published date and the server logo route for derivable companies, falling back to credential-free HTTPS URLs otherwise", async () => {
     const { handle, pair, match } = createHarness();
     const { token } = await pair();
     const publishedAt = "2026-04-01T00:00:00.000Z";
-    const companyLogoUrl = "https://cdn.example.com/ramp.png";
+    const directLogoUrl = "https://cdn.example.com/ramp.png";
     handle.db
       .update(jobPostings)
-      .set({ publishedAt, companyLogoUrl })
+      .set({ publishedAt, companyLogoUrl: directLogoUrl })
       .where(eq(jobPostings.id, "job-ramp-senior-fe"))
       .run();
     expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
@@ -615,8 +615,26 @@ describe("extension engine API", () => {
         remotePolicy: "Hybrid",
         salaryRange: "$220k - $280k + equity",
         postedAt: publishedAt,
-        companyLogoUrl,
+        companyLogoUrl: "/api/extension/logos/ramp.com?v=hunter",
       },
+    });
+
+    handle.db
+      .update(jobPostings)
+      .set({ company: "???", companyLogoUrl: directLogoUrl })
+      .where(eq(jobPostings.id, "job-ramp-senior-fe"))
+      .run();
+    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
+      posting: { companyLogoUrl: directLogoUrl },
+    });
+
+    handle.db
+      .update(jobPostings)
+      .set({ companyLogoUrl: "https://user:pass@example.com/logo" })
+      .where(eq(jobPostings.id, "job-ramp-senior-fe"))
+      .run();
+    expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
+      posting: { companyLogoUrl: null },
     });
   });
 
@@ -629,15 +647,27 @@ describe("extension engine API", () => {
       .where(eq(jobPostings.id, "job-ramp-senior-fe"))
       .run();
     const bytes = Buffer.from([137, 80, 78, 71]);
+    const darkBytes = Buffer.from([137, 80, 78, 71, 1]);
     handle.db
       .insert(companyLogos)
-      .values({
-        domain: "ramp.com",
-        provider: "hunter",
-        contentType: "image/png",
-        bytes,
-        fetchedAt: new Date().toISOString(),
-      })
+      .values([
+        {
+          domain: "ramp.com",
+          theme: "light",
+          provider: "hunter",
+          contentType: "image/png",
+          bytes,
+          fetchedAt: new Date().toISOString(),
+        },
+        {
+          domain: "ramp.com",
+          theme: "dark",
+          provider: "hunter",
+          contentType: "image/png",
+          bytes: darkBytes,
+          fetchedAt: new Date().toISOString(),
+        },
+      ])
       .run();
     const route = "/api/extension/logos/ramp.com?v=hunter";
     expect(await match(token, GREENHOUSE_EMBED_TAB)).toMatchObject({
@@ -650,6 +680,12 @@ describe("extension engine API", () => {
     expect(response.headers.get("Content-Type")).toBe("image/png");
     expect(response.headers.get("Cache-Control")).toBe("private, max-age=2592000");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+
+    const darkResponse = await extensionRequest(`${route}&theme=dark`, { token });
+    expect(darkResponse.status).toBe(200);
+    expect(Buffer.from(await darkResponse.arrayBuffer())).toEqual(darkBytes);
+
+    expect((await extensionRequest(`${route}&theme=sepia`, { token })).status).toBe(400);
 
     const saved = await app.request("/api/connections/secrets/logo_dev", {
       method: "PUT",

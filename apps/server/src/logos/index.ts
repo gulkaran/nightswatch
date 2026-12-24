@@ -1,14 +1,16 @@
-import { deriveCompanyDomain } from "@nightswatch/shared";
-import { and, eq } from "drizzle-orm";
+import { type LogoTheme, deriveCompanyDomain } from "@nightswatch/shared";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
-import { boards, companyLogos } from "../db/schema.js";
+import { boards, companyLogos, jobPostings } from "../db/schema.js";
 import { getConnectionSecret } from "../settings/secrets.js";
+import { ensureLogoContrast } from "./contrast.js";
 import {
   type LogoDomain,
   type LogoImage,
   type LogoResolution,
   extractAshbyBoardBrand,
   fetchLogoImage,
+  isSafePublicHttpUrl,
   resolveLogo,
 } from "./resolve.js";
 
@@ -26,9 +28,9 @@ export type LogoLookupResult =
 
 export interface LogoService {
   /** The cached or freshly resolved logo, or null when no provider has one. */
-  get(domain: LogoDomain): Promise<LogoImage | null>;
+  get(domain: LogoDomain, theme?: LogoTheme): Promise<LogoImage | null>;
   /** Like `get`, distinguishing a remembered miss from an unreachable lookup. */
-  lookup(domain: LogoDomain): Promise<LogoLookupResult>;
+  lookup(domain: LogoDomain, theme?: LogoTheme): Promise<LogoLookupResult>;
   /** Forgets cached logos and in-flight resolutions so the next request walks the providers again. */
   clearCache(): void;
 }
@@ -36,6 +38,10 @@ export interface LogoService {
 interface MemoryCacheEntry {
   image: LogoImage | null;
   expiresAt: number;
+}
+
+function cacheKey(domain: LogoDomain, theme: LogoTheme): string {
+  return `${domain}\0${theme}`;
 }
 
 export function createLogoService(deps: {
@@ -46,16 +52,15 @@ export function createLogoService(deps: {
   const { db } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? Date.now;
-  // One resolution per domain at a time, because Mission Control requests many logos at once.
-  const inFlight = new Map<LogoDomain, Promise<LogoLookupResult>>();
-  const memoryCache = new Map<LogoDomain, MemoryCacheEntry>();
+  const inFlight = new Map<string, Promise<LogoLookupResult>>();
+  const memoryCache = new Map<string, MemoryCacheEntry>();
   let cachedLogoDevKey: string | null | undefined;
   // clearCache bumps this so a resolution that started under the old providers is not stored.
   let generation = 0;
 
-  function setMemoryCache(domain: LogoDomain, image: LogoImage | null, expiresAt: number): void {
-    memoryCache.delete(domain);
-    memoryCache.set(domain, { image, expiresAt });
+  function setMemoryCache(key: string, image: LogoImage | null, expiresAt: number): void {
+    memoryCache.delete(key);
+    memoryCache.set(key, { image, expiresAt });
     if (memoryCache.size > MEMORY_CACHE_LIMIT) {
       const oldest = memoryCache.keys().next().value;
       if (oldest !== undefined) {
@@ -71,8 +76,61 @@ export function createLogoService(deps: {
     return cachedLogoDevKey;
   }
 
+  async function resolveBoardLogoFallback(
+    domain: LogoDomain,
+  ): Promise<{ resolution: LogoResolution | null; answered: boolean }> {
+    const candidateUrls = new Set<string>();
+
+    const activeBoards = db
+      .select({
+        company: boards.company,
+        companyLogoUrl: boards.companyLogoUrl,
+      })
+      .from(boards)
+      .where(and(eq(boards.status, "active"), isNotNull(boards.companyLogoUrl)))
+      .all();
+    for (const board of activeBoards) {
+      const url = board.companyLogoUrl?.trim();
+      if (url && isSafePublicHttpUrl(url) && deriveCompanyDomain(board.company) === domain) {
+        candidateUrls.add(url);
+      }
+    }
+
+    const postingRows = db
+      .select({
+        company: jobPostings.company,
+        url: jobPostings.url,
+        companyLogoUrl: jobPostings.companyLogoUrl,
+      })
+      .from(jobPostings)
+      .where(isNotNull(jobPostings.companyLogoUrl))
+      .all();
+    for (const row of postingRows) {
+      const url = row.companyLogoUrl?.trim();
+      if (url && isSafePublicHttpUrl(url) && deriveCompanyDomain(row.company, row.url) === domain) {
+        candidateUrls.add(url);
+      }
+    }
+
+    let answered = false;
+    for (const url of candidateUrls) {
+      const outcome = await fetchLogoImage(url, fetchImpl);
+      if (outcome.kind === "found") {
+        return {
+          resolution: { kind: "found", provider: "board", image: outcome.image },
+          answered: true,
+        };
+      }
+      if (outcome.kind === "rejected") {
+        answered = true;
+      }
+    }
+    return { resolution: null, answered };
+  }
+
   async function resolveAshbyFallback(
     domain: LogoDomain,
+    theme: LogoTheme,
     credentials: { logoDevKey: string | null },
   ): Promise<LogoResolution | null> {
     const ashbyBoards = db
@@ -89,14 +147,8 @@ export function createLogoService(deps: {
     if (!match) {
       return null;
     }
-    if (match.companyLogoUrl) {
-      const existing = await fetchLogoImage(match.companyLogoUrl, fetchImpl);
-      if (existing.kind === "found") {
-        return { kind: "found", provider: "ashby", image: existing.image };
-      }
-    }
     const brand = await extractAshbyBoardBrand(match.boardToken, fetchImpl);
-    if (brand.logoUrl) {
+    if (brand.logoUrl && brand.logoUrl !== match.companyLogoUrl) {
       const fetched = await fetchLogoImage(brand.logoUrl, fetchImpl);
       if (fetched.kind === "found") {
         db.update(boards)
@@ -107,7 +159,12 @@ export function createLogoService(deps: {
       }
     }
     if (brand.websiteDomain && brand.websiteDomain !== domain) {
-      const websiteResolution = await resolveLogo(brand.websiteDomain, credentials, fetchImpl);
+      const websiteResolution = await resolveLogo(
+        brand.websiteDomain,
+        theme,
+        credentials,
+        fetchImpl,
+      );
       if (websiteResolution.kind === "found") {
         return websiteResolution;
       }
@@ -115,26 +172,60 @@ export function createLogoService(deps: {
     return null;
   }
 
-  async function resolveWithFallbacks(domain: LogoDomain): Promise<LogoResolution> {
+  async function resolveWithFallbacks(
+    domain: LogoDomain,
+    theme: LogoTheme,
+  ): Promise<LogoResolution> {
     const credentials = { logoDevKey: readLogoDevKey() };
-    const primary = await resolveLogo(domain, credentials, fetchImpl);
-    if (primary.kind !== "missing") {
-      return primary;
+    let answered = false;
+
+    if (credentials.logoDevKey !== null) {
+      const logoDev = await resolveLogo(domain, theme, credentials, fetchImpl, ["logo_dev"]);
+      if (logoDev.kind === "found") {
+        return logoDev;
+      }
+      if (logoDev.kind === "missing") {
+        answered = true;
+      }
     }
-    const ashby = await resolveAshbyFallback(domain, credentials);
+
+    const boardLogo = await resolveBoardLogoFallback(domain);
+    if (boardLogo.resolution?.kind === "found") {
+      return boardLogo.resolution;
+    }
+    if (boardLogo.answered) {
+      answered = true;
+    }
+
+    const fallback = await resolveLogo(domain, theme, credentials, fetchImpl, [
+      "hunter",
+      "favicon",
+    ]);
+    if (fallback.kind === "found") {
+      return fallback;
+    }
+    if (fallback.kind === "missing") {
+      answered = true;
+    }
+
+    if (!answered) {
+      return { kind: "unreachable" };
+    }
+
+    const ashby = await resolveAshbyFallback(domain, theme, credentials);
     if (ashby?.kind === "found") {
       return ashby;
     }
-    return primary;
+    return { kind: "missing" };
   }
 
-  async function resolveAndStore(domain: LogoDomain): Promise<LogoLookupResult> {
+  async function resolveAndStore(domain: LogoDomain, theme: LogoTheme): Promise<LogoLookupResult> {
     const startedIn = generation;
-    const resolution = await resolveWithFallbacks(domain);
+    const resolution = await resolveWithFallbacks(domain, theme);
     if (resolution.kind === "unreachable") {
       return { kind: "unreachable" };
     }
-    const image = resolution.kind === "found" ? resolution.image : null;
+    const image = resolution.kind === "found" ? ensureLogoContrast(resolution.image, theme) : null;
     if (startedIn === generation) {
       const fetchedAtMs = now();
       const row = {
@@ -144,27 +235,36 @@ export function createLogoService(deps: {
         fetchedAt: new Date(fetchedAtMs).toISOString(),
       };
       db.insert(companyLogos)
-        .values({ domain, ...row })
-        .onConflictDoUpdate({ target: companyLogos.domain, set: row })
+        .values({ domain, theme, ...row })
+        .onConflictDoUpdate({ target: [companyLogos.domain, companyLogos.theme], set: row })
         .run();
-      setMemoryCache(domain, image, fetchedAtMs + (image === null ? MISSING_TTL_MS : FOUND_TTL_MS));
+      setMemoryCache(
+        cacheKey(domain, theme),
+        image,
+        fetchedAtMs + (image === null ? MISSING_TTL_MS : FOUND_TTL_MS),
+      );
     }
     return image ? { kind: "found", image } : { kind: "missing" };
   }
 
-  async function lookup(domain: LogoDomain): Promise<LogoLookupResult> {
+  async function lookup(domain: LogoDomain, theme: LogoTheme = "light"): Promise<LogoLookupResult> {
+    const key = cacheKey(domain, theme);
     const currentMs = now();
-    const mem = memoryCache.get(domain);
+    const mem = memoryCache.get(key);
     if (mem) {
       if (currentMs < mem.expiresAt) {
-        memoryCache.delete(domain);
-        memoryCache.set(domain, mem);
+        memoryCache.delete(key);
+        memoryCache.set(key, mem);
         return mem.image ? { kind: "found", image: mem.image } : { kind: "missing" };
       }
-      memoryCache.delete(domain);
+      memoryCache.delete(key);
     }
 
-    const row = db.select().from(companyLogos).where(eq(companyLogos.domain, domain)).get();
+    const row = db
+      .select()
+      .from(companyLogos)
+      .where(and(eq(companyLogos.domain, domain), eq(companyLogos.theme, theme)))
+      .get();
     const ttlMs = row?.bytes === null ? MISSING_TTL_MS : FOUND_TTL_MS;
     if (row) {
       const expiresAt = Date.parse(row.fetchedAt) + ttlMs;
@@ -173,28 +273,28 @@ export function createLogoService(deps: {
           row.bytes === null || row.contentType === null
             ? null
             : { contentType: row.contentType, bytes: row.bytes };
-        setMemoryCache(domain, image, expiresAt);
+        setMemoryCache(key, image, expiresAt);
         return image ? { kind: "found", image } : { kind: "missing" };
       }
     }
 
-    const pending = inFlight.get(domain);
+    const pending = inFlight.get(key);
     if (pending) {
       return pending;
     }
-    const task = resolveAndStore(domain).finally(() => {
-      if (inFlight.get(domain) === task) {
-        inFlight.delete(domain);
+    const task = resolveAndStore(domain, theme).finally(() => {
+      if (inFlight.get(key) === task) {
+        inFlight.delete(key);
       }
     });
-    inFlight.set(domain, task);
+    inFlight.set(key, task);
     return task;
   }
 
   return {
     lookup,
-    async get(domain) {
-      const result = await lookup(domain);
+    async get(domain, theme = "light") {
+      const result = await lookup(domain, theme);
       return result.kind === "found" ? result.image : null;
     },
     clearCache() {

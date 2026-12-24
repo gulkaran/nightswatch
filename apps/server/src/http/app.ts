@@ -29,6 +29,8 @@ import {
   LinqPairingCodeResponseSchema,
   LinqSendTestResponseSchema,
   LinqTestResponseSchema,
+  type LogoTheme,
+  LogoThemeSchema,
   MOBILE_API_VERSION,
   MobilePairingCodeSchema,
   MobileStatusResponseSchema,
@@ -1950,9 +1952,18 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!domain.success) {
       return c.json({ error: "Invalid logo domain" }, 400);
     }
+    const rawTheme = c.req.query("theme");
+    let theme: LogoTheme = "light";
+    if (rawTheme !== undefined) {
+      const parsedTheme = LogoThemeSchema.safeParse(rawTheme);
+      if (!parsedTheme.success) {
+        return c.json({ error: "Invalid logo theme" }, 400);
+      }
+      theme = parsedTheme.data;
+    }
     const version = c.req.query("v");
     const cacheable = version === undefined || version === getLogoVersion();
-    const lookup = await logos.lookup(domain.data);
+    const lookup = await logos.lookup(domain.data, theme);
     if (lookup.kind !== "found") {
       c.header(
         "Cache-Control",

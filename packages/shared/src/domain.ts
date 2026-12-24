@@ -1112,6 +1112,9 @@ export type OnboardingAgentsState = z.infer<typeof OnboardingAgentsStateSchema>;
 export const ThemePreferenceSchema = z.enum(["system", "light", "dark"]);
 export type ThemePreference = z.infer<typeof ThemePreferenceSchema>;
 
+export const LogoThemeSchema = z.enum(["light", "dark"]);
+export type LogoTheme = z.infer<typeof LogoThemeSchema>;
+
 export const FontPreferenceSchema = z.enum(["sf-pro", "inter", "system", "mono"]);
 export type FontPreference = z.infer<typeof FontPreferenceSchema>;
 

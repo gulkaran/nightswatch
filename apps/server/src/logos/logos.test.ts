@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
 import type { DatabaseHandle } from "../db/client.js";
@@ -9,8 +10,77 @@ import { createApp } from "../http/app.js";
 import { LogoDomainSchema, createLogoService } from "./index.js";
 
 const LOGO_DEV_PNG = Buffer.from("logo.dev png bytes");
+const LOGO_DEV_DARK_PNG = Buffer.from("logo.dev dark png bytes");
 const HUNTER_AVIF = Buffer.from("hunter avif bytes");
 const FAVICON_ICO = Buffer.from("favicon ico bytes");
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    c ^= bytes[i] ?? 0;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 4, "ascii");
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}
+
+function makeTransparentSquarePng(r: number, g: number, b: number): Buffer {
+  const width = 8;
+  const height = 8;
+  const stride = width * 4;
+  const raw = Buffer.alloc(height * (1 + stride));
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (1 + stride);
+    raw[row] = 0;
+    for (let x = 0; x < width; x += 1) {
+      if (x >= 2 && x < 6 && y >= 2 && y < 6) {
+        const px = row + 1 + x * 4;
+        raw[px] = r;
+        raw[px + 1] = g;
+        raw[px + 2] = b;
+        raw[px + 3] = 255;
+      }
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlib.deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+function readCornerRgbFromRgbPng(bytes: Buffer): [number, number, number] {
+  let offset = 8;
+  const idat: Buffer[] = [];
+  while (offset + 12 <= bytes.length) {
+    const len = bytes.readUInt32BE(offset);
+    const type = bytes.toString("ascii", offset + 4, offset + 8);
+    if (type === "IDAT") {
+      idat.push(bytes.subarray(offset + 8, offset + 8 + len));
+    } else if (type === "IEND") {
+      break;
+    }
+    offset += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  return [raw[1] ?? 0, raw[2] ?? 0, raw[3] ?? 0];
+}
 
 function image(bytes: Buffer, contentType: string): Response {
   return new Response(new Uint8Array(bytes), {
@@ -115,7 +185,89 @@ describe("GET /api/logos/:domain", () => {
     const requested = new URL(web.calls[0] ?? "");
     expect(`${requested.origin}${requested.pathname}`).toBe("https://img.logo.dev/stripe.com");
     expect(requested.searchParams.get("token")).toBe("pk_live_key");
+    expect(requested.searchParams.get("theme")).toBe("light");
     expect(requested.searchParams.get("fallback")).toBe("404");
+  });
+
+  it("passes theme=dark and theme=light to logo.dev and caches each theme independently", async () => {
+    const web = fakeWeb((url) => {
+      if (url.hostname === "img.logo.dev") {
+        return url.searchParams.get("theme") === "dark"
+          ? image(LOGO_DEV_DARK_PNG, "image/png")
+          : image(LOGO_DEV_PNG, "image/png");
+      }
+      return hunterMiss();
+    });
+    const { getLogo, saveLogoDevKey } = createHarness(web.fetchImpl);
+    await saveLogoDevKey("pk_live_key");
+
+    await expectImage(await getLogo("stripe.com?theme=light"), LOGO_DEV_PNG, "image/png");
+    await expectImage(await getLogo("stripe.com?theme=dark"), LOGO_DEV_DARK_PNG, "image/png");
+    await expectImage(await getLogo("stripe.com?theme=light"), LOGO_DEV_PNG, "image/png");
+    await expectImage(await getLogo("stripe.com?theme=dark"), LOGO_DEV_DARK_PNG, "image/png");
+
+    expect(web.calls).toHaveLength(2);
+    expect(new URL(web.calls[0] ?? "").searchParams.get("theme")).toBe("light");
+    expect(new URL(web.calls[1] ?? "").searchParams.get("theme")).toBe("dark");
+  });
+
+  it("serves pure-white board/posting logos transparently in dark mode and over #18181b in light mode", async () => {
+    const whiteLogo = makeTransparentSquarePng(255, 255, 255);
+    const web = fakeWeb((url) =>
+      url.href === "https://cdn.example.com/whitemark.png"
+        ? image(whiteLogo, "image/png")
+        : hunterMiss(),
+    );
+    const { handle, getLogo } = createHarness(web.fetchImpl);
+    handle.sqlite
+      .prepare(
+        `INSERT INTO job_postings (id, source, external_id, company, company_logo_url, title, location, remote_policy, url, filter_verdict, keyword_spans_json, discovered_at)
+         VALUES ('job-whitemark', 'greenhouse', 'wm-1', 'WhiteMark', 'https://cdn.example.com/whitemark.png', 'Engineer', 'Remote', 'Remote', 'https://boards.greenhouse.io/whitemark/jobs/1', 'passed', '[]', '2026-12-01T00:00:00Z')`,
+      )
+      .run();
+
+    await expectImage(await getLogo("whitemark.com?theme=dark"), whiteLogo, "image/png");
+
+    const lightRes = await getLogo("whitemark.com?theme=light");
+    expect(lightRes.status).toBe(200);
+    expect(lightRes.headers.get("content-type")).toBe("image/png");
+    const lightBytes = Buffer.from(await lightRes.arrayBuffer());
+    expect(lightBytes).not.toEqual(whiteLogo);
+    expect(readCornerRgbFromRgbPng(lightBytes)).toEqual([24, 24, 27]);
+  });
+
+  it("serves dark board/posting logos over #f4f4f5 in dark mode and transparently in light mode without logo.dev", async () => {
+    const darkLogo = makeTransparentSquarePng(12, 12, 14);
+    const web = fakeWeb((url) =>
+      url.href === "https://cdn.example.com/darkmark.png"
+        ? image(darkLogo, "image/png")
+        : hunterMiss(),
+    );
+    const { handle, getLogo } = createHarness(web.fetchImpl);
+    handle.sqlite
+      .prepare(
+        `INSERT INTO boards (id, source, board_token, company, company_logo_url, status, discovery_source, created_at, updated_at)
+         VALUES ('board-darkmark', 'greenhouse', 'darkmark', 'DarkMark', 'https://cdn.example.com/darkmark.png', 'active', 'seed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`,
+      )
+      .run();
+
+    await expectImage(await getLogo("darkmark.com?theme=light"), darkLogo, "image/png");
+
+    const darkRes = await getLogo("darkmark.com?theme=dark");
+    expect(darkRes.status).toBe(200);
+    expect(darkRes.headers.get("content-type")).toBe("image/png");
+    const darkBytes = Buffer.from(await darkRes.arrayBuffer());
+    expect(darkBytes).not.toEqual(darkLogo);
+    expect(readCornerRgbFromRgbPng(darkBytes)).toEqual([244, 244, 245]);
+  });
+
+  it("rejects an invalid theme query parameter with HTTP 400", async () => {
+    const web = fakeWeb(() => image(HUNTER_AVIF, "image/avif"));
+    const { getLogo } = createHarness(web.fetchImpl);
+
+    const res = await getLogo("stripe.com?theme=sepia");
+    expect(res.status).toBe(400);
+    expect(web.calls).toEqual([]);
   });
 
   it("falls through to Hunter when logo.dev misses or rejects the key", async () => {
