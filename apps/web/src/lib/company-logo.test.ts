@@ -33,7 +33,7 @@ describe("company-logo", () => {
     );
   });
 
-  it("tries the posting logo first, then the server logo route for the derived domain", () => {
+  it("tries the themed server logo route first, then the direct posting logo URL as fallback", () => {
     expect(
       buildCompanyLogoCandidates({
         company: "Stripe",
@@ -42,18 +42,31 @@ describe("company-logo", () => {
         postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
       }),
     ).toEqual([
+      "/api/logos/stripe.com?theme=light&v=2026-12-16T01%3A02%3A03Z",
       "https://cdn.example.com/stripe.png",
-      "/api/logos/stripe.com?v=2026-12-16T01%3A02%3A03Z",
+    ]);
+
+    expect(
+      buildCompanyLogoCandidates({
+        company: "Stripe",
+        logoVersion: "2026-12-16T01:02:03Z",
+        theme: "dark",
+        logoUrl: "https://cdn.example.com/stripe.png",
+        postingUrl: "https://boards.greenhouse.io/stripe/jobs/123",
+      }),
+    ).toEqual([
+      "/api/logos/stripe.com?theme=dark&v=2026-12-16T01%3A02%3A03Z",
+      "https://cdn.example.com/stripe.png",
     ]);
   });
 
   it("changes the provider URL when the key changes", () => {
     const company = "Linear";
     expect(buildCompanyLogoCandidates({ company, logoVersion: "first" })).toEqual([
-      "/api/logos/linear.app?v=first",
+      "/api/logos/linear.app?theme=light&v=first",
     ]);
     expect(buildCompanyLogoCandidates({ company, logoVersion: "second" })).toEqual([
-      "/api/logos/linear.app?v=second",
+      "/api/logos/linear.app?theme=light&v=second",
     ]);
   });
 

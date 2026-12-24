@@ -28,6 +28,7 @@ function mount(node: React.ReactElement) {
 
 afterEach(() => {
   clearLogoStatusCache();
+  document.documentElement.classList.remove("dark");
   document.body.innerHTML = "";
 });
 
@@ -79,8 +80,8 @@ const LOADED_RING_CLASSES = [
   "dark:after:ring-white/12",
 ];
 
-describe("CompanyAvatar contrast backing", () => {
-  it("keeps the theme fallback surface without light backing or hairline ring before load and after error", () => {
+describe("CompanyAvatar theming and fallback", () => {
+  it("keeps the theme fallback surface without hairline ring before load and after error", () => {
     const view = mount(
       <LogoVersionContext.Provider value="v1">
         <CompanyAvatar company="Anthropic" />
@@ -112,7 +113,7 @@ describe("CompanyAvatar contrast backing", () => {
     view.unmount();
   });
 
-  it("applies the light backing and inset hairline ring on load while preserving caller ring classes", () => {
+  it("renders loaded images without forced bg-zinc-100 backing while preserving the inset hairline ring and caller ring classes", () => {
     const view = mount(
       <LogoVersionContext.Provider value="v1">
         <CompanyAvatar company="Anthropic" className="ring-1 ring-background" />
@@ -127,7 +128,7 @@ describe("CompanyAvatar contrast backing", () => {
     });
 
     expect(view.container.textContent).toBe("");
-    expect(img.classList.contains("bg-zinc-100")).toBe(true);
+    expect(img.classList.contains("bg-zinc-100")).toBe(false);
     expect(img.classList.contains("opacity-100")).toBe(true);
     expect(img.classList.contains("opacity-0")).toBe(false);
     for (const token of LOADED_RING_CLASSES) {
@@ -139,7 +140,39 @@ describe("CompanyAvatar contrast backing", () => {
     view.unmount();
   });
 
-  it("loads a direct board logoUrl ahead of the derived domain candidate with the same light backing", () => {
+  it("switches logo URLs reactively between ?theme=light and ?theme=dark when .dark toggles on documentElement", async () => {
+    const view = mount(
+      <LogoVersionContext.Provider value="v1">
+        <CompanyAvatar company="Anthropic" />
+      </LogoVersionContext.Provider>,
+    );
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=light&v=v1",
+    );
+
+    await act(async () => {
+      document.documentElement.classList.add("dark");
+      await Promise.resolve();
+    });
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=dark&v=v1",
+    );
+
+    await act(async () => {
+      document.documentElement.classList.remove("dark");
+      await Promise.resolve();
+    });
+
+    expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
+      "/api/logos/anthropic.com?theme=light&v=v1",
+    );
+
+    view.unmount();
+  });
+
+  it("requests the themed server route first and falls back to the direct board logoUrl on error", () => {
     const directUrl = "https://cdn.example.com/stripe-logo.png";
     const view = mount(
       <LogoVersionContext.Provider value="v1">
@@ -152,17 +185,25 @@ describe("CompanyAvatar contrast backing", () => {
     );
 
     const frame = view.container.firstElementChild as HTMLElement;
-    const img = view.container.querySelector("img") as HTMLImageElement;
-    expect(img.getAttribute("src")).toBe(directUrl);
-    expect(img.classList.contains("bg-zinc-100")).toBe(false);
+    const primaryImg = view.container.querySelector("img") as HTMLImageElement;
+    expect(primaryImg.getAttribute("src")).toBe("/api/logos/stripe.com?theme=light&v=v1");
 
     act(() => {
-      img.dispatchEvent(new Event("load"));
+      primaryImg.dispatchEvent(new Event("error"));
     });
 
-    expect(img.getAttribute("src")).toBe(directUrl);
-    expect(img.classList.contains("bg-zinc-100")).toBe(true);
-    expect(img.classList.contains("opacity-100")).toBe(true);
+    const fallbackImg = view.container.querySelector("img") as HTMLImageElement;
+    expect(fallbackImg).not.toBeNull();
+    expect(fallbackImg.getAttribute("src")).toBe(directUrl);
+    expect(fallbackImg.classList.contains("bg-zinc-100")).toBe(false);
+
+    act(() => {
+      fallbackImg.dispatchEvent(new Event("load"));
+    });
+
+    expect(fallbackImg.getAttribute("src")).toBe(directUrl);
+    expect(fallbackImg.classList.contains("bg-zinc-100")).toBe(false);
+    expect(fallbackImg.classList.contains("opacity-100")).toBe(true);
     for (const token of LOADED_RING_CLASSES) {
       expect(frame.classList.contains(token)).toBe(true);
     }

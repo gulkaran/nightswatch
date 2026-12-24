@@ -23,19 +23,19 @@ export function CompanyAvatar({
 }) {
   const { client } = useSession();
   const logoVersion = useLogoVersion();
+  const { scheme } = useTheme();
 
   const sources: LogoSource[] = [];
-  const directUrl = companyLogoUrl?.trim();
-  if (directUrl) {
-    // Third-party hosts must never receive the device token.
-    sources.push({ uri: directUrl });
-  }
   const domain = deriveCompanyDomain(company, postingUrl);
   if (client && domain && logoVersion) {
     sources.push({
-      uri: client.logoUrl(domain, logoVersion),
+      uri: client.logoUrl(domain, logoVersion, scheme),
       headers: client.buildAuthorizedHeaders(),
     });
+  }
+  const directUrl = companyLogoUrl?.trim();
+  if (directUrl) {
+    sources.push({ uri: directUrl });
   }
 
   return (
@@ -71,7 +71,7 @@ function AvatarImage({
           width: size,
           height: size,
           borderRadius: size * 0.26,
-          backgroundColor: loaded ? colors.logoBacking : colors.elevated,
+          backgroundColor: colors.elevated,
           borderColor: colors.border,
         },
       ]}

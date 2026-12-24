@@ -56,6 +56,7 @@ import {
   LinqPairingCodeResponseSchema,
   LinqSendTestResponseSchema,
   LinqTestResponseSchema,
+  type LogoTheme,
   type MissionControlResponse,
   MissionControlResponseSchema,
   type MobilePairingCode,
@@ -188,8 +189,8 @@ export const API_ENDPOINTS = {
   pairedMobileDevices: "/api/connections/mobile",
   pairedMobileDevice: (id: string) => `/api/connections/mobile/${encodeURIComponent(id)}`,
   mobilePairingCode: "/api/connections/mobile/pairing-code",
-  companyLogo: (domain: string, version: string) =>
-    `/api/logos/${encodeURIComponent(domain)}?v=${encodeURIComponent(version)}`,
+  companyLogo: (domain: string, version: string, theme: LogoTheme = "light") =>
+    `/api/logos/${encodeURIComponent(domain)}?theme=${theme}&v=${encodeURIComponent(version)}`,
   boards: "/api/boards",
   board: (id: string) => `/api/boards/${encodeURIComponent(id)}`,
   boardsSummary: "/api/boards/summary",

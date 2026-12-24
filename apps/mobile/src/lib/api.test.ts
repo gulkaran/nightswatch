@@ -186,7 +186,10 @@ describe("MobileApiClient & pairing helpers", () => {
       "https://mac.tailnet.ts.net/api/applications/app-1/resume.pdf?v=2026-12-22T00%3A00%3A00Z",
     );
     expect(client.logoUrl("stripe.com", "v2")).toBe(
-      "https://mac.tailnet.ts.net/api/logos/stripe.com?v=v2",
+      "https://mac.tailnet.ts.net/api/logos/stripe.com?theme=light&v=v2",
+    );
+    expect(client.logoUrl("stripe.com", "v2", "dark")).toBe(
+      "https://mac.tailnet.ts.net/api/logos/stripe.com?theme=dark&v=v2",
     );
   });
 

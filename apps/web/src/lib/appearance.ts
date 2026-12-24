@@ -1,4 +1,5 @@
-import type { ThemePreference } from "@nightswatch/shared";
+import type { LogoTheme, ThemePreference } from "@nightswatch/shared";
+import { useSyncExternalStore } from "react";
 
 const THEME_STORAGE_KEY = "nightswatch:theme";
 const GLASS_OPACITY_STORAGE_KEY = "nightswatch:glass-opacity";
@@ -6,6 +7,54 @@ const GLASS_OPACITY_STORAGE_KEY = "nightswatch:glass-opacity";
 export const DEFAULT_GLASS_OPACITY = 75;
 export const MIN_GLASS_OPACITY = 20;
 export const MAX_GLASS_OPACITY = 100;
+
+const themeListeners = new Set<() => void>();
+let classObserver: MutationObserver | null = null;
+
+function readResolvedTheme(): LogoTheme {
+  if (typeof document === "undefined") {
+    return "light";
+  }
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
+function getServerTheme(): LogoTheme {
+  return "light";
+}
+
+function notifyThemeListeners(): void {
+  for (const listener of themeListeners) {
+    listener();
+  }
+}
+
+function subscribeResolvedTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  if (
+    themeListeners.size === 1 &&
+    typeof document !== "undefined" &&
+    typeof MutationObserver !== "undefined"
+  ) {
+    classObserver = new MutationObserver(() => {
+      notifyThemeListeners();
+    });
+    classObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (themeListeners.size === 0 && classObserver !== null) {
+      classObserver.disconnect();
+      classObserver = null;
+    }
+  };
+}
+
+export function useResolvedTheme(): LogoTheme {
+  return useSyncExternalStore(subscribeResolvedTheme, readResolvedTheme, getServerTheme);
+}
 
 export function clampGlassOpacity(value: number): number {
   if (!Number.isFinite(value)) {
@@ -24,6 +73,7 @@ export function applyThemePreference(theme: ThemePreference): void {
     typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
   const isDark = theme === "dark" || (theme === "system" && prefersDark);
   document.documentElement.classList.toggle("dark", isDark);
+  notifyThemeListeners();
 }
 
 export function applyGlassOpacity(opacity: number): void {
@@ -42,6 +92,7 @@ export function initAppearanceFromStorage(): void {
     const stored = localStorage.getItem(THEME_STORAGE_KEY);
     const isDark = stored === "dark" || (stored !== "light" && mediaQuery.matches);
     document.documentElement.classList.toggle("dark", isDark);
+    notifyThemeListeners();
   };
   applyStoredTheme();
   mediaQuery.addEventListener("change", applyStoredTheme);

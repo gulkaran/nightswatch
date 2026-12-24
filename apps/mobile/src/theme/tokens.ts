@@ -8,7 +8,6 @@ export interface ColorTokens {
   background: string;
   card: string;
   elevated: string;
-  logoBacking: string;
   foreground: string;
   muted: string;
   mutedForeground: string;
@@ -35,7 +34,6 @@ export const DARK_COLORS: ColorTokens = {
   background: "#000000",
   card: "#0c0c0e",
   elevated: "#16161a",
-  logoBacking: "#f4f4f5",
   foreground: "#f5f5f5",
   muted: "rgba(255, 255, 255, 0.06)",
   mutedForeground: "#a3a3a3",
@@ -62,7 +60,6 @@ export const LIGHT_COLORS: ColorTokens = {
   background: "#fafafa",
   card: "#ffffff",
   elevated: "#f4f4f5",
-  logoBacking: "#f4f4f5",
   foreground: "#18181b",
   muted: "#f4f4f5",
   mutedForeground: "#71717a",

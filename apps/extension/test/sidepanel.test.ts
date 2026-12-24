@@ -157,13 +157,26 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
     },
   );
   const logoFetches: string[] = [];
-  const createObjectURL = vi.fn(() => "blob:shopify");
+  let darkMode = false;
+  const schemeListeners = new Set<(event: MediaQueryListEvent) => void>();
+  vi.stubGlobal("matchMedia", () => ({
+    get matches() {
+      return darkMode;
+    },
+    addEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+      schemeListeners.add(cb);
+    },
+    removeEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+      schemeListeners.delete(cb);
+    },
+  }));
+  const createObjectURL = vi.fn(() => (darkMode ? "blob:shopify-dark" : "blob:shopify"));
   const revokeObjectURL = vi.fn();
   vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
   vi.stubGlobal("fetch", async (url: string) => {
-    const { pathname } = new URL(url);
+    const { pathname, search } = new URL(url);
     if (pathname.startsWith("/api/extension/logos/")) {
-      logoFetches.push(pathname);
+      logoFetches.push(`${pathname}${search}`);
       return pathname.endsWith("/shopify.com")
         ? new Response("logo", { headers: { "Content-Type": "image/png" } })
         : Response.json({ error: "Logo not found" }, { status: 404 });
@@ -310,11 +323,30 @@ it("lets users unsubmit from the submitted view and copy individual profile and 
   document.querySelector<HTMLButtonElement>('button[role="tab"]:nth-child(2)')?.click();
   expect(avatars()).toEqual(expectedAvatars);
   expect(logoFetches).toEqual([
-    "/api/extension/logos/bytekodehackathon.com",
-    "/api/extension/logos/shopify.com",
+    "/api/extension/logos/bytekodehackathon.com?v=hunter&theme=light",
+    "/api/extension/logos/shopify.com?v=hunter&theme=light",
   ]);
   expect(createObjectURL).toHaveBeenCalledTimes(1);
   expect(revokeObjectURL).not.toHaveBeenCalled();
+
+  darkMode = true;
+  for (const cb of schemeListeners) {
+    cb({ matches: true } as MediaQueryListEvent);
+  }
+  await vi.waitFor(() =>
+    expect(avatars()).toEqual([
+      { card: "Experience", initial: "B", logo: null },
+      { card: "Experience", initial: "S", logo: "blob:shopify-dark" },
+      { card: "Experience", initial: "S", logo: "blob:shopify-dark" },
+    ]),
+  );
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:shopify");
+  expect(logoFetches).toEqual([
+    "/api/extension/logos/bytekodehackathon.com?v=hunter&theme=light",
+    "/api/extension/logos/shopify.com?v=hunter&theme=light",
+    "/api/extension/logos/bytekodehackathon.com?v=hunter&theme=dark",
+    "/api/extension/logos/shopify.com?v=hunter&theme=dark",
+  ]);
 
   const clickByAria = (label: string) => {
     const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);

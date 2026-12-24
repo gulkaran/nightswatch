@@ -24,6 +24,7 @@ import {
   IngestJobUrlRequestSchema,
   type IngestJobUrlResponse,
   IngestJobUrlResponseSchema,
+  type LogoTheme,
   MOBILE_API_VERSION,
   MarkSubmittedRequestSchema,
   type MarkSubmittedResponse,
@@ -315,8 +316,8 @@ export class MobileApiClient {
     return base;
   }
 
-  logoUrl(domain: string, version: string): string {
-    return `${this.serverUrl}/api/logos/${encodeURIComponent(domain)}?v=${encodeURIComponent(version)}`;
+  logoUrl(domain: string, version: string, theme: LogoTheme = "light"): string {
+    return `${this.serverUrl}/api/logos/${encodeURIComponent(domain)}?theme=${theme}&v=${encodeURIComponent(version)}`;
   }
 
   getHealth(): Promise<HealthResponse> {
