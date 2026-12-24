@@ -195,4 +195,35 @@ test("computeNativeFingerprint changes when app.json or package.json dependencie
     dependencies: { ...basePkg.dependencies, "expo-secure-store": "~58.0.4" },
   });
   assert.notEqual(depChanged, baseHash);
+
+  const moduleHash = computeNativeFingerprint(baseApp, basePkg, {
+    "nightswatch-browser/ios/NightswatchBrowserView.swift": "aaa",
+  });
+  assert.notEqual(moduleHash, baseHash);
+
+  const moduleEditedHash = computeNativeFingerprint(baseApp, basePkg, {
+    "nightswatch-browser/ios/NightswatchBrowserView.swift": "bbb",
+  });
+  assert.notEqual(moduleEditedHash, moduleHash);
+});
+
+test("selectSimulatorDevice prefers standard iPhones over foldable iPhone Duo unless requested via --udid", () => {
+  const fixture = structuredClone(SIMCTL_FIXTURE);
+  fixture.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-1"] = [
+    {
+      udid: "IPHONE-DUO",
+      name: "iPhone Duo",
+      state: "Booted",
+      isAvailable: true,
+      deviceTypeIdentifier: "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+    },
+  ];
+
+  const autoPicked = selectSimulatorDevice(fixture);
+  assert.equal(autoPicked.udid, "IPHONE-18-PRO");
+  assert.equal(autoPicked.name, "iPhone 18 Pro");
+
+  const explicit = selectSimulatorDevice(fixture, "IPHONE-DUO");
+  assert.equal(explicit.udid, "IPHONE-DUO");
+  assert.equal(explicit.name, "iPhone Duo");
 });

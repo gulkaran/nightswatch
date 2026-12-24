@@ -14,6 +14,8 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, "../../../..");
 const MOBILE_DIR = path.join(REPO_ROOT, "apps/mobile");
 const MOBILE_APP_JSON = path.join(MOBILE_DIR, "app.json");
 const MOBILE_PACKAGE_JSON = path.join(MOBILE_DIR, "package.json");
+const MOBILE_MODULES_DIR = path.join(MOBILE_DIR, "modules");
+const MOBILE_FORM_DRIVER_BUNDLE = path.join(MOBILE_DIR, "src/lib/form-driver-bundle.generated.ts");
 const MOBILE_IOS_DIR = path.join(MOBILE_DIR, "ios");
 const MOBILE_WORKSPACE = path.join(MOBILE_IOS_DIR, "Nightswatch.xcworkspace");
 const MOBILE_BUILD_DIR = path.join(MOBILE_IOS_DIR, "build");
@@ -52,10 +54,40 @@ function stableStringify(value) {
   return `{${entries.join(",")}}`;
 }
 
-export function computeNativeFingerprint(appJson, packageJson) {
+export function collectNativeModuleFiles(modulesDir = MOBILE_MODULES_DIR) {
+  const files = {};
+  if (!fs.existsSync(modulesDir)) {
+    return files;
+  }
+  const ignoredDirs = new Set(["build", "node_modules", ".build", "Pods"]);
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!ignoredDirs.has(entry.name)) {
+          walk(path.join(dir, entry.name));
+        }
+        continue;
+      }
+      if (!entry.isFile()) {
+        continue;
+      }
+      const fullPath = path.join(dir, entry.name);
+      const relPath = path.relative(modulesDir, fullPath).split(path.sep).join("/");
+      const digest = crypto.createHash("sha256").update(fs.readFileSync(fullPath)).digest("hex");
+      files[relPath] = digest;
+    }
+  };
+  walk(modulesDir);
+  return files;
+}
+
+export function computeNativeFingerprint(appJson, packageJson, nativeModuleFiles = {}) {
   const payload = {
     appJson: appJson ?? {},
     dependencies: packageJson?.dependencies ?? {},
+    ...(nativeModuleFiles && Object.keys(nativeModuleFiles).length > 0
+      ? { nativeModuleFiles }
+      : {}),
   };
   return crypto.createHash("sha256").update(stableStringify(payload), "utf8").digest("hex");
 }
@@ -86,6 +118,12 @@ function isIphoneDevice(device) {
     return device.deviceTypeIdentifier.includes("iPhone");
   }
   return typeof device.name === "string" && /\biPhone\b/i.test(device.name);
+}
+
+function isFoldableDuoDevice(device) {
+  const id = typeof device.deviceTypeIdentifier === "string" ? device.deviceTypeIdentifier : "";
+  const name = typeof device.name === "string" ? device.name : "";
+  return /\bDuo\b/i.test(name) || /iPhone-Duo/i.test(id);
 }
 
 export function selectSimulatorDevice(simctlJson, preferredUdid = null) {
@@ -150,6 +188,11 @@ export function selectSimulatorDevice(simctlJson, preferredUdid = null) {
   }
 
   iphones.sort((a, b) => {
+    const aStandard = isFoldableDuoDevice(a) ? 0 : 1;
+    const bStandard = isFoldableDuoDevice(b) ? 0 : 1;
+    if (aStandard !== bStandard) {
+      return bStandard - aStandard;
+    }
     const aBooted = a.state === "Booted" ? 1 : 0;
     const bBooted = b.state === "Booted" ? 1 : 0;
     if (aBooted !== bBooted) {
@@ -385,8 +428,8 @@ function pickFirstDismissibleFinding(findings) {
   return sorted[0];
 }
 
-function buildIosApp({ udid, metroPort, evidenceDir, currentFingerprint }) {
-  if (!fs.existsSync(MOBILE_WORKSPACE)) {
+function buildIosApp({ udid, metroPort, evidenceDir, currentFingerprint, needsPrebuild = false }) {
+  if (!fs.existsSync(MOBILE_WORKSPACE) || needsPrebuild) {
     runChecked("pnpm", ["--filter", "@nightswatch/mobile", "run", "prebuild:ios"]);
     if (!commandExists("pod", ["--version"])) {
       throw new Error(
@@ -466,6 +509,9 @@ async function isMetroRunning(port) {
 }
 
 async function startMetro(port, logPath) {
+  if (!fs.existsSync(MOBILE_FORM_DRIVER_BUNDLE)) {
+    runChecked("pnpm", ["--filter", "@nightswatch/mobile", "run", "sync-driver"]);
+  }
   if (await isMetroRunning(port)) {
     throw new Error(
       `A Metro packager is already running on port ${port}. Stop it or pass --port <free-port>.`,
@@ -815,8 +861,9 @@ async function main() {
 
   const appJson = JSON.parse(fs.readFileSync(MOBILE_APP_JSON, "utf8"));
   const packageJson = JSON.parse(fs.readFileSync(MOBILE_PACKAGE_JSON, "utf8"));
+  const nativeModuleFiles = collectNativeModuleFiles(MOBILE_MODULES_DIR);
   const bundleId = appJson.expo?.ios?.bundleIdentifier ?? "dev.nightswatch.mobile";
-  const currentFingerprint = computeNativeFingerprint(appJson, packageJson);
+  const currentFingerprint = computeNativeFingerprint(appJson, packageJson, nativeModuleFiles);
   const storedFingerprint = fs.existsSync(FINGERPRINT_PATH)
     ? fs.readFileSync(FINGERPRINT_PATH, "utf8").trim()
     : null;
@@ -828,9 +875,8 @@ async function main() {
     );
   }
 
-  const needsBuild =
-    !options.skipBuild &&
-    (options.rebuild || !appExists || storedFingerprint !== currentFingerprint);
+  const fingerprintChanged = storedFingerprint !== currentFingerprint;
+  const needsBuild = !options.skipBuild && (options.rebuild || !appExists || fingerprintChanged);
 
   if (needsBuild && !commandExists("xcodebuild", ["-version"])) {
     throw new Error(
@@ -849,6 +895,7 @@ async function main() {
       metroPort: options.port,
       evidenceDir: options.evidenceDir,
       currentFingerprint,
+      needsPrebuild: options.rebuild || fingerprintChanged,
     });
   }
 
