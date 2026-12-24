@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DesktopBrowserBridge } from "./browser.js";
 
 export const AttentionSnapshotSchema = z.object({
   count: z.number().int().nonnegative(),
@@ -30,4 +31,5 @@ export interface NightswatchDesktop {
   installUpdate(): Promise<void>;
   setAttention(snapshot: AttentionSnapshot): void;
   onOpenApplication(callback: (id: string) => void): () => void;
+  browser?: DesktopBrowserBridge;
 }

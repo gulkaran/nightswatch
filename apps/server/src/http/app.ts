@@ -224,6 +224,7 @@ import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { readPlans } from "../usage/plans.js";
 import { usageReport } from "../usage/report.js";
 import { createAuthMiddleware, extractBearerToken, handleAuthLogin } from "./auth.js";
+import { mountBrowserApi } from "./browser-forms.js";
 import { mountEvalsApi } from "./evals.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
@@ -614,6 +615,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     }),
   );
   mountExtensionApi(app, { db, config, prepareDeps, fetchImpl: deps.fetchImpl });
+  mountBrowserApi(app, { db, config, prepareDeps });
   mountEvalsApi(app, {
     db,
     config,
