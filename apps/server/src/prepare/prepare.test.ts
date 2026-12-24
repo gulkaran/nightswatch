@@ -105,15 +105,19 @@ function createHarness(options: HarnessOptions = {}) {
     })();
 
   const draftPrompts: string[] = [];
-  const researchPrompts: string[] = [];
+  const briefPrompts: string[] = [];
   const structuredRunner: StructuredProviderRunner = {
     async runStructured<T>(request: ProviderRunRequest<T>) {
-      if (request.webSearch) researchPrompts.push(request.userPrompt);
       let reply: unknown;
       if (request.userPrompt.includes("## Application form")) {
         draftPrompts.push(request.userPrompt);
         await options.draftGate;
         reply = (options.draft ?? draftEveryField)(request.userPrompt);
+      } else if (request.webSearch) {
+        briefPrompts.push(request.userPrompt);
+        reply = {
+          brief: "- Notion builds connected docs and collaborative workspace software.",
+        };
       } else {
         reply = {
           keywords: [{ keyword: "React", category: "technology", importance: "required" }],
@@ -243,7 +247,7 @@ function createHarness(options: HarnessOptions = {}) {
     dataDir,
     events,
     draftPrompts,
-    researchPrompts,
+    briefPrompts,
     prepare,
     detail,
     working,
@@ -321,7 +325,9 @@ describe("Prepare", () => {
       prepareStatus: "succeeded",
     });
     expect(prepared.tailoredResume?.pdfPath).toBeTruthy();
-    expect(harness.researchPrompts).toEqual([]);
+    expect(harness.briefPrompts).toHaveLength(1);
+    expect(harness.draftPrompts[0]).toContain("## Company brief");
+    expect(harness.draftPrompts[0]).toContain("Notion builds connected docs");
     const pdf = await harness.app.request(`/api/applications/${queued.applicationId}/resume.pdf`);
     expect(pdf.headers.get("content-type")).toBe("application/pdf");
 

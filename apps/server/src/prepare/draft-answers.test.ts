@@ -15,7 +15,12 @@ import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
-import { draftAnswers, resolveProfileAnswers, reviseAnswerText } from "./draft-answers.js";
+import {
+  draftAnswers,
+  resolveProfileAnswers,
+  reviseAnswerText,
+  selectDraftEvidenceCards,
+} from "./draft-answers.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 const APP_ID = "app-linear-senior-pe";
@@ -1067,5 +1072,108 @@ describe("draftAnswers", () => {
       origin: "user",
       value: { kind: "text", text: "My custom edited description." },
     });
+  });
+});
+
+describe("selectDraftEvidenceCards", () => {
+  it("caps cards to 6, deduplicates per source document, drops boilerplate headings, and reserves personal/story slots", () => {
+    const cards = [
+      // 3 headings from the same large work doc (should yield only 1 card)
+      {
+        id: "work-doc1-tech",
+        kind: "skill_group" as const,
+        title: "Tech Stack & Infrastructure",
+        skills: ["Go", "PostgreSQL", "Kafka"],
+        facts: ["Uses Go and PostgreSQL."],
+        link: "uploads/supporting-docs/monorepo.md",
+      },
+      {
+        id: "work-doc1-arch",
+        kind: "experience" as const,
+        title: "Monorepo Migration Architecture",
+        skills: ["Go", "PostgreSQL"],
+        facts: ["Migrated 1.4M files.", "Fact 2", "Fact 3", "Fact 4"],
+        link: "uploads/supporting-docs/monorepo.md",
+      },
+      {
+        id: "work-doc1-routing",
+        kind: "experience" as const,
+        title: "Namespace Routing",
+        skills: ["Go"],
+        facts: ["Routed CI namespaces."],
+        link: "uploads/supporting-docs/monorepo.md",
+      },
+      // 4 more distinct work docs outranking personal projects
+      ...["ci", "mergeability", "kafka", "bfcm", "delta"].map((slug) => ({
+        id: `work-${slug}`,
+        kind: "experience" as const,
+        title: `Work ${slug}`,
+        skills: ["Go", "PostgreSQL"],
+        facts: [`Built ${slug} service.`],
+        link: `uploads/supporting-docs/${slug}.md`,
+      })),
+      // Boilerplate README headings on personal project (should be skipped)
+      {
+        id: "proj-rust-install",
+        kind: "project" as const,
+        title: "**Installation**",
+        skills: ["Rust"],
+        facts: ["Run cargo run --release."],
+        link: "https://github.com/candidate/fluid-sim",
+      },
+      // Substantive personal project + personal story
+      {
+        id: "proj-rust-main",
+        kind: "project" as const,
+        title: "Fluid Simulation in Rust",
+        skills: ["Rust"],
+        facts: ["Built a real-time particle fluid solver in Rust."],
+        link: "https://github.com/candidate/fluid-sim",
+      },
+      {
+        id: "story-curiosity",
+        kind: "story" as const,
+        title: "CI/CD Prototype Handoff",
+        skills: ["Go"],
+        facts: ["Prototyped dependency pruning from a hunch and handed off to staff eng."],
+        link: null,
+      },
+      // Empty skill group (should never appear)
+      {
+        id: "skills-empty",
+        kind: "skill_group" as const,
+        title: "Verified Profile Skills",
+        skills: ["Go", "Rust"],
+        facts: [],
+        link: "https://candidate.dev/",
+      },
+    ];
+
+    const selected = selectDraftEvidenceCards({
+      rankedCards: cards.map((card, idx) => ({
+        card,
+        score: 100 - idx,
+        missingMatches: [],
+        hits: [],
+      })),
+      allCards: cards,
+    });
+
+    expect(selected).toHaveLength(6);
+    const ids = selected.map((c) => c.id);
+    // Only one card from monorepo.md, skipping Tech Stack & Infrastructure and Namespace Routing
+    expect(ids).toContain("work-doc1-arch");
+    expect(ids).not.toContain("work-doc1-tech");
+    expect(ids).not.toContain("work-doc1-routing");
+    // Top 4 distinct work docs
+    expect(ids).toEqual(
+      expect.arrayContaining(["work-doc1-arch", "work-ci", "work-mergeability", "work-kafka"]),
+    );
+    expect(ids).not.toContain("work-bfcm");
+    // 2 reserved personal/story slots, skipping Installation and empty skill group
+    expect(ids).toContain("proj-rust-main");
+    expect(ids).toContain("story-curiosity");
+    expect(ids).not.toContain("proj-rust-install");
+    expect(ids).not.toContain("skills-empty");
   });
 });

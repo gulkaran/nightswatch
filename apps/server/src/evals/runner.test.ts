@@ -9,6 +9,7 @@ import { listApplicationFields, updateFieldAnswerByUser } from "../db/fields-rep
 import {
   applicationFields,
   applications,
+  companyBriefs,
   evalComparisons,
   evalDatasetCases,
   evalRuns,
@@ -945,5 +946,95 @@ describe("CLI eval runner --dry-run", () => {
     expect(res.exitCode).toBe(0);
     expect(res.stdout).toContain("Nightswatch Eval [tailor_resume] (DRY RUN)");
     expect(res.stdout).toContain("4/4");
+  });
+});
+
+describe("eval company brief hydration", () => {
+  it("fetches and caches a missing company brief once before running blind comparison contenders", async () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "manual-review", { catalog: "curated" });
+    const dataDir = createTempDir();
+
+    const briefCalls: string[] = [];
+    const draftPrompts: string[] = [];
+    const runner: StructuredProviderRunner = {
+      async runStructured(request) {
+        if (!request.userPrompt.includes("## Application form")) {
+          briefCalls.push(request.userPrompt);
+          return {
+            data: request.schema.parse({
+              brief: "- Ramp builds corporate cards and real-time spend automation.",
+            }),
+            provider: request.provider,
+            model: request.model ?? "gpt-6.2-sol",
+            durationMs: 25,
+            retries: 0,
+            rawOutput: "",
+          };
+        }
+        draftPrompts.push(request.userPrompt);
+        return {
+          data: request.schema.parse({
+            answers: [
+              {
+                key: "ramp-senior-fe-why",
+                answer: "value",
+                kind: "text",
+                text: "Ramp's spend automation and fast React tables fit the frontend problems I enjoy.",
+              },
+              {
+                key: "ramp-senior-fe-start",
+                answer: "value",
+                kind: "text",
+                text: "2 weeks",
+              },
+              {
+                key: "ramp-senior-fe-salary",
+                answer: "value",
+                kind: "text",
+                text: "$240,000",
+              },
+            ],
+          }),
+          provider: request.provider,
+          model: request.model ?? "gpt-6.2-sol",
+          durationMs: 50,
+          retries: 0,
+          rawOutput: "",
+        };
+      },
+    };
+
+    const comp = startEvalComparison(
+      { db: handle.db, dataDir, structuredRunner: runner },
+      {
+        stage: "draft_answers",
+        applicationId: "app-ramp-senior-fe",
+        blindMode: true,
+        contenders: [
+          { provider: "codex", model: "gpt-6.2-sol", thinkingLevel: "medium" },
+          { provider: "agy", model: "gemini-4-neon", thinkingLevel: "medium" },
+        ],
+      },
+    );
+    await waitForActiveEvalTasks();
+
+    const detail = getEvalComparisonDetail(handle.db, comp.id);
+    expect(detail?.status).toBe("succeeded");
+    expect(briefCalls).toHaveLength(1);
+    expect(draftPrompts).toHaveLength(2);
+    for (const prompt of draftPrompts) {
+      expect(prompt).toContain("## Company brief");
+      expect(prompt).toContain("Ramp builds corporate cards and real-time spend automation.");
+    }
+
+    const cached = handle.db
+      .select()
+      .from(companyBriefs)
+      .where(eq(companyBriefs.companyKey, "ramp"))
+      .get();
+    expect(cached?.brief).toContain("Ramp builds corporate cards");
+
+    handle.close();
   });
 });
