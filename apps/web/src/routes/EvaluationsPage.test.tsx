@@ -183,6 +183,7 @@ const dashboard: EvalDashboardResponse = {
       company: "Acme",
       roleTitle: "Engineer",
       hasFormFields: true,
+      openEndedCount: 2,
     },
     {
       kind: "fixture",
@@ -191,6 +192,7 @@ const dashboard: EvalDashboardResponse = {
       company: "Starter Co",
       roleTitle: "Platform engineer",
       hasFormFields: false,
+      openEndedCount: 0,
     },
   ],
 };
@@ -673,4 +675,170 @@ it("shows the resume match score delta pill on tailor_resume Blind Arena contend
   expect(candidateB.textContent).toContain("68");
   expect(candidateB.textContent).toContain("66");
   expect(candidateB.textContent).toContain("(-2)");
+});
+
+it("supports custom prompt overrides and experiment labels in Blind Arena setup", async () => {
+  await render("/agents/evaluations?compareAppId=app-1&stage=draft_answers");
+  const setup = section("Comparison setup");
+
+  const promptButtons = Array.from(setup.querySelectorAll("button")).filter(
+    (btn) => btn.textContent?.trim() === "Prompt",
+  );
+  const firstPromptBtn = promptButtons[0];
+  expect(firstPromptBtn).toBeDefined();
+  if (firstPromptBtn) await click(firstPromptBtn);
+
+  const labelInput = setup.querySelector(
+    'input[aria-label="Experiment label for candidate A"]',
+  ) as HTMLInputElement | null;
+  const promptTextarea = setup.querySelector(
+    'textarea[aria-label="Prompt override for candidate A"]',
+  ) as HTMLTextAreaElement | null;
+  expect(labelInput).not.toBeNull();
+  expect(promptTextarea).not.toBeNull();
+  if (labelInput && promptTextarea) {
+    await act(async () => {
+      const setNativeValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+        const proto = Object.getPrototypeOf(el);
+        const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+        descriptor?.set?.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      setNativeValue(labelInput, "Concise voice");
+      setNativeValue(promptTextarea, "Keep every answer under 4 sentences.");
+    });
+  }
+
+  await click(button("Run comparison", setup));
+  expect(calls.find((call) => call.url === "/api/evals/comparisons")?.body).toEqual({
+    stage: "draft_answers",
+    blindMode: true,
+    applicationId: "app-1",
+    contenders: [
+      {
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        thinkingLevel: "high",
+        promptLabel: "Concise voice",
+        promptOverride: "Keep every answer under 4 sentences.",
+      },
+      {
+        provider: "claude",
+        model: "claude-opus-5-5",
+        thinkingLevel: "medium",
+      },
+    ],
+  });
+});
+
+it("hides automated scores while blind on draft_answers, puts AI-drafted answers first, and reveals label after voting", async () => {
+  const draftOutput = (whyText: string) => ({
+    stage: "draft_answers" as const,
+    draftedKeys: ["why_tailscale"],
+    fields: [
+      {
+        applicationId: "app-1",
+        field: {
+          key: "first_name",
+          label: "First Name",
+          kind: "text" as const,
+          required: true,
+          source: "api" as const,
+          options: null,
+        },
+        answer: {
+          status: "ready" as const,
+          origin: "profile" as const,
+          value: { kind: "text" as const, text: "Alex" },
+        },
+        submittedValue: null,
+        updatedAt: T1,
+      },
+      {
+        applicationId: "app-1",
+        field: {
+          key: "why_tailscale",
+          label: "Why are you interested in joining Tailscale?",
+          kind: "textarea" as const,
+          required: true,
+          source: "api" as const,
+          options: null,
+        },
+        answer: {
+          status: "ready" as const,
+          origin: "ai" as const,
+          value: { kind: "text" as const, text: whyText },
+        },
+        submittedValue: null,
+        updatedAt: T1,
+      },
+    ],
+  });
+
+  const entryA: EvalComparisonEntry = {
+    ...entry("A", null),
+    comparisonId: "cmp-draft-blind",
+    output: draftOutput("Natural humanized answer for A."),
+  };
+  const entryB: EvalComparisonEntry = {
+    ...entry("B", null),
+    comparisonId: "cmp-draft-blind",
+    output: draftOutput("Baseline answer for B."),
+  };
+
+  const blindDraftComp: EvalComparisonDetail = {
+    ...maskedComparison,
+    id: "cmp-draft-blind",
+    code: "CMP-003",
+    stage: "draft_answers",
+    targetLabel: "Tailscale · Software Engineer, Backend",
+    entries: [entryA, entryB],
+  };
+
+  const revealedDraftComp: EvalComparisonDetail = {
+    ...blindDraftComp,
+    revealed: true,
+    winnerEntryId: "entry-A",
+    winnerLabel: "A",
+    winnerModel: "gemini-4-neon",
+    entries: [
+      {
+        ...entryA,
+        provider: "agy",
+        model: "gemini-4-neon",
+        thinkingLevel: "medium",
+        promptLabel: "Concise voice",
+      },
+      {
+        ...entryB,
+        provider: "agy",
+        model: "gemini-4-hydrogen",
+        thinkingLevel: "low",
+        promptLabel: "Default",
+      },
+    ],
+  };
+
+  responses["GET /api/evals/comparisons/cmp-draft-blind"] = { comparison: blindDraftComp };
+  responses["POST /api/evals/comparisons/cmp-draft-blind/vote"] = {
+    comparison: revealedDraftComp,
+  };
+
+  await render("/agents/evaluations?comparisonId=cmp-draft-blind");
+  const candidateA = section("Candidate A");
+  // Automated score is hidden while blind on draft_answers
+  expect(candidateA.textContent).not.toContain("92.0");
+  expect(candidateA.textContent).toContain("Blind read");
+  // AI-drafted answer is shown immediately; profile field is collapsed behind toggle
+  expect(candidateA.textContent).toContain("Natural humanized answer for A.");
+  expect(candidateA.textContent).not.toContain("First Name");
+  await click(button("Show 1 profile field", candidateA));
+  expect(candidateA.textContent).toContain("First Name");
+
+  // Voting reveals score, model, and prompt label
+  await click(button("Pick as winner", candidateA));
+  const revealedA = section("Candidate A");
+  expect(revealedA.textContent).toContain("92.0");
+  expect(revealedA.textContent).toContain("Concise voice");
+  expect(revealedA.textContent).toContain("gemini-4-neon");
 });

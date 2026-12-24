@@ -3,6 +3,7 @@ import {
   type ModelPickerValue,
 } from "@/components/settings/ModelPickerPopover";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -23,6 +24,7 @@ interface ContenderDraft {
   key: number;
   route: ModelPickerValue | null;
   prompt: string;
+  promptLabel: string;
   promptOpen: boolean;
 }
 
@@ -51,8 +53,8 @@ export function ArenaSetup({
   const [stage, setStage] = useState(initialStage);
   const { providers, stageRoute } = useModelChoices(stage);
   const [contenders, setContenders] = useState<ContenderDraft[]>([
-    { key: 0, route: null, prompt: "", promptOpen: false },
-    { key: 1, route: null, prompt: "", promptOpen: false },
+    { key: 0, route: null, prompt: "", promptLabel: "", promptOpen: false },
+    { key: 1, route: null, prompt: "", promptLabel: "", promptOpen: false },
   ]);
   const [blindMode, setBlindMode] = useState(true);
 
@@ -65,11 +67,25 @@ export function ArenaSetup({
           company: "",
           roleTitle: "",
           hasFormFields: true,
+          openEndedCount: 0,
         }
       : null;
-  const targets = [...(linkedApp ? [linkedApp] : []), ...targetOptions].filter(
+
+  const filteredTargets = [...(linkedApp ? [linkedApp] : []), ...targetOptions].filter(
     (option) => stage !== "draft_answers" || option.hasFormFields,
   );
+  const targets =
+    stage === "draft_answers"
+      ? [...filteredTargets].sort((a, b) => {
+          if (compareAppId) {
+            if (a.id === compareAppId) return -1;
+            if (b.id === compareAppId) return 1;
+          }
+          if (a.kind !== b.kind) return a.kind === "application" ? -1 : 1;
+          return (b.openEndedCount ?? 0) - (a.openEndedCount ?? 0);
+        })
+      : filteredTargets;
+
   const [pickedTarget, setPickedTarget] = useState<string | null>(
     compareAppId ? `application:${compareAppId}` : null,
   );
@@ -79,7 +95,10 @@ export function ArenaSetup({
     ...(stageRoute ? [stageRoute] : []),
     ...selectableModels(providers).filter((model) => !sameRoute(model, stageRoute)),
   ];
-  const routes = contenders.map((draft, index) => draft.route ?? suggestions[index] ?? null);
+  const primaryRoute = stageRoute ?? suggestions[0] ?? null;
+  const routes = contenders.map(
+    (draft, index) => draft.route ?? suggestions[index] ?? primaryRoute,
+  );
 
   const update = (key: number, patch: Partial<ContenderDraft>) =>
     setContenders((prev) =>
@@ -100,12 +119,16 @@ export function ArenaSetup({
           const route = routes[index];
           if (!route) return [];
           const prompt = draft.prompt.trim();
+          const label = draft.promptLabel.trim();
           return [
             {
               ...route,
-              ...(prompt
-                ? { promptOverride: prompt, promptLabel: `Custom prompt ${BLIND_LABELS[index]}` }
-                : {}),
+              ...(prompt ? { promptOverride: prompt } : {}),
+              ...(label
+                ? { promptLabel: label }
+                : prompt
+                  ? { promptLabel: `Custom prompt ${BLIND_LABELS[index]}` }
+                  : {}),
             },
           ];
         }),
@@ -145,6 +168,9 @@ export function ArenaSetup({
               {targets.map((option) => (
                 <SelectItem key={targetKey(option)} value={targetKey(option)}>
                   {option.company ? `${option.company} · ${option.roleTitle}` : option.label}
+                  {stage === "draft_answers" && (option.openEndedCount ?? 0) > 0
+                    ? ` · ${option.openEndedCount} open-ended`
+                    : ""}
                   {option.kind === "fixture" ? " (starter)" : ""}
                 </SelectItem>
               ))}
@@ -159,7 +185,7 @@ export function ArenaSetup({
           const label = BLIND_LABELS[index];
           return (
             <div key={draft.key} className="rounded-xl border border-border p-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="w-24 text-[13px] font-medium">Candidate {label}</span>
                 {route ? (
                   <ModelPickerPopover
@@ -173,15 +199,21 @@ export function ArenaSetup({
                 )}
                 <span className="flex-1" />
                 <Button
+                  type="button"
                   variant="ghost"
                   size="sm"
                   aria-expanded={draft.promptOpen}
                   onClick={() => update(draft.key, { promptOpen: !draft.promptOpen })}
                 >
-                  {draft.prompt.trim() ? "Custom prompt" : "Prompt"}
+                  {draft.promptLabel.trim()
+                    ? draft.promptLabel.trim()
+                    : draft.prompt.trim()
+                      ? "Custom prompt"
+                      : "Prompt"}
                 </Button>
                 {contenders.length > 2 ? (
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Remove candidate ${label}`}
@@ -194,20 +226,30 @@ export function ArenaSetup({
                 ) : null}
               </div>
               {draft.promptOpen ? (
-                <Textarea
-                  className="mt-2"
-                  rows={4}
-                  aria-label={`Prompt override for candidate ${label}`}
-                  placeholder="Optional prompt override. Leave empty to use the stage prompt."
-                  value={draft.prompt}
-                  onChange={(event) => update(draft.key, { prompt: event.target.value })}
-                />
+                <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5">
+                  <Input
+                    className="h-8 max-w-xs text-xs"
+                    aria-label={`Experiment label for candidate ${label}`}
+                    placeholder="Label shown on reveal (e.g. Concise voice)"
+                    maxLength={80}
+                    value={draft.promptLabel}
+                    onChange={(event) => update(draft.key, { promptLabel: event.target.value })}
+                  />
+                  <Textarea
+                    rows={5}
+                    aria-label={`Prompt override for candidate ${label}`}
+                    placeholder="Optional prompt override. Leave empty to use the stage prompt."
+                    value={draft.prompt}
+                    onChange={(event) => update(draft.key, { prompt: event.target.value })}
+                  />
+                </div>
               ) : null}
             </div>
           );
         })}
         {contenders.length < 3 ? (
           <Button
+            type="button"
             variant="ghost"
             size="sm"
             onClick={() =>
@@ -217,6 +259,7 @@ export function ArenaSetup({
                   key: Math.max(...prev.map((d) => d.key)) + 1,
                   route: null,
                   prompt: "",
+                  promptLabel: "",
                   promptOpen: false,
                 },
               ])
@@ -240,7 +283,9 @@ export function ArenaSetup({
             Blind mode
           </span>
           <span className="text-xs text-muted-foreground">
-            Hide model names until you pick a winner.
+            {stage === "draft_answers"
+              ? "Hide model, prompt, and automated score until you pick a winner."
+              : "Hide model names until you pick a winner."}
           </span>
         </span>
       </label>
