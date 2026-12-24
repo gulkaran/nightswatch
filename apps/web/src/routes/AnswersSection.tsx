@@ -24,7 +24,7 @@ import {
   formatAnswerValue,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Lock } from "lucide-react";
+import { Check, Globe, Lock } from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -539,7 +539,12 @@ function AnswerFieldItem({
   );
 }
 
-export function AnswersSection() {
+export function AnswersSection({
+  browser,
+}: {
+  /** The embedded browser toggle. Absent outside the desktop app. */
+  browser?: { open: boolean; onToggle: () => void };
+}) {
   const { application, fields, readOnly } = useApplicationDetail();
   const unresolvedRequired = fields.filter(
     (row) => row.field.required && row.answer.status === "unresolved",
@@ -558,23 +563,36 @@ export function AnswersSection() {
               : "Changes save automatically."}
           </p>
         </div>
-        {readOnly ? (
-          <Badge variant="secondary" className="gap-1">
-            <Lock className="h-3 w-3" aria-hidden="true" />
-            Read-only
-          </Badge>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="secondary">
-              <span className="tabular-nums">{fields.length}</span> fields
+        <div className="flex flex-wrap items-center gap-1.5">
+          {readOnly ? (
+            <Badge variant="secondary" className="gap-1">
+              <Lock className="h-3 w-3" aria-hidden="true" />
+              Read-only
             </Badge>
-            {unresolvedRequired > 0 ? (
-              <Badge variant="missing">
-                <span className="tabular-nums">{unresolvedRequired}</span> required unresolved
+          ) : (
+            <>
+              <Badge variant="secondary">
+                <span className="tabular-nums">{fields.length}</span> fields
               </Badge>
-            ) : null}
-          </div>
-        )}
+              {unresolvedRequired > 0 ? (
+                <Badge variant="missing">
+                  <span className="tabular-nums">{unresolvedRequired}</span> required unresolved
+                </Badge>
+              ) : null}
+            </>
+          )}
+          {browser ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-expanded={browser.open}
+              onClick={browser.onToggle}
+            >
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+              {browser.open ? "Hide browser" : "Open browser"}
+            </Button>
+          ) : null}
+        </div>
       </header>
 
       {fields.length === 0 ? (
@@ -583,7 +601,13 @@ export function AnswersSection() {
           form.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2">
+        <div
+          className={
+            browser?.open
+              ? "flex flex-col gap-y-7"
+              : "grid grid-cols-1 gap-x-8 gap-y-7 sm:grid-cols-2"
+          }
+        >
           {fields.map((row) => (
             <AnswerFieldItem
               key={JSON.stringify([application.id, row.field.key])}

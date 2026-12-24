@@ -5,7 +5,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc && esbuild src/main.ts --bundle --platform=node --external:electron --outfile=dist/main.js && esbuild src/preload.ts --bundle --platform=node --external:electron --outfile=dist/preload.js && cp src/connect.html dist/",
+    "build": "tsc && esbuild src/main.ts --bundle --platform=node --external:electron --outfile=dist/main.js && esbuild src/preload.ts --bundle --platform=node --external:electron --outfile=dist/preload.js && cp src/connect.html dist/ && cp ../../packages/form-driver/dist/form-driver.iife.js dist/form-driver.iife.js",
     "start": "electron .",
     "package": "node scripts/stage-server.mjs && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
     "typecheck": "tsc --noEmit",
