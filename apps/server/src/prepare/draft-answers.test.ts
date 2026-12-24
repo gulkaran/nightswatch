@@ -944,4 +944,128 @@ describe("draftAnswers", () => {
       origin: "profile",
     });
   });
+
+  it("resolves Workday roleDescription fields in page order without queueing AI drafts and preserves user edits on refresh", async () => {
+    const { db } = await setup();
+    const tailoredDoc: ResumeDocument = {
+      header: {
+        name: "Alex Rivera",
+        email: "alex.rivera@example.com",
+        phone: "(415) 555-0142",
+      },
+      education: [],
+      experience: [
+        {
+          id: "exp-1",
+          company: "Acme Corp",
+          location: "San Francisco, CA",
+          roles: [
+            {
+              id: "role-1",
+              title: "Senior Software Engineer",
+              dates: "2023 - Present",
+              bullets: [
+                { id: "b1", text: "Built **GraphQL** hydration pipeline for 200K users." },
+                { id: "b2", text: "Reduced p95 latency by **48%**." },
+              ],
+            },
+            {
+              id: "role-2",
+              title: "Software Engineer",
+              dates: "2021 - 2023",
+              bullets: [
+                { id: "b3", text: "Engineered **payment form** checkout and retry state machine." },
+              ],
+            },
+          ],
+        },
+      ],
+      projects: [],
+      skills: [{ id: "sk-1", category: "Languages", items: ["TypeScript"] }],
+    };
+    db.update(tailoredResumes)
+      .set({ resumeJson: JSON.stringify(tailoredDoc) })
+      .where(eq(tailoredResumes.applicationId, APP_ID))
+      .run();
+
+    const workdayFields: FormField[] = [
+      {
+        key: "workExperience-11--jobTitle",
+        label: "Job Title",
+        kind: "text",
+        required: true,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "workExperience-11--roleDescription",
+        label: "Role Description",
+        kind: "textarea",
+        required: false,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "workExperience-12--jobTitle",
+        label: "Job Title",
+        kind: "text",
+        required: true,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "workExperience-12--roleDescription",
+        label: "Role Description",
+        kind: "textarea",
+        required: false,
+        source: "page",
+        options: null,
+      },
+    ];
+    upsertFormFields(db, APP_ID, workdayFields, { replace: true, now: new Date().toISOString() });
+
+    const first = resolveProfileAnswers({
+      db,
+      applicationId: APP_ID,
+      fieldKeys: workdayFields.map((field) => field.key),
+      refreshProfile: true,
+    });
+    expect(first.toDraft).toEqual([]);
+    const saved = listApplicationFields(db, APP_ID);
+    expect(answerOf(saved, "workExperience-11--roleDescription")).toEqual({
+      status: "ready",
+      origin: "profile",
+      value: {
+        kind: "text",
+        text: "- Built GraphQL hydration pipeline for 200K users.\n- Reduced p95 latency by 48%.",
+      },
+    });
+    expect(answerOf(saved, "workExperience-12--roleDescription")).toEqual({
+      status: "ready",
+      origin: "profile",
+      value: {
+        kind: "text",
+        text: "- Engineered payment form checkout and retry state machine.",
+      },
+    });
+
+    updateFieldAnswerByUser(db, {
+      applicationId: APP_ID,
+      fieldKey: "workExperience-12--roleDescription",
+      value: { kind: "text", text: "My custom edited description." },
+    });
+    const refreshed = resolveProfileAnswers({
+      db,
+      applicationId: APP_ID,
+      fieldKeys: workdayFields.map((field) => field.key),
+      refreshProfile: true,
+    });
+    expect(refreshed.toDraft).toEqual([]);
+    const afterRefresh = listApplicationFields(db, APP_ID);
+    expect(answerOf(afterRefresh, "workExperience-12--roleDescription")).toEqual({
+      status: "ready",
+      origin: "user",
+      value: { kind: "text", text: "My custom edited description." },
+    });
+  });
 });

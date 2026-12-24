@@ -21,6 +21,7 @@ import {
   parsePhoneFlexible,
   parseResumeDateRange,
   profileLinks,
+  stripResumeFormatting,
   subdivisionNamed,
 } from "@nightswatch/shared";
 
@@ -116,8 +117,8 @@ function yesNoAnswer(field: FormField, yes: boolean): ProfilePlan | null {
   return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : null;
 }
 
-function yesNoKnown(value: YesNoUnknown): boolean | null {
-  return value === "unknown" ? null : value === "yes";
+function yesNoKnown(value: YesNoUnknown | undefined): boolean | null {
+  return value === "yes" ? true : value === "no" ? false : null;
 }
 
 function containsWord(haystack: string, word: string): boolean {
@@ -290,10 +291,25 @@ const CITIZENSHIP_COUNTRY_PATTERN =
 const SPONSORSHIP_PATTERN = /\b(sponsor|sponsorship|visa)\b/;
 
 const RESIDENCE_PATTERN =
-  /\b(reside|residing|residence|resident|currently (located|based|living|live)|are you (?:currently )?(located|based|living|residing)|do you (?:currently )?(live|reside)|planning to work from|where (do|are) you (currently )?(live|living|located|based)|which (country|state|province|city) (do|are) you (currently )?(live|living|reside|residing|located|based)|home address|mailing address|street address)\b/;
+  /\b(reside|residing|residence|resident|currently (located|based|living|live)|are you (?:currently |presently )?(located|based|living|residing)|do you (?:currently |presently )?(live|reside)|planning to work from|where (do|are) you (currently )?(live|living|located|based)|which (country|state|province|city) (do|are) you (currently )?(live|living|reside|residing|located|based)|home address|mailing address|street address)\b/;
+
+const OPEN_COUNTRY_RESIDENCE_PATTERN =
+  /^(?:(?:current|primary|home|your)\s+)?country(?:\s+(?:region|of\s+residence))?$|\b(?:country\s+of\s+residence|residen(?:ce|tial)\s+country|(?:in\s+)?(?:which|what)\s+country\b|(?:select|choose|enter|provide|specify|indicate)\s+(?:the\s+|your\s+)?country\b)|^country\s+(?:where|in\s+which)\s+you\b/;
 
 const OPEN_LOCATION_RESIDENCE_PATTERN =
   /\b(?:where (?:do|are) you (?:currently )?(?:live|living|located|based|reside|residing|planning to work)|(?:which|what) (?:city|location)\b|(?:city|location) of residence|(?:current|primary) residence)\b/;
+
+const POLAR_RESIDENCE_PATTERN =
+  /\b(?:are you|do you|will you|can you|have you|would you)\s+(?:be\s+)?(?:currently\s+|presently\s+)?(?:located|based|living|live|reside|residing|planning to work)\b/;
+
+const POSTING_COUNTRY_REFERENCE_PATTERN =
+  /\b(?:the|this|that)\s+country\b|\bcountry\s+(?:for which|in which|where|of (?:the )?(?:role|job|position|posting|employment))\b/;
+
+const POLAR_LEAD_PATTERN = /^(?:are|do|will|can|have|would)\s+you\b/;
+const LIVING_OPTION_PATTERN = /\b(live|living|located|based|reside|residing)\b/;
+const UNWILLING_RELOCATE_PATTERN =
+  /\b(not willing|unwilling|not open|not able|unable|cannot|can t|won t|will not)\b/;
+const WILLING_RELOCATE_PATTERN = /\b(willing|open|can|able|yes)\b/;
 
 const SENSITIVE_PATTERNS = [
   EEO_PATTERN,
@@ -697,51 +713,199 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
     : eeoDeclineOrBlank(field);
 }
 
-function residenceAnswer(field: FormField, label: string, profile: CandidateProfile): ProfilePlan {
-  const region = regionForLocation(profile.location, profile.address?.country);
-  const countries = countriesInLabel(label);
-  if (countries.length > 0) {
-    if (region === null || /\boutside\b/.test(label)) {
-      return UNRESOLVED;
+type ResidenceQuestion =
+  | {
+      kind: "in_countries";
+      countries: readonly Country[];
+      explicitInLabel: boolean;
+      allowsRelocation: boolean;
     }
-    const inListed = countries.some((country) => country.region === region);
-    if (field.kind === "text") {
-      return inListed ? fromProfile({ kind: "text", text: profile.location }) : UNRESOLVED;
-    }
-    return yesNoAnswer(field, inListed) ?? UNRESOLVED;
+  | { kind: "country_name" }
+  | { kind: "location_name" }
+  | { kind: "unknown" };
+
+function classifyResidenceQuestion(label: string, posting?: PostingContext): ResidenceQuestion {
+  const allowsRelocation = /\brelocat\w*\b/.test(label);
+  const explicitCountries = countriesInLabel(label);
+  if (explicitCountries.length > 0) {
+    return {
+      kind: "in_countries",
+      countries: explicitCountries,
+      explicitInLabel: true,
+      allowsRelocation,
+    };
   }
-  const asksCountryOnly = /\bcountry\b/.test(label) && !/\b(city|state|province)\b/.test(label);
-  if (field.kind === "single_choice" && field.options.mode === "search" && asksCountryOnly) {
-    const name = COUNTRIES.find((entry) => entry.region === region)?.displayName;
-    return name ? textAnswer(field, name) : UNRESOLVED;
-  }
-  if (field.kind === "text" && !/\baddress\b/.test(label)) {
-    if (asksCountryOnly) {
-      const displayName =
-        region === null
-          ? null
-          : (COUNTRIES.find((entry) => entry.region === region)?.displayName ?? null);
-      return displayName ? fromProfile({ kind: "text", text: displayName }) : UNRESOLVED;
-    }
-    return fromProfile({ kind: "text", text: profile.location });
-  }
-  if (region !== null) {
-    const names = COUNTRIES.find((entry) => entry.region === region)?.names ?? [];
-    const option = pickOption(field, (option) => names.includes(option));
-    if (option) {
-      return fromProfile({ kind: "choice", optionIds: [option.id] });
-    }
+  const isAddress = /\baddress\b/.test(label);
+  if (
+    !isAddress &&
+    !/\b(city|state|province)\b/.test(label) &&
+    !POLAR_LEAD_PATTERN.test(label) &&
+    OPEN_COUNTRY_RESIDENCE_PATTERN.test(label)
+  ) {
+    return { kind: "country_name" };
   }
   if (
-    (field.kind === "single_choice" || field.kind === "multi_choice") &&
-    !asksCountryOnly &&
-    !/\baddress\b/.test(label) &&
-    OPEN_LOCATION_RESIDENCE_PATTERN.test(label) &&
-    profile.location.trim().length > 0
+    !isAddress &&
+    !POLAR_LEAD_PATTERN.test(label) &&
+    OPEN_LOCATION_RESIDENCE_PATTERN.test(label)
   ) {
-    return locationAnswer(field, profile.location);
+    return { kind: "location_name" };
   }
-  return UNRESOLVED;
+  if (POLAR_RESIDENCE_PATTERN.test(label)) {
+    if (POSTING_COUNTRY_REFERENCE_PATTERN.test(label)) {
+      const target = /\b(previous|above|selected)\b/.test(label)
+        ? (posting?.priorCountries ?? [])
+        : posting?.location
+          ? countriesInLocation(posting.location)
+          : [];
+      if (target.length === 1) {
+        return {
+          kind: "in_countries",
+          countries: target,
+          explicitInLabel: false,
+          allowsRelocation,
+        };
+      }
+    }
+    return { kind: "unknown" };
+  }
+  return { kind: "unknown" };
+}
+
+function staticCountryOption(field: FormField, region: string): FieldOption | null {
+  const names = COUNTRIES.find((entry) => entry.region === region)?.names ?? [];
+  return names.length > 0 ? pickOption(field, (option) => names.includes(option)) : null;
+}
+
+function isWillingToRelocateOption(option: string): boolean {
+  return (
+    /\brelocat\w*\b/.test(option) &&
+    WILLING_RELOCATE_PATTERN.test(option) &&
+    !UNWILLING_RELOCATE_PATTERN.test(option)
+  );
+}
+
+function isUnwillingToRelocateOption(option: string): boolean {
+  return /\brelocat\w*\b/.test(option) && UNWILLING_RELOCATE_PATTERN.test(option);
+}
+
+function relocationResidenceAnswer(
+  field: FormField,
+  inListed: boolean,
+  profile: CandidateProfile,
+): ProfilePlan {
+  if (field.kind === "boolean") {
+    const value = inListed ? true : yesNoKnown(profile.willingToRelocate);
+    return value === null ? UNRESOLVED : fromProfile({ kind: "boolean", value });
+  }
+  if (!staticOptions(field)) {
+    return UNRESOLVED;
+  }
+  if (inListed) {
+    const option =
+      pickOption(
+        field,
+        (optionLabel) =>
+          LIVING_OPTION_PATTERN.test(optionLabel) && !/\b(not|no|relocat\w*)\b/.test(optionLabel),
+      ) ??
+      pickOption(
+        field,
+        (optionLabel) =>
+          (optionLabel === "yes" || optionLabel.startsWith("yes ")) &&
+          !(isWillingToRelocateOption(optionLabel) && !LIVING_OPTION_PATTERN.test(optionLabel)),
+      );
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : UNRESOLVED;
+  }
+  const willing = yesNoKnown(profile.willingToRelocate);
+  if (willing === null) {
+    return UNRESOLVED;
+  }
+  if (willing) {
+    const option =
+      pickOption(field, isWillingToRelocateOption) ??
+      pickOption(
+        field,
+        (optionLabel) =>
+          (optionLabel === "yes" || optionLabel.startsWith("yes ")) &&
+          !LIVING_OPTION_PATTERN.test(optionLabel),
+      );
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : UNRESOLVED;
+  }
+  const option =
+    pickOption(field, isUnwillingToRelocateOption) ??
+    pickOption(
+      field,
+      (optionLabel) =>
+        (optionLabel === "no" || optionLabel.startsWith("no ")) &&
+        !isWillingToRelocateOption(optionLabel),
+    );
+  return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : UNRESOLVED;
+}
+
+function residenceAnswer(
+  field: FormField,
+  label: string,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ProfilePlan {
+  const region = regionForLocation(profile.location, profile.address?.country);
+  const question = classifyResidenceQuestion(label, posting);
+
+  switch (question.kind) {
+    case "in_countries": {
+      if (region === null || /\boutside\b/.test(label)) {
+        return UNRESOLVED;
+      }
+      const inListed = question.countries.some((country) => country.region === region);
+      if (question.allowsRelocation) {
+        return relocationResidenceAnswer(field, inListed, profile);
+      }
+      if (field.kind === "text" && question.explicitInLabel) {
+        return inListed ? fromProfile({ kind: "text", text: profile.location }) : UNRESOLVED;
+      }
+      return yesNoAnswer(field, inListed) ?? UNRESOLVED;
+    }
+    case "country_name": {
+      const country =
+        region === null ? null : (COUNTRIES.find((entry) => entry.region === region) ?? null);
+      if (!country) {
+        return UNRESOLVED;
+      }
+      const plan = countryAnswer(field, country.displayName);
+      return plan.kind === "decided" ? plan : UNRESOLVED;
+    }
+    case "location_name": {
+      if (region !== null) {
+        const option = staticCountryOption(field, region);
+        if (option) {
+          return fromProfile({ kind: "choice", optionIds: [option.id] });
+        }
+      }
+      if (
+        (field.kind === "text" ||
+          field.kind === "single_choice" ||
+          field.kind === "multi_choice") &&
+        profile.location.trim().length > 0
+      ) {
+        return locationAnswer(field, profile.location);
+      }
+      return UNRESOLVED;
+    }
+    case "unknown": {
+      if (
+        region !== null &&
+        !POLAR_RESIDENCE_PATTERN.test(label) &&
+        !/\b(address|status|state|province|city)\b/.test(label) &&
+        !/\brelocat\w*\b/.test(label)
+      ) {
+        const option = staticCountryOption(field, region);
+        if (option) {
+          return fromProfile({ kind: "choice", optionIds: [option.id] });
+        }
+      }
+      return UNRESOLVED;
+    }
+  }
 }
 
 function phoneAnswer(
@@ -1025,6 +1189,14 @@ const MONTH_INDEX: Readonly<Record<string, string>> = {
   november: "11",
   december: "12",
 };
+
+function formatRoleDescription(bullets: readonly { text: string }[]): string {
+  return bullets
+    .map((bullet) => stripResumeFormatting(bullet.text).trim())
+    .filter((text) => text.length > 0)
+    .map((text) => (/^[-•*]\s/.test(text) ? text : `- ${text}`))
+    .join("\n");
+}
 
 function monthYearIso(month: string | null, year: string | null): string | null {
   if (!month || !year || !/^\d{4}$/.test(year)) return null;
@@ -1472,6 +1644,14 @@ const RULES: readonly Rule[] = [
     if (/^(current role|i currently work here)$/.test(label) && field.kind === "boolean") {
       return fromProfile({ kind: "boolean", value: dates.current });
     }
+    if (
+      (field.kind === "textarea" || field.kind === "text") &&
+      (/workExperience-\d+--roleDescription/i.test(field.key) ||
+        /^(?:role|position) description$/.test(label))
+    ) {
+      const description = formatRoleDescription(role.bullets);
+      return description.length > 0 ? textAnswer(field, description) : null;
+    }
     return null;
   },
   (field, label, _profile, posting) => previousEmployerAnswer(field, label, posting),
@@ -1504,9 +1684,9 @@ const RULES: readonly Rule[] = [
     WORK_AUTHORIZATION_PATTERN.test(label) || SPONSORSHIP_PATTERN.test(label)
       ? authorizationAnswer(field, label, profile, posting)
       : null,
-  (field, label, profile) =>
+  (field, label, profile, posting) =>
     /^(current )?country( region)?$/.test(label) || RESIDENCE_PATTERN.test(label)
-      ? residenceAnswer(field, label, profile)
+      ? residenceAnswer(field, label, profile, posting)
       : null,
   (field, label, profile) => {
     if (!/\b(relocat\w*)\b/.test(label)) return null;
