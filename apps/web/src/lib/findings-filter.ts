@@ -1,10 +1,49 @@
+import { APPLICATION_STATUS_LABELS } from "@/lib/application-status";
+import { formatDateKeyInTimeZone } from "@/lib/date-key";
 import {
+  type ApplicationStatus,
+  ApplicationStatusSchema,
+  type ApplicationSummary,
   type Finding,
   type LocationFacetKind,
   extractNormalizedLocationFacets,
+  isApplicationReadOnly,
   locationFilterMatchKeys,
   shouldPreferLocationFacet,
 } from "@nightswatch/shared";
+
+export interface FilterableRole {
+  company: string;
+  companyLogoUrl: string | null;
+  title: string;
+  location: string;
+  remotePolicy: string;
+  salaryRange: string | null;
+  matchScore: number;
+  dateAt: string;
+  dateKey?: string;
+  status?: ApplicationStatus;
+}
+
+export type CalendarFilterableRole = FilterableRole & { dateKey: string };
+export type FilterableFinding = Finding & FilterableRole;
+export type FilterableApplication = ApplicationSummary & CalendarFilterableRole;
+
+export function toFilterableFinding(finding: Finding): FilterableFinding {
+  return {
+    ...finding,
+    matchScore: finding.match.score,
+    dateAt: finding.publishedAt ?? finding.discoveredAt,
+  };
+}
+
+export function toFilterableApplication(
+  application: ApplicationSummary,
+  timezone: string,
+): FilterableApplication {
+  const dateAt = application.submittedAt ?? application.updatedAt;
+  return { ...application, dateAt, dateKey: formatDateKeyInTimeZone(dateAt, timezone) };
+}
 
 export type WorkMode = "Remote" | "Hybrid" | "On-site";
 
@@ -12,32 +51,70 @@ export type SalaryFilterOption = "listed" | "100k" | "150k" | "200k" | "250k" | 
 
 export type ScoreFilterOption = "80" | "70" | "60" | "50";
 
-export type FilterAttributeKey = "company" | "location" | "workMode" | "salary" | "minScore";
+export type RelativeDateWindow = "24h" | "3d" | "7d" | "14d" | "30d";
 
-export interface FindingsSort {
-  field: "posted" | "score";
+export type DateFilter =
+  | { mode: "relative"; dateWindow: RelativeDateWindow | null }
+  | { mode: "calendar"; submittedDate: string | null };
+
+export type FilterAttributeKey =
+  | "company"
+  | "location"
+  | "workMode"
+  | "salary"
+  | "minScore"
+  | "date"
+  | "status";
+
+export interface RoleSort {
+  field: "date" | "score";
   direction: "asc" | "desc";
 }
 
-export interface FindingsFilterState {
-  sort: FindingsSort;
+export interface RoleFilterState {
+  sort: RoleSort;
   companies: string[];
   locations: string[];
   workModes: WorkMode[];
   salary: SalaryFilterOption | null;
   minScore: ScoreFilterOption | null;
+  date: DateFilter;
+  statuses: ApplicationStatus[];
   query: string;
 }
 
-export const EMPTY_FINDINGS_FILTER: FindingsFilterState = {
-  sort: { field: "posted", direction: "desc" },
+export const DEFAULT_ROLE_SORT: RoleSort = { field: "date", direction: "desc" };
+
+export const EMPTY_FINDINGS_FILTER: RoleFilterState = {
+  sort: DEFAULT_ROLE_SORT,
   companies: [],
   locations: [],
   workModes: [],
   salary: null,
   minScore: null,
+  date: { mode: "relative", dateWindow: null },
+  statuses: [],
   query: "",
 };
+
+export const EMPTY_SUBMITTED_FILTER: RoleFilterState = {
+  ...EMPTY_FINDINGS_FILTER,
+  date: { mode: "calendar", submittedDate: null },
+};
+
+const HOUR_MS = 3_600_000;
+
+export const RELATIVE_DATE_OPTIONS: readonly {
+  value: RelativeDateWindow;
+  label: string;
+  windowMs: number;
+}[] = [
+  { value: "24h", label: "Last 24 hours", windowMs: 24 * HOUR_MS },
+  { value: "3d", label: "Last 3 days", windowMs: 3 * 24 * HOUR_MS },
+  { value: "7d", label: "Last 7 days", windowMs: 7 * 24 * HOUR_MS },
+  { value: "14d", label: "Last 14 days", windowMs: 14 * 24 * HOUR_MS },
+  { value: "30d", label: "Last 30 days", windowMs: 30 * 24 * HOUR_MS },
+];
 
 export const SALARY_FILTER_OPTIONS: readonly {
   value: SalaryFilterOption;
@@ -64,6 +141,8 @@ export const SCORE_FILTER_OPTIONS: readonly {
 ];
 
 const WORK_MODE_ORDER: readonly WorkMode[] = ["Remote", "Hybrid", "On-site"];
+
+const SUBMITTED_STATUSES = ApplicationStatusSchema.options.filter(isApplicationReadOnly);
 
 export function normalizeWorkMode(remotePolicy: string, location = ""): WorkMode | null {
   const lower = remotePolicy.trim().toLowerCase();
@@ -141,56 +220,73 @@ export function matchesScoreFilter(score: number, option: ScoreFilterOption): bo
   return spec ? score >= spec.minScore : true;
 }
 
-export function sortFindings(findings: readonly Finding[], sort: FindingsSort): Finding[] {
-  const direction = sort.direction === "asc" ? 1 : -1;
-  const decorated = findings.map((finding) => ({
-    finding,
-    postedMs: Date.parse(finding.publishedAt ?? finding.discoveredAt),
-  }));
-  decorated.sort((a, b) => {
-    const posted = a.postedMs - b.postedMs;
-    const score = a.finding.match.score - b.finding.match.score;
-    return sort.field === "posted" ? direction * posted || -score : direction * score || -posted;
-  });
-  return decorated.map((entry) => entry.finding);
+export function matchesDateFilter(
+  role: Pick<FilterableRole, "dateAt" | "dateKey">,
+  date: DateFilter,
+  nowMs: number,
+): boolean {
+  if (date.mode === "calendar") {
+    return date.submittedDate === null || role.dateKey === date.submittedDate;
+  }
+  const spec = RELATIVE_DATE_OPTIONS.find((item) => item.value === date.dateWindow);
+  return spec ? nowMs - Date.parse(role.dateAt) <= spec.windowMs : true;
 }
 
-export function filterFindings(
-  findings: readonly Finding[],
-  filter: FindingsFilterState,
-): Finding[] {
+export function sortRoles<T extends FilterableRole>(roles: readonly T[], sort: RoleSort): T[] {
+  const direction = sort.direction === "asc" ? 1 : -1;
+  const decorated = roles.map((role) => ({ role, dateMs: Date.parse(role.dateAt) }));
+  decorated.sort((a, b) => {
+    const date = a.dateMs - b.dateMs;
+    const score = a.role.matchScore - b.role.matchScore;
+    return sort.field === "date" ? direction * date || -score : direction * score || -date;
+  });
+  return decorated.map((entry) => entry.role);
+}
+
+export function filterRoles<T extends FilterableRole>(
+  roles: readonly T[],
+  filter: RoleFilterState,
+  nowMs = Date.now(),
+): T[] {
   const companySet = filter.companies.length > 0 ? new Set(filter.companies) : null;
   const locationKeySet =
     filter.locations.length > 0
       ? new Set(filter.locations.flatMap((value) => locationFilterMatchKeys(value)))
       : null;
   const workModeSet = filter.workModes.length > 0 ? new Set(filter.workModes) : null;
+  const statusSet = filter.statuses.length > 0 ? new Set(filter.statuses) : null;
   const query = filter.query.trim().toLowerCase();
 
-  return findings.filter((finding) => {
-    if (companySet && !companySet.has(finding.company)) {
+  return roles.filter((role) => {
+    if (companySet && !companySet.has(role.company)) {
       return false;
     }
     if (locationKeySet) {
-      const postingKeys = extractNormalizedLocationFacets(finding.location).map((f) => f.key);
+      const postingKeys = extractNormalizedLocationFacets(role.location).map((f) => f.key);
       if (!postingKeys.some((key) => locationKeySet.has(key))) {
         return false;
       }
     }
     if (workModeSet) {
-      const mode = normalizeWorkMode(finding.remotePolicy, finding.location);
+      const mode = normalizeWorkMode(role.remotePolicy, role.location);
       if (!mode || !workModeSet.has(mode)) {
         return false;
       }
     }
-    if (filter.salary && !matchesSalaryFilter(finding.salaryRange, filter.salary)) {
+    if (filter.salary && !matchesSalaryFilter(role.salaryRange, filter.salary)) {
       return false;
     }
-    if (filter.minScore && !matchesScoreFilter(finding.match.score, filter.minScore)) {
+    if (filter.minScore && !matchesScoreFilter(role.matchScore, filter.minScore)) {
+      return false;
+    }
+    if (statusSet && !(role.status && statusSet.has(role.status))) {
+      return false;
+    }
+    if (!matchesDateFilter(role, filter.date, nowMs)) {
       return false;
     }
     if (query.length > 0) {
-      const haystack = `${finding.title} ${finding.company} ${finding.location}`.toLowerCase();
+      const haystack = `${role.title} ${role.company} ${role.location}`.toLowerCase();
       if (!haystack.includes(query)) {
         return false;
       }
@@ -219,15 +315,50 @@ export interface LocationFacet {
   searchText: string;
 }
 
-export interface FindingsFacets {
+export type DateScope = { mode: "relative"; nowMs: number } | { mode: "calendar"; today: string };
+
+export type DateFacet =
+  | { mode: "relative"; windows: CountFacet<RelativeDateWindow>[] }
+  | { mode: "calendar"; today: string; countByDay: ReadonlyMap<string, number> };
+
+export interface RoleFacets {
   companies: CompanyFacet[];
   locations: LocationFacet[];
   workModes: CountFacet<WorkMode>[];
   salaries: CountFacet<SalaryFilterOption>[];
   scores: CountFacet<ScoreFilterOption>[];
+  date: DateFacet;
+  statuses: CountFacet<ApplicationStatus>[];
 }
 
-export function extractFilterFacets(findings: readonly Finding[]): FindingsFacets {
+function extractDateFacet(roles: readonly FilterableRole[], scope: DateScope): DateFacet {
+  if (scope.mode === "relative") {
+    const ages = roles.map((role) => scope.nowMs - Date.parse(role.dateAt));
+    return {
+      mode: "relative",
+      windows: RELATIVE_DATE_OPTIONS.map(({ value, label, windowMs }) => ({
+        value,
+        label,
+        count: ages.filter((age) => age <= windowMs).length,
+      })),
+    };
+  }
+  const countByDay = new Map<string, number>();
+  for (const { dateKey } of roles) {
+    if (dateKey) countByDay.set(dateKey, (countByDay.get(dateKey) ?? 0) + 1);
+  }
+  return { mode: "calendar", today: scope.today, countByDay };
+}
+
+export function extractRoleFacets(
+  roles: readonly CalendarFilterableRole[],
+  scope: { mode: "calendar"; today: string },
+): RoleFacets;
+export function extractRoleFacets(
+  roles: readonly FilterableRole[],
+  scope: { mode: "relative"; nowMs: number },
+): RoleFacets;
+export function extractRoleFacets(roles: readonly FilterableRole[], scope: DateScope): RoleFacets {
   const companyMap = new Map<string, CompanyFacet>();
   const locationMap = new Map<
     string,
@@ -240,23 +371,24 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
     }
   >();
   const workModeMap = new Map<WorkMode, number>();
+  const statusMap = new Map<ApplicationStatus, number>();
   const salaryCounts = new Array<number>(SALARY_FILTER_OPTIONS.length).fill(0);
   const scoreCounts = new Array<number>(SCORE_FILTER_OPTIONS.length).fill(0);
 
-  for (const finding of findings) {
-    const existingCompany = companyMap.get(finding.company);
+  for (const role of roles) {
+    const existingCompany = companyMap.get(role.company);
     if (existingCompany) {
       existingCompany.count += 1;
-      existingCompany.logoUrl ??= finding.companyLogoUrl;
+      existingCompany.logoUrl ??= role.companyLogoUrl;
     } else {
-      companyMap.set(finding.company, {
-        value: finding.company,
-        logoUrl: finding.companyLogoUrl,
+      companyMap.set(role.company, {
+        value: role.company,
+        logoUrl: role.companyLogoUrl,
         count: 1,
       });
     }
 
-    const postingFacets = extractNormalizedLocationFacets(finding.location);
+    const postingFacets = extractNormalizedLocationFacets(role.location);
     for (const facet of postingFacets) {
       const existing = locationMap.get(facet.key);
       if (existing) {
@@ -277,12 +409,16 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
       }
     }
 
-    const mode = normalizeWorkMode(finding.remotePolicy, finding.location);
+    const mode = normalizeWorkMode(role.remotePolicy, role.location);
     if (mode) {
       workModeMap.set(mode, (workModeMap.get(mode) ?? 0) + 1);
     }
 
-    const trimmedSalary = finding.salaryRange?.trim() ?? "";
+    if (role.status) {
+      statusMap.set(role.status, (statusMap.get(role.status) ?? 0) + 1);
+    }
+
+    const trimmedSalary = role.salaryRange?.trim() ?? "";
     if (trimmedSalary.length > 0) {
       const bounds = parseSalaryBounds(trimmedSalary);
       for (let i = 0; i < SALARY_FILTER_OPTIONS.length; i += 1) {
@@ -294,7 +430,7 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
       }
     }
 
-    const score = finding.match.score;
+    const score = role.matchScore;
     for (let i = 0; i < SCORE_FILTER_OPTIONS.length; i += 1) {
       const option = SCORE_FILTER_OPTIONS[i];
       if (option && score >= option.minScore) {
@@ -340,19 +476,86 @@ export function extractFilterFacets(findings: readonly Finding[]): FindingsFacet
     count: scoreCounts[index] ?? 0,
   }));
 
-  return { companies, locations, workModes, salaries, scores };
+  const statuses = SUBMITTED_STATUSES.map((value) => ({
+    value,
+    label: APPLICATION_STATUS_LABELS[value],
+    count: statusMap.get(value) ?? 0,
+  })).filter((entry) => entry.count > 0);
+
+  return {
+    companies,
+    locations,
+    workModes,
+    salaries,
+    scores,
+    date: extractDateFacet(roles, scope),
+    statuses,
+  };
 }
 
-export function countActiveFilters(filter: FindingsFilterState): number {
-  let count = 0;
-  if (filter.companies.length > 0) count += 1;
-  if (filter.locations.length > 0) count += 1;
-  if (filter.workModes.length > 0) count += 1;
-  if (filter.salary !== null) count += 1;
-  if (filter.minScore !== null) count += 1;
-  return count;
+export function countSelected(filter: RoleFilterState, attribute: FilterAttributeKey): number {
+  switch (attribute) {
+    case "company":
+      return filter.companies.length;
+    case "location":
+      return filter.locations.length;
+    case "workMode":
+      return filter.workModes.length;
+    case "salary":
+      return filter.salary ? 1 : 0;
+    case "minScore":
+      return filter.minScore ? 1 : 0;
+    case "date":
+      return (filter.date.mode === "relative" ? filter.date.dateWindow : filter.date.submittedDate)
+        ? 1
+        : 0;
+    case "status":
+      return filter.statuses.length;
+  }
 }
 
-export function hasAnyActiveFilter(filter: FindingsFilterState): boolean {
+export const FILTER_ATTRIBUTES: readonly FilterAttributeKey[] = [
+  "company",
+  "location",
+  "workMode",
+  "salary",
+  "minScore",
+  "date",
+  "status",
+];
+
+export function countActiveFilters(filter: RoleFilterState): number {
+  return FILTER_ATTRIBUTES.filter((attribute) => countSelected(filter, attribute) > 0).length;
+}
+
+export function hasAnyActiveFilter(filter: RoleFilterState): boolean {
   return countActiveFilters(filter) > 0 || filter.query.trim().length > 0;
+}
+
+export function clearAttribute(
+  filter: RoleFilterState,
+  attribute: FilterAttributeKey,
+): RoleFilterState {
+  switch (attribute) {
+    case "company":
+      return { ...filter, companies: [] };
+    case "location":
+      return { ...filter, locations: [] };
+    case "workMode":
+      return { ...filter, workModes: [] };
+    case "salary":
+      return { ...filter, salary: null };
+    case "minScore":
+      return { ...filter, minScore: null };
+    case "date":
+      return {
+        ...filter,
+        date:
+          filter.date.mode === "relative"
+            ? { mode: "relative", dateWindow: null }
+            : { mode: "calendar", submittedDate: null },
+      };
+    case "status":
+      return { ...filter, statuses: [] };
+  }
 }

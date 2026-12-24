@@ -1,10 +1,24 @@
 import { describeSubmitProgress } from "@/lib/submit";
 import type {
   ApplicationLatestStep,
+  ApplicationStatus,
   ApplicationSummary,
   NeedsInputReason,
   PipelineStage,
 } from "@nightswatch/shared";
+
+export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
+  working: "Working",
+  needs_input: "Needs Input",
+  submitted: "Submitted",
+  screening: "Screening",
+  interviewing: "Interviewing",
+  post_interview: "Post-Interview",
+  offer: "Offer",
+  filtered: "Filtered",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+};
 
 type StatusTone = "attention" | "progress" | "done" | "failed";
 

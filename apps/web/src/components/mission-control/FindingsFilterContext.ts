@@ -1,8 +1,8 @@
-import type { FindingsFilterState } from "@/lib/findings-filter";
+import type { RoleFilterState } from "@/lib/findings-filter";
 import { type Dispatch, type SetStateAction, createContext, useContext } from "react";
 
 export const FindingsFilterContext = createContext<
-  [FindingsFilterState, Dispatch<SetStateAction<FindingsFilterState>>] | null
+  [RoleFilterState, Dispatch<SetStateAction<RoleFilterState>>] | null
 >(null);
 
 export function useFindingsFilter() {

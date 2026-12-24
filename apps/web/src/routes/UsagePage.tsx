@@ -1,4 +1,8 @@
-import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
+import {
+  PROVIDER_LABELS,
+  PROVIDER_TEXT_COLORS,
+  ProviderIcon,
+} from "@/components/brand/ProviderIcon";
 import { SETTINGS_CARD_CLASS } from "@/components/settings/SettingsPrimitives";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,7 +14,6 @@ import { resetCountdown } from "@/lib/reset-countdown";
 import { STAGE_META } from "@/lib/stages";
 import { formatCompactTokens } from "@/lib/tokens";
 import {
-  type CliProvider,
   CliProviderSchema,
   type UsageRange,
   type UsageResponse,
@@ -154,7 +157,7 @@ function UsageChart({
               <span key={provider} className="flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className={cn("size-2 rounded-full", providerColors[provider])}
+                  className={cn("size-2 rounded-full bg-current", PROVIDER_TEXT_COLORS[provider])}
                 />
                 {PROVIDER_LABELS[provider]}
               </span>
@@ -193,7 +196,7 @@ function UsageChart({
                             {bucket.providers.map((row) => (
                               <span
                                 key={row.provider}
-                                className={providerColors[row.provider]}
+                                className={cn("bg-current", PROVIDER_TEXT_COLORS[row.provider])}
                                 style={{
                                   height: bucket[metric]
                                     ? `${(row[metric] / bucket[metric]) * 100}%`
@@ -230,12 +233,6 @@ function UsageChart({
     </section>
   );
 }
-
-const providerColors: Record<CliProvider, string> = {
-  codex: "bg-foreground",
-  claude: "bg-[#D97757]",
-  agy: "bg-[#8C7BD1]",
-};
 
 function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
   const peak = Math.max(0, ...stages.map((stage) => stage.costUsd));
@@ -282,7 +279,7 @@ function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
                     {stage.providers.map(({ provider, costUsd }) => (
                       <span
                         key={provider}
-                        className={providerColors[provider]}
+                        className={cn("bg-current", PROVIDER_TEXT_COLORS[provider])}
                         style={{ width: `${(costUsd / peak) * 100}%` }}
                       />
                     ))}
@@ -300,8 +297,8 @@ function StageBreakdown({ stages }: Pick<UsageResponse, "stages">) {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "mr-2 inline-block size-2 rounded-full",
-                      providerColors[row.provider],
+                      "mr-2 inline-block size-2 rounded-full bg-current",
+                      PROVIDER_TEXT_COLORS[row.provider],
                     )}
                   />
                   {PROVIDER_LABELS[row.provider]}

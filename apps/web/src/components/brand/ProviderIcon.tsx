@@ -7,6 +7,12 @@ export const PROVIDER_LABELS: Record<CliProvider, string> = {
   agy: "Antigravity",
 };
 
+export const PROVIDER_TEXT_COLORS: Record<CliProvider, string> = {
+  codex: "text-foreground",
+  claude: "text-[#D97757]",
+  agy: "text-[#8C7BD1]",
+};
+
 /** Authentic provider mark for Codex (OpenAI), Claude, and Antigravity. */
 export function ProviderIcon({
   provider,
