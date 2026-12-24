@@ -202,7 +202,6 @@ export function MagneticDropzone({
   const [isShaking, setIsShaking] = useState(false);
   const [suppressSuccess, setSuppressSuccess] = useState(false);
 
-  // Everything a frame needs is cached here, so drawing never reads layout or the DOM.
   const sizeRef = useRef<GridSize>({ width: 0, height: 0 });
   const restingOriginRef = useRef({ left: 0, top: 0 });
   const paletteRef = useRef(DARK_PALETTE);

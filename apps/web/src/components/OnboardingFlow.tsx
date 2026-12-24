@@ -682,7 +682,6 @@ export function OnboardingFlow({
 
   return (
     <div className="relative flex min-h-screen flex-col bg-background text-foreground">
-      {/* Brand mark in the top bar, after the traffic lights in the macOS app */}
       <div className="titlebar-inset absolute top-0 left-0 flex h-[var(--workspace-topbar-height)] items-center gap-2 px-6">
         <NightswatchLogo className="h-6 w-6" />
         <span className="text-sm font-semibold tracking-tight lowercase text-foreground">
@@ -690,7 +689,6 @@ export function OnboardingFlow({
         </span>
       </div>
 
-      {/* Step progress: arrows step back and forth, dashes jump to any step already reached */}
       <nav
         aria-label={`Step ${step} of ${TOTAL_STEPS}`}
         className="mt-[var(--workspace-topbar-height)] flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-center gap-1 sm:mt-0"
@@ -747,7 +745,6 @@ export function OnboardingFlow({
         aria-label="Onboarding setup"
         className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center px-6 pb-4"
       >
-        {/* As tall as the tallest step, so the footer stays in the same spot on every step */}
         <div className="flex flex-col justify-center sm:min-h-[36.5rem]">
           <div
             key={step === 3 ? `3-${agentsPhase}` : step}
@@ -839,7 +836,6 @@ export function OnboardingFlow({
           </div>
         </div>
 
-        {/* A line for errors and hints over one centered action, both always the same height */}
         <footer className="flex flex-col items-center">
           <div className="flex min-h-7 items-start text-center text-sm">
             {footerError ? (

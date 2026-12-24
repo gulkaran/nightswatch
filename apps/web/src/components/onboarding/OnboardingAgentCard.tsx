@@ -125,7 +125,6 @@ function AgentRunDetails({
 
   return (
     <div className="px-4 py-3.5">
-      {/* Searched sources section */}
       {run.sources.length > 0 ? (
         <div className="flex items-stretch gap-3">
           <div className="flex w-5 shrink-0 flex-col items-center">
@@ -167,7 +166,6 @@ function AgentRunDetails({
         </div>
       ) : null}
 
-      {/* Progressive timeline steps */}
       {run.steps.map((step, index) => {
         const isLastStep = index === run.steps.length - 1;
         const hasTerminalRow = run.status === "succeeded" || run.status === "failed";
@@ -216,7 +214,6 @@ function AgentRunDetails({
         );
       })}
 
-      {/* Final completion or failure row */}
       {run.status === "succeeded" ? (
         <div className="thinking-step-enter flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">

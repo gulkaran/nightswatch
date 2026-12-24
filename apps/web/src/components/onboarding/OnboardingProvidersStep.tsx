@@ -32,7 +32,6 @@ function useCopied() {
   return { copied, copy };
 }
 
-/** A command drawn as a terminal prompt. Clicking anywhere on it copies the command. */
 function CommandPill({ command }: { command: string }) {
   const { copied, copy } = useCopied();
   return (
@@ -59,7 +58,6 @@ function CommandPill({ command }: { command: string }) {
   );
 }
 
-/** Google's sign-in button, except that `agy login` has to run in a terminal, so it copies that. */
 function GoogleSignIn({ command }: { command: string }) {
   const { copied, copy } = useCopied();
   return (

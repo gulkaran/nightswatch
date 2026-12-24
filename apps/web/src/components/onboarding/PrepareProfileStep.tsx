@@ -68,7 +68,6 @@ export function PrepareProfileStep({
   const compact = phase === "ready";
   const detailFloats = compact && expandedKind !== null;
 
-  // Once the agents finish, an open one floats its detail over the form.
   useEffect(() => {
     if (!detailFloats) {
       return;

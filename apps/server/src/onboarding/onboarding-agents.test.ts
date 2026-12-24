@@ -813,7 +813,6 @@ describe("Onboarding resume conversion & profile research agents", () => {
       expect(state.agents.conversion?.status).toBe("succeeded");
       expect(state.agents.research?.status).toBe("succeeded");
 
-      // Deleting the resume drops its runs, so the next resume cannot pass setup on them.
       const deleteRes = await app.request("/api/onboarding/resume", { method: "DELETE" });
       expect(deleteRes.status).toBe(200);
       const agentsRes = await app.request("/api/onboarding/agents");
