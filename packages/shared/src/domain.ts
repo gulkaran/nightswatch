@@ -1228,15 +1228,6 @@ export const TestGmailConnectionResponseSchema = z.object({
 });
 export type TestGmailConnectionResponse = z.infer<typeof TestGmailConnectionResponseSchema>;
 
-export const ProviderUsageMetricSchema = z.object({
-  provider: CliProviderSchema,
-  runs: z.number().int().nonnegative().default(0),
-  inputTokens: z.number().int().nonnegative().default(0),
-  outputTokens: z.number().int().nonnegative().default(0),
-  totalTokens: z.number().int().nonnegative().default(0),
-});
-export type ProviderUsageMetric = z.infer<typeof ProviderUsageMetricSchema>;
-
 export const NotificationPreferencesSchema = z.object({
   gmailInterview: z.boolean().default(true),
   gmailOffer: z.boolean().default(true),

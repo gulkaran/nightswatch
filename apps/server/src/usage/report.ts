@@ -1,23 +1,31 @@
+import { Temporal } from "@js-temporal/polyfill";
 import {
+  type CliProvider,
   CliProviderSchema,
-  type ProviderUsageMetric,
+  type MissionControlProviderUsage,
+  type MissionControlUsageDay,
+  type MissionControlUsageDayProvider,
   RoutableStageSchema,
   type UsageBreakdown,
   type UsageRange,
   type UsageResponse,
   type UsageTotals,
 } from "@nightswatch/shared";
-import { count, gte, sql } from "drizzle-orm";
+import { and, count, gte, inArray, lt, sql } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { aiUsage } from "../db/schema.js";
 
-export function getProviderUsageMetrics(db: AppDatabase, since?: string): ProviderUsageMetric[] {
+export function getProviderUsageMetrics(
+  db: AppDatabase,
+  since?: string,
+): MissionControlProviderUsage[] {
   const rows = db
     .select({
       provider: aiUsage.provider,
       runs: count(),
       inputTokens: sql<number>`total(${aiUsage.inputTokens})`,
       outputTokens: sql<number>`total(${aiUsage.outputTokens})`,
+      costUsd: sql<number>`total(${aiUsage.costUsd})`,
     })
     .from(aiUsage)
     .where(since ? gte(aiUsage.recordedAt, since) : undefined)
@@ -25,13 +33,131 @@ export function getProviderUsageMetrics(db: AppDatabase, since?: string): Provid
     .all();
 
   return CliProviderSchema.options.map((provider) => {
-    const { runs, inputTokens, outputTokens } = rows.find((row) => row.provider === provider) ?? {
+    const { runs, inputTokens, outputTokens, costUsd } = rows.find(
+      (row) => row.provider === provider,
+    ) ?? {
       runs: 0,
       inputTokens: 0,
       outputTokens: 0,
+      costUsd: 0,
     };
-    return { provider, runs, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens };
+    return {
+      provider,
+      runs,
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+      costUsd,
+    };
   });
+}
+
+export function getDailyProviderUsageSeries(
+  db: AppDatabase,
+  options: {
+    today: Temporal.PlainDate;
+    timezone: string;
+    days: number;
+    enabledProviders: ReadonlySet<CliProvider>;
+  },
+): MissionControlUsageDay[] {
+  const { today, timezone, days, enabledProviders } = options;
+  if (days <= 0) {
+    return [];
+  }
+
+  const firstDay = today.subtract({ days: days - 1 });
+  const dayBuckets = new Map<
+    string,
+    {
+      date: string;
+      totalTokens: number;
+      runs: number;
+      costUsd: number;
+      providers: Map<CliProvider, MissionControlUsageDayProvider>;
+    }
+  >();
+
+  for (let offset = 0; offset < days; offset += 1) {
+    const date = firstDay.add({ days: offset }).toString();
+    dayBuckets.set(date, {
+      date,
+      totalTokens: 0,
+      runs: 0,
+      costUsd: 0,
+      providers: new Map(),
+    });
+  }
+
+  if (enabledProviders.size > 0) {
+    const startIso = firstDay
+      .toZonedDateTime(timezone)
+      .toInstant()
+      .toString({ fractionalSecondDigits: 3 });
+    const endExclusiveIso = today
+      .add({ days: 1 })
+      .toZonedDateTime(timezone)
+      .toInstant()
+      .toString({ fractionalSecondDigits: 3 });
+
+    const rows = db
+      .select({
+        recordedAt: aiUsage.recordedAt,
+        provider: aiUsage.provider,
+        inputTokens: aiUsage.inputTokens,
+        outputTokens: aiUsage.outputTokens,
+        costUsd: aiUsage.costUsd,
+      })
+      .from(aiUsage)
+      .where(
+        and(
+          gte(aiUsage.recordedAt, startIso),
+          lt(aiUsage.recordedAt, endExclusiveIso),
+          inArray(aiUsage.provider, [...enabledProviders]),
+        ),
+      )
+      .all();
+
+    for (const row of rows) {
+      if (!enabledProviders.has(row.provider)) continue;
+      const dateKey = Temporal.Instant.from(row.recordedAt)
+        .toZonedDateTimeISO(timezone)
+        .toPlainDate()
+        .toString();
+      const bucket = dayBuckets.get(dateKey);
+      if (!bucket) continue;
+
+      const tokens = (row.inputTokens ?? 0) + (row.outputTokens ?? 0);
+      const costUsd = row.costUsd ?? 0;
+      bucket.totalTokens += tokens;
+      bucket.runs += 1;
+      bucket.costUsd += costUsd;
+
+      const existing = bucket.providers.get(row.provider);
+      if (existing) {
+        existing.tokens += tokens;
+        existing.runs += 1;
+        existing.costUsd += costUsd;
+      } else {
+        bucket.providers.set(row.provider, {
+          provider: row.provider,
+          tokens,
+          runs: 1,
+          costUsd,
+        });
+      }
+    }
+  }
+
+  return Array.from(dayBuckets.values(), (bucket) => ({
+    date: bucket.date,
+    totalTokens: bucket.totalTokens,
+    runs: bucket.runs,
+    costUsd: bucket.costUsd,
+    providers: CliProviderSchema.options
+      .map((provider) => bucket.providers.get(provider))
+      .filter((entry): entry is MissionControlUsageDayProvider => entry !== undefined),
+  }));
 }
 
 function emptyTotals(): UsageTotals {

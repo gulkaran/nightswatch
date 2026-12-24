@@ -66,6 +66,9 @@ export const ApplicationSummarySchema = z.object({
   company: z.string().min(1),
   companyLogoUrl: z.string().nullable(),
   title: z.string().min(1),
+  location: z.string(),
+  remotePolicy: z.string(),
+  salaryRange: z.string().nullable(),
   source: SourceIdSchema,
   /** The posting's page, for finishing an application in the browser. */
   postingUrl: z.string().url(),
@@ -163,11 +166,11 @@ export const ActivityDaySchema = z.object({
 export type ActivityDay = z.infer<typeof ActivityDaySchema>;
 
 export const MissionControlActivitySchema = z.object({
+  timezone: z.string().min(1),
   today: ActivityDaySchema.shape.date,
   nextDayAt: z.string().datetime(),
   days: z.array(ActivityDaySchema),
   totalSubmitted: z.number().int().nonnegative(),
-  totalMatched: z.number().int().nonnegative(),
   totalInterviews: z.number().int().nonnegative(),
 });
 export type MissionControlActivity = z.infer<typeof MissionControlActivitySchema>;
@@ -178,23 +181,54 @@ export const MissionControlProviderUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
+  costUsd: z.number().nonnegative(),
 });
 export type MissionControlProviderUsage = z.infer<typeof MissionControlProviderUsageSchema>;
+
+export const MissionControlUsageDayProviderSchema = z.object({
+  provider: CliProviderSchema,
+  tokens: z.number().int().nonnegative(),
+  runs: z.number().int().nonnegative(),
+  costUsd: z.number().nonnegative(),
+});
+export type MissionControlUsageDayProvider = z.infer<typeof MissionControlUsageDayProviderSchema>;
+
+export const MissionControlUsageDaySchema = z.object({
+  date: ActivityDaySchema.shape.date,
+  totalTokens: z.number().int().nonnegative(),
+  runs: z.number().int().nonnegative(),
+  costUsd: z.number().nonnegative(),
+  providers: z.array(MissionControlUsageDayProviderSchema),
+});
+export type MissionControlUsageDay = z.infer<typeof MissionControlUsageDaySchema>;
 
 export const MissionControlUsageSchema = z.object({
   totalTokens: z.number().int().nonnegative(),
   totalRuns: z.number().int().nonnegative(),
+  totalCostUsd: z.number().nonnegative(),
   providers: z.array(MissionControlProviderUsageSchema),
+  dailySeries: z.array(MissionControlUsageDaySchema),
 });
 export type MissionControlUsage = z.infer<typeof MissionControlUsageSchema>;
 
 export const MissionControlMonthlyStatsSchema = z.object({
   submitted: z.number().int().nonnegative(),
   submittedDelta: z.number().int(),
-  matched: z.number().int().nonnegative(),
-  matchedDelta: z.number().int(),
+  todaySubmitted: z.number().int().nonnegative(),
+  dailyCap: z.number().int().positive().nullable(),
 });
 export type MissionControlMonthlyStats = z.infer<typeof MissionControlMonthlyStatsSchema>;
+
+export const MissionControlFunnelSchema = z.object({
+  submitted: z.number().int().nonnegative(),
+  awaiting: z.number().int().nonnegative(),
+  screening: z.number().int().nonnegative(),
+  interviewing: z.number().int().nonnegative(),
+  offer: z.number().int().nonnegative(),
+  rejected: z.number().int().nonnegative(),
+  gmailConnected: z.boolean(),
+});
+export type MissionControlFunnel = z.infer<typeof MissionControlFunnelSchema>;
 
 /** A canonical skill from the Freehire dictionary. */
 export const SkillTagSchema = z.object({
@@ -242,6 +276,7 @@ export const MissionControlResponseSchema = z.object({
   activity: MissionControlActivitySchema,
   usage: MissionControlUsageSchema,
   thisMonth: MissionControlMonthlyStatsSchema,
+  funnel: MissionControlFunnelSchema,
   needsInput: z.array(ApplicationSummarySchema),
   working: z.array(ApplicationSummarySchema),
   submitted: z.array(ApplicationSummarySchema),

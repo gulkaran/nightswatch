@@ -193,20 +193,11 @@ export function ThisMonthCard({
         <span>This month</span>
       </div>
 
-      <div className="grid grid-cols-2 divide-x divide-border/70">
-        <MonthlySplitColumn
-          label="Sent"
-          value={thisMonth.submitted}
-          delta={thisMonth.submittedDelta}
-          className="pr-3"
-        />
-        <MonthlySplitColumn
-          label="Matched"
-          value={thisMonth.matched}
-          delta={thisMonth.matchedDelta}
-          className="pl-3"
-        />
-      </div>
+      <MonthlySplitColumn
+        label="Sent"
+        value={thisMonth.submitted}
+        delta={thisMonth.submittedDelta}
+      />
     </section>
   );
 }
