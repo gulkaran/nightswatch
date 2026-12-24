@@ -109,6 +109,8 @@ function CompanyAvatarSurface({
       aria-hidden="true"
       className={cn(
         "relative flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-sidebar-row-active text-3xs font-semibold text-sidebar-foreground",
+        isLoaded &&
+          "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-inset after:ring-black/8 dark:after:ring-white/12",
         className,
       )}
     >
@@ -124,7 +126,7 @@ function CompanyAvatarSurface({
           onError={handleError}
           className={cn(
             "absolute inset-0 h-full w-full object-contain",
-            isLoaded ? "opacity-100" : "opacity-0",
+            isLoaded ? "bg-zinc-100 opacity-100" : "opacity-0",
           )}
         />
       ) : null}

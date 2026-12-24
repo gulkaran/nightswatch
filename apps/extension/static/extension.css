@@ -266,6 +266,7 @@ ul {
   height: 36px;
   display: grid;
   place-items: center;
+  border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--surface);
   position: relative;
@@ -279,13 +280,12 @@ ul {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: white;
+  background: #f4f4f5;
 }
 
 .avatar--entry {
   width: 34px;
   height: 34px;
-  border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--muted);
   font-size: 14px;

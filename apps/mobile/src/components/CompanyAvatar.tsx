@@ -71,7 +71,7 @@ function AvatarImage({
           width: size,
           height: size,
           borderRadius: size * 0.26,
-          backgroundColor: colors.elevated,
+          backgroundColor: loaded ? colors.logoBacking : colors.elevated,
           borderColor: colors.border,
         },
       ]}
