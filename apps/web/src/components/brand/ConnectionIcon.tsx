@@ -3,6 +3,9 @@ import { cn } from "@/lib/cn";
 
 export type ConnectionBrand = "gmail" | "imessage" | "logo_dev";
 
+export const IMESSAGE_BUBBLE_PATH =
+  "M32 14c-11.6 0-21 7.6-21 17 0 5.6 3.4 10.6 8.6 13.7-.5 2.6-1.9 5-3.9 6.8 3.9-.2 7.4-1.7 10-4 2 .4 4.1.7 6.3.7 11.6 0 21-7.6 21-17S43.6 14 32 14z";
+
 /** Brand mark shown beside each connection's heading. */
 export function ConnectionIcon({
   brand,
@@ -29,10 +32,7 @@ export function ConnectionIcon({
     return (
       <svg viewBox="0 0 64 64" role="img" aria-label="iMessage" className={size}>
         <rect width="64" height="64" rx="14" fill="#34c759" />
-        <path
-          fill="#fff"
-          d="M32 14c-11.6 0-21 7.6-21 17 0 5.6 3.4 10.6 8.6 13.7-.5 2.6-1.9 5-3.9 6.8 3.9-.2 7.4-1.7 10-4 2 .4 4.1.7 6.3.7 11.6 0 21-7.6 21-17S43.6 14 32 14z"
-        />
+        <path fill="#fff" d={IMESSAGE_BUBBLE_PATH} />
       </svg>
     );
   }

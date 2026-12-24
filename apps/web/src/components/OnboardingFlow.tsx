@@ -1,5 +1,6 @@
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { ExperienceLogisticsStep } from "@/components/onboarding/ExperienceLogisticsStep";
+import { FreeConnectionsStep } from "@/components/onboarding/FreeConnectionsStep";
 import { JobPreferencesStep } from "@/components/onboarding/JobPreferencesStep";
 import {
   OnboardingProvidersStep,
@@ -43,9 +44,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronLeft, ChevronRight, Play } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
+type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
-const TOTAL_STEPS = 6;
+const TOTAL_STEPS = 7;
 
 interface StepCopy {
   title: string;
@@ -76,6 +77,10 @@ const STEP_COPY: Record<OnboardingStep, StepCopy> = {
   6: {
     title: "Supporting documents",
     subtitle: "Add project notes, brag docs, or writing samples if you have them. Optional.",
+  },
+  7: {
+    title: "Free add-ons in Settings",
+    subtitle: "Nightswatch supports these free connections whenever you want to turn them on.",
   },
 };
 
@@ -819,6 +824,8 @@ export function OnboardingFlow({
                 onDeleteDoc={(id) => deleteSupportingMutation.mutate(id)}
               />
             ) : null}
+
+            {step === 7 ? <FreeConnectionsStep /> : null}
           </div>
         </div>
 

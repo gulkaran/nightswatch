@@ -10,7 +10,7 @@ A single slider in **Candidate > Job Discovery** limits the experience a posting
 ## How to get to it (user POV)
 
 - Open **Candidate > Profile** and edit **Years of experience**. Open **Job Discovery** for **Role preset**, **Career level**, and **Accept jobs asking for up to**.
-- On first run, continue to **What roles are you looking for?** (step 4 of 6) for the **Role** and **Career level** selectors and the filter card, then **Experience & work authorization** (step 5 of 6) for **Years of experience**.
+- On first run, continue to **What roles are you looking for?** (step 4 of 7) for the **Role** and **Career level** selectors and the filter card, then **Experience & work authorization** (step 5 of 7) for **Years of experience**.
 - Open a finding from Mission Control to see its description. A filtered posting is absent from Findings. With an existing application link, expand **Trace** for its original filter decision.
 
 ## Driving it with control-nightswatch

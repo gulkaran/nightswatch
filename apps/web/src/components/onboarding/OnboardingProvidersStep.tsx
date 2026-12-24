@@ -1,5 +1,6 @@
 import { GoogleIcon } from "@/components/brand/GoogleIcon";
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
+import { APP_TILE_SURFACE_CLASS } from "@/components/onboarding/app-tile";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
@@ -10,8 +11,6 @@ import { useEffect, useRef, useState } from "react";
 const COPIED_MS = 1800;
 
 const COLUMN_CLASS = "flex flex-col items-center gap-4";
-const TILE_CLASS =
-  "relative flex h-24 w-24 items-center justify-center rounded-[26px] border border-black/[0.06] bg-gradient-to-b from-white to-zinc-100 shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_-8px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.08] dark:from-zinc-800 dark:to-zinc-900 dark:shadow-[0_1px_2px_rgba(0,0,0,0.5),0_10px_28px_-10px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.08)]";
 
 function useCopied() {
   const [copied, setCopied] = useState(false);
@@ -91,7 +90,7 @@ function ProviderTile({ item }: { item: ProviderHealth }) {
 
   return (
     <article aria-label={name} title={name} className={COLUMN_CLASS}>
-      <div className={TILE_CLASS}>
+      <div className={cn(APP_TILE_SURFACE_CLASS, "relative h-24 w-24 rounded-[26px]")}>
         <ProviderIcon provider={item.provider} className="h-12 w-12" />
         {connected ? (
           <span
