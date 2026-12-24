@@ -38,7 +38,7 @@ These daemon rules also apply.
 
 - The **Pause** button on Mission Control and the **Background work** switch in **Settings > General** set the same daemon state.
 - The first sync on a fresh instance only discovers and indexes postings. It never queues Prepare for the initial backlog.
-- Mission Control's usage card shows this month's AI runs and tokens for enabled providers.
+- Mission Control's **Usage** card shows this month's AI runs, tokens, and estimated cost for enabled providers.
 - A blocked application ends in your browser. **Open posting** opens the original posting, the extension fills it, and **Mark as Submitted** in the extension records what each field held. Nightswatch does not embed a remote browser or VNC view.
 
 ## Browser extension
@@ -120,14 +120,17 @@ Costs use the provider's reported amount or an estimate at standard API rates. A
 Mission Control is the home view shown when you open Nightswatch or click **Nightswatch** in the breadcrumb.
 
 - The top bar holds the **Paste a job URL** input with **Scan now**, **Pause** or **Resume**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
+- Four cards summarize your search. **Activity** shows the last five weeks day by day. **Sent** counts this month's applications against last month. **Responses** shows how many applications heard back and where they stand. **Usage** charts tokens by provider. Click a day in **Activity** or **Sent** to see what you submitted then, or a card to open its page.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
 - **Needs Your Action** lists applications waiting on you. It starts open. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
 - **Working** lists applications that Prepare or the Submit Runner is still working on, with their progress. It is hidden when empty.
-- **Recent Findings** stays open and lists undismissed postings that passed your filters. Sort by time posted or match score in either direction. The default is newest first. Each finding shows a match score from 0 to 100.
+- **Recent Findings** stays open and lists undismissed postings that passed your filters. Filter by company, location, work mode, salary, match score, or how recently it was posted. Sort by time posted or match score in either direction. The default is newest first. Each finding shows a match score from 0 to 100.
 - The score comes from your profile skills, base resume, stories, and target roles. It makes no AI call, so an edit to your profile re-scores every finding on the next load.
 - Opening a finding creates its application. Hovering a finding shows **Prepare** and **Dismiss**, and hovering a company shows **Dismiss company**.
 
 **Dismiss** hides a posting from findings, and **Dismiss company** hides every open posting of that company. A toast offers **Undo** for 8 seconds. A dismissed posting keeps its application, fields, and tailored resume, and any Prepare job or Submit Runner run waits until you restore it. A posting with a submitted application cannot be dismissed.
+
+**Submitted**, in the sidebar, lists every application you have sent, newest first. It has the same search, filters, and sort, plus filters for status and the day you submitted. The day is part of the page address, so you can bookmark it.
 
 ## Application View
 
