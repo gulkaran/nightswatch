@@ -131,6 +131,32 @@ export function labelText(el: Element): string {
   ).replace(REQUIRED_MARK, "");
 }
 
+const INLINE_TEXT_TAGS = new Set([
+  "SPAN",
+  "MARK",
+  "B",
+  "STRONG",
+  "I",
+  "EM",
+  "U",
+  "S",
+  "SMALL",
+  "SUB",
+  "SUP",
+  "ABBR",
+  "CODE",
+  "FONT",
+  "TIME",
+  "BDI",
+  "BDO",
+]);
+
+function separatesText(el: Element): boolean {
+  if (!INLINE_TEXT_TAGS.has(el.tagName)) return true;
+  const display = el.ownerDocument.defaultView?.getComputedStyle(el).display;
+  return Boolean(display && display !== "inline" && display !== "contents");
+}
+
 export function textWithout(el: Element, exclude: string): string {
   const seen = new Set<Node>();
   const parts: string[] = [];
@@ -149,8 +175,9 @@ export function textWithout(el: Element, exclude: string): string {
       return;
     }
     if (node.nodeType === 1) {
-      flush();
       const element = node as Element;
+      const separate = element !== el && separatesText(element);
+      if (separate) flush();
       if (
         element !== el &&
         element.matches(`[aria-hidden="true"], [hidden], svg, style, script, ${exclude}`)
@@ -160,17 +187,17 @@ export function textWithout(el: Element, exclude: string): string {
         const assigned = (element as HTMLSlotElement).assignedNodes({ flatten: true });
         if (assigned.length > 0) {
           for (const assignedNode of assigned) visit(assignedNode);
-          flush();
+          if (separate) flush();
           return;
         }
       }
       if (element.shadowRoot) {
         visit(element.shadowRoot);
-        flush();
+        if (separate) flush();
         return;
       }
       for (const child of element.childNodes) visit(child);
-      flush();
+      if (separate) flush();
       return;
     }
     for (const child of node.childNodes) visit(child);

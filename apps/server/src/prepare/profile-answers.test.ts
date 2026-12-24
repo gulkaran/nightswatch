@@ -1351,16 +1351,16 @@ describe("profile facts on generic forms", () => {
   });
 
   it.each([
-    ["Address Line 1", "12 Oak St"],
-    ["ZIP Code", "K1A 0B1"],
-    ["City", "Ottawa"],
-    ["Province", "Ontario"],
-  ])("uses the recorded %s for text and search controls", (label, value) => {
+    ["Address Line 1", "12 Oak St", ["12 Oak St"]],
+    ["ZIP Code", "K1A 0B1", ["K1A 0B1, Ottawa, ON", "K1A 0B1"]],
+    ["City", "Ottawa", ["Ottawa, ON, Canada", "Ottawa, ON", "Ottawa"]],
+    ["Province", "Ontario", ["Ontario", "ON"]],
+  ])("uses the recorded %s for text and search controls", (label, value, accept) => {
     expect(planProfileAnswer(text(label), profile)).toMatchObject({
       answer: { origin: "profile", value: { text: value } },
     });
     expect(planProfileAnswer({ ...SEARCH_LOCATION, label }, profile)).toMatchObject({
-      answer: { value: { kind: "search_choice", query: value, accept: [value] } },
+      answer: { value: { kind: "search_choice", query: value, accept } },
     });
   });
 
@@ -2190,6 +2190,7 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
       line2: "Suite 500",
       city: "Toronto",
       region: "Ontario",
+      county: "",
       postalCode: "M5V2T6",
       country: "Canada",
     },
@@ -2198,6 +2199,7 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
     location: "Austin, TX",
     address: {
       line1: "500 Congress Ave",
+      line2: "",
       city: "Austin",
       region: "Texas",
       county: "Travis",
@@ -2289,9 +2291,18 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
     });
   });
 
+  const textField = (label: string, required = true): FormField => ({
+    key: label.toLowerCase().replace(/\s+/g, "_"),
+    label,
+    kind: "text",
+    required,
+    source: "page",
+    options: null,
+  });
+
   it("leaves honorific Title comboboxes, Address3/Address4, optional SMS preference, and marketing emails off AI draft", () => {
     const resumeDoc = {
-      header: { name: "Ada Lovelace", email: "ada@example.com" },
+      header: { name: "Ada Lovelace", email: "ada@example.com", phone: "416-555-0199" },
       experience: [
         {
           id: "exp-1",
@@ -2312,11 +2323,11 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
       kind: "decided",
       answer: { status: "ready", origin: "profile", value: null },
     });
-    expect(planProfileAnswer(text("Address3", false), canadianProfile)).toEqual({
+    expect(planProfileAnswer(textField("Address3", false), canadianProfile)).toEqual({
       kind: "decided",
       answer: { status: "ready", origin: "profile", value: null },
     });
-    expect(planProfileAnswer(text("Address4", false), canadianProfile)).toEqual({
+    expect(planProfileAnswer(textField("Address4", false), canadianProfile)).toEqual({
       kind: "decided",
       answer: { status: "ready", origin: "profile", value: null },
     });
@@ -2343,6 +2354,42 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
     expect(planProfileAnswer(smsPref, canadianProfile)).toEqual({
       kind: "decided",
       answer: { status: "ready", origin: "profile", value: null },
+    });
+    const pluralRacesField: FormField = {
+      key: "generic:select_the_races_you_identify_with",
+      label: "Select the races you identify with.",
+      kind: "multi_choice",
+      required: false,
+      source: "page",
+      options: {
+        mode: "static",
+        options: [
+          { id: "5", label: "Asian" },
+          { id: "1", label: "White" },
+        ],
+      },
+    };
+    expect(
+      planProfileAnswer(
+        pluralRacesField,
+        profileWith({
+          demographics: { ...canadianProfile.demographics, ethnicity: "south_asian" },
+        }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "choice", optionIds: ["5"] } },
+    });
+    expect(
+      planProfileAnswer(
+        searchField("US-STANDARD-ORA_VETERAN_STATUS-STANDARD", "Veteran Status", false),
+        profileWith({
+          demographics: { ...canadianProfile.demographics, veteranStatus: "no" },
+        }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", origin: null, value: null },
     });
   });
 });

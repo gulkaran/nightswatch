@@ -207,7 +207,6 @@ describe("Oracle Recruiting Cloud autofill behavior", () => {
     const doc = dom.window.document;
     const addressFields = required(doc.querySelector<HTMLElement>("#address-fields"));
 
-    // Phone country code starts as +44 and uses "+1 (Canada)" option format, committing "+1".
     const phoneCodeInput = mountCxSelect(doc, required(doc.querySelector("#phone-code-host")), {
       id: "country-codes-dropdownphoneNumber",
       name: "phoneNumber",
@@ -334,7 +333,6 @@ describe("Oracle Recruiting Cloud autofill behavior", () => {
       ],
       onSelect: (opt) => {
         if (opt.value === "Canada") {
-          // Synchronously detaches the US address inputs and mounts Canadian ones shortly after.
           addressFields.innerHTML = "";
           setTimeout(mountCanadianAddress, 25);
         }
@@ -342,7 +340,6 @@ describe("Oracle Recruiting Cloud autofill behavior", () => {
     });
     mountUsAddress();
 
-    // Verify extraction excludes the profile-import resume parser and locked readonly email.
     const initial = extract(doc, layout);
     expect(initial?.fields.some((f) => f.field.kind === "file")).toBe(false);
     expect(initial?.fields.some((f) => f.field.key === "email")).toBe(false);
@@ -469,7 +466,6 @@ describe("Oracle Recruiting Cloud autofill behavior", () => {
       },
     });
 
-    // Emulate server resolve-profile: EEO comboboxes only resolve once static options are discovered!
     const report = await fill({
       doc,
       layout,
@@ -499,7 +495,7 @@ describe("Oracle Recruiting Cloud autofill behavior", () => {
                   answer: ready({ kind: "choice", optionIds: [notVet.id] }),
                 };
             }
-            return { key: field.key, answer: { status: "ready", value: null, origin: "profile" } };
+            return { key: field.key, answer: { status: "unresolved", value: null, origin: null } };
           }
           if (field.key === "fullName") {
             return { key: field.key, answer: ready({ kind: "text", text: "Ada Lovelace" }) };

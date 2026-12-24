@@ -809,6 +809,36 @@ function placeParts(text: string) {
   return { city, region, country };
 }
 
+function parsePhoneCountryOption(text: string): { region: string; code: string } | null {
+  const trimmed = text.trim();
+  const countryFirst = /^(.+?)\s*\(\s*\+?(\d{1,3})\s*\)$/.exec(trimmed);
+  const codeFirst = /^\+?(\d{1,3})\s*\(\s*(.+?)\s*\)$/.exec(trimmed);
+  const name = countryFirst?.[1] ?? codeFirst?.[2];
+  const code = countryFirst?.[2] ?? codeFirst?.[1];
+  if (!name || !code) return null;
+  const region = countryCodes.get(normalizeLabel(name));
+  return region ? { region, code } : null;
+}
+
+function canonicalPostalCode(segment: string): string | null {
+  const trimmed = segment.trim();
+  const ca = /^([a-z]\d[a-z])\s?(\d[a-z]\d)$/i.exec(trimmed);
+  if (ca?.[1] && ca[2]) return `${ca[1]}${ca[2]}`.toUpperCase();
+  const us = /^(\d{5})(?:-?(\d{4}))?$/.exec(trimmed);
+  if (us?.[1]) return us[2] ? `${us[1]}${us[2]}` : us[1];
+  return null;
+}
+
+function segmentMatches(wantedSegment: string, candidateSegment: string): boolean {
+  const a = normalizeLabel(wantedSegment);
+  const b = normalizeLabel(candidateSegment);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (countryCodes.has(a) && countryCodes.get(a) === countryCodes.get(b)) return true;
+  if (subdivisionCodes.has(a) && subdivisionCodes.get(a) === subdivisionCodes.get(b)) return true;
+  return false;
+}
+
 /** Higher is better. A city or subdivision conflict always beats partial token overlap. */
 export function placeScore(wanted: string, candidate: string): number {
   const a = normalizeLabel(wanted);
@@ -818,13 +848,57 @@ export function placeScore(wanted: string, candidate: string): number {
   if (a === "yes" || a === "no" || a === "other") return 0;
   if (countryCodes.has(a) && countryCodes.get(a) === countryCodes.get(b)) return 4;
   if (subdivisionCodes.has(a) && subdivisionCodes.get(a) === subdivisionCodes.get(b)) return 4;
+  const phoneLeft = parsePhoneCountryOption(wanted);
+  const phoneRight = parsePhoneCountryOption(candidate);
+  if (phoneLeft && phoneRight) {
+    return phoneLeft.region === phoneRight.region && phoneLeft.code === phoneRight.code ? 4 : 0;
+  }
+  const wantedParts = wanted
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const candParts = candidate
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const wantedPostal = wantedParts[0] ? canonicalPostalCode(wantedParts[0]) : null;
+  const candPostal = candParts[0] ? canonicalPostalCode(candParts[0]) : null;
+  if (wantedPostal && candPostal) {
+    if (wantedPostal !== candPostal) return 0;
+    if (wantedParts.length === 1) return candParts.length === 1 ? 5 : 3;
+    const candRest = candParts.slice(1);
+    return wantedParts
+      .slice(1)
+      .every((part) => candRest.some((other) => segmentMatches(part, other)))
+      ? 4
+      : 0;
+  }
   const left = placeParts(wanted);
   const right = placeParts(candidate);
-  if (!left || !right || left.city !== right.city || (!left.country && !right.country)) return 0;
-  if (left.country && right.country && left.country !== right.country) return 0;
-  if (left.region && right.region && left.region !== right.region) return 0;
-  if (left.region && right.region) return 4;
-  return left.country && right.country ? 3 : 0;
+  if (left && right && left.city === right.city && (left.country || right.country)) {
+    if (left.country && right.country && left.country !== right.country) return 0;
+    if (left.region && right.region && left.region !== right.region) return 0;
+    if (left.region && right.region) return 4;
+    if (left.country && right.country) return 3;
+  }
+  if (left?.region && candParts.length === 3 && normalizeLabel(candParts[0] ?? "") === left.city) {
+    const candSub = subdivisionNamed(candParts[2] ?? "");
+    if (candSub && candSub.code === left.region && candSub.country === left.country) return 3;
+  }
+  if (
+    wantedParts.length === 1 &&
+    candParts.length >= 2 &&
+    !countryCodes.has(a) &&
+    !subdivisionCodes.has(a) &&
+    normalizeLabel(candParts[0] ?? "") === a &&
+    candParts.slice(1).every((segment) => {
+      const norm = normalizeLabel(segment);
+      return Boolean(norm) && (subdivisionNamed(segment) !== null || countryCodes.has(norm));
+    })
+  ) {
+    return 2;
+  }
+  return 0;
 }
 
 /** Start with geocoder spelling, then try postal abbreviation and finally just the city. */

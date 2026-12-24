@@ -57,6 +57,13 @@ function staticOptions(field: FormField): FieldOption[] | null {
     : null;
 }
 
+function isSearchChoice(field: FormField): boolean {
+  return (
+    (field.kind === "single_choice" || field.kind === "multi_choice") &&
+    field.options.mode === "search"
+  );
+}
+
 /** The one option whose label matches, or null when none or several do. */
 function pickOption(field: FormField, matches: (label: string) => boolean): FieldOption | null {
   const candidates = (staticOptions(field) ?? []).filter((option) =>
@@ -202,7 +209,7 @@ const DECLINE_PATTERN =
   /decline|prefer not|don t wish|do not wish|choose not|not wish to|rather not|not to (answer|disclose|say|self identify|identify)/;
 
 const EEO_PATTERN =
-  /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latinx|latine|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
+  /\b(gender|sex|races?|racial|ethnicity|ethnic|hispanic|latino|latinx|latine|veteran|military status|disability|disabled|sexual orientation|lgbt\w*|transgender|pronouns?|self identif\w*|demographic)\b/;
 
 const AGE_BRACKET_PATTERN =
   /\b(?:current\s+age|age\s+(?:group|range|bracket)|which\s+age\s+(?:group|range|bracket)|what\s+is\s+your\s+(?:current\s+)?age)\b/;
@@ -228,9 +235,32 @@ const ADDRESS_PARTS: readonly [RegExp, keyof NonNullable<CandidateProfile["addre
   [/^(?:current )?country(?: region| of residence)?$/, "country"],
 ];
 
+const EXTRA_ADDRESS_LINE = /^(?:(?:street )?address(?: line)? ?[34])$/;
+
 function addressPart(label: string) {
   const cleaned = label.replace(/\s+optional$/, "");
   return ADDRESS_PARTS.find(([pattern]) => pattern.test(cleaned))?.[1];
+}
+
+function uniqueStrings(values: readonly (string | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw?.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function formatPostalCode(raw: string, countryRegion?: string): string {
+  const trimmed = raw.trim();
+  if (countryRegion === "CA") {
+    const match = /^([a-z]\d[a-z])\s?(\d[a-z]\d)$/i.exec(trimmed);
+    if (match?.[1] && match[2]) return `${match[1].toUpperCase()} ${match[2].toUpperCase()}`;
+  }
+  return trimmed;
 }
 
 function addressAnswer(
@@ -238,6 +268,10 @@ function addressAnswer(
   label: string,
   profile: CandidateProfile,
 ): ProfilePlan | null {
+  const cleaned = label.replace(/\s+optional$/, "");
+  if (EXTRA_ADDRESS_LINE.test(cleaned)) {
+    return blankOrUnresolved(field);
+  }
   const part = addressPart(label);
   if (!part) return null;
   const value = profile.address?.[part]?.trim();
@@ -245,16 +279,50 @@ function addressAnswer(
     if (part === "city" || part === "country") return null;
     return blankOrUnresolved(field);
   }
+  const country = countryForValue(profile.address?.country ?? "");
   if (part === "postalCode") {
-    const country = countryForValue(profile.address?.country ?? "")?.region;
     if (
-      (country === "CA" && !/^[a-z]\d[a-z] ?\d[a-z]\d$/i.test(value)) ||
-      (country === "US" && !/^\d{5}(?:-?\d{4})?$/.test(value))
+      (country?.region === "CA" && !/^[a-z]\d[a-z] ?\d[a-z]\d$/i.test(value)) ||
+      (country?.region === "US" && !/^\d{5}(?:-?\d{4})?$/.test(value))
     )
       return blankOrUnresolved(field);
   }
   if (part === "country") return countryAnswer(field, value);
   if (part === "region" && staticOptions(field)) return locationAnswer(field, value);
+  if (isSearchChoice(field)) {
+    const sub = profile.address?.region ? subdivisionNamed(profile.address.region) : null;
+    const city = profile.address?.city?.trim() || "";
+    const county = profile.address?.county?.trim() || "";
+    if (part === "city") {
+      const accept = uniqueStrings([
+        county && sub ? `${value}, ${county}, ${sub.code}` : null,
+        sub && country ? `${value}, ${sub.code}, ${country.displayName}` : null,
+        sub ? `${value}, ${sub.code}` : null,
+        value,
+      ]);
+      return fromProfile({ kind: "search_choice", query: value, accept });
+    }
+    if (part === "postalCode") {
+      const formatted = formatPostalCode(value, country?.region);
+      const accept = uniqueStrings([
+        city && county && sub ? `${formatted}, ${city}, ${county}, ${sub.code}` : null,
+        city && sub ? `${formatted}, ${city}, ${sub.code}` : null,
+        formatted,
+        value,
+      ]);
+      return fromProfile({ kind: "search_choice", query: formatted, accept });
+    }
+    if (part === "region") {
+      const matchedSub = subdivisionNamed(value);
+      const query = matchedSub?.name ?? value;
+      const accept = uniqueStrings([matchedSub?.name, matchedSub?.code, value]);
+      return fromProfile({ kind: "search_choice", query, accept });
+    }
+    if (part === "county") {
+      const accept = uniqueStrings([sub ? `${value}, ${sub.code}` : null, value]);
+      return fromProfile({ kind: "search_choice", query: value, accept });
+    }
+  }
   return textAnswer(field, value);
 }
 
@@ -515,7 +583,7 @@ type EeoDimension = "hispanic_latino" | "ethnicity" | "gender" | "veteran" | "di
 type OptionMatcher = (label: string) => boolean;
 
 const EEO_DIMENSION_PATTERNS: readonly { dimension: EeoDimension; pattern: RegExp }[] = [
-  { dimension: "ethnicity", pattern: /\b(race|racial|ethnicity|ethnic)\b/ },
+  { dimension: "ethnicity", pattern: /\b(races?|racial|ethnicity|ethnic)\b/ },
   { dimension: "gender", pattern: /\b(gender|sex)\b/ },
   { dimension: "veteran", pattern: /\b(veteran|military status)\b/ },
   { dimension: "disability", pattern: /\b(disability|disabled)\b/ },
@@ -676,6 +744,7 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
     if (demographics.gender === "unset" || demographics.gender === "decline") {
       return eeoDeclineOrBlank(field);
     }
+    if (isSearchChoice(field)) return UNRESOLVED;
     const option = pickOptionByLayers(field, GENDER_MATCHERS[demographics.gender]);
     return option
       ? fromProfile({ kind: "choice", optionIds: [option.id] })
@@ -690,6 +759,7 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
     if (effectiveEthnicity === "unset" || effectiveEthnicity === "decline") {
       return eeoDeclineOrBlank(field);
     }
+    if (isSearchChoice(field)) return UNRESOLVED;
     const option = pickOptionByLayers(field, ETHNICITY_MATCHERS[effectiveEthnicity]);
     return option
       ? fromProfile({ kind: "choice", optionIds: [option.id] })
@@ -708,6 +778,7 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
   if (field.kind === "boolean") {
     return fromProfile({ kind: "boolean", value: statusValue === "yes" });
   }
+  if (isSearchChoice(field)) return UNRESOLVED;
   const option = pickOptionByLayers(field, STATUS_MATCHERS[dimension][statusValue]);
   return option
     ? fromProfile({ kind: "choice", optionIds: [option.id] })
@@ -1316,7 +1387,7 @@ export function isGovernmentIdField(field: FormField): boolean {
 }
 
 const EXCLUDED_CONSENT =
-  /\b(marketing|promo(?:s|tional|tions)?|newsletters?|talent (community|network|pool)|(?:future|other) (?:job |career |employment )?(?:opportunities|openings|roles|positions|alerts)|(?:job|career) alerts?|third part(?:y|ies))\b/;
+  /\b(marketing|promo(?:s|tional|tions)?|newsletters?|careers?\s+emails?|news\s+and\s+events|talent (community|network|pool)|(?:future|other) (?:job |career |employment )?(?:opportunities|openings|roles|positions|alerts)|(?:job|career) alerts?|third part(?:y|ies))\b/;
 const CONSENT_TOPICS = [
   /\b(privacy (policy|notice|statement|agreement|consent)|gdpr|data processing)\b/,
   /\bprocess(ing)? (of )?((my|your|personal|candidate) )+(data|information|responses)\b/,
@@ -1468,6 +1539,16 @@ const RULES: readonly Rule[] = [
     /^(middle (name|initial)|name suffix|suffix)$/.test(label) && !field.required
       ? blankOrUnresolved(field)
       : null,
+  (field, label) =>
+    label === "title" && field.kind === "single_choice" && !field.required
+      ? blankOrUnresolved(field)
+      : null,
+  (field, label) =>
+    field.kind === "boolean" &&
+    !field.required &&
+    /^use (?:sms|email|phone|text)(?: messages?)? for communication$/.test(label)
+      ? blankOrUnresolved(field)
+      : null,
   (field, label, profile) =>
     /^preferred (first )?name$/.test(label)
       ? textAnswer(field, splitName(profile.fullName).first)
@@ -1606,6 +1687,7 @@ const RULES: readonly Rule[] = [
       return textAnswer(field, company);
     }
     if (
+      (label !== "title" || field.kind === "text" || field.kind === "textarea") &&
       /^(?:(?:current|most recent|latest|previous|last|present)(?: or (?:most recent|previous|last))? )?(?:job )?title$|^what is your (?:current|most recent)(?: or previous)? (?:job )?title$/.test(
         label,
       )
