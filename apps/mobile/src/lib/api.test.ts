@@ -239,7 +239,7 @@ describe("MobileApiClient & pairing helpers", () => {
           totalInterviews: 0,
         },
         usage: { totalTokens: 0, totalRuns: 0, totalCostUsd: 0, providers: [], dailySeries: [] },
-        thisMonth: { submitted: 0, submittedDelta: 0, todaySubmitted: 0, dailyCap: null },
+        thisMonth: { submitted: 0, submittedDelta: 0 },
         funnel: {
           submitted: 0,
           awaiting: 0,

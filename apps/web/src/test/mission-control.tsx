@@ -96,7 +96,7 @@ export function makeMissionControl(
         };
       }),
     },
-    thisMonth: { submitted: 52, submittedDelta: 12, todaySubmitted: 3, dailyCap: null },
+    thisMonth: { submitted: 52, submittedDelta: 12 },
     funnel: {
       submitted: 52,
       awaiting: 38,

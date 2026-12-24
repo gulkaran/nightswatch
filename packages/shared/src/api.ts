@@ -214,8 +214,6 @@ export type MissionControlUsage = z.infer<typeof MissionControlUsageSchema>;
 export const MissionControlMonthlyStatsSchema = z.object({
   submitted: z.number().int().nonnegative(),
   submittedDelta: z.number().int(),
-  todaySubmitted: z.number().int().nonnegative(),
-  dailyCap: z.number().int().positive().nullable(),
 });
 export type MissionControlMonthlyStats = z.infer<typeof MissionControlMonthlyStatsSchema>;
 

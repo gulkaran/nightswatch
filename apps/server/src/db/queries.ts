@@ -619,8 +619,6 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
   const thisMonth = {
     submitted: submittedThisMonth,
     submittedDelta: submittedThisMonth - submittedPrevMonth,
-    todaySubmitted: dailyCounts.get(todayKey) ?? 0,
-    dailyCap: settings.dailySubmissionCap,
   };
 
   const funnel = {

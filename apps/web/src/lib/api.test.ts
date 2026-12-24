@@ -137,8 +137,6 @@ function makeMissionControlResponse(
     thisMonth: {
       submitted: 2,
       submittedDelta: 2,
-      todaySubmitted: 1,
-      dailyCap: 15,
     },
     funnel: {
       submitted: 2,

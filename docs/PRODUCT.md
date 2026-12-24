@@ -120,7 +120,7 @@ Costs use the provider's reported amount or an estimate at standard API rates. A
 Mission Control is the home view shown when you open Nightswatch or click **Nightswatch** in the breadcrumb.
 
 - The top bar holds the **Paste a job URL** input with **Scan now**, **Pause** or **Resume**, and **Paste Job URL**. **Paste Job URL** opens a single posting from any supported ATS or company career site.
-- Four cards summarize your search. **Activity** shows the last five weeks day by day. **Sent** counts this month's applications against last month. **Responses** shows how many applications heard back and where they stand. **Usage** charts tokens by provider. Click a day in **Activity** or **Sent** to see what you submitted then, or a card to open its page.
+- Three cards summarize your search. **Activity** shows the last five weeks day by day beside the number of applications sent this month. **Responses** shows how many applications are active and where each one stands. **Usage** charts tokens by provider. Click a day in **Activity** to see what you submitted then, or a card to open its page.
 - **Since You Last Visited** shows compact counts for submitted, needs input, and matched applications backed by a server-persisted `lastVisitedAt` timestamp.
 - **Needs Your Action** lists applications waiting on you. It starts open. Hovering a row shows its next step. **Submit** queues the Submit Runner on an automatic board. **Open posting** opens the posting to finish with the extension.
 - **Working** lists applications that Prepare or the Submit Runner is still working on, with their progress. It is hidden when empty.

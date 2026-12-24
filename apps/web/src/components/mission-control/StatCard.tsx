@@ -3,6 +3,9 @@ import { createLink } from "@tanstack/react-router";
 import { ArrowUpRight, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
+export const HERO_GRADIENT_TEXT_CLASS =
+  "bg-linear-to-b from-foreground via-foreground/85 to-foreground/45 bg-clip-text pb-[0.1em] font-semibold leading-none tracking-tight tabular-nums text-transparent";
+
 export function StatCard({ className, ...props }: ComponentProps<"section">) {
   return (
     <section
@@ -80,15 +83,13 @@ export function StatCardHero({
   value,
   title,
   children,
-  className,
 }: {
   value: string;
   title?: string;
   children?: ReactNode;
-  className?: string;
 }) {
   return (
-    <div className={cn("flex min-w-0 items-baseline gap-2", className)}>
+    <div className="flex min-w-0 items-baseline gap-2">
       <span
         title={title}
         className="shrink-0 text-[1.75rem] font-semibold leading-none tracking-tight tabular-nums text-foreground"
@@ -107,17 +108,19 @@ export function StatCardLegend({ className, ...props }: ComponentProps<"ul">) {
 export function StatCardLegendItem({
   marker,
   value,
-  label,
   className,
   ...props
-}: ComponentProps<"li"> & { marker: ReactNode; value: string; label: string }) {
+}: Omit<ComponentProps<"li">, "value"> & { marker: ReactNode; value: string }) {
   return (
-    <li className={cn("min-w-0", className)} {...props}>
-      <span className="flex items-center gap-1.5 text-xs font-medium leading-4 tabular-nums text-foreground">
-        {marker}
-        {value}
-      </span>
-      <span className="block truncate text-3xs text-muted-foreground">{label}</span>
+    <li
+      className={cn(
+        "relative z-10 flex min-w-0 items-center gap-1.5 text-xs font-medium leading-4 tabular-nums text-foreground",
+        className,
+      )}
+      {...props}
+    >
+      {marker}
+      <span>{value}</span>
     </li>
   );
 }

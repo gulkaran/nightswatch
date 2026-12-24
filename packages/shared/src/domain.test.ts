@@ -314,8 +314,6 @@ describe("API schemas", () => {
       thisMonth: {
         submitted: 2,
         submittedDelta: 2,
-        todaySubmitted: 1,
-        dailyCap: 10,
       },
       funnel: {
         submitted: 2,

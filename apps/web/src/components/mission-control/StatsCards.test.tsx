@@ -14,7 +14,8 @@ function card(name: string): HTMLElement {
   return byName((app as App).main(), "section", name);
 }
 
-afterEach(() => {
+afterEach(async () => {
+  await app?.settle();
   app?.unmount();
   app = undefined;
 });
@@ -43,55 +44,61 @@ describe("ActivityHeatmapCard", () => {
     byName(card("Application activity"), "button", "View applications submitted on Dec 22");
     expect(card("Application activity").textContent).toContain("2d streak");
 
-    await click(byName(card("Application activity"), "a", /view submitted applications/));
+    await click(byName(card("Application activity"), "a", /View submitted applications$/));
     expect(location()).toEqual({ path: "/submitted", search: {} });
   });
-});
 
-describe("SentCard", () => {
-  it("shows the month, its change and fourteen day bars against the average", async () => {
+  it("pairs the calendar with the month's sent count behind one link", async () => {
     await openMissionControl();
-    const sent = card("Applications sent");
-    expect(sent.textContent).toContain("52");
-    expect(sent.textContent).toContain("+12");
-    expect(sent.textContent).toContain("3 today");
-    expect(sent.querySelectorAll("button")).toHaveLength(14);
-    expect(sent.querySelectorAll("[data-count]")).toHaveLength(3);
-    expect(sent.querySelector('[data-benchmark="avg 0.6"]')).not.toBeNull();
+    const activity = card("Application activity");
+    expect(byName(activity, "span", "52").nextElementSibling?.textContent).toBe(
+      "applications sent",
+    );
+    expect(activity.textContent).not.toContain("+12");
+    expect(activity.textContent).not.toContain("today");
 
-    await hover(byName(sent, "button", "View 3 applications sent on Dec 24"));
-    expect(sent.textContent).toContain("Dec 24 · 3 sent");
+    const links = activity.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0]?.getAttribute("href")).toBe("/submitted");
+    expect(links[0]?.getAttribute("aria-label")).toBe(
+      "Activity: 52 applications sent this month. View submitted applications",
+    );
+    expect((app as App).main().querySelector('section[aria-label="Applications sent"]')).toBeNull();
   });
 
-  it("measures the bars against the daily cap when one is set", async () => {
-    await openMissionControl({
-      thisMonth: { submitted: 9, submittedDelta: -4, todaySubmitted: 3, dailyCap: 10 },
-    });
-    const sent = card("Applications sent");
-    expect(sent.textContent).toContain("-4");
-    expect(sent.textContent).toContain("3 / 10 today");
-    expect(sent.querySelector<HTMLElement>('[data-benchmark="cap 10"]')?.style.bottom).toBe("100%");
-  });
-
-  it("opens Submitted from the card and one day from its bar", async () => {
-    const { location } = await openMissionControl();
-    await click(byName(card("Applications sent"), "button", /sent on Dec 20/));
-    expect(location()).toEqual({ path: "/submitted", search: { date: "2026-12-20" } });
+  it("formats large counts and uses the singular for one", async () => {
+    const thisMonth = { submitted: 1234, submittedDelta: 0 };
+    await openMissionControl({ thisMonth });
+    expect(card("Application activity").textContent).toContain(
+      `${new Intl.NumberFormat().format(1234)}applications sent`,
+    );
+    await app?.settle();
     app?.unmount();
 
-    const next = await openMissionControl();
-    await click(byName(card("Applications sent"), "a", /^Sent this month: 52 applications/));
-    expect(next.location()).toEqual({ path: "/submitted", search: {} });
+    await openMissionControl({ thisMonth: { ...thisMonth, submitted: 1 } });
+    expect(card("Application activity").textContent).toMatch(/1application sent$/);
   });
 });
 
 describe("ResponsesCard", () => {
-  it("shows the response rate, the funnel ring and the hovered stage", async () => {
-    await openMissionControl();
+  it("centers the funnel ring, names the hovered stage, and keeps the rate in the link name", async () => {
+    await openMissionControl({
+      funnel: {
+        submitted: 52,
+        awaiting: 48,
+        screening: 1,
+        interviewing: 1,
+        offer: 1,
+        rejected: 1,
+        gmailConnected: true,
+      },
+    });
     const responses = card("Responses");
-    expect(responses.textContent).toContain("27%");
-    expect(responses.textContent).toContain("14 of 52");
-    expect(responses.textContent).toContain("5Active");
+    expect(responses.textContent).toMatch(/3Active$/);
+    expect(responses.textContent).not.toContain("%");
+    expect(responses.querySelector("a")?.getAttribute("aria-label")).toBe(
+      "Responses: 8% response rate, 4 of 52 applications heard back. 1 offer, 1 interview, 1 screening, 1 rejected, 48 awaiting. Open Gmail",
+    );
 
     const ticks = Array.from(responses.querySelectorAll<SVGGElement>("[data-stage]"));
     expect(ticks).toHaveLength(28);
@@ -100,9 +107,9 @@ describe("ResponsesCard", () => {
     );
 
     const ring = responses.querySelector("svg:has([data-stage])")?.parentElement;
-    expect(ring?.textContent).toBe("5Active");
-    await hover(byName(responses, "li", /Rejected/));
-    expect(ring?.textContent).toBe("9Rejected");
+    expect(ring?.textContent).toBe("3Active");
+    await hover(responses.querySelector('[data-stage="rejected"]') as SVGGElement);
+    expect(ring?.textContent).toBe("1Rejected");
     await hover(ticks[0] as SVGGElement);
     expect(ring?.textContent).toBe("1Offer");
   });
@@ -126,9 +133,8 @@ describe("ResponsesCard", () => {
       },
     });
     const responses = card("Responses");
-    expect(responses.textContent).toContain("0%");
-    expect(responses.textContent).toContain("No replies yet");
-    expect(responses.textContent).not.toContain("Offer");
+    expect(responses.textContent).toMatch(/0Active$/);
+    byName(responses, "a", /^Responses: 0% response rate, 0 of 0 applications heard back\./);
     await click(byName(responses, "a", /View submitted applications$/));
     expect(location()).toEqual({ path: "/submitted", search: {} });
   });
@@ -155,6 +161,18 @@ describe("UsageCard", () => {
 
     await click(chart);
     expect(location().path).toBe("/agents/usage");
+  });
+
+  it("lists providers by logo and token count without visible names", async () => {
+    await openMissionControl();
+    const items = Array.from(card("Token usage").querySelectorAll("li"));
+    expect(items.map((item) => item.title)).toEqual(["Claude", "Codex"]);
+    expect(
+      items.map((item) => item.querySelector('[role="img"]')?.getAttribute("aria-label")),
+    ).toEqual(["Claude", "Codex"]);
+    expect(
+      items.map((item) => Array.from(item.querySelectorAll("span"), (span) => span.textContent)),
+    ).toEqual([["1.00M"], ["240K"]]);
   });
 
   it("says so when no day has usage", async () => {

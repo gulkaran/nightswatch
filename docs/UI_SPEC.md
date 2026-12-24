@@ -87,16 +87,16 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb. Recent Findings keeps the search query, filters, and sort order while you navigate between pages. Clearing filters, reloading the app, or ending the signed-in session resets them.
 
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
-- Show four stat cards of equal height below the top bar, in one row on wide screens, two columns on medium, and one on narrow. Each pairs a headline with a chart, and the whole card is a link marked by an arrow at its top right.
+- Show three stat cards of equal height below the top bar. On wide screens they share one row, with **Activity** taking half and the other two compact and roughly square. On medium screens **Activity** spans the row above the other two, and on narrow screens they stack. Each pairs a headline with a chart, and the whole card is a link marked by an arrow at its top right.
 
 | Card | Headline | Chart | Opens |
 | --- | --- | --- | --- |
-| **Activity** | Current streak, or the date range | Five calendar weeks, Sunday first, shaded by applications sent | `/submitted` |
-| **Sent** | Applications this month, change from last month, and today's count | Bars for the last 14 days, with a dashed line at the daily cap, or at the average when there is no cap | `/submitted` |
-| **Responses** | Share of submitted applications that heard back | Ring split by funnel stage, with the active count in its center | `/gmail`, or `/submitted` until Gmail is connected |
-| **Usage** | Tokens, runs, and estimated cost this month | One line per provider over the last 30 days, in the Usage page's colors | `/agents/usage` |
+| **Activity** | Applications sent this month, on the right | Five calendar weeks on the left, Sunday first, shaded by applications sent. The header shows the current streak, or the date range | `/submitted` |
+| **Responses** | Active applications, in the center of the ring | Ring split by funnel stage | `/gmail`, or `/submitted` until Gmail is connected |
+| **Usage** | Tokens, runs, and estimated cost this month | One line per provider over the last 30 days, in the Usage page's colors, above each provider's logo and token count | `/agents/usage` |
 
-- Clicking a day in **Activity** or **Sent** opens `/submitted?date=YYYY-MM-DD`. Arrow keys move between days, and Tab leaves the chart. Hovering or focusing a day shows its count in the card header. Hovering **Responses** shows a stage's count in the ring, and hovering **Usage** shows a day's tokens in the header.
+- The **Activity** count uses the gradient text treatment in `HERO_GRADIENT_TEXT_CLASS`.
+- Clicking a day in **Activity** opens `/submitted?date=YYYY-MM-DD`. Arrow keys move between days, and Tab leaves the chart. Hovering or focusing a day shows its count in the card header. Hovering a tick in **Responses** shows that stage's count in the ring, and hovering **Usage** shows a day's tokens in the header.
 - Use the time zone in **Settings > General** for the daily charts and monthly totals. Start each day at local midnight. Future days in **Activity** are dimmed and cannot be clicked.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
 - Use equal vertical gaps below the cards and between **Needs Your Action**, **Working**, and **Recent Findings**.

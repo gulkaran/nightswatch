@@ -191,21 +191,9 @@ describe("HTTP API & SSE", () => {
       expect(local.thisMonth).toEqual({
         submitted: 2,
         submittedDelta: 1,
-        todaySubmitted: 1,
-        dailyCap: null,
       });
       expect(localRaw.thisMonth).not.toHaveProperty("matched");
       expect(localRaw.thisMonth).not.toHaveProperty("matchedDelta");
-      expect(
-        (
-          await app.request("/api/settings", {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dailySubmissionCap: 8 }),
-          })
-        ).status,
-      ).toBe(200);
-      expect((await read()).thisMonth.dailyCap).toBe(8);
       vi.setSystemTime(new Date("2026-03-08T05:00:00Z"));
       expect((await read()).activity.nextDayAt).toBe("2026-03-09T04:00:00.000Z");
       vi.setSystemTime(new Date("2026-11-01T04:00:00Z"));
@@ -215,11 +203,9 @@ describe("HTTP API & SSE", () => {
       const utc = await read();
       expect(utc.activity.timezone).toBe("UTC");
       expect(utc.activity.today).toBe("2026-12-17");
-      expect(utc.thisMonth).toMatchObject({
+      expect(utc.thisMonth).toEqual({
         submitted: 3,
         submittedDelta: 3,
-        todaySubmitted: 1,
-        dailyCap: 8,
       });
     } finally {
       vi.useRealTimers();

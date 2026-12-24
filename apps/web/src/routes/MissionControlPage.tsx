@@ -5,7 +5,7 @@ import {
   RecentFindingsSection,
 } from "@/components/mission-control/CompanySections";
 import { JobUrlComposer } from "@/components/mission-control/JobUrlComposer";
-import { ResponsesCard, SentCard, UsageCard } from "@/components/mission-control/StatsCards";
+import { ResponsesCard, UsageCard } from "@/components/mission-control/StatsCards";
 import { UndoToast } from "@/components/mission-control/UndoToast";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,13 +16,16 @@ import {
   queryKeys,
   restorePostings,
 } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import type { ApplicationSummary, Finding, MissionControlResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, X } from "lucide-react";
 import { type FormEvent, useCallback, useState } from "react";
 
-const STAT_GRID_CLASS = "grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4";
+const STAT_GRID_CLASS = "grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-12";
+const WIDE_CARD_CLASS = "sm:col-span-2 xl:col-span-6";
+const CARD_CLASS = "sm:col-span-1 xl:col-span-3";
 
 type DismissTarget =
   | { kind: "posting"; finding: Finding }
@@ -185,9 +188,9 @@ export function MissionControlPage() {
         <div className="mx-auto h-7 w-40 animate-pulse rounded-md bg-muted" />
         <div className="mx-auto h-12 max-w-2xl animate-pulse rounded-full bg-muted" />
         <div className={STAT_GRID_CLASS}>
-          {["activity", "sent", "responses", "usage"].map((card) => (
-            <div key={card} className="h-56 animate-pulse rounded-2xl bg-muted" />
-          ))}
+          <div className={cn(WIDE_CARD_CLASS, "h-52 animate-pulse rounded-2xl bg-muted")} />
+          <div className={cn(CARD_CLASS, "h-52 animate-pulse rounded-2xl bg-muted")} />
+          <div className={cn(CARD_CLASS, "h-52 animate-pulse rounded-2xl bg-muted")} />
         </div>
         <div className="h-48 animate-pulse rounded-2xl bg-muted" />
       </div>
@@ -243,10 +246,15 @@ export function MissionControlPage() {
       </header>
 
       <div className={STAT_GRID_CLASS}>
-        <ActivityHeatmapCard activity={data.activity} />
-        <SentCard thisMonth={data.thisMonth} activity={data.activity} />
-        <ResponsesCard funnel={data.funnel} />
-        <UsageCard usage={data.usage} />
+        <div className={cn(WIDE_CARD_CLASS, "grid min-w-0")}>
+          <ActivityHeatmapCard activity={data.activity} thisMonth={data.thisMonth} />
+        </div>
+        <div className={cn(CARD_CLASS, "grid min-w-0")}>
+          <ResponsesCard funnel={data.funnel} />
+        </div>
+        <div className={cn(CARD_CLASS, "grid min-w-0")}>
+          <UsageCard usage={data.usage} />
+        </div>
       </div>
 
       {openFindingMutation.isError ? (
