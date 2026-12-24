@@ -1351,16 +1351,16 @@ describe("profile facts on generic forms", () => {
   });
 
   it.each([
-    ["Address Line 1", "12 Oak St"],
-    ["ZIP Code", "K1A 0B1"],
-    ["City", "Ottawa"],
-    ["Province", "Ontario"],
-  ])("uses the recorded %s for text and search controls", (label, value) => {
+    ["Address Line 1", "12 Oak St", ["12 Oak St"]],
+    ["ZIP Code", "K1A 0B1", ["K1A 0B1, Ottawa, ON", "K1A 0B1"]],
+    ["City", "Ottawa", ["Ottawa, ON, Canada", "Ottawa, ON", "Ottawa"]],
+    ["Province", "Ontario", ["Ontario", "ON"]],
+  ])("uses the recorded %s for text and search controls", (label, value, accept) => {
     expect(planProfileAnswer(text(label), profile)).toMatchObject({
       answer: { origin: "profile", value: { text: value } },
     });
     expect(planProfileAnswer({ ...SEARCH_LOCATION, label }, profile)).toMatchObject({
-      answer: { value: { kind: "search_choice", query: value, accept: [value] } },
+      answer: { value: { kind: "search_choice", query: value, accept } },
     });
   });
 
@@ -2178,6 +2178,218 @@ describe("Workday deterministic profile rules", () => {
           text: "- Built APIs.",
         },
       },
+    });
+  });
+});
+
+describe("Oracle Recruiting Cloud deterministic profile rules", () => {
+  const canadianProfile = profileWith({
+    location: "Toronto, ON",
+    address: {
+      line1: "100 King St W",
+      line2: "Suite 500",
+      city: "Toronto",
+      region: "Ontario",
+      county: "",
+      postalCode: "M5V2T6",
+      country: "Canada",
+    },
+  });
+  const usProfile = profileWith({
+    location: "Austin, TX",
+    address: {
+      line1: "500 Congress Ave",
+      line2: "",
+      city: "Austin",
+      region: "Texas",
+      county: "Travis",
+      postalCode: "78701",
+      country: "United States",
+    },
+  });
+  const searchField = (key: string, label: string, required = true): FormField => ({
+    key,
+    label,
+    kind: "single_choice",
+    required,
+    source: "page",
+    options: { mode: "search" },
+  });
+
+  it("emits geo-hierarchy search_choice answers for City, Postal Code, Province/State, and County", () => {
+    expect(planProfileAnswer(searchField("city", "City"), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Toronto",
+          accept: ["Toronto, ON, Canada", "Toronto, ON", "Toronto"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("postalCode", "Postal Code"), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "M5V 2T6",
+          accept: ["M5V 2T6, Toronto, ON", "M5V 2T6", "M5V2T6"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("region3", "Province"), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Ontario",
+          accept: ["Ontario", "ON"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("city", "City"), usProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Austin",
+          accept: ["Austin, Travis, TX", "Austin, TX, United States", "Austin, TX", "Austin"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("postalCode", "Postal Code"), usProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "78701",
+          accept: ["78701, Austin, Travis, TX", "78701, Austin, TX", "78701"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("region1", "County"), usProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Travis",
+          accept: ["Travis, TX", "Travis"],
+        },
+      },
+    });
+  });
+
+  const textField = (label: string, required = true): FormField => ({
+    key: label.toLowerCase().replace(/\s+/g, "_"),
+    label,
+    kind: "text",
+    required,
+    source: "page",
+    options: null,
+  });
+
+  it("leaves honorific Title comboboxes, Address3/Address4, optional SMS preference, and marketing emails off AI draft", () => {
+    const resumeDoc = {
+      header: { name: "Ada Lovelace", email: "ada@example.com", phone: "416-555-0199" },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Acme",
+          location: "Toronto, ON",
+          roles: [
+            { id: "r1", title: "Senior Software Engineer", dates: "2022 - Present", bullets: [] },
+          ],
+        },
+      ],
+      projects: [],
+      education: [],
+      skills: [],
+    };
+    expect(
+      planProfileAnswer(searchField("title", "Title", false), canadianProfile, { resumeDoc }),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(planProfileAnswer(textField("Address3", false), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(planProfileAnswer(textField("Address4", false), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    const marketingCheckbox: FormField = {
+      key: "opt_in",
+      label: "I agree to receive careers emails with news and events",
+      kind: "boolean",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(marketingCheckbox, canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: false } },
+    });
+    const smsPref: FormField = {
+      key: "sms_pref",
+      label: "Use SMS for communication",
+      kind: "boolean",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(smsPref, canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    const pluralRacesField: FormField = {
+      key: "generic:select_the_races_you_identify_with",
+      label: "Select the races you identify with.",
+      kind: "multi_choice",
+      required: false,
+      source: "page",
+      options: {
+        mode: "static",
+        options: [
+          { id: "5", label: "Asian" },
+          { id: "1", label: "White" },
+        ],
+      },
+    };
+    expect(
+      planProfileAnswer(
+        pluralRacesField,
+        profileWith({
+          demographics: { ...canadianProfile.demographics, ethnicity: "south_asian" },
+        }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "choice", optionIds: ["5"] } },
+    });
+    expect(
+      planProfileAnswer(
+        searchField("US-STANDARD-ORA_VETERAN_STATUS-STANDARD", "Veteran Status", false),
+        profileWith({
+          demographics: { ...canadianProfile.demographics, veteranStatus: "no" },
+        }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", origin: null, value: null },
     });
   });
 });

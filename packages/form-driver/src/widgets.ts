@@ -497,6 +497,7 @@ async function settle(
 ): Promise<HTMLElement[]> {
   const start = Date.now();
   const deadline = start + timing.timeoutMs;
+  const unchangedWait = Math.max(timing.quietMs * 2, timing.pollMs * 3);
   let last = listboxSignature(input);
   let quietSince = Date.now();
   while (Date.now() < deadline) {
@@ -507,26 +508,37 @@ async function settle(
       quietSince = Date.now();
       continue;
     }
-    if (
-      !signature &&
-      !isLoading(input) &&
-      Date.now() - start >= Math.max(timing.quietMs * 2, timing.pollMs * 3)
-    )
+    if (isLoading(input)) {
+      quietSince = Date.now();
+      continue;
+    }
+    const quiet = Date.now() - quietSince;
+    if (!signature) {
+      if (quiet >= unchangedWait) break;
+      continue;
+    }
+    const changed = signature !== before;
+    const matched = firstWanted(optionsOf(input), wanted) !== null;
+    if ((changed || matched) && quiet >= timing.quietMs) {
       break;
-    const ready =
-      signature !== before ||
-      !optionsOf(input).length ||
-      firstWanted(optionsOf(input), wanted) !== null;
-    if (
-      signature !== "" &&
-      ready &&
-      !isLoading(input) &&
-      Date.now() - quietSince >= timing.quietMs
-    ) {
+    }
+    if (!changed && !matched && quiet >= unchangedWait) {
       break;
     }
   }
   return optionsOf(input);
+}
+
+function searchTermsFor(query: string, accept: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const candidate of [...locationQueries(query), ...accept]) {
+    const key = normalizeLabel(candidate);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    terms.push(candidate);
+  }
+  return terms;
 }
 
 function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): Adapter {
@@ -548,8 +560,17 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
     if (!isOpen(input)) {
       watchPopup(input);
       await actuator.click(input);
-      if (!isInput(input) || input.readOnly)
+      if (!isInput(input) || input.readOnly) {
         await waitUntil(() => !!editor() || optionsOf(input).length > 0, timing);
+      } else {
+        await waitUntil(() => isOpen(input), {
+          ...timing,
+          timeoutMs: Math.min(timing.timeoutMs, timing.quietMs),
+        });
+      }
+    }
+    if (isLoading(input)) {
+      await waitUntil(() => !isLoading(input), timing);
     }
   };
   const clearQuery = async (actuator: Actuator) => {
@@ -557,13 +578,18 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
     if (search?.value) await actuator.setValue(search, "");
   };
   const dismiss = async (actuator: Actuator) => {
-    await clearQuery(actuator);
-    await actuator.press(input, "Escape");
+    if (isOpen(input)) {
+      await clearQuery(actuator);
+      await actuator.press(input, "Escape");
+    }
   };
-  const commit = async (option: HTMLElement, actuator: Actuator) => {
+  const commit = async (option: HTMLElement, value: AnswerValue, actuator: Actuator) => {
     const label = optionText(option);
     await actuator.click(option);
-    await waitUntil(() => shows(label), timing);
+    await waitUntil(
+      () => shows(label) || (!isOpen(input) && answersMatch(value, read(), field)),
+      timing,
+    );
   };
   /** Types a query, waits for the list to settle, and finds the first wanted option in it. */
   const query = async (text: string, wanted: string[], actuator: Actuator) => {
@@ -593,10 +619,19 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
               }
             : value;
         const { accept, fallbackOptionLabel: fallback } = search;
-        let option: HTMLElement | null = null;
-        for (const term of locationQueries(search.query)) {
-          option = await query(term, accept, actuator);
-          if (option || optionsOf(input).length || !editor()) break;
+        await open(actuator);
+        let option = firstWanted(optionsOf(input), accept);
+        if (!option && editor()) {
+          const tried = new Set<string>();
+          for (const term of searchTermsFor(search.query, accept)) {
+            const norm = normalizeLabel(term);
+            if (optionsOf(input).length > 0 && [...tried].some((prev) => norm.includes(prev))) {
+              continue;
+            }
+            tried.add(norm);
+            option = await query(term, accept, actuator);
+            if (option) break;
+          }
         }
         if (!option && fallback) {
           option = await query(fallback, [fallback], actuator);
@@ -610,7 +645,7 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
             reason: `Searching "${search.query}" offered none of ${JSON.stringify(search.accept)}${search.fallbackOptionLabel ? ` and no "${search.fallbackOptionLabel}"` : ""}`,
           };
         }
-        await commit(option, actuator);
+        await commit(option, value, actuator);
         return OK;
       }
       const labels = labelsFor(field, value);
@@ -632,7 +667,7 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
           await dismiss(actuator);
           return cannot(`The list offers no option "${label}"`);
         }
-        await commit(option, actuator);
+        await commit(option, value, actuator);
       }
       return OK;
     },
@@ -738,7 +773,7 @@ async function openList(button: HTMLElement, actuator: Actuator, timing: Timing)
   if (optionsOf(button).length === 0) {
     watchPopup(button);
     await actuator.click(button);
-    await waitUntil(() => optionsOf(button).length > 0, timing);
+    await waitUntil(() => optionsOf(button).length > 0 && !isLoading(button), timing);
   }
 }
 
@@ -771,8 +806,10 @@ export async function listOptions(
     await openList(button, actuator, probe);
     return offeredOptions(button, placeholder);
   } finally {
-    await actuator.press(button, "Escape");
-    await waitUntil(() => optionsOf(button).length === 0, probe);
+    if (isOpen(button)) {
+      await actuator.press(button, "Escape");
+      await waitUntil(() => !isOpen(button) && optionsOf(button).length === 0, probe);
+    }
     unwatchPopup(button);
   }
 }

@@ -163,9 +163,16 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
   const maxPasses = Math.max(1, plan.maxPasses ?? DEFAULT_MAX_PASSES);
   const schema = plan.fields.map((entry) => entry.field);
   const answers = new Map(plan.fields.map((entry) => [entry.field.key, entry.answer]));
-  const outcomes = new Map<string, WriteOutcome>();
+  const outcomes = new Map<string, { outcome: WriteOutcome; anchor: HTMLElement }>();
   const drafted = new Set<string>();
   const notes = new Map<string, string>();
+  const outcomeOf = (key: string) => outcomes.get(key)?.outcome;
+  const isSettled = (entry: ReconciledField) => {
+    const recorded = outcomes.get(entry.field.key);
+    if (!recorded) return false;
+    if (entry.field.kind === "file" && recorded.outcome.kind === "written") return true;
+    return recorded.anchor.isConnected && recorded.anchor === widgetAnchor(entry.page.widget);
+  };
 
   /**
    * A gap needs a draft when the plan has no answer for it, or holds one of a kind the page's
@@ -211,6 +218,42 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
+  const probeStaticComboboxes = async (pending: readonly ReconciledField[]) => {
+    if (!plan.layout.generic || !plan.draft) return;
+    const discovered: ReconciledField[] = [];
+    for (const entry of pending) {
+      if (
+        entry.page.widget.kind !== "combobox" ||
+        entry.field.kind !== "single_choice" ||
+        entry.field.options.mode !== "search" ||
+        listed.has(entry.field.key)
+      ) {
+        continue;
+      }
+      const answer = answers.get(entry.field.key);
+      if (answer?.origin === "user" || (answer && answer.status !== "unresolved")) continue;
+      let options: FieldOption[] = [];
+      try {
+        options = await listOptions(entry.page.widget, plan.actuator, env.timing);
+      } catch {
+        options = [];
+      }
+      listed.set(entry.field.key, options);
+      if (options.length > 0 && options.length <= 50) {
+        entry.field = { ...entry.field, options: { mode: "static", options } };
+        const index = schema.findIndex((field) => field.key === entry.field.key);
+        if (index >= 0) schema[index] = entry.field;
+        else schema.push(entry.field);
+        answers.delete(entry.field.key);
+        drafted.delete(entry.field.key);
+        discovered.push(entry);
+      }
+    }
+    if (discovered.length > 0) {
+      await draftFields(discovered.map((entry) => entry.field));
+    }
+  };
+
   const draftGaps = async (pending: readonly ReconciledField[]) => {
     const gaps = pending.filter(needsDraft);
     for (const entry of gaps) {
@@ -229,6 +272,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       }
     }
     await draftFields(gaps.map((entry) => entry.field));
+    await probeStaticComboboxes(pending);
   };
 
   const step = async (event: FillStep) => {
@@ -291,11 +335,11 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
 
   const fillEntry = async (entry: ReconciledField) => {
     const key = entry.field.key;
+    const anchor = widgetAnchor(entry.page.widget);
     if (plan.shouldFill && !plan.shouldFill(entry)) {
-      outcomes.set(key, { kind: "skipped" });
+      outcomes.set(key, { outcome: { kind: "skipped" }, anchor });
       return;
     }
-    const anchor = widgetAnchor(entry.page.widget);
     await step({ phase: "start", field: entry.field, anchor });
     let outcome = await write(entry, answers.get(key), env, plan.actuator);
     if (
@@ -313,11 +357,12 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       if (index >= 0) schema[index] = entry.field;
       else schema.push(entry.field);
       answers.delete(key);
+      drafted.delete(key);
       await draftFields([entry.field]);
       if (!plan.shouldFill || plan.shouldFill(entry))
         outcome = await write(entry, answers.get(key), env, plan.actuator);
     }
-    outcomes.set(key, outcome);
+    outcomes.set(key, { outcome, anchor });
     await step({
       phase: "done",
       field: entry.field,
@@ -335,7 +380,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
   let passes = 0;
   for (;;) {
     const pending = reconcile(schema, form.fields, reconcileOptions).fields.filter(
-      (entry) => !outcomes.has(entry.field.key),
+      (entry) => !isSettled(entry),
     );
     if (pending.length === 0 || passes === maxPasses) {
       break;
@@ -345,7 +390,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     const files = pending.filter((entry) => entry.page.widget.kind === "file");
     for (const entry of files) await fillEntry(entry);
     let others = pending.filter((entry) => entry.page.widget.kind !== "file");
-    if (others.length && files.some((entry) => outcomes.get(entry.field.key)?.kind === "written")) {
+    if (others.length && files.some((entry) => outcomeOf(entry.field.key)?.kind === "written")) {
       // Resume parsers can disable, clear or replace the controls we just enumerated.
       await sleep(env.timing.quietMs);
       await waitUntil(
@@ -357,11 +402,17 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       );
       const refreshed = await read();
       others = reconcile(schema, refreshed?.fields ?? [], reconcileOptions).fields.filter(
-        (entry) => entry.page.widget.kind !== "file" && !outcomes.has(entry.field.key),
+        (entry) => entry.page.widget.kind !== "file" && !isSettled(entry),
       );
       await draftGaps(others);
     }
-    for (const entry of others) await fillEntry(entry);
+    for (const entry of others) {
+      if (!widgetAnchor(entry.page.widget).isConnected) {
+        await sleep(env.timing.quietMs);
+        break;
+      }
+      await fillEntry(entry);
+    }
     form = (await read()) ?? { frameUrl, fields: [] };
   }
 
@@ -370,8 +421,8 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
   return {
     frameUrl,
     passes,
-    stable: final.fields.every((entry) => outcomes.has(entry.field.key)),
-    fields: reportFields(final, answers, (key) => outcomes.get(key), env, notes),
+    stable: final.fields.every((entry) => isSettled(entry)),
+    fields: reportFields(final, answers, outcomeOf, env, notes),
   };
 }
 

@@ -114,6 +114,8 @@ const SKIPPED_INPUT_TYPES = new Set(["hidden", "submit", "button", "reset", "ima
 const CONTROLS = 'input, select, textarea, [role="combobox"]';
 const CHROME_LANDMARKS = 'header, nav, footer, [role="search"], [role="navigation"]';
 const CAPTCHA_FIELD = /(?:g-recaptcha-response|h-captcha-response|cf-turnstile-response)/i;
+const PROFILE_IMPORT_FILE =
+  /\b(?:import\s+(?:your\s+)?profile\s+from|autofill\s+(?:with|from)\s+(?:your\s+)?(?:resume|cv)|parse\s+(?:your\s+)?(?:resume|cv))\b/i;
 
 type Control = HTMLElement;
 
@@ -142,6 +144,25 @@ function usable(el: Control, root: Element, generic = false): boolean {
     return false;
   }
   if (generic) {
+    if (
+      isInput(el) &&
+      el.type === "file" &&
+      (closestDeep(el, ".apply-flow-profile-import") !== null ||
+        PROFILE_IMPORT_FILE.test(
+          [el.getAttribute("aria-label"), ownLabel(el)?.text].filter(Boolean).join(" "),
+        ))
+    ) {
+      return false;
+    }
+    if (
+      isInput(el) &&
+      el.readOnly &&
+      el.getAttribute("role") !== "combobox" &&
+      !el.hasAttribute("aria-haspopup") &&
+      el.value.trim().length > 0
+    ) {
+      return false;
+    }
     if (
       isInput(el) &&
       el.type === "search" &&
@@ -437,6 +458,20 @@ function questionLabel(
     const legend = Array.from(group.children).find((child) => child.tagName === "LEGEND");
     const found = ownLabel(group as HTMLElement) ?? fromLabelElement(legend);
     if (found) {
+      if (controls.length === 1 && !lone) {
+        const own = ownLabel(first);
+        if (
+          own &&
+          normalizeLabel(own.text) !== normalizeLabel(found.text) &&
+          !/^(?:yes|no)$/.test(normalizeLabel(own.text))
+        ) {
+          return {
+            text: `${found.text} - ${own.text}`,
+            required:
+              found.required || own.required || group.getAttribute("aria-required") === "true",
+          };
+        }
+      }
       return {
         text: found.text,
         required: found.required || group.getAttribute("aria-required") === "true",
@@ -1063,7 +1098,7 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
       )) {
         const group = heading.matches('[role="group"]');
         const question = group ? ownLabel(heading) : fromLabelElement(heading);
-        if (!question || !/\b(race|ethnicity|racial|ethnic)\b/i.test(question.text)) continue;
+        if (!question || !/\b(races?|ethnicity|racial|ethnic)\b/i.test(question.text)) continue;
         let container: Element | null = group ? heading : parentDeep(heading);
         while (container && container !== root) {
           const controls = queryAllDeep<Control>(container, CONTROLS).filter(
