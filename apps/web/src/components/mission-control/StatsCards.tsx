@@ -52,7 +52,7 @@ function FunnelRing({ funnel, active }: { funnel: MissionControlFunnel; active: 
   );
 
   return (
-    <div className="relative z-10 size-32 shrink-0">
+    <div className="relative z-10 size-[min(9.5rem,72cqi)] shrink-0">
       <svg viewBox="0 0 100 100" className="size-full -rotate-90" aria-hidden="true">
         {Array.from({ length: RING_TICKS }, (_, index) => {
           const stage = ticks[index];
@@ -83,7 +83,7 @@ function FunnelRing({ funnel, active }: { funnel: MissionControlFunnel; active: 
         })}
       </svg>
       <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-        <span className="text-[1.75rem] font-semibold leading-none tracking-tight tabular-nums text-foreground">
+        <span className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-foreground">
           {number.format(hoveredStage ? funnel[hoveredStage.key] : active)}
         </span>
         <span className="mt-1 text-3xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -107,7 +107,7 @@ export function ResponsesCard({
   ).join(", ");
 
   return (
-    <StatCard aria-label="Responses">
+    <StatCard aria-label="Responses" className="@container">
       <StatCardLink
         to={funnel.gmailConnected ? "/gmail" : "/submitted"}
         aria-label={`Responses: ${rate}% response rate, ${heardBack} of ${countOf(funnel.submitted, "application")} heard back. ${stageCounts}. ${funnel.gmailConnected ? "Open Gmail" : "View submitted applications"}`}
