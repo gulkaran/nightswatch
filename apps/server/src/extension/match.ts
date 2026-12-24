@@ -124,6 +124,7 @@ export function loadExtensionApplication(
   db: AppDatabase,
   dataDir: string,
   applicationId: string,
+  resumePathFor: (id: string) => string = extensionResumePath,
 ): ExtensionApplication | null {
   const row = db
     .select({
@@ -142,7 +143,7 @@ export function loadExtensionApplication(
     ...row,
     fields: listApplicationFields(db, applicationId),
     resumePath: tailoredResumePdfFile(db, dataDir, applicationId)
-      ? extensionResumePath(applicationId)
+      ? resumePathFor(applicationId)
       : null,
   });
 }
