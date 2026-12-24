@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BrowserAgentRunSchema } from "./browser.js";
 import {
   ApplicationStatusSchema,
   DaemonStateSchema,
@@ -87,6 +88,13 @@ export const SseEvalUpdatedEventSchema = z.object({
 });
 export type SseEvalUpdatedEvent = z.infer<typeof SseEvalUpdatedEventSchema>;
 
+export const SseBrowserAgentUpdatedEventSchema = z.object({
+  type: z.literal("browser_agent.updated"),
+  applicationId: z.string().min(1),
+  run: BrowserAgentRunSchema,
+});
+export type SseBrowserAgentUpdatedEvent = z.infer<typeof SseBrowserAgentUpdatedEventSchema>;
+
 export const SseEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("gmail.updated") }),
   z.object({ type: z.literal("linq.updated") }),
@@ -100,5 +108,6 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseResumeChatProgressEventSchema,
   SseOnboardingAgentUpdatedEventSchema,
   SseEvalUpdatedEventSchema,
+  SseBrowserAgentUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

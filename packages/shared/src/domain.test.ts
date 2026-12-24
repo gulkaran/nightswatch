@@ -488,6 +488,25 @@ describe("SseEventSchema", () => {
         id: "evr-1",
         updatedAt: NOW,
       },
+      {
+        type: "browser_agent.updated",
+        applicationId: "app-1",
+        run: {
+          runId: "ba-1",
+          applicationId: "app-1",
+          status: "running",
+          mode: "fill_only",
+          stepCount: 1,
+          maxSteps: 25,
+          lastAction: "Autofilled 10/12 fields",
+          pauseReason: null,
+          summary: null,
+          error: null,
+          startedAt: NOW,
+          updatedAt: NOW,
+          finishedAt: null,
+        },
+      },
     ];
 
     const coveredTypes = new Set(events.map((event) => event.type));

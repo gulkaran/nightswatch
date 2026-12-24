@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { useNightswatchEvents } from "@/lib/api";
 import { AnswersSection } from "@/routes/AnswersSection";
-import type { BrowserViewState, DesktopBrowserBridge } from "@nightswatch/shared";
+import type { BrowserAgentRun, BrowserViewState, DesktopBrowserBridge } from "@nightswatch/shared";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -36,6 +38,51 @@ function viewState(patch: Partial<BrowserViewState> = {}): BrowserViewState {
     ...patch,
   };
 }
+
+function agentRun(patch: Partial<BrowserAgentRun> = {}): BrowserAgentRun {
+  return {
+    runId: "run-1",
+    applicationId: "app-1",
+    status: "running",
+    mode: "fill_only",
+    stepCount: 0,
+    maxSteps: 40,
+    lastAction: null,
+    pauseReason: null,
+    summary: null,
+    error: null,
+    startedAt: "2026-12-24T05:00:00.000Z",
+    updatedAt: "2026-12-24T05:00:00.000Z",
+    finishedAt: null,
+    ...patch,
+  };
+}
+
+class FakeEventSource extends EventTarget {
+  static current: FakeEventSource | null = null;
+  constructor() {
+    super();
+    FakeEventSource.current = this;
+  }
+  close() {}
+}
+
+const emitRun = (run: BrowserAgentRun) =>
+  act(async () => {
+    const event = { type: "browser_agent.updated", applicationId: run.applicationId, run };
+    FakeEventSource.current?.dispatchEvent(
+      new MessageEvent(event.type, { data: JSON.stringify(event) }),
+    );
+    // React Query notifies its observers on a timer.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+function LiveEvents({ children }: { children: ReactNode }) {
+  useNightswatchEvents();
+  return children;
+}
+
+const runResponse = (run: BrowserAgentRun | null) => Response.json({ run });
 
 function fakeBrowser() {
   const listeners = new Set<(state: BrowserViewState) => void>();
@@ -78,10 +125,14 @@ function installDesktop(browser?: DesktopBrowserBridge) {
 
 let slotRect: DOMRect;
 let unmounts: Array<() => void> = [];
+const fetchMock = vi.fn<typeof fetch>();
 
 beforeEach(() => {
   slotRect = new DOMRect(400, 88, 600, 500);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => slotRect);
+  fetchMock.mockReset().mockImplementation(async () => runResponse(null));
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -104,14 +155,24 @@ async function mount(node: ReactNode) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => root.render(node));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const render = (next: ReactNode) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LiveEvents>{next}</LiveEvents>
+        </QueryClientProvider>,
+      ),
+    );
+  await render(node);
   let mounted = true;
   const unmount = () => {
     if (mounted) act(() => root.unmount());
+    client.clear();
     mounted = false;
   };
   unmounts.push(unmount);
-  return { container, unmount, rerender: (next: ReactNode) => act(async () => root.render(next)) };
+  return { container, unmount, rerender: render };
 }
 
 function pane(props: Partial<Parameters<typeof EmbeddedBrowserPane>[0]> = {}) {
@@ -339,4 +400,113 @@ it("hides on unmount and ends the page only on Close", async () => {
   expect(fake.bridge.setVisible).toHaveBeenLastCalledWith("app-1", false);
   expect(fake.bridge.close).toHaveBeenCalledExactlyOnceWith("app-1");
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("runs the agent with live steps and stops it", async () => {
+  const fake = fakeBrowser();
+  const { container } = await mountShown(fake);
+
+  let respond: (response: Response) => void = () => undefined;
+  fetchMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      respond = resolve;
+    }),
+  );
+  await click(button(container, "Agent"));
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    "/api/applications/app-1/browser-apply",
+    expect.objectContaining({ method: "POST", body: "{}" }),
+  );
+  expect(button(container, "Agent").disabled).toBe(true);
+  expect(button(container, "Autofill").disabled).toBe(true);
+
+  // The first step overtakes the start response, which must not rewind it.
+  await emitRun(
+    agentRun({
+      stepCount: 3,
+      lastAction: "Typed first name",
+      updatedAt: "2026-12-24T05:00:03.000Z",
+    }),
+  );
+  await act(async () => respond(runResponse(agentRun())));
+  const progress = "Agent · step 3/40 · Typed first name";
+  await waitUntil(() => expect(button(container, "Stop").disabled).toBe(false));
+  expect(container.querySelector("output")?.textContent).toBe(progress);
+  expect(button(container, "Autofill").disabled).toBe(true);
+  expect(() => button(container, "Agent")).toThrow();
+
+  await emitRun(agentRun({ applicationId: "app-2", stepCount: 9 }));
+  expect(container.querySelector("output")?.textContent).toBe(progress);
+
+  fetchMock.mockResolvedValueOnce(
+    runResponse(agentRun({ status: "stopped", updatedAt: "2026-12-24T05:00:04.000Z" })),
+  );
+  await click(button(container, "Stop"));
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    "/api/applications/app-1/browser-apply/stop",
+    expect.objectContaining({ method: "POST" }),
+  );
+  await waitUntil(() => expect(button(container, "Agent").disabled).toBe(false));
+  expect(button(container, "Autofill").disabled).toBe(false);
+  expect(container.querySelector("output")).toBeNull();
+});
+
+it("picks up a run that was already going, and keeps Stop after submission", async () => {
+  fetchMock.mockImplementation(async () => runResponse(agentRun({ stepCount: 2 })));
+  const { container } = await mountShown(fakeBrowser(), { readOnly: true });
+  await waitUntil(() =>
+    expect(container.querySelector("output")?.textContent).toBe("Agent · step 2/40"),
+  );
+  expect(button(container, "Stop").disabled).toBe(false);
+  await emitRun(agentRun({ status: "completed" }));
+  expect(() => button(container, "Stop")).toThrow();
+  expect(() => button(container, "Agent")).toThrow();
+});
+
+it("shows why the agent could not start", async () => {
+  const { container } = await mountShown(fakeBrowser());
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: "Browser not connected" }, { status: 409 }),
+  );
+  await click(button(container, "Agent"));
+  await waitUntil(() =>
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Browser not connected"),
+  );
+  expect(button(container, "Agent").disabled).toBe(false);
+});
+
+it.each<[string, Partial<BrowserAgentRun>, string, string, string]>([
+  [
+    "paused",
+    { pauseReason: { kind: "login_wall", detail: "Sign in to continue" } },
+    "output",
+    "text-warning-foreground",
+    "Sign in to continue",
+  ],
+  [
+    "failed",
+    { error: "Ran out of steps" },
+    "[role=alert]",
+    "text-error-foreground",
+    "Ran out of steps",
+  ],
+  [
+    "completed",
+    { summary: "Filled 12 fields" },
+    "output",
+    "text-muted-foreground",
+    "Filled 12 fields",
+  ],
+])("shows a %s run, behind any newer page error", async (status, patch, selector, tone, text) => {
+  const fake = fakeBrowser();
+  const { container } = await mountShown(fake);
+  await emitRun(agentRun({ status: status as BrowserAgentRun["status"], ...patch }));
+  const strip = container.querySelector(selector);
+  expect(strip?.textContent).toBe(text);
+  expect(strip?.classList.contains(tone)).toBe(true);
+  expect(button(container, "Agent").disabled).toBe(false);
+
+  await fake.emit({ error: "Page crashed" });
+  expect(container.querySelector("[role=alert]")?.textContent).toBe("Page crashed");
+  expect(container.textContent).not.toContain(text);
 });

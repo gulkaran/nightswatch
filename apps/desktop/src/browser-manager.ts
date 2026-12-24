@@ -5,6 +5,7 @@ import {
   BrowserApplicationContextSchema,
   type BrowserBlocker,
   type BrowserBounds,
+  type BrowserBridgeAction,
   type BrowserViewState,
   BrowserViewStateSchema,
   DraftPageFieldsResponseSchema,
@@ -860,5 +861,293 @@ export class DesktopBrowserManager {
     };
     this.emit(managed);
     return managed.state;
+  }
+
+  private async ensureViewForBridge(applicationId: string): Promise<ManagedView> {
+    const existing = this.views.get(applicationId);
+    if (existing && !existing.view.webContents.isDestroyed()) {
+      return existing;
+    }
+    const context = await this.fetchContext(applicationId);
+    const view = new WebContentsView({
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        session: this.browserSession,
+      },
+    });
+    const managed: ManagedView = {
+      applicationId,
+      view,
+      attached: false,
+      bounds: { x: 0, y: 0, width: 1024, height: 800 },
+      state: { ...defaultState(applicationId, context.postingUrl), visible: false },
+      reports: [],
+      autoSubmitted: false,
+      source: context.source,
+    };
+    view.setBounds(managed.bounds);
+    this.views.set(applicationId, managed);
+
+    const wc = view.webContents;
+    wc.setWindowOpenHandler(({ url }) => {
+      const safe = normalizeNavigationUrl(url);
+      if (safe) void wc.loadURL(safe).catch(() => {});
+      return { action: "deny" };
+    });
+    wc.on("did-navigate", () => this.syncNavState(managed));
+    wc.on("did-navigate-in-page", () => this.syncNavState(managed));
+    wc.on("did-stop-loading", () => {
+      managed.state = { ...managed.state, loading: false };
+      this.syncNavState(managed);
+    });
+    await wc.loadURL(context.postingUrl);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return managed;
+  }
+
+  async executeBridgeAction(applicationId: string, action: BrowserBridgeAction): Promise<unknown> {
+    const managed = await this.ensureViewForBridge(applicationId);
+    const wc = managed.view.webContents;
+
+    switch (action.kind) {
+      case "autofill": {
+        const state = await this.autofill(applicationId);
+        return {
+          url: state.url,
+          phase: state.phase,
+          filledCount: state.filledCount,
+          totalCount: state.totalCount,
+          missingRequiredCount: state.missingRequiredCount,
+          blocker: state.blocker,
+          confirmed: state.confirmed,
+          error: state.error,
+          unfilledRequired: (state.lastReport?.fields ?? [])
+            .filter(
+              (entry) =>
+                entry.field.required && entry.status !== "verified" && entry.status !== "missing",
+            )
+            .map((entry) => ({
+              key: entry.field.key,
+              label: entry.field.label,
+              kind: entry.field.kind,
+              status: entry.status,
+              detail: entry.detail,
+            })),
+        };
+      }
+      case "snapshot": {
+        const source = managed.source ?? (await this.fetchContext(applicationId)).source;
+        managed.source = source;
+        const main = wc.mainFrame;
+        return await runInFrame(
+          main,
+          `(() => {
+            const d = globalThis.NightswatchFormDriver;
+            const layout = d.layoutForSource(${JSON.stringify(source)});
+            const selector = 'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="combobox"], [role="option"], [role="checkbox"], [role="radio"]';
+            const nodes = d.queryAllDeep(document, selector);
+            const elements = [];
+            let idx = 0;
+            for (const el of nodes) {
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0 && rect.height === 0) continue;
+              const style = getComputedStyle(el);
+              if (style.visibility === "hidden" || style.display === "none") continue;
+              idx += 1;
+              if (idx > 120) break;
+              const ref = "e" + idx;
+              el.setAttribute("data-nw-ref", ref);
+              const tag = el.tagName.toLowerCase();
+              const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : tag);
+              const label = (
+                el.getAttribute("aria-label") ||
+                (el.labels && el.labels[0] ? el.labels[0].textContent : "") ||
+                el.getAttribute("placeholder") ||
+                el.textContent ||
+                el.getAttribute("name") ||
+                ""
+              ).replace(/\\s+/g, " ").trim().slice(0, 120);
+              const item = {
+                ref,
+                role,
+                label,
+                type: el.getAttribute("type") || undefined,
+                required: el.hasAttribute("required") || el.getAttribute("aria-required") === "true" || undefined,
+                disabled: el.disabled || el.getAttribute("aria-disabled") === "true" || undefined,
+              };
+              if (tag === "input" || tag === "textarea" || tag === "select") {
+                item.value = el.type === "checkbox" || el.type === "radio" ? Boolean(el.checked) : String(el.value || "").slice(0, 120);
+              }
+              if (tag === "select") {
+                item.options = Array.from(el.options).slice(0, 30).map((o) => o.text.trim());
+              }
+              elements.push(item);
+            }
+            const alerts = Array.from(document.querySelectorAll('[role="alert"], .error, [aria-invalid="true"]'))
+              .map((el) => (el.textContent || "").replace(/\\s+/g, " ").trim())
+              .filter(Boolean)
+              .slice(0, 10);
+            const blocker = d.detectBlocker(document);
+            const vc = d.detectVerificationCode(document, layout);
+            return {
+              url: location.href,
+              title: document.title,
+              elements,
+              alerts,
+              blocker: blocker || (vc ? { kind: "verification_code", detail: vc.detail } : null),
+              confirmed: d.isConfirmed(document, layout),
+            };
+          })()`,
+        );
+      }
+      case "click": {
+        const point = await runInFrame<{ x: number; y: number; ok: boolean }>(
+          wc.mainFrame,
+          `(() => {
+            const d = globalThis.NightswatchFormDriver;
+            const el = d.queryAllDeep(document, '[data-nw-ref=${JSON.stringify(action.ref)}]')[0];
+            if (!el) return { ok: false, x: 0, y: 0 };
+            el.scrollIntoView({ block: "center", inline: "center" });
+            const rect = el.getBoundingClientRect();
+            return { ok: true, x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+          })()`,
+        );
+        if (!point?.ok) throw new Error(`Element "${action.ref}" not found in current snapshot`);
+        wc.sendInputEvent({
+          type: "mouseDown",
+          x: point.x,
+          y: point.y,
+          button: "left",
+          clickCount: 1,
+        });
+        wc.sendInputEvent({
+          type: "mouseUp",
+          x: point.x,
+          y: point.y,
+          button: "left",
+          clickCount: 1,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return { clicked: action.ref, url: wc.getURL() };
+      }
+      case "type": {
+        const ok = await runInFrame<boolean>(
+          wc.mainFrame,
+          `(() => {
+            const d = globalThis.NightswatchFormDriver;
+            const el = d.queryAllDeep(document, '[data-nw-ref=${JSON.stringify(action.ref)}]')[0];
+            if (!el) return false;
+            el.scrollIntoView({ block: "center" });
+            el.focus();
+            const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+            const nextVal = ${action.clear !== false ? JSON.stringify(action.text) : `(el.value || "") + ${JSON.stringify(action.text)}`};
+            if (setter) setter.call(el, nextVal);
+            else el.value = nextVal;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+            return true;
+          })()`,
+        );
+        if (!ok) throw new Error(`Input "${action.ref}" not found`);
+        return { typed: action.ref };
+      }
+      case "select": {
+        const selected = await runInFrame<string | null>(
+          wc.mainFrame,
+          `(() => {
+            const d = globalThis.NightswatchFormDriver;
+            const el = d.queryAllDeep(document, '[data-nw-ref=${JSON.stringify(action.ref)}]')[0];
+            if (!el) return null;
+            const want = ${JSON.stringify(action.value)}.toLowerCase();
+            if (el.tagName === "SELECT") {
+              const opt = Array.from(el.options).find((o) => o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want);
+              if (!opt) return null;
+              el.value = opt.value;
+              el.dispatchEvent(new Event("input", { bubbles: true }));
+              el.dispatchEvent(new Event("change", { bubbles: true }));
+              return opt.text.trim();
+            }
+            el.click();
+            return "opened";
+          })()`,
+        );
+        if (!selected) throw new Error(`Option "${action.value}" not found on "${action.ref}"`);
+        return { selected, ref: action.ref };
+      }
+      case "upload_resume": {
+        const context = await this.fetchContext(applicationId);
+        const resume = await this.fetchResumeAsset(applicationId, context);
+        if (!resume) throw new Error("No tailored resume PDF is available for this application");
+        const marker = `nw-agent-${Date.now()}`;
+        const marked = await runInFrame<boolean>(
+          wc.mainFrame,
+          `(() => {
+            const d = globalThis.NightswatchFormDriver;
+            const refSel = ${action.ref ? JSON.stringify(`[data-nw-ref="${action.ref}"]`) : "null"};
+            const el = (refSel ? d.queryAllDeep(document, refSel)[0] : null) || d.queryAllDeep(document, 'input[type="file"]')[0];
+            if (!el || el.tagName !== "INPUT" || el.type !== "file") return false;
+            el.setAttribute(${JSON.stringify(CDP_UPLOAD_ATTR)}, ${JSON.stringify(marker)});
+            return true;
+          })()`,
+        );
+        if (!marked) throw new Error("No file input found on page");
+        const ok = await setFileWithCdp(wc, marker, resume.diskPath);
+        await runInFrame(
+          wc.mainFrame,
+          `(() => { const el = document.querySelector('[${CDP_UPLOAD_ATTR}=${JSON.stringify(marker)}]'); if (el) el.removeAttribute(${JSON.stringify(CDP_UPLOAD_ATTR)}); })()`,
+        );
+        if (!ok) throw new Error("Failed to attach tailored resume via CDP");
+        return { uploaded: resume.name };
+      }
+      case "navigate": {
+        await this.navigate(applicationId, action.url);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return { url: wc.getURL(), title: wc.getTitle() };
+      }
+      case "scroll": {
+        const delta = (action.pixels ?? 500) * (action.direction === "up" ? -1 : 1);
+        await wc.executeJavaScript(`window.scrollBy(0, ${delta})`);
+        return { scrolled: delta };
+      }
+      case "screenshot": {
+        const img = await wc.capturePage();
+        const size = img.getSize();
+        return {
+          pngBase64: img.toPNG().toString("base64"),
+          width: size.width,
+          height: size.height,
+          url: wc.getURL(),
+        };
+      }
+      case "click_at": {
+        const x = Math.round(action.x);
+        const y = Math.round(action.y);
+        wc.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+        wc.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return { clickedAt: { x, y }, url: wc.getURL() };
+      }
+      case "type_text": {
+        for (const ch of action.text) {
+          wc.sendInputEvent({ type: "char", keyCode: ch });
+        }
+        if (action.pressEnter) {
+          wc.sendInputEvent({ type: "keyDown", keyCode: "Return" });
+          wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+        }
+        return { typedChars: action.text.length };
+      }
+      case "mark_submitted": {
+        const state = await this.markSubmitted(applicationId);
+        return { status: state.phase, confirmed: state.confirmed, url: state.url };
+      }
+      default: {
+        const _exhaustive: never = action;
+        return _exhaustive;
+      }
+    }
   }
 }

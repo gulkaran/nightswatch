@@ -17,6 +17,7 @@ import {
 } from "electron";
 import { autoUpdater } from "electron-updater";
 import { createAttention } from "./attention";
+import { DesktopBrowserBridgeClient } from "./browser-bridge";
 import { DesktopBrowserManager } from "./browser-manager";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
@@ -111,6 +112,12 @@ function show(origin: string | null, error = false) {
         contents.send("browser-state", state);
       }
     });
+    const browserBridge = new DesktopBrowserBridgeClient(
+      origin,
+      (url, init) => contents.session.fetch(url, init),
+      browserManager,
+    );
+    browserBridge.start();
     contents.ipc.handle("browser-open", (event, input: unknown) => {
       if (!authorized(event)) throw new Error("Unauthorized");
       const parsed = OpenDesktopBrowserRequestSchema.parse(input);
@@ -165,6 +172,7 @@ function show(origin: string | null, error = false) {
     });
     win.once("closed", () => {
       attention.reset();
+      browserBridge.stop();
       browserManager.destroyAll();
     });
   }

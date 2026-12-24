@@ -1,9 +1,17 @@
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { fetchBrowserApplyRun, queryKeys, startBrowserApply, stopBrowserApply } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { desktopBrowser } from "@/lib/desktop";
-import type { BrowserBounds, BrowserViewState, DesktopBrowserBridge } from "@nightswatch/shared";
+import type {
+  BrowserAgentRun,
+  BrowserApplyRunResponse,
+  BrowserBounds,
+  BrowserViewState,
+  DesktopBrowserBridge,
+} from "@nightswatch/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,6 +19,8 @@ import {
   ExternalLink,
   Loader2,
   RotateCw,
+  Sparkles,
+  Square,
   X,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -22,6 +32,8 @@ const OVERLAY_SELECTOR =
 const SNAPSHOT_TIMEOUT_MS = 200;
 /** Frames the slot must hold still before the native view returns, so it never trails a section slide. */
 const SETTLED_FRAMES = 3;
+
+type PaneAction = "autofill" | "submit" | "agent";
 
 interface EmbeddedBrowserPaneProps {
   applicationId: string;
@@ -102,9 +114,19 @@ function BrowserPane({
   const [state, setState] = useState<BrowserViewState | null>(null);
   const [ready, setReady] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<"autofill" | "submit" | null>(null);
+  const [pendingAction, setPendingAction] = useState<PaneAction | null>(null);
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<string | null>(null);
+
+  const queryClient = useQueryClient();
+  const agentQueryKey = queryKeys.browserApply(applicationId);
+  // Live steps arrive over SSE, which writes to this same cache entry.
+  const agentRun =
+    useQuery({
+      queryKey: agentQueryKey,
+      queryFn: () => fetchBrowserApplyRun(applicationId),
+    }).data?.run ?? null;
+  const agentRunning = agentRun?.status === "running";
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const sentBoundsRef = useRef<BrowserBounds | null>(null);
@@ -212,17 +234,31 @@ function BrowserPane({
     return () => window.cancelAnimationFrame(frame);
   }, [ready, occluded, browser, applicationId, syncBounds]);
 
-  const runAction = async (action: "autofill" | "submit", run: () => Promise<BrowserViewState>) => {
+  const runAction = async (action: PaneAction, run: () => Promise<void>) => {
     setActionError(null);
     setPendingAction(action);
     try {
-      setState(await run());
+      await run();
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
       setPendingAction(null);
     }
   };
+
+  const runAgentAction = (request: (id: string) => Promise<BrowserApplyRunResponse>) =>
+    runAction("agent", async () => {
+      await queryClient.cancelQueries({ queryKey: agentQueryKey });
+      const response = await request(applicationId);
+      queryClient.setQueryData<BrowserApplyRunResponse>(agentQueryKey, (cached) =>
+        // An SSE update can overtake this response, so never step back to an older run state.
+        cached?.run &&
+        response.run &&
+        Date.parse(cached.run.updatedAt) >= Date.parse(response.run.updatedAt)
+          ? cached
+          : response,
+      );
+    });
 
   const navigateToDraft = () => {
     const target = toWebUrl(urlDraft ?? currentUrl);
@@ -312,8 +348,12 @@ function BrowserPane({
           <Button
             size="sm"
             aria-busy={filling}
-            disabled={!ready || filling || submitted || pendingAction !== null}
-            onClick={() => void runAction("autofill", () => browser.autofill(applicationId))}
+            disabled={!ready || filling || submitted || agentRunning || pendingAction !== null}
+            onClick={() =>
+              void runAction("autofill", async () =>
+                setState(await browser.autofill(applicationId)),
+              )
+            }
           >
             {filling ? (
               <Loader2
@@ -328,6 +368,32 @@ function BrowserPane({
               </span>
             ) : null}
           </Button>
+          {agentRunning ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={pendingAction === "agent"}
+              onClick={() => void runAgentAction(stopBrowserApply)}
+            >
+              <span
+                className="h-1.5 w-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              <Square aria-hidden="true" />
+              Stop
+            </Button>
+          ) : submitted ? null : (
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Apply with Agent"
+              disabled={!ready || filling || pendingAction !== null}
+              onClick={() => void runAgentAction((id) => startBrowserApply(id))}
+            >
+              <Sparkles aria-hidden="true" />
+              Agent
+            </Button>
+          )}
           {submitted ? (
             <Badge variant="matched">Submitted</Badge>
           ) : (
@@ -335,7 +401,11 @@ function BrowserPane({
               variant="ghost"
               size="sm"
               disabled={!ready || filling || pendingAction !== null}
-              onClick={() => void runAction("submit", () => browser.markSubmitted(applicationId))}
+              onClick={() =>
+                void runAction("submit", async () =>
+                  setState(await browser.markSubmitted(applicationId)),
+                )
+              }
             >
               Mark submitted
             </Button>
@@ -355,7 +425,7 @@ function BrowserPane({
         </div>
       </div>
 
-      <BrowserNotice state={state} actionError={actionError} />
+      <BrowserNotice state={state} agentRun={agentRun} actionError={actionError} />
 
       <div ref={viewportRef} className="relative min-h-[520px] flex-1 bg-background">
         {snapshot ? (
@@ -372,26 +442,25 @@ function BrowserPane({
 
 function BrowserNotice({
   state,
+  agentRun,
   actionError,
 }: {
   state: BrowserViewState | null;
+  agentRun: BrowserAgentRun | null;
   actionError: string | null;
 }) {
   const error = actionError ?? state?.error;
-  if (error) {
+  if (error) return <ErrorStrip text={error} />;
+  if (agentRun?.status === "running") {
+    const step = `Agent · step ${agentRun.stepCount}/${agentRun.maxSteps}`;
     return (
-      <NoticeStrip urgent className="text-error-foreground" text={error}>
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      </NoticeStrip>
+      <NoticeStrip
+        className="tabular-nums text-muted-foreground"
+        text={agentRun.lastAction ? `${step} · ${agentRun.lastAction}` : step}
+      />
     );
   }
-  if (state?.blocker) {
-    return (
-      <NoticeStrip className="text-warning-foreground" text={state.blocker.detail}>
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      </NoticeStrip>
-    );
-  }
+  if (state?.blocker) return <WarningStrip text={state.blocker.detail} />;
   if (state?.phase === "drafting") {
     const count = state.pendingDraftCount;
     return (
@@ -401,7 +470,31 @@ function BrowserNotice({
       />
     );
   }
+  // A finished run is history, so it yields to anything the page reports now.
+  if (agentRun?.status === "paused" && agentRun.pauseReason) {
+    return <WarningStrip text={agentRun.pauseReason.detail} />;
+  }
+  if (agentRun?.status === "failed" && agentRun.error) return <ErrorStrip text={agentRun.error} />;
+  if (agentRun?.status === "completed" && agentRun.summary) {
+    return <NoticeStrip className="text-muted-foreground" text={agentRun.summary} />;
+  }
   return null;
+}
+
+function ErrorStrip({ text }: { text: string }) {
+  return (
+    <NoticeStrip urgent className="text-error-foreground" text={text}>
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    </NoticeStrip>
+  );
+}
+
+function WarningStrip({ text }: { text: string }) {
+  return (
+    <NoticeStrip className="text-warning-foreground" text={text}>
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    </NoticeStrip>
+  );
 }
 
 function NoticeStrip({

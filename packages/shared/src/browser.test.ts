@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  BrowserAgentRunSchema,
   BrowserApplicationContextSchema,
   BrowserBoundsSchema,
+  BrowserBridgeCommandSchema,
   BrowserViewStateSchema,
   OpenDesktopBrowserRequestSchema,
 } from "./browser.js";
@@ -95,5 +97,33 @@ describe("browser schemas", () => {
     });
     expect(context.source).toBe("workday");
     expect(context.resumeUrl).toBeNull();
+  });
+
+  it("parses BrowserBridgeCommand and BrowserAgentRun payloads", () => {
+    const cmd = BrowserBridgeCommandSchema.parse({
+      commandId: "cmd-1",
+      applicationId: "app-1",
+      action: { kind: "click", ref: "e12" },
+    });
+    expect(cmd.action.kind).toBe("click");
+
+    const now = new Date().toISOString();
+    const run = BrowserAgentRunSchema.parse({
+      runId: "run-1",
+      applicationId: "app-1",
+      status: "running",
+      mode: "fill_only",
+      stepCount: 3,
+      maxSteps: 25,
+      lastAction: "Autofilled 12/14 fields",
+      pauseReason: null,
+      summary: null,
+      error: null,
+      startedAt: now,
+      updatedAt: now,
+      finishedAt: null,
+    });
+    expect(run.mode).toBe("fill_only");
+    expect(run.stepCount).toBe(3);
   });
 });

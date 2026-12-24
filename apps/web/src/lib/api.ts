@@ -21,6 +21,8 @@ import {
   type BoardResponse,
   BoardResponseSchema,
   type BoardStatus,
+  type BrowserApplyRunResponse,
+  BrowserApplyRunResponseSchema,
   type CliProvider,
   type CompleteOnboardingInput,
   CompleteOnboardingRequestSchema,
@@ -101,6 +103,8 @@ import {
   SseEventSchema,
   type SseResumeChatProgressEvent,
   type StartBoardHarvestRequest,
+  type StartBrowserApplyRequest,
+  StartBrowserApplyRequestSchema,
   type StartOnboardingAgentsRequest,
   StartOnboardingAgentsRequestSchema,
   type SubmitApplicationResponse,
@@ -211,6 +215,10 @@ export const API_ENDPOINTS = {
     `/api/applications/${encodeURIComponent(id)}/resume/reveal`,
   applicationSubmit: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit`,
   applicationSubmitCode: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit-code`,
+  applicationBrowserApply: (id: string) =>
+    `/api/applications/${encodeURIComponent(id)}/browser-apply`,
+  applicationBrowserApplyStop: (id: string) =>
+    `/api/applications/${encodeURIComponent(id)}/browser-apply/stop`,
   submitRunScreenshot: (applicationId: string, runId: string) =>
     `/api/applications/${encodeURIComponent(applicationId)}/submit-runs/${encodeURIComponent(runId)}/screenshot.png`,
   applicationField: (applicationId: string, fieldKey: string) =>
@@ -247,6 +255,7 @@ export const queryKeys = {
     ["boards", filters] as const,
   application: (id: string) => ["application", id] as const,
   tailorTrace: (id: string) => ["tailor-trace", id] as const,
+  browserApply: (id: string) => ["browser-apply", id] as const,
   evalDashboard: ["eval-dashboard"] as const,
   evalDataset: (id: string) => ["eval-dataset", id] as const,
   evalRun: (id: string) => ["eval-run", id] as const,
@@ -674,6 +683,55 @@ export function submitApplication(
     method: "POST",
     parse: (payload) =>
       parseApiResponse(SubmitApplicationResponseSchema, payload, "submit application"),
+    fetchImpl,
+  });
+}
+
+export function fetchBrowserApplyRun(
+  applicationId: string,
+  fetchImpl?: FetchLike,
+): Promise<BrowserApplyRunResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationBrowserApply(applicationId),
+    parse: (payload) =>
+      parseApiResponse(BrowserApplyRunResponseSchema, payload, "browser apply run"),
+    fetchImpl,
+  });
+}
+
+/** Starts the Browser Agent on the application's open page. It only fills unless `allowSubmit` is set. */
+export async function startBrowserApply(
+  applicationId: string,
+  input: StartBrowserApplyRequest = {},
+  fetchImpl?: FetchLike,
+): Promise<BrowserApplyRunResponse> {
+  const validated = StartBrowserApplyRequestSchema.safeParse(input);
+  if (!validated.success) {
+    throw new ApiError({
+      message: `Invalid browser apply request: ${validated.error.message}`,
+      status: 400,
+      code: "INVALID_REQUEST",
+    });
+  }
+  return requestJson({
+    url: API_ENDPOINTS.applicationBrowserApply(applicationId),
+    method: "POST",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(BrowserApplyRunResponseSchema, payload, "start browser apply"),
+    fetchImpl,
+  });
+}
+
+export function stopBrowserApply(
+  applicationId: string,
+  fetchImpl?: FetchLike,
+): Promise<BrowserApplyRunResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationBrowserApplyStop(applicationId),
+    method: "POST",
+    parse: (payload) =>
+      parseApiResponse(BrowserApplyRunResponseSchema, payload, "stop browser apply"),
     fetchImpl,
   });
 }
@@ -1480,6 +1538,7 @@ const SSE_EVENT_TYPES: Record<SseEvent["type"], true> = {
   "resume_chat.progress": true,
   "onboarding.agent_updated": true,
   "eval.updated": true,
+  "browser_agent.updated": true,
 };
 const SSE_EVENT_NAMES = ["message", ...Object.keys(SSE_EVENT_TYPES)];
 
@@ -1628,6 +1687,13 @@ export function useNightswatchEvents(): SseConnectionStatus {
           void queryClient.invalidateQueries({ queryKey: ["eval-run"] });
           void queryClient.invalidateQueries({ queryKey: ["eval-comparison"] });
           break;
+        case "browser_agent.updated":
+          setStatus("connected");
+          queryClient.setQueryData<BrowserApplyRunResponse>(
+            queryKeys.browserApply(parsed.applicationId),
+            { run: parsed.run },
+          );
+          break;
         default: {
           const _exhaustive: never = parsed;
           void _exhaustive;
@@ -1641,6 +1707,7 @@ export function useNightswatchEvents(): SseConnectionStatus {
         void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
         void queryClient.invalidateQueries({ queryKey: ["application"] });
         void queryClient.invalidateQueries({ queryKey: ["tailor-trace"] });
+        void queryClient.invalidateQueries({ queryKey: ["browser-apply"] });
       }
       reconnecting = false;
       setStatus("connected");

@@ -70,6 +70,98 @@ export const BrowserApplicationContextSchema = z.object({
 });
 export type BrowserApplicationContext = z.infer<typeof BrowserApplicationContextSchema>;
 
+export const BrowserBridgeActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("autofill") }),
+  z.object({ kind: z.literal("snapshot") }),
+  z.object({ kind: z.literal("click"), ref: z.string().min(1) }),
+  z.object({
+    kind: z.literal("type"),
+    ref: z.string().min(1),
+    text: z.string(),
+    clear: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal("select"),
+    ref: z.string().min(1),
+    value: z.string().min(1),
+  }),
+  z.object({ kind: z.literal("upload_resume"), ref: z.string().min(1).optional() }),
+  z.object({ kind: z.literal("navigate"), url: z.string().url() }),
+  z.object({
+    kind: z.literal("scroll"),
+    direction: z.enum(["up", "down"]),
+    pixels: z.number().int().positive().max(4000).optional(),
+  }),
+  z.object({ kind: z.literal("screenshot") }),
+  z.object({ kind: z.literal("click_at"), x: z.number().finite(), y: z.number().finite() }),
+  z.object({
+    kind: z.literal("type_text"),
+    text: z.string(),
+    pressEnter: z.boolean().optional(),
+  }),
+  z.object({ kind: z.literal("mark_submitted") }),
+]);
+export type BrowserBridgeAction = z.infer<typeof BrowserBridgeActionSchema>;
+
+export const BrowserBridgeCommandSchema = z.object({
+  commandId: z.string().min(1),
+  applicationId: z.string().min(1),
+  action: BrowserBridgeActionSchema,
+});
+export type BrowserBridgeCommand = z.infer<typeof BrowserBridgeCommandSchema>;
+
+export const BrowserBridgeResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), data: z.unknown() }),
+  z.object({ ok: z.literal(false), error: z.string().min(1) }),
+]);
+export type BrowserBridgeResult = z.infer<typeof BrowserBridgeResultSchema>;
+
+export const BrowserBridgeStatusResponseSchema = z.object({
+  connected: z.boolean(),
+  clientCount: z.number().int().nonnegative(),
+});
+export type BrowserBridgeStatusResponse = z.infer<typeof BrowserBridgeStatusResponseSchema>;
+
+export const BrowserAgentStatusSchema = z.enum([
+  "running",
+  "paused",
+  "completed",
+  "failed",
+  "stopped",
+]);
+export type BrowserAgentStatus = z.infer<typeof BrowserAgentStatusSchema>;
+
+export const BrowserAgentModeSchema = z.enum(["fill_only", "auto_submit"]);
+export type BrowserAgentMode = z.infer<typeof BrowserAgentModeSchema>;
+
+export const BrowserAgentRunSchema = z.object({
+  runId: z.string().min(1),
+  applicationId: z.string().min(1),
+  status: BrowserAgentStatusSchema,
+  mode: BrowserAgentModeSchema,
+  stepCount: z.number().int().nonnegative(),
+  maxSteps: z.number().int().positive(),
+  lastAction: z.string().nullable(),
+  pauseReason: BrowserBlockerSchema.nullable(),
+  summary: z.string().nullable(),
+  error: z.string().nullable(),
+  startedAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+  finishedAt: z.string().datetime({ offset: true }).nullable(),
+});
+export type BrowserAgentRun = z.infer<typeof BrowserAgentRunSchema>;
+
+export const StartBrowserApplyRequestSchema = z.object({
+  allowSubmit: z.boolean().optional(),
+  maxSteps: z.number().int().min(1).max(60).optional(),
+});
+export type StartBrowserApplyRequest = z.infer<typeof StartBrowserApplyRequestSchema>;
+
+export const BrowserApplyRunResponseSchema = z.object({
+  run: BrowserAgentRunSchema.nullable(),
+});
+export type BrowserApplyRunResponse = z.infer<typeof BrowserApplyRunResponseSchema>;
+
 export interface DesktopBrowserBridge {
   open(input: OpenDesktopBrowserRequest): Promise<BrowserViewState>;
   setBounds(applicationId: string, bounds: BrowserBounds): void;

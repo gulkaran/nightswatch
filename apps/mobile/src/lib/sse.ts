@@ -106,6 +106,7 @@ export function queryKeysForSseEvent(event: SseEvent): readonly (readonly unknow
     case "resume_chat.progress":
     case "onboarding.agent_updated":
     case "eval.updated":
+    case "browser_agent.updated":
       return [];
     case "daemon.state_changed":
       return [mobileQueryKeys.missionControl, mobileQueryKeys.settings];

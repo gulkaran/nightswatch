@@ -101,6 +101,8 @@ import {
   setBoardStatus,
   summarizeBoards,
 } from "../boards/repo.js";
+import { BrowserApplyManager } from "../browser/apply-agent.js";
+import { BrowserSessionHub } from "../browser/session-hub.js";
 import type { ServerConfig } from "../config.js";
 import { type AppDatabase, type SqliteDatabase, getSchemaVersion } from "../db/client.js";
 import { updateFieldAnswerByUser } from "../db/fields-repo.js";
@@ -224,6 +226,7 @@ import { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { readPlans } from "../usage/plans.js";
 import { usageReport } from "../usage/report.js";
 import { createAuthMiddleware, extractBearerToken, handleAuthLogin } from "./auth.js";
+import { mountBrowserAgentApi } from "./browser-agent.js";
 import { mountBrowserApi } from "./browser-forms.js";
 import { mountEvalsApi } from "./evals.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
@@ -301,6 +304,8 @@ export interface CreateAppDependencies {
 export type NightswatchApp = Hono & {
   scheduler: PollScheduler;
   drainQueues: () => Promise<void>;
+  browserHub: BrowserSessionHub;
+  browserApply: BrowserApplyManager;
 };
 
 async function readOptionalJsonBody(c: Context): Promise<JsonParseResult> {
@@ -573,7 +578,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   // Skip loopback where CPU cost outweighs localhost transfer time, and never buffer SSE.
   app.use("/api/*", async (c, next) => {
     await next();
-    if (c.req.path === "/api/events") {
+    if (c.req.path === "/api/events" || c.req.path === "/api/browser/bridge/commands") {
       return;
     }
     const peer = peerAddress(c);
@@ -614,8 +619,21 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       authenticateMobile: (token) => authenticateMobileDevice(db, token),
     }),
   );
+  const browserHub = new BrowserSessionHub();
+  const browserApply = new BrowserApplyManager({
+    db,
+    dataDir: config.dataDir,
+    eventBus,
+    executor: browserHub,
+    agenticRunner: deps.agenticRunner,
+  });
   mountExtensionApi(app, { db, config, prepareDeps, fetchImpl: deps.fetchImpl });
   mountBrowserApi(app, { db, config, prepareDeps });
+  mountBrowserAgentApi(app, {
+    hub: browserHub,
+    applyManager: browserApply,
+    shutdownSignal: deps.shutdownSignal,
+  });
   mountEvalsApi(app, {
     db,
     config,
@@ -2114,7 +2132,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   const drainQueues = async (): Promise<void> => {
     await prepareQueue.idle();
     await submitQueue.idle();
+    await browserApply.waitForIdle();
     await waitForActiveEvalTasks();
   };
-  return Object.assign(app, { scheduler, drainQueues });
+  return Object.assign(app, { scheduler, drainQueues, browserHub, browserApply });
 }
