@@ -109,7 +109,27 @@ function createHarness(options: HarnessOptions = {}) {
   const structuredRunner: StructuredProviderRunner = {
     async runStructured<T>(request: ProviderRunRequest<T>) {
       let reply: unknown;
-      if (request.userPrompt.includes("## Application form")) {
+      if (request.userPrompt.includes("## Draft answers to humanize")) {
+        const keys = [...request.userPrompt.matchAll(/### key ("(?:[^"\\]|\\.)*")/g)].map(
+          (m) => JSON.parse(m[1] as string) as string,
+        );
+        reply = {
+          answers: keys.map((key) => ({ key, text: "Drafted from the resume." })),
+        };
+      } else if (request.userPrompt.includes("## Questions to write")) {
+        draftPrompts.push(request.userPrompt);
+        await options.draftGate;
+        if (options.draft) {
+          reply = options.draft(request.userPrompt);
+        } else {
+          const keys = [...request.userPrompt.matchAll(/^- key ("(?:[^"\\]|\\.)*"):/gm)].map(
+            (m) => JSON.parse(m[1] as string) as string,
+          );
+          reply = {
+            answers: keys.map((key) => ({ key, text: "Drafted from the resume." })),
+          };
+        }
+      } else if (request.userPrompt.includes("## Application form")) {
         draftPrompts.push(request.userPrompt);
         await options.draftGate;
         reply = (options.draft ?? draftEveryField)(request.userPrompt);

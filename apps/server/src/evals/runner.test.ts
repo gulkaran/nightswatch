@@ -113,13 +113,26 @@ function createDraftMockRunner(mode: "clean" | "sloppy"): StructuredProviderRunn
           text: "$240,000 base",
         },
       ];
+      const prosePayload = {
+        answers: answers
+          .filter(
+            (item): item is { key: string; answer: "value"; kind: "text"; text: string } =>
+              "text" in item && typeof item.text === "string",
+          )
+          .map(({ key, text }) => ({ key, text })),
+      };
+      const payload =
+        request.userPrompt.includes("## Questions to write") ||
+        request.userPrompt.includes("## Draft answers to humanize")
+          ? prosePayload
+          : { answers };
       return {
-        data: request.schema.parse({ answers }),
+        data: request.schema.parse(payload),
         provider: request.provider,
         model: request.model ?? "gpt-6.2-sol",
         durationMs: 120,
         retries: 0,
-        rawOutput: JSON.stringify({ answers }),
+        rawOutput: JSON.stringify(payload),
       };
     },
   };
@@ -956,9 +969,44 @@ describe("eval company brief hydration", () => {
     const dataDir = createTempDir();
 
     const briefCalls: string[] = [];
-    const draftPrompts: string[] = [];
+    const prosePrompts: string[] = [];
     const runner: StructuredProviderRunner = {
       async runStructured(request) {
+        if (request.userPrompt.includes("## Draft answers to humanize")) {
+          return {
+            data: request.schema.parse({
+              answers: [
+                {
+                  key: "ramp-senior-fe-why",
+                  text: "Ramp's spend automation and fast React tables fit the frontend problems I enjoy.",
+                },
+              ],
+            }),
+            provider: request.provider,
+            model: request.model ?? "gpt-6.2-sol",
+            durationMs: 25,
+            retries: 0,
+            rawOutput: "",
+          };
+        }
+        if (request.userPrompt.includes("## Questions to write")) {
+          prosePrompts.push(request.userPrompt);
+          return {
+            data: request.schema.parse({
+              answers: [
+                {
+                  key: "ramp-senior-fe-why",
+                  text: "Ramp's spend automation and fast React tables fit the frontend problems I enjoy.",
+                },
+              ],
+            }),
+            provider: request.provider,
+            model: request.model ?? "gpt-6.2-sol",
+            durationMs: 30,
+            retries: 0,
+            rawOutput: "",
+          };
+        }
         if (!request.userPrompt.includes("## Application form")) {
           briefCalls.push(request.userPrompt);
           return {
@@ -972,16 +1020,9 @@ describe("eval company brief hydration", () => {
             rawOutput: "",
           };
         }
-        draftPrompts.push(request.userPrompt);
         return {
           data: request.schema.parse({
             answers: [
-              {
-                key: "ramp-senior-fe-why",
-                answer: "value",
-                kind: "text",
-                text: "Ramp's spend automation and fast React tables fit the frontend problems I enjoy.",
-              },
               {
                 key: "ramp-senior-fe-start",
                 answer: "value",
@@ -998,7 +1039,7 @@ describe("eval company brief hydration", () => {
           }),
           provider: request.provider,
           model: request.model ?? "gpt-6.2-sol",
-          durationMs: 50,
+          durationMs: 20,
           retries: 0,
           rawOutput: "",
         };
@@ -1022,8 +1063,8 @@ describe("eval company brief hydration", () => {
     const detail = getEvalComparisonDetail(handle.db, comp.id);
     expect(detail?.status).toBe("succeeded");
     expect(briefCalls).toHaveLength(1);
-    expect(draftPrompts).toHaveLength(2);
-    for (const prompt of draftPrompts) {
+    expect(prosePrompts).toHaveLength(2);
+    for (const prompt of prosePrompts) {
       expect(prompt).toContain("## Company brief");
       expect(prompt).toContain("Ramp builds corporate cards and real-time spend automation.");
     }

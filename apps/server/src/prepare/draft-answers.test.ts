@@ -17,9 +17,11 @@ import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/
 import { captureFormSchema } from "./capture-form.js";
 import {
   draftAnswers,
+  isSubstantiveProseField,
   resolveProfileAnswers,
   reviseAnswerText,
   selectDraftEvidenceCards,
+  selectRevisionEvidenceCards,
 } from "./draft-answers.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
@@ -82,6 +84,35 @@ async function setup(
   return handle;
 }
 
+function adaptProseAnswers(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || !("answers" in raw) || !Array.isArray(raw.answers)) {
+    return raw;
+  }
+  return {
+    answers: raw.answers.map((entry: Record<string, unknown>) => {
+      if (entry.answer === "blank") {
+        return { key: entry.key, blank: true };
+      }
+      if (typeof entry.text === "string") {
+        return { key: entry.key, text: entry.text };
+      }
+      return entry;
+    }),
+  };
+}
+
+function extractHumanizerDrafts(prompt: string): Array<{ key: string; text: string }> {
+  const results: Array<{ key: string; text: string }> = [];
+  const pattern =
+    /### key ("(?:[^"\\]|\\.)*")\nQuestion:[^\n]*(?:\nHelp:[^\n]*)?\nDraft:\n([\s\S]*?)(?=\n\n### key |$)/g;
+  for (const match of prompt.matchAll(pattern)) {
+    const key = JSON.parse(match[1] as string) as string;
+    const text = (match[2] as string).trim();
+    results.push({ key, text });
+  }
+  return results;
+}
+
 /** A model double that records what it was asked and replies with the given answers. */
 function stubRunner(
   reply: (prompt: string) => unknown,
@@ -91,18 +122,48 @@ function stubRunner(
   systemPrompts: string[];
   webSearches: Array<boolean | undefined>;
   researchPrompts: string[];
+  humanizerPrompts: string[];
 } {
   const prompts: string[] = [];
   const systemPrompts: string[] = [];
   const webSearches: Array<boolean | undefined> = [];
   const researchPrompts: string[] = [];
+  const humanizerPrompts: string[] = [];
   return {
     prompts,
     systemPrompts,
     webSearches,
     researchPrompts,
+    humanizerPrompts,
     async runStructured<T>(request: ProviderRunRequest<T>) {
-      if (!request.userPrompt.includes("## Application form")) {
+      if (request.userPrompt.includes("## Draft answers to humanize")) {
+        humanizerPrompts.push(request.userPrompt);
+        return {
+          data: request.schema.parse({ answers: extractHumanizerDrafts(request.userPrompt) }),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 3,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
+      if (request.userPrompt.includes("## Questions to write")) {
+        prompts.push(request.userPrompt);
+        systemPrompts.push(request.systemPrompt);
+        webSearches.push(request.webSearch);
+        return {
+          data: request.schema.parse(adaptProseAnswers(reply(request.userPrompt))),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 4,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
+      if (
+        !request.userPrompt.includes("## Application form") &&
+        !request.userPrompt.includes("## Revision")
+      ) {
         researchPrompts.push(request.userPrompt);
         const briefReply =
           typeof options.brief === "function"
@@ -148,11 +209,20 @@ function fieldOf(fields: readonly ApplicationField[], key: string): FormField {
   return row.field;
 }
 
-/** Keys the prompt asked the model to draft. */
+/** Keys the prompt asked the model to draft (Pass 1 structured or Pass 2 prose). */
 function draftedKeys(prompt: string): string[] {
-  return [...prompt.matchAll(/- key "([^"]+)":[^\n]*\n(?: {2}options:[^\n]*\n)? {2}TO DRAFT/g)].map(
+  const structured = [
+    ...prompt.matchAll(/- key "([^"]+)":[^\n]*\n(?: {2}options:[^\n]*\n)? {2}TO DRAFT/g),
+  ].map((match) => match[1] as string);
+  const proseSection = prompt.split("## Questions to write\n")[1] ?? "";
+  const prose = [...proseSection.matchAll(/^- key "([^"]+)":/gm)].map(
     (match) => match[1] as string,
   );
+  return [...structured, ...prose];
+}
+
+function allDraftedKeys(prompts: readonly string[]): string[] {
+  return prompts.flatMap((prompt) => draftedKeys(prompt));
 }
 
 describe("reviseAnswerText", () => {
@@ -243,7 +313,7 @@ describe("draftAnswers", () => {
     expect(answerOf(fields, "1465").value).toEqual({ kind: "choice", optionIds: ["8294"] });
 
     const [prompt] = runner.prompts;
-    const asked = draftedKeys(prompt ?? "");
+    const asked = allDraftedKeys(runner.prompts);
     expect(asked).toEqual(
       expect.arrayContaining(["question_65173353", "question_65173359", "question_65173360"]),
     );
@@ -309,7 +379,7 @@ describe("draftAnswers", () => {
     });
     for (const key of ["q_uk", "q_ssn"]) {
       expect(answerOf(fields, key)).toEqual({ status: "unresolved", value: null, origin: null });
-      expect(draftedKeys(runner.prompts[0] ?? "")).not.toContain(key);
+      expect(allDraftedKeys(runner.prompts)).not.toContain(key);
     }
   });
 
@@ -358,7 +428,7 @@ describe("draftAnswers", () => {
       origin: "profile",
       value: { kind: "text" },
     });
-    const asked = draftedKeys(runner.prompts[0] ?? "");
+    const asked = allDraftedKeys(runner.prompts);
     for (const decided of [
       "question_68699585",
       "question_68699584",
@@ -1175,5 +1245,313 @@ describe("selectDraftEvidenceCards", () => {
     expect(ids).toContain("story-curiosity");
     expect(ids).not.toContain("proj-rust-install");
     expect(ids).not.toContain("skills-empty");
+  });
+});
+
+describe("draft and humanize pipeline", () => {
+  it("classifies substantive open-ended prose fields separately from logistical fields", () => {
+    expect(
+      isSubstantiveProseField({
+        key: "why",
+        label: "Why are you interested in joining Tailscale?",
+        kind: "textarea",
+        required: true,
+        source: "api",
+        options: null,
+      }),
+    ).toBe(true);
+    expect(
+      isSubstantiveProseField({
+        key: "ashby_proud",
+        label: "What is your most significant technical achievement?",
+        kind: "text",
+        required: true,
+        source: "api",
+        options: null,
+      }),
+    ).toBe(true);
+    expect(
+      isSubstantiveProseField({
+        key: "other_specify",
+        label: "If other, please specify below",
+        kind: "textarea",
+        required: false,
+        source: "api",
+        options: null,
+      }),
+    ).toBe(false);
+    expect(
+      isSubstantiveProseField({
+        key: "attn",
+        label: "Attention check: Write 'blue' to confirm you read this posting.",
+        kind: "text",
+        required: true,
+        source: "api",
+        options: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("stays single-pass when a form has no substantive open-ended prose fields", async () => {
+    const handle = await setup();
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "used_product",
+          label: "Have you used Linear before?",
+          kind: "single_choice",
+          required: true,
+          source: "api",
+          options: {
+            mode: "static",
+            options: [
+              { id: "yes", label: "Yes" },
+              { id: "no", label: "No" },
+            ],
+          },
+        },
+        {
+          key: "start_date",
+          label: "When can you start?",
+          kind: "text",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+
+    const calls: string[] = [];
+    const runner: StructuredProviderRunner = {
+      async runStructured<T>(request: ProviderRunRequest<T>) {
+        calls.push(request.userPrompt);
+        return {
+          data: request.schema.parse({
+            answers: [
+              { key: "used_product", answer: "value", kind: "choice", optionIds: ["no"] },
+              { key: "start_date", answer: "value", kind: "text", text: "2 weeks" },
+            ],
+          }),
+          provider: request.provider,
+          model: "test-model",
+          durationMs: 7,
+          retries: 0,
+          rawOutput: "",
+        };
+      },
+    };
+
+    const result = await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      allowCompanyResearch: false,
+      runner,
+      target: { provider: "codex" },
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("## Application form");
+    expect(answerOf(result.fields, "used_product").value).toEqual({
+      kind: "choice",
+      optionIds: ["no"],
+    });
+    expect(answerOf(result.fields, "start_date").value).toEqual({
+      kind: "text",
+      text: "2 weeks",
+    });
+  });
+
+  it("runs structured Pass 1, prose Pass 2 with Pass 1 context, and JD-free humanizer Pass 3", async () => {
+    const handle = await setup();
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "used_product",
+          label: "Have you used Linear before?",
+          kind: "single_choice",
+          required: true,
+          source: "api",
+          options: {
+            mode: "static",
+            options: [
+              { id: "yes", label: "Yes" },
+              { id: "no", label: "I haven't used it yet" },
+            ],
+          },
+        },
+        {
+          key: "why_company",
+          label: "Why are you interested in joining Linear?",
+          kind: "textarea",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+
+    const calls: Array<{ userPrompt: string; webSearch?: boolean }> = [];
+    const runner: StructuredProviderRunner = {
+      async runStructured<T>(request: ProviderRunRequest<T>) {
+        calls.push({ userPrompt: request.userPrompt, webSearch: request.webSearch });
+        if (request.userPrompt.includes("## Draft answers to humanize")) {
+          return {
+            data: request.schema.parse({
+              answers: [
+                {
+                  key: "why_company",
+                  text: "What stands out about Linear is how fast the app stays even on huge backlogs.",
+                },
+              ],
+            }),
+            provider: request.provider,
+            model: "test-model",
+            durationMs: 15,
+            retries: 0,
+            rawOutput: "",
+          };
+        }
+        if (request.userPrompt.includes("## Questions to write")) {
+          return {
+            data: request.schema.parse({
+              answers: [
+                {
+                  key: "why_company",
+                  text: "Linear turns issue tracking into core infrastructure.",
+                },
+              ],
+            }),
+            provider: request.provider,
+            model: "test-model",
+            durationMs: 10,
+            retries: 0,
+            rawOutput: "",
+          };
+        }
+        return {
+          data: request.schema.parse({
+            answers: [{ key: "used_product", answer: "value", kind: "choice", optionIds: ["no"] }],
+          }),
+          provider: request.provider,
+          model: "test-model",
+          durationMs: 5,
+          retries: 0,
+          rawOutput: "",
+        };
+      },
+    };
+
+    const result = await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      allowCompanyResearch: false,
+      runner,
+      target: { provider: "codex" },
+    });
+
+    expect(calls).toHaveLength(3);
+    // Pass 1 drafts only structured fields
+    expect(draftedKeys(calls[0]?.userPrompt ?? "")).toEqual(["used_product"]);
+    // Pass 2 sees Pass 1's answer and lean role overview
+    expect(calls[1]?.userPrompt).toContain("## Questions to write");
+    expect(calls[1]?.userPrompt).toContain("I haven't used it yet");
+    expect(calls[1]?.userPrompt).toContain("## Role overview");
+    // Pass 3 humanizes prose without raw JD
+    expect(calls[2]?.userPrompt).toContain("## Draft answers to humanize");
+    expect(calls[2]?.userPrompt).not.toContain("## Posting");
+    expect(calls[2]?.userPrompt).not.toContain("## Role overview");
+    expect(calls[2]?.webSearch).toBeUndefined();
+    expect(answerOf(result.fields, "used_product").value).toEqual({
+      kind: "choice",
+      optionIds: ["no"],
+    });
+    expect(answerOf(result.fields, "why_company").value).toEqual({
+      kind: "text",
+      text: "What stands out about Linear is how fast the app stays even on huge backlogs.",
+    });
+    expect(result.run?.durationMs).toBe(30);
+  });
+
+  it("pins instruction-matched projects in selectRevisionEvidenceCards and uses lean prose context in reviseAnswerText", async () => {
+    const cards = [
+      ...["monorepo", "ci", "mergeability", "kafka", "bfcm", "delta"].map((slug) => ({
+        id: `work-${slug}`,
+        kind: "experience" as const,
+        title: `Shopify ${slug}`,
+        skills: ["Go", "PostgreSQL"],
+        facts: [`Built ${slug} service at Shopify.`],
+        link: `uploads/supporting-docs/${slug}.md`,
+      })),
+      {
+        id: "proj-rust-fluid",
+        kind: "project" as const,
+        title: "Fluid/Particle Simulation in Rust",
+        skills: ["Rust"],
+        facts: ["Built a real-time 2D particle fluid solver in Rust with spatial hashing."],
+        link: "https://github.com/candidate/fluid-simulation",
+      },
+      {
+        id: "proj-handtex",
+        kind: "project" as const,
+        title: "Handtex Math to LaTeX",
+        skills: ["Python", "React"],
+        facts: ["Converted handwritten math expressions into LaTeX."],
+        link: "https://github.com/candidate/handtex",
+      },
+    ];
+
+    const picked = selectRevisionEvidenceCards({
+      query: "Switch this to talk about my Handtex math to LaTeX project instead",
+      rankedCards: cards.map((card, idx) => ({
+        card,
+        score: 100 - idx,
+        missingMatches: [],
+        hits: [],
+      })),
+      allCards: cards,
+    });
+
+    expect(picked[0]?.id).toBe("proj-handtex");
+    expect(picked).toHaveLength(6);
+
+    const { db } = await setup();
+    db.insert(knowledgeDocs)
+      .values({
+        id: "doc-handtex-rev",
+        kind: "uploaded_doc",
+        title: "Handtex Math to LaTeX",
+        content:
+          "# Handtex Math to LaTeX\n- Built a neural recognizer that turns handwritten equations into LaTeX in React.",
+        sourceUrl: "https://github.com/candidate/handtex",
+        updatedAt: new Date().toISOString(),
+      })
+      .run();
+
+    const runner = stubRunner(() => ({
+      text: "One project I really enjoyed building was Handtex, which converts handwritten math into LaTeX.",
+    }));
+    const revised = await reviseAnswerText(
+      { db, applicationId: APP_ID, runner, target: { provider: "codex" } },
+      {
+        fieldKey: "proud",
+        fieldLabel: "What is your proudest project?",
+        currentText: "I worked on Shopify CI APIs.",
+        instruction: "Switch to my Handtex math project instead",
+        messages: [],
+      },
+    );
+
+    expect(revised).toContain("Handtex");
+    expect(runner.prompts).toHaveLength(1);
+    expect(runner.prompts[0]).toContain("Handtex Math to LaTeX");
+    expect(runner.prompts[0]).toContain("## Role overview");
+    expect(runner.prompts[0]).not.toContain("## Posting");
+    expect(runner.systemPrompts[0]).toContain("conversational human voice");
   });
 });
