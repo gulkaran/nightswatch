@@ -119,6 +119,7 @@ function ComparisonResults({ comparison }: { comparison: EvalComparisonDetail })
             <ArenaEntryCard
               key={entry.id}
               comparisonId={comparison.id}
+              stage={comparison.stage}
               entry={entry}
               masked={masked}
               isWinner={isWinner}
@@ -225,7 +226,7 @@ export function BlindArenaDialog({
       size="lg"
       onClose={onClose}
       title="Compare models"
-      subtitle="Run the same input through 2 or 3 models and pick the best output."
+      subtitle="Run the same input through 2 or 3 models or prompts and pick the best output."
     >
       <ArenaSetup
         initialStage={stage}

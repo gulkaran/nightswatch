@@ -9,13 +9,15 @@ import { cn } from "@/lib/cn";
 import { countOf } from "@/lib/plural";
 import { formatCompactTokens } from "@/lib/tokens";
 import {
+  type ApplicationField,
   type EvalArtifactOutput,
   type EvalComparisonEntry,
+  type EvalStage,
   type KeywordImportance,
   formatAnswerValue,
   scoreToLetterGrade,
 } from "@nightswatch/shared";
-import { ChevronDown, FileText, GitCompare, Trophy } from "lucide-react";
+import { ChevronDown, EyeOff, FileText, GitCompare, Trophy } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GradePill, ModelLabel } from "../EvalPrimitives";
 import { CheckList } from "../RunsTable";
@@ -30,7 +32,7 @@ function outputPills(output: EvalArtifactOutput | null): string[] {
         countOf(output.validationAttempts, "try", "tries"),
       ];
     case "draft_answers":
-      return [`${output.draftedKeys.length}/${output.fields.length} resolved`];
+      return [`${output.draftedKeys.length}/${output.fields.length} drafted`];
     case "extract_keywords":
       return [`${output.spans.length} kw`, `${output.rawCount} raw`];
     case undefined:
@@ -83,6 +85,92 @@ function Scorecard({ entry }: { entry: EvalComparisonEntry }) {
 
 const IMPORTANCE_ORDER: readonly KeywordImportance[] = ["required", "preferred", "implied"];
 
+function DraftFieldRow({
+  entry,
+  fromProfile,
+}: {
+  entry: ApplicationField;
+  fromProfile: boolean;
+}) {
+  const { field, answer } = entry;
+  const isProse = field.kind === "textarea" && !fromProfile;
+  return (
+    <li className="rounded-lg border border-border p-3">
+      <div className="text-xs font-medium text-muted-foreground">{field.label}</div>
+      <p
+        className={cn(
+          "mt-1.5 whitespace-pre-wrap text-[13px]",
+          isProse && "leading-relaxed",
+          !answer.value && "text-muted-foreground italic",
+        )}
+      >
+        {answer.value ? formatAnswerValue(field, answer.value) : "No answer"}
+      </p>
+      {fromProfile && answer.value ? (
+        <span className="mt-1 block text-2xs text-muted-foreground">From profile</span>
+      ) : null}
+    </li>
+  );
+}
+
+function DraftAnswersOutput({
+  fields,
+  draftedKeys,
+}: {
+  fields: readonly ApplicationField[];
+  draftedKeys: readonly string[];
+}) {
+  const draftedSet = new Set(draftedKeys);
+  const draftedFields = fields
+    .filter((item) => draftedSet.has(item.field.key))
+    .sort((a, b) => {
+      const aScore = a.field.kind === "textarea" ? 0 : 1;
+      const bScore = b.field.kind === "textarea" ? 0 : 1;
+      return aScore - bScore;
+    });
+  const profileFields = fields.filter((item) => !draftedSet.has(item.field.key));
+  const [showProfile, setShowProfile] = useState(draftedFields.length === 0);
+
+  return (
+    <div className="space-y-3">
+      {draftedFields.length > 0 ? (
+        <ol className="space-y-2.5" aria-label="AI drafted answers">
+          {draftedFields.map((item) => (
+            <DraftFieldRow key={item.field.key} entry={item} fromProfile={false} />
+          ))}
+        </ol>
+      ) : null}
+      {profileFields.length > 0 ? (
+        <div className="space-y-2">
+          {draftedFields.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={showProfile}
+              onClick={() => setShowProfile((prev) => !prev)}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-border/70 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              <span>
+                {showProfile ? "Hide" : "Show"} {countOf(profileFields.length, "profile field")}
+              </span>
+              <ChevronDown
+                className={cn("size-3.5 transition-transform", showProfile && "rotate-180")}
+                aria-hidden="true"
+              />
+            </button>
+          ) : null}
+          {showProfile ? (
+            <ol className="space-y-2" aria-label="Profile answers">
+              {profileFields.map((item) => (
+                <DraftFieldRow key={item.field.key} entry={item} fromProfile />
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function EntryOutput({
   comparisonId,
   entry,
@@ -120,29 +208,8 @@ function EntryOutput({
           )}
         </div>
       );
-    case "draft_answers": {
-      const drafted = new Set(output.draftedKeys);
-      return (
-        <ol className="space-y-2">
-          {output.fields.map(({ field, answer }) => (
-            <li key={field.key} className="rounded-lg border border-border p-3">
-              <div className="text-xs font-medium text-muted-foreground">{field.label}</div>
-              <p
-                className={cn(
-                  "mt-1 whitespace-pre-wrap text-[13px]",
-                  !answer.value && "text-muted-foreground italic",
-                )}
-              >
-                {answer.value ? formatAnswerValue(field, answer.value) : "No answer"}
-              </p>
-              {!drafted.has(field.key) && answer.value ? (
-                <span className="mt-1 block text-2xs text-muted-foreground">From profile</span>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      );
-    }
+    case "draft_answers":
+      return <DraftAnswersOutput fields={output.fields} draftedKeys={output.draftedKeys} />;
     case "extract_keywords":
       return (
         <div className="space-y-3">
@@ -171,6 +238,7 @@ function EntryOutput({
 
 export function ArenaEntryCard({
   comparisonId,
+  stage,
   entry,
   masked,
   isWinner,
@@ -178,6 +246,7 @@ export function ArenaEntryCard({
   footer,
 }: {
   comparisonId: string;
+  stage: EvalStage;
   entry: EvalComparisonEntry;
   masked: boolean;
   isWinner: boolean;
@@ -186,6 +255,7 @@ export function ArenaEntryCard({
 }) {
   const named = !masked && entry.provider && entry.model;
   const running = entry.status === "queued" || entry.status === "running";
+  const hideScoreWhileBlind = masked && stage === "draft_answers";
   return (
     <article
       aria-label={`Candidate ${entry.blindLabel}`}
@@ -219,7 +289,16 @@ export function ArenaEntryCard({
         </div>
         {running ? <Badge variant="info">Running</Badge> : null}
       </header>
-      <Scorecard entry={entry} />
+      {hideScoreWhileBlind ? (
+        entry.status === "succeeded" ? (
+          <div className="flex items-center gap-1.5 border-b border-border px-4 py-2 text-xs text-muted-foreground">
+            <EyeOff className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Blind read · scores and setup reveal after voting</span>
+          </div>
+        ) : null
+      ) : (
+        <Scorecard entry={entry} />
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {running ? (
           <div className="space-y-2" aria-label="Running">

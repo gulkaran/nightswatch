@@ -61,6 +61,7 @@ import {
   tailoredResumes,
 } from "../db/schema.js";
 import { getCachedCompanyBrief } from "../prepare/company-research.js";
+import { isSubstantiveProseField } from "../prepare/draft-answers.js";
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { STAGE_PROMPT_METADATA, getStageModelRoute } from "../settings/index.js";
 import {
@@ -1247,15 +1248,35 @@ export function buildEvalDashboard(db: AppDatabase): EvalDashboardResponse {
   const workspaceRegressions = stageCards.reduce((sum, card) => sum + card.regressionsCount, 0);
 
   const fieldCountsByApp = new Map<string, number>();
+  const openEndedCountsByApp = new Map<string, number>();
   for (const row of db
     .select({
       applicationId: applicationFields.applicationId,
-      count: sql<number>`count(*)`,
+      fieldKey: applicationFields.fieldKey,
+      label: applicationFields.label,
+      kind: applicationFields.kind,
+      required: applicationFields.required,
     })
     .from(applicationFields)
-    .groupBy(applicationFields.applicationId)
     .all()) {
-    fieldCountsByApp.set(row.applicationId, Number(row.count));
+    fieldCountsByApp.set(row.applicationId, (fieldCountsByApp.get(row.applicationId) ?? 0) + 1);
+    if (
+      (row.kind === "textarea" || row.kind === "text") &&
+      isSubstantiveProseField({
+        key: row.fieldKey,
+        label: row.label,
+        kind: row.kind,
+        required: row.required,
+        source: "api",
+        options: null,
+      }) &&
+      !/^(?:resume\/?cv|cover letter)$/i.test(row.label.trim())
+    ) {
+      openEndedCountsByApp.set(
+        row.applicationId,
+        (openEndedCountsByApp.get(row.applicationId) ?? 0) + 1,
+      );
+    }
   }
 
   const appTargets: EvalTargetOption[] = db
@@ -1267,7 +1288,7 @@ export function buildEvalDashboard(db: AppDatabase): EvalDashboardResponse {
     .from(applications)
     .innerJoin(jobPostings, eq(applications.jobPostingId, jobPostings.id))
     .orderBy(desc(applications.updatedAt))
-    .limit(20)
+    .limit(50)
     .all()
     .map((row) => ({
       kind: "application" as const,
@@ -1276,6 +1297,7 @@ export function buildEvalDashboard(db: AppDatabase): EvalDashboardResponse {
       company: row.company,
       roleTitle: row.roleTitle,
       hasFormFields: (fieldCountsByApp.get(row.id) ?? 0) > 0,
+      openEndedCount: openEndedCountsByApp.get(row.id) ?? 0,
     }));
 
   const starterTargets: EvalTargetOption[] = [
@@ -1286,6 +1308,7 @@ export function buildEvalDashboard(db: AppDatabase): EvalDashboardResponse {
       company: fixture.company,
       roleTitle: fixture.roleTitle,
       hasFormFields: true,
+      openEndedCount: fixture.fields.filter(isSubstantiveProseField).length,
     })),
     ...getStarterFixturesForStage("tailor_resume").map((fixture) => ({
       kind: "fixture" as const,
@@ -1294,6 +1317,7 @@ export function buildEvalDashboard(db: AppDatabase): EvalDashboardResponse {
       company: fixture.company,
       roleTitle: fixture.roleTitle,
       hasFormFields: false,
+      openEndedCount: 0,
     })),
   ];
 

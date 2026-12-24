@@ -314,6 +314,7 @@ export const EvalTargetOptionSchema = z.object({
   company: z.string(),
   roleTitle: z.string(),
   hasFormFields: z.boolean(),
+  openEndedCount: z.number().int().nonnegative().default(0),
 });
 export type EvalTargetOption = z.infer<typeof EvalTargetOptionSchema>;
 
