@@ -298,7 +298,7 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
   }
 
   await tailorResume(deps, applicationId);
-  if (capture) await draftApplicationAnswers(deps, applicationId, undefined, false);
+  if (capture) await draftApplicationAnswers(deps, applicationId);
 
   const row = loadPreparable(deps.db, applicationId);
   if (row.status !== "working") {

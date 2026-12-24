@@ -47,6 +47,7 @@ import {
 import type { EventBus } from "../events/bus.js";
 import { extractKeywordsForPosting } from "../pipeline/extract-keywords.js";
 import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "../pipeline/prompts.js";
+import { getOrFetchCompanyBrief, needsExternalResearch } from "../prepare/company-research.js";
 import { draftAnswersForSnapshot } from "../prepare/draft-answers.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "../prepare/draft-prompt.js";
 import { refreshPreparedNeedsInput } from "../prepare/run.js";
@@ -65,7 +66,12 @@ import { buildTailorSystemPrompt, buildTailorUserPrompt } from "../resume/tailor
 import { type FinalResumeValidator, runValidatedResumeAgent } from "../resume/tailor-resume.js";
 import { getCustomStagePrompt, getStageModelRoute, resolveStageTarget } from "../settings/index.js";
 import { type UsageEvent, estimateCost, usageRecorder } from "../usage/record.js";
-import { type EvalCaseFixture, EvalCaseFixtureSchema, type EvalTailorFixture } from "./fixtures.js";
+import {
+  type EvalCaseFixture,
+  EvalCaseFixtureSchema,
+  type EvalDraftAnswersFixture,
+  type EvalTailorFixture,
+} from "./fixtures.js";
 import {
   EvalConflictError,
   EvalNotFoundError,
@@ -121,6 +127,7 @@ export interface SingleEvalCaseExecutionInput {
   promptText: string;
   savePdfToPath?: string;
   keywordsResolved?: boolean;
+  companyBriefResolved?: boolean;
 }
 
 export interface SingleEvalCaseExecutionResult {
@@ -236,6 +243,29 @@ export async function ensureTailorFixtureKeywords(
       : extraction.rawKeywords;
 
   return { ...fixture, keywords };
+}
+
+export async function ensureDraftFixtureCompanyBrief(
+  deps: EvalRunnerDependencies,
+  fixture: EvalDraftAnswersFixture,
+): Promise<EvalDraftAnswersFixture> {
+  if (fixture.companyBrief?.trim() || !needsExternalResearch(fixture.fields)) {
+    return fixture;
+  }
+
+  const target = resolveStageTarget(deps.db, "draft_answers");
+  const runner =
+    deps.structuredRunner ??
+    createCliProviderRunner({
+      onUsage: deps.recordUsageToDb === false ? undefined : usageRecorder(deps.db, "draft_answers"),
+    });
+  const brief = await getOrFetchCompanyBrief({
+    db: deps.db,
+    company: fixture.company,
+    runner,
+    target,
+  });
+  return brief ? { ...fixture, companyBrief: brief } : fixture;
 }
 
 export async function runSingleEvalCase(
@@ -364,7 +394,9 @@ export async function runSingleEvalCase(
   }
 
   if (input.fixture.stage === "draft_answers") {
-    const fixture = input.fixture;
+    const fixture = !input.companyBriefResolved
+      ? await ensureDraftFixtureCompanyBrief(deps, input.fixture)
+      : input.fixture;
     const runner = deps.structuredRunner ?? createCliProviderRunner({ onUsage: usage.onUsage });
     const result = await draftAnswersForSnapshot({
       applicationId: fixture.id,
@@ -660,6 +692,15 @@ export async function executeEvalRun(
             .where(eq(evalDatasetCases.id, dsCase.id))
             .run();
         }
+      } else if (fixture.stage === "draft_answers" && !fixture.companyBrief?.trim()) {
+        fixture = await ensureDraftFixtureCompanyBrief(deps, fixture);
+        if (fixture.companyBrief?.trim()) {
+          deps.db
+            .update(evalDatasetCases)
+            .set({ fixtureJson: JSON.stringify(fixture) })
+            .where(eq(evalDatasetCases.id, dsCase.id))
+            .run();
+        }
       }
       const result = await runSingleEvalCase(deps, {
         fixture,
@@ -668,6 +709,7 @@ export async function executeEvalRun(
         thinkingLevel,
         promptText: run.promptText,
         keywordsResolved: true,
+        companyBriefResolved: true,
       });
 
       const prior = priorCasesByCaseId.get(rc.caseId);
@@ -935,6 +977,8 @@ async function executeEvalComparison(
       publishEvalUpdated(deps.eventBus, "comparison", comparisonId);
       return;
     }
+  } else if (resolvedFixture.stage === "draft_answers" && !resolvedFixture.companyBrief?.trim()) {
+    resolvedFixture = await ensureDraftFixtureCompanyBrief(deps, resolvedFixture);
   }
 
   let succeededCount = 0;
@@ -958,6 +1002,7 @@ async function executeEvalComparison(
           promptText: entry.promptText,
           savePdfToPath: relativePdfPath,
           keywordsResolved: true,
+          companyBriefResolved: true,
         });
 
         deps.db

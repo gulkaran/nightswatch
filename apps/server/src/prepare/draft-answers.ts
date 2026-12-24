@@ -33,7 +33,11 @@ import { getPostingDescription } from "../db/posting-storage.js";
 import { applications, jobPostings, tailoredResumes } from "../db/schema.js";
 import { hashPrompt } from "../evals/scorers.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
-import { ensureCandidateEvidenceBank, matchEvidenceForJob } from "../resume/evidence-matcher.js";
+import {
+  type RankedEvidenceCard,
+  ensureCandidateEvidenceBank,
+  matchEvidenceForJob,
+} from "../resume/evidence-matcher.js";
 import {
   getCachedCompanyBrief,
   getOrFetchCompanyBrief,
@@ -44,7 +48,125 @@ import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const POSTING_DESCRIPTION_CHARS = 12_000;
 const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
-const MAX_EVIDENCE_CARDS = 12;
+const MAX_DRAFT_EVIDENCE_CARDS = 6;
+const RESERVED_PERSONAL_EVIDENCE_CARDS = 2;
+const MAX_EVIDENCE_FACTS_PER_CARD = 3;
+
+const LOW_SIGNAL_HEADING_PATTERN =
+  /^(?:installation|install|setup|getting started|files|contributing|license|table of contents|tech stack(?:\s*(?:&|and)\s*infrastructure)?|how to apply|rules for submissions|socials?(?:\s*\/\s*contact us)?|sponsors?(?:\s*(?:&|and)\s*partners)?)$/i;
+
+function normalizeCardHeading(title: string): string {
+  return title
+    .replace(/[*_`~]/g, "")
+    .replace(/^[^\p{L}\p{N}]+/u, "")
+    .replace(/[^\p{L}\p{N}]+$/u, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isLowSignalEvidenceCard(card: EvidenceCard): boolean {
+  if (card.facts.length === 0 || card.kind === "skill_group") {
+    return true;
+  }
+  return LOW_SIGNAL_HEADING_PATTERN.test(normalizeCardHeading(card.title));
+}
+
+function isPersonalOrStoryCard(card: EvidenceCard): boolean {
+  if (card.kind === "story") {
+    return true;
+  }
+  return (
+    card.kind !== "skill_group" && Boolean(card.link && /^https?:\/\//i.test(card.link.trim()))
+  );
+}
+
+function evidenceSourceKey(card: EvidenceCard): string {
+  const link = card.link?.trim();
+  if (link) {
+    return link.toLowerCase().replace(/\/+$/, "");
+  }
+  return card.id;
+}
+
+/**
+ * Selects a compact, balanced set of evidence cards for open-ended answer drafting:
+ * - At most one card per source document/URL so a single large doc cannot crowd out other work.
+ * - Filters out empty and structural boilerplate headings (e.g. Installation, Files, Tech Stack).
+ * - Reserves slots for stories and external personal/portfolio projects alongside JD-matched work.
+ */
+export function selectDraftEvidenceCards(input: {
+  rankedCards?: readonly RankedEvidenceCard[];
+  allCards: readonly EvidenceCard[];
+  maxCards?: number;
+  reservedPersonalSlots?: number;
+}): EvidenceCard[] {
+  const maxCards = Math.max(1, input.maxCards ?? MAX_DRAFT_EVIDENCE_CARDS);
+  const reservedPersonalSlots = Math.min(
+    maxCards,
+    Math.max(0, input.reservedPersonalSlots ?? RESERVED_PERSONAL_EVIDENCE_CARDS),
+  );
+  const ordered =
+    input.rankedCards && input.rankedCards.length > 0
+      ? input.rankedCards.map((entry) => entry.card)
+      : [...input.allCards];
+
+  const substantive = ordered.filter((card) => !isLowSignalEvidenceCard(card));
+  const fallback = ordered.filter((card) => card.facts.length > 0 && isLowSignalEvidenceCard(card));
+
+  const selected: EvidenceCard[] = [];
+  const selectedIds = new Set<string>();
+  const usedSources = new Set<string>();
+
+  const tryAdd = (card: EvidenceCard, enforceUniqueSource: boolean): boolean => {
+    if (selected.length >= maxCards || selectedIds.has(card.id)) {
+      return false;
+    }
+    const sourceKey = evidenceSourceKey(card);
+    if (enforceUniqueSource && usedSources.has(sourceKey)) {
+      return false;
+    }
+    selected.push(card);
+    selectedIds.add(card.id);
+    usedSources.add(sourceKey);
+    return true;
+  };
+
+  // 1. Primary JD-relevant work cards (unique source per doc).
+  const workBudget = Math.max(0, maxCards - reservedPersonalSlots);
+  for (const card of substantive) {
+    if (selected.length >= workBudget) break;
+    if (!isPersonalOrStoryCard(card)) {
+      tryAdd(card, true);
+    }
+  }
+
+  // 2. Reserved personal/story/public-project cards so non-work context is always available.
+  let personalAdded = 0;
+  for (const card of substantive) {
+    if (personalAdded >= reservedPersonalSlots || selected.length >= maxCards) break;
+    if (isPersonalOrStoryCard(card) && tryAdd(card, true)) {
+      personalAdded += 1;
+    }
+  }
+
+  // 3. Fill any remaining slots from unique-source substantive cards (any pool).
+  for (const card of substantive) {
+    if (selected.length >= maxCards) break;
+    tryAdd(card, true);
+  }
+
+  // 4. Fallback for very small banks: allow additional cards from the same source, then low-signal non-empty cards.
+  for (const card of substantive) {
+    if (selected.length >= maxCards) break;
+    tryAdd(card, false);
+  }
+  for (const card of fallback) {
+    if (selected.length >= maxCards) break;
+    tryAdd(card, true);
+  }
+
+  return selected;
+}
 
 export class DraftProfileMissingError extends Error {
   constructor() {
@@ -212,7 +334,7 @@ function formatEvidenceCard(card: EvidenceCard): string {
   if (card.skills.length > 0) {
     lines.push(`Skills: ${card.skills.join(", ")}`);
   }
-  for (const fact of card.facts) {
+  for (const fact of card.facts.slice(0, MAX_EVIDENCE_FACTS_PER_CARD)) {
     lines.push(`- ${fact}`);
   }
   if (card.link) {
@@ -287,7 +409,7 @@ function describeContext(input: {
   }
   if (input.evidenceCards.length > 0) {
     evidenceParts.push(
-      input.evidenceCards.slice(0, MAX_EVIDENCE_CARDS).map(formatEvidenceCard).join("\n\n"),
+      input.evidenceCards.slice(0, MAX_DRAFT_EVIDENCE_CARDS).map(formatEvidenceCard).join("\n\n"),
     );
   }
   const evidenceSection = evidenceParts.length > 0 ? evidenceParts.join("\n\n") : "None recorded.";
@@ -450,7 +572,7 @@ function answerContext(
   const resume = loadApplicationResume(input.db, input.applicationId);
   const bank = ensureCandidateEvidenceBank(input.db);
   const { extractedKeywords, hardKeywords } = parseKeywordSpans(posting.keywordSpansJson);
-  const evidenceCards = resume.doc
+  const rankedCards = resume.doc
     ? matchEvidenceForJob({
         job: {
           company: posting.company,
@@ -461,9 +583,14 @@ function answerContext(
         },
         baseResume: resume.doc,
         bank,
-        maxCards: MAX_EVIDENCE_CARDS,
-      }).topCards.map((entry) => entry.card)
-    : bank.cards.slice(0, MAX_EVIDENCE_CARDS);
+        maxCards: bank.cards.length,
+      }).rankedCards
+    : undefined;
+  const evidenceCards = selectDraftEvidenceCards({
+    rankedCards,
+    allCards: bank.cards,
+    maxCards: MAX_DRAFT_EVIDENCE_CARDS,
+  });
 
   return describeContext({
     fields: listApplicationFields(input.db, input.applicationId),
@@ -662,7 +789,7 @@ export async function draftAnswersForSnapshot(
         return items;
       });
 
-    const evidenceCards = input.resumeDoc
+    const rankedCards = input.resumeDoc
       ? matchEvidenceForJob({
           job: {
             company: input.posting.company,
@@ -672,9 +799,14 @@ export async function draftAnswersForSnapshot(
           },
           baseResume: input.resumeDoc,
           bank: input.evidenceBank,
-          maxCards: MAX_EVIDENCE_CARDS,
-        }).topCards.map((entry) => entry.card)
-      : input.evidenceBank.cards.slice(0, MAX_EVIDENCE_CARDS);
+          maxCards: input.evidenceBank.cards.length,
+        }).rankedCards
+      : undefined;
+    const evidenceCards = selectDraftEvidenceCards({
+      rankedCards,
+      allCards: input.evidenceBank.cards,
+      maxCards: MAX_DRAFT_EVIDENCE_CARDS,
+    });
 
     const context = describeContext({
       fields: buildApplicationFields(),

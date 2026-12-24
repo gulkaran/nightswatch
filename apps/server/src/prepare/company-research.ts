@@ -14,7 +14,7 @@ export const COMPANY_BRIEF_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_BRIEF_TIMEOUT_MS = 60_000;
 
 const EXTERNAL_RESEARCH_TEXT_PATTERN =
-  /^why\b|\b(hear about|heard about|find out about|learn about|learned about|how did you (hear|find|learn|discover)|where did you (hear|find|learn|discover)|why (do you|are you|did you|join|work|apply)|what (interests|excites|attracts|draws|motivates) you|motivation|interest in|about (us|our company|this company|the company|this role)|product|feature|feedback|conference|conferences|meetup|summit|event|events|attending|open ?source|oss|community)\b/;
+  /^why\b|\b(hear about|heard about|find out about|learn about|learned about|how did you (hear|find|learn|discover)|where did you (hear|find|learn|discover)|why (do you|are you|did you|join|work|apply)|what (interests|excites|attracts|draws|motivates) you|motivation|interest(?:ed)? in|mission|values|purpose|about (us|our company|this company|the company|this role)|product|feature|feedback|conference|conferences|meetup|summit|event|events|attending|open ?source|oss|community)\b/;
 
 const CompanyBriefResponseSchema = z.object({
   brief: z.string().trim().min(1),
@@ -25,12 +25,13 @@ const COMPANY_BRIEF_SYSTEM_PROMPT = `You research a company for a job candidate 
 Return ONLY valid JSON of this shape and no other text:
 {"brief":"- bullet 1\\n- bullet 2\\n..."}
 
-Write 4-6 concise, factual bullet points covering:
-- What the company builds today and its key products, ecosystem, or partners.
-- Recent product launches, engineering blog themes, or notable announcements.
-- Core technical or scaling challenges relevant to engineering roles.
+Write 5-7 concise, factual bullet points covering:
+- What the company builds, who uses it, and what makes the product distinct in practice.
+- Company mission, stage, and notable product or engineering principles (only when publicly documented).
+- Recent product launches, engineering blog posts, or open-source projects.
+- High-level technical or product themes relevant to engineers, stated in plain language rather than copied from job postings.
 
-Stick to verified facts. No hype or marketing fluff.`;
+Stick to verified facts. No hype, no marketing slogans, and no copy-pasted job-posting bullets.`;
 
 export function normalizeCompanyKey(company: string): string {
   return company.trim().toLowerCase().replace(/\s+/g, " ");
