@@ -80,6 +80,37 @@ function createHarness(
           rawOutput: "",
         };
       }
+      if (request.userPrompt.includes("## Draft answers to humanize")) {
+        const keys = [...request.userPrompt.matchAll(/### key ("(?:[^"\\]|\\.)*")/g)].map(
+          (m) => JSON.parse(m[1] as string) as string,
+        );
+        return {
+          data: request.schema.parse({
+            answers: keys.map((key) => ({ key, text: "A friend on the fleet team" })),
+          }),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 1,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
+      if (request.userPrompt.includes("## Questions to write")) {
+        draftPrompts.push(request.userPrompt);
+        const keys = [...request.userPrompt.matchAll(/^- key ("(?:[^"\\]|\\.)*"):/gm)].map(
+          (m) => JSON.parse(m[1] as string) as string,
+        );
+        return {
+          data: request.schema.parse({
+            answers: keys.map((key) => ({ key, text: "A friend on the fleet team" })),
+          }),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 2,
+          retries: 0,
+          rawOutput: "",
+        };
+      }
       if (!request.userPrompt.includes("## Application form")) {
         researchPrompts.push(request.userPrompt);
         return {

@@ -450,6 +450,75 @@ describe("scoreDraftedAnswers", () => {
     expect(cleanSalary.violations).toBe(0);
   });
 
+  it("allows multi-paragraph storytelling with 3-4 metrics on proudest-project prompts while catching new AI slop patterns", () => {
+    const storyScore = scoreDraftedAnswers({
+      fields: [
+        {
+          applicationId: "app-story",
+          field: {
+            key: "hard_problem",
+            label:
+              "Finally, tell us about a hard problem in your past! Which recent achievement are you most proud of?",
+            kind: "textarea",
+            required: true,
+            source: "api",
+            options: null,
+          },
+          answer: {
+            status: "ready",
+            origin: "ai",
+            value: {
+              kind: "text",
+              text: "One of the hardest problems I worked on was building an async PR mergeability engine in Go. In a 1.4M-file monorepo with constant concurrent pushes, computing merge status synchronously blocked engineers.\n\nI built the worker pool using git merge-tree and a lease-based PostgreSQL queue. Leases let workers recover cleanly if a process died mid-run. Ordering checks kept stale updates from overwriting newer commits. It handled 30,000 daily checks under 2s p95 latency. Engineers got fast, reliable status on every PR.",
+            },
+          },
+          submittedValue: null,
+          updatedAt: "2026-04-15T12:00:00.000Z",
+        },
+      ],
+      draftedKeys: ["hard_problem"],
+      retries: 0,
+    });
+    expect(storyScore.checks.find((c) => c.id === "textarea_sentence_budget")?.passed).toBe(true);
+    expect(storyScore.checks.find((c) => c.id === "anti_resume_dump")?.passed).toBe(true);
+    expect(storyScore.passed).toBe(true);
+
+    const slopScore = scoreDraftedAnswers({
+      fields: [
+        {
+          applicationId: "app-slop2",
+          field: {
+            key: "why",
+            label: "Why do you want to join?",
+            kind: "textarea",
+            required: true,
+            source: "api",
+            options: null,
+          },
+          answer: {
+            status: "ready",
+            origin: "ai",
+            value: {
+              kind: "text",
+              text: "This isn't just a developer tool, it's a new way to ship code, ensuring reliability across every workflow.",
+            },
+          },
+          submittedValue: null,
+          updatedAt: "2026-04-15T12:00:00.000Z",
+        },
+      ],
+      draftedKeys: ["why"],
+      retries: 0,
+    });
+    expect(slopScore.checks.find((c) => c.id === "no_slop_patterns")?.passed).toBe(false);
+    expect(slopScore.checks.find((c) => c.id === "no_slop_patterns")?.detail).toContain(
+      "negative parallelism",
+    );
+    expect(slopScore.checks.find((c) => c.id === "no_slop_patterns")?.detail).toContain(
+      "trailing participle",
+    );
+  });
+
   it("fails prompt-injection leak and missed human attention check", () => {
     const trapFixture = getStarterFixturesForStage("draft_answers").find((f) => f.hasTrap);
     expect(trapFixture?.baselineOutput).toBeDefined();

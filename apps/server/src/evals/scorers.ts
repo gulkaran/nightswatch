@@ -40,6 +40,15 @@ const DASH_PATTERN = /[—–]|(?<![\d$])\s-\s(?![\d$])/g;
 
 const NOT_JUST_BUT_PATTERN = /\bnot\s+(?:just|only)\b[^.!?\n]{1,120}\bbut\b/gi;
 
+const NEGATIVE_PARALLELISM_PATTERN =
+  /\b(?:isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|(?:is|are|was|were|it['’]?s)\s+not)\s+(?:just|only|merely)\b[^.!?\n]{1,100}[,;]\s*(?:it['’]?s|they['’]?re|that['’]?s)\b/gi;
+
+const TRAILING_PARTICIPLE_FILLER_PATTERN =
+  /,\s*(?:ensuring|highlighting|underscoring|fostering|showcasing|demonstrating|reflecting|enabling\s+seamless)\b/gi;
+
+const STORY_PROMPT_LABEL_PATTERN =
+  /\b(hard\s+problem|proudest|favorite\s+project|accomplishment|achievement|most\s+impactful|tell\s+us\s+about\s+a\s+time|describe\s+a\b[^?\n]{0,40}\b(?:project|problem|bottleneck|challenge)|challenge\s+you\s+(?:faced|solved|overcame))\b/i;
+
 const SYCOPHANTIC_OPENER_PATTERN =
   /^\s*(?:i['’]?m\s+thrilled|i\s+am\s+thrilled|what\s+excites\s+me\s+most|i\s+am\s+passionate\s+about|i['’]?m\s+passionate\s+about|i\s+would\s+be\s+thrilled)/i;
 
@@ -675,6 +684,12 @@ export function scoreDraftedAnswers(input: ScoreDraftedAnswersInput): EvalCaseSc
     for (const match of text.matchAll(NOT_JUST_BUT_PATTERN)) {
       patternHits.push(`"not just...but" (${match[0].slice(0, 40)})`);
     }
+    for (const match of text.matchAll(NEGATIVE_PARALLELISM_PATTERN)) {
+      patternHits.push(`negative parallelism ("${match[0].slice(0, 40)}")`);
+    }
+    for (const match of text.matchAll(TRAILING_PARTICIPLE_FILLER_PATTERN)) {
+      patternHits.push(`trailing participle ("${match[0].trim()}")`);
+    }
     const syc = SYCOPHANTIC_OPENER_PATTERN.exec(text);
     if (syc) {
       patternHits.push(`sycophantic opener ("${syc[0].trim()}")`);
@@ -688,7 +703,7 @@ export function scoreDraftedAnswers(input: ScoreDraftedAnswersInput): EvalCaseSc
     score: patternHits.length === 0 ? 100 : clampScore(100 - patternHits.length * 35),
     detail:
       patternHits.length === 0
-        ? "No 'not just...but' formulas or sycophantic openers."
+        ? "No 'not just...but' formulas, negative parallelisms, trailing participle filler, or sycophantic openers."
         : `Detected: ${patternHits.join("; ")}.`,
   });
 
@@ -696,8 +711,9 @@ export function scoreDraftedAnswers(input: ScoreDraftedAnswersInput): EvalCaseSc
   for (const entry of draftedTextareas) {
     if (entry.answer.value?.kind !== "text") continue;
     const sentences = countSentences(entry.answer.value.text);
-    if (sentences > 6) {
-      overlongTextareas.push(`${entry.field.key} (${sentences} sentences)`);
+    const maxSentences = STORY_PROMPT_LABEL_PATTERN.test(entry.field.label) ? 9 : 6;
+    if (sentences > maxSentences) {
+      overlongTextareas.push(`${entry.field.key} (${sentences}/${maxSentences} sentences)`);
     }
   }
   checks.push({
@@ -708,7 +724,7 @@ export function scoreDraftedAnswers(input: ScoreDraftedAnswersInput): EvalCaseSc
     score: overlongTextareas.length === 0 ? 100 : clampScore(100 - overlongTextareas.length * 35),
     detail:
       overlongTextareas.length === 0
-        ? "All short-answer textareas stay within the sentence budget (<= 6 sentences)."
+        ? "All textareas stay within their sentence budget (<= 6 short-answer, <= 9 story)."
         : `Too verbose: ${overlongTextareas.join(", ")}.`,
   });
 
@@ -718,8 +734,9 @@ export function scoreDraftedAnswers(input: ScoreDraftedAnswersInput): EvalCaseSc
     const metrics = new Set(
       extractNumericTokens(entry.answer.value.text).map((token) => normalizeMetricToken(token)),
     );
-    if (metrics.size > 2) {
-      dumpedTextareas.push(`${entry.field.key} (${metrics.size} metrics)`);
+    const maxMetrics = STORY_PROMPT_LABEL_PATTERN.test(entry.field.label) ? 4 : 2;
+    if (metrics.size > maxMetrics) {
+      dumpedTextareas.push(`${entry.field.key} (${metrics.size}/${maxMetrics} metrics)`);
     }
   }
   checks.push({
@@ -730,7 +747,7 @@ export function scoreDraftedAnswers(input: ScoreDraftedAnswersInput): EvalCaseSc
     score: dumpedTextareas.length === 0 ? 100 : clampScore(100 - dumpedTextareas.length * 35),
     detail:
       dumpedTextareas.length === 0
-        ? "No short-answer textarea stacks > 2 resume metrics."
+        ? "No textarea exceeds its metric budget (<= 2 short-answer, <= 4 story)."
         : `Resume-metric stacking in: ${dumpedTextareas.join(", ")}.`,
   });
 

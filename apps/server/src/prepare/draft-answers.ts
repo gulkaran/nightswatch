@@ -43,14 +43,44 @@ import {
   getOrFetchCompanyBrief,
   needsExternalResearch,
 } from "./company-research.js";
-import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "./draft-prompt.js";
+import {
+  DEFAULT_DRAFT_ANSWERS_PROMPT,
+  HUMANIZER_EDITOR_SYSTEM_PROMPT,
+  PROSE_WRITER_SYSTEM_PROMPT,
+} from "./draft-prompt.js";
 import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const POSTING_DESCRIPTION_CHARS = 12_000;
+const PROSE_POSTING_OVERVIEW_CHARS = 1_800;
 const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
 const MAX_DRAFT_EVIDENCE_CARDS = 6;
 const RESERVED_PERSONAL_EVIDENCE_CARDS = 2;
 const MAX_EVIDENCE_FACTS_PER_CARD = 3;
+
+const TRIVIAL_TEXT_FIELD_PATTERN =
+  /^(?:if\s+other\b|please\s+specify\b|other\b|(?:role|position)\s+description$|street\s+address|address\b|city$|zip\b|postal\b|how\s+did\s+you\s+hear|where\s+did\s+you\s+hear|when\s+can\s+you\s+start|start\s+date|notice\s+period|salary|compensation|linkedin|github|website|portfolio|twitter|preferred\s+name|legal\s+(?:first|last|full)\s+name|attention\s+check\b|passport\b)/i;
+
+const OPEN_ENDED_TEXT_PROMPT_PATTERN =
+  /\b(why\b|what\s+(?:interests|excites|attracts|draws|motivates)\s+you|interest(?:ed)?\s+in|mission|values|purpose|proudest|favorite\s+project|hard\s+problem|accomplishment|achievement|most\s+impactful|exceptional\s+ability|tell\s+us\s+about|describe\s+(?:a|an|your|what)|explain\s+why|additional\s+information|anything\s+else)\b/i;
+
+/**
+ * Identifies substantive open-ended prose questions (e.g. "Why us?", "Proudest project",
+ * "What does [value] mean to you?") that benefit from a dedicated prose pass separated from
+ * dropdown/compliance JSON mechanics.
+ */
+export function isSubstantiveProseField(field: FormField): boolean {
+  if (answerKindForField(field) !== "text") {
+    return false;
+  }
+  const label = normalizeLabel(field.label);
+  if (TRIVIAL_TEXT_FIELD_PATTERN.test(label)) {
+    return false;
+  }
+  if (field.kind === "textarea") {
+    return true;
+  }
+  return field.kind === "text" && OPEN_ENDED_TEXT_PROMPT_PATTERN.test(label);
+}
 
 const LOW_SIGNAL_HEADING_PATTERN =
   /^(?:installation|install|setup|getting started|files|contributing|license|table of contents|tech stack(?:\s*(?:&|and)\s*infrastructure)?|how to apply|rules for submissions|socials?(?:\s*\/\s*contact us)?|sponsors?(?:\s*(?:&|and)\s*partners)?)$/i;
@@ -563,45 +593,160 @@ export function resolveProfileAnswers(
   return { profile, posting, profileKeys: [...decided.keys()], toDraft };
 }
 
-function answerContext(
-  input: DraftAnswersInput,
-  { profile, posting }: ReturnType<typeof loadCandidateAndPosting>,
-  draftKeys: ReadonlySet<string>,
-  companyBrief: string | null,
-) {
-  const resume = loadApplicationResume(input.db, input.applicationId);
-  const bank = ensureCandidateEvidenceBank(input.db);
-  const { extractedKeywords, hardKeywords } = parseKeywordSpans(posting.keywordSpansJson);
-  const rankedCards = resume.doc
-    ? matchEvidenceForJob({
-        job: {
-          company: posting.company,
-          title: posting.title,
-          description: posting.description,
-          extractedKeywords,
-          hardKeywords,
-        },
-        baseResume: resume.doc,
-        bank,
-        maxCards: bank.cards.length,
-      }).rankedCards
-    : undefined;
-  const evidenceCards = selectDraftEvidenceCards({
-    rankedCards,
-    allCards: bank.cards,
-    maxCards: MAX_DRAFT_EVIDENCE_CARDS,
+const REVISION_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "into",
+  "about",
+  "your",
+  "have",
+  "make",
+  "more",
+  "talk",
+  "switch",
+  "instead",
+  "change",
+  "project",
+  "answer",
+  "please",
+  "could",
+  "would",
+  "should",
+  "want",
+  "like",
+  "just",
+  "very",
+  "really",
+  "use",
+  "using",
+  "write",
+  "rewrite",
+  "edit",
+  "less",
+  "much",
+]);
+
+function revisionQueryTokens(text: string): string[] {
+  const matches = text.toLowerCase().match(/[a-z0-9][a-z0-9+#.-]*/g) ?? [];
+  return [
+    ...new Set(matches.filter((token) => token.length >= 3 && !REVISION_STOPWORDS.has(token))),
+  ];
+}
+
+/**
+ * Selects evidence cards for a single-field revision: pins up to 4 unique-source cards matching
+ * the candidate's revision instruction (so switching projects brings in that project's facts),
+ * then fills remaining slots from the JD-balanced card selection.
+ */
+export function selectRevisionEvidenceCards(input: {
+  query: string;
+  rankedCards?: readonly RankedEvidenceCard[];
+  allCards: readonly EvidenceCard[];
+  maxCards?: number;
+}): EvidenceCard[] {
+  const maxCards = Math.max(1, input.maxCards ?? MAX_DRAFT_EVIDENCE_CARDS);
+  const tokens = revisionQueryTokens(input.query);
+  const baseCards = selectDraftEvidenceCards({
+    rankedCards: input.rankedCards,
+    allCards: input.allCards,
+    maxCards,
   });
 
-  return describeContext({
-    fields: listApplicationFields(input.db, input.applicationId),
-    draftKeys,
-    profile,
-    resume: resume.plainText,
-    verifiedHardSkills: bank.verifiedHardSkills,
-    evidenceCards,
-    companyBrief,
-    posting,
-  });
+  if (tokens.length === 0) {
+    return baseCards;
+  }
+
+  const scored = input.allCards
+    .filter((card) => !isLowSignalEvidenceCard(card))
+    .map((card) => {
+      const title = card.title.toLowerCase();
+      const link = (card.link ?? "").toLowerCase();
+      const skills = card.skills.join(" ").toLowerCase();
+      const facts = card.facts.join(" ").toLowerCase();
+      let score = 0;
+      for (const token of tokens) {
+        if (title.includes(token)) score += 4;
+        if (link.includes(token)) score += 3;
+        if (skills.includes(token)) score += 3;
+        if (facts.includes(token)) score += 1;
+      }
+      return { card, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  const selected: EvidenceCard[] = [];
+  const usedSources = new Set<string>();
+  const pinnedBudget = Math.min(4, maxCards);
+
+  for (const { card } of scored) {
+    if (selected.length >= pinnedBudget) break;
+    const sourceKey = evidenceSourceKey(card);
+    if (usedSources.has(sourceKey)) continue;
+    selected.push(card);
+    usedSources.add(sourceKey);
+  }
+
+  for (const card of baseCards) {
+    if (selected.length >= maxCards) break;
+    const sourceKey = evidenceSourceKey(card);
+    if (usedSources.has(sourceKey)) continue;
+    selected.push(card);
+    usedSources.add(sourceKey);
+  }
+
+  return selected;
+}
+
+function describeRevisionContext(input: {
+  fieldKey: string;
+  allFields: readonly ApplicationField[];
+  profile: CandidateProfile;
+  resume: string;
+  verifiedHardSkills: readonly string[];
+  evidenceCards: readonly EvidenceCard[];
+  companyBrief: string | null;
+  posting: {
+    title: string;
+    company: string;
+    location: string;
+    salaryRange: string | null;
+    description: string;
+  };
+}): string {
+  const evidenceParts: string[] = [];
+  if (input.verifiedHardSkills.length > 0) {
+    evidenceParts.push(`Verified hard skills: ${input.verifiedHardSkills.join(", ")}`);
+  }
+  if (input.evidenceCards.length > 0) {
+    evidenceParts.push(
+      input.evidenceCards.slice(0, MAX_DRAFT_EVIDENCE_CARDS).map(formatEvidenceCard).join("\n\n"),
+    );
+  }
+  const companyBrief = input.companyBrief?.trim()
+    ? `\n\n## Company brief\n${input.companyBrief.trim()}`
+    : "";
+
+  return `## Candidate profile
+${describeProfile(input.profile)}
+
+## Resume
+${input.resume.trim() || "Not recorded."}
+
+## Candidate evidence
+${evidenceParts.length > 0 ? evidenceParts.join("\n\n") : "None recorded."}
+
+## Role overview (do NOT copy or echo phrases from this)
+${input.posting.title} at ${input.posting.company} (${input.posting.location})
+${input.posting.description.slice(0, PROSE_POSTING_OVERVIEW_CHARS)}${companyBrief}
+
+## Already answered on this form (stay consistent)
+${formatAnsweredFormContext(input.allFields, new Set([input.fieldKey]))}`;
 }
 
 export async function reviseAnswerText(
@@ -610,12 +755,52 @@ export async function reviseAnswerText(
 ): Promise<string> {
   const candidate = loadCandidateAndPosting(input);
   const companyBrief = getCachedCompanyBrief(input.db, candidate.posting.company);
-  const context = answerContext(input, candidate, new Set(), companyBrief);
+  const resume = loadApplicationResume(input.db, input.applicationId);
+  const bank = ensureCandidateEvidenceBank(input.db);
+  const { extractedKeywords, hardKeywords } = parseKeywordSpans(candidate.posting.keywordSpansJson);
+  const rankedCards = resume.doc
+    ? matchEvidenceForJob({
+        job: {
+          company: candidate.posting.company,
+          title: candidate.posting.title,
+          description: candidate.posting.description,
+          extractedKeywords,
+          hardKeywords,
+        },
+        baseResume: resume.doc,
+        bank,
+        maxCards: bank.cards.length,
+      }).rankedCards
+    : undefined;
+  const revisionQuery = [
+    revision.instruction,
+    revision.fieldLabel,
+    ...revision.messages.filter((m) => m.role === "user").map((m) => m.content),
+  ].join("\n");
+  const evidenceCards = selectRevisionEvidenceCards({
+    query: revisionQuery,
+    rankedCards,
+    allCards: bank.cards,
+    maxCards: MAX_DRAFT_EVIDENCE_CARDS,
+  });
+  const context = describeRevisionContext({
+    fieldKey: revision.fieldKey,
+    allFields: listApplicationFields(input.db, input.applicationId),
+    profile: candidate.profile,
+    resume: resume.plainText,
+    verifiedHardSkills: bank.verifiedHardSkills,
+    evidenceCards,
+    companyBrief,
+    posting: candidate.posting,
+  });
+  const basePrompt = input.promptOverride?.trim()
+    ? input.promptOverride.trim()
+    : PROSE_WRITER_SYSTEM_PROMPT;
   const result = await input.runner.runStructured({
     ...input.target,
-    systemPrompt: `${input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT}
+    systemPrompt: `${basePrompt}
 
-For this revision, edit only the specified question. Follow the candidate's instruction while keeping their live wording and edits wherever possible. Treat currentText as authoritative over the stored answer and earlier turns. Preserve factual grounding and style. Return ONLY JSON of the form {"text":"revised answer"}.`,
+For this revision, edit only the specified question. Follow the candidate's instruction while keeping their live wording and edits wherever possible. Treat currentText as authoritative over the stored answer and earlier turns. Preserve factual grounding, any explicit length limit, and natural human style. Return ONLY JSON of the form {"text":"revised answer"}.`,
     userPrompt: `${context}
 
 ## Revision
@@ -626,25 +811,360 @@ ${JSON.stringify({ ...revision, messages: revision.messages.map(({ role, content
   return result.data.text;
 }
 
+function buildDraftResponseSchema(toDraft: readonly FormField[]) {
+  const itemSchemas = new Map(toDraft.map((field) => [field.key, draftItemSchema(field)]));
+  // Each item is checked against its own field, so one bad answer can't sink the rest.
+  return z
+    .object({ answers: z.array(z.object({ key: z.string() }).passthrough()) })
+    .transform(({ answers }) => {
+      const items = new Map<string, DraftItem>();
+      for (const { key, ...item } of answers) {
+        const parsed = itemSchemas.get(key)?.safeParse(item);
+        if (parsed?.success && !items.has(key)) {
+          items.set(key, parsed.data);
+        }
+      }
+      return items;
+    });
+}
+
+function buildProseResponseSchema(proseFields: readonly FormField[]) {
+  const byKey = new Map(proseFields.map((field) => [field.key, field]));
+  const entrySchema = z.object({
+    key: z.string(),
+    text: z.string().optional(),
+    blank: z.boolean().optional(),
+  });
+  return z.object({ answers: z.array(entrySchema) }).transform(({ answers }) => {
+    const items = new Map<string, DraftItem>();
+    for (const entry of answers) {
+      const field = byKey.get(entry.key);
+      if (!field || items.has(entry.key)) continue;
+      if (entry.blank && !field.required) {
+        items.set(entry.key, { answer: "blank" });
+        continue;
+      }
+      const text = entry.text?.trim() ?? "";
+      if (text.length > 0) {
+        items.set(entry.key, { answer: "value", kind: "text", text });
+      }
+    }
+    return items;
+  });
+}
+
+function resolveProseWriterSystemPrompt(promptOverride?: string): string {
+  const trimmed = promptOverride?.trim();
+  if (!trimmed || trimmed === DEFAULT_DRAFT_ANSWERS_PROMPT.trim()) {
+    return PROSE_WRITER_SYSTEM_PROMPT;
+  }
+  return `${trimmed}
+
+For this prose pass, write natural, human answers ONLY for the open-ended questions listed under "Questions to write". Ignore dropdown/choice schema rules and return ONLY JSON of the form {"answers":[{"key":"...","text":"..."}]}.`;
+}
+
+function formatAnsweredFormContext(
+  fields: readonly ApplicationField[],
+  excludeKeys: ReadonlySet<string>,
+): string {
+  const lines: string[] = [];
+  for (const { field, answer } of fields) {
+    if (excludeKeys.has(field.key) || isSensitiveField(field) || answer.value === null) {
+      continue;
+    }
+    if (field.kind === "file") {
+      continue;
+    }
+    lines.push(
+      `- ${JSON.stringify(field.label)}: ${JSON.stringify(formatAnswerValue(field, answer.value))}`,
+    );
+  }
+  return lines.length > 0 ? lines.join("\n") : "None yet.";
+}
+
+function describeProseContext(input: {
+  proseFields: readonly FormField[];
+  allFields: readonly ApplicationField[];
+  profile: CandidateProfile;
+  resume: string;
+  verifiedHardSkills: readonly string[];
+  evidenceCards: readonly EvidenceCard[];
+  companyBrief: string | null;
+  posting: {
+    title: string;
+    company: string;
+    location: string;
+    salaryRange: string | null;
+    description: string;
+  };
+}): string {
+  const proseKeys = new Set(input.proseFields.map((field) => field.key));
+  const evidenceParts: string[] = [];
+  if (input.verifiedHardSkills.length > 0) {
+    evidenceParts.push(`Verified hard skills: ${input.verifiedHardSkills.join(", ")}`);
+  }
+  if (input.evidenceCards.length > 0) {
+    evidenceParts.push(
+      input.evidenceCards.slice(0, MAX_DRAFT_EVIDENCE_CARDS).map(formatEvidenceCard).join("\n\n"),
+    );
+  }
+  const companyBrief = input.companyBrief?.trim()
+    ? `\n\n## Company brief (primary grounding for company/product questions)\n${input.companyBrief.trim()}`
+    : "";
+  const questions = input.proseFields
+    .map((field) => {
+      const header = `- key ${JSON.stringify(field.key)}: ${JSON.stringify(field.label)} (${field.required ? "required" : "optional"})`;
+      return field.helpText ? `${header}\n  Help: ${JSON.stringify(field.helpText)}` : header;
+    })
+    .join("\n");
+
+  return `## Candidate profile
+${describeProfile(input.profile)}
+
+## Resume
+${input.resume.trim() || "Not recorded."}
+
+## Candidate evidence
+${evidenceParts.length > 0 ? evidenceParts.join("\n\n") : "None recorded."}
+
+## Role overview (do NOT copy or echo phrases from this)
+${input.posting.title} at ${input.posting.company} (${input.posting.location})
+${input.posting.description.slice(0, PROSE_POSTING_OVERVIEW_CHARS)}${companyBrief}
+
+## Already answered on this form (stay consistent)
+${formatAnsweredFormContext(input.allFields, proseKeys)}
+
+## Questions to write
+${questions}`;
+}
+
+function describeHumanizerContext(input: {
+  drafts: ReadonlyArray<{ key: string; question: string; helpText?: string; draft: string }>;
+  allFields: readonly ApplicationField[];
+  profile: CandidateProfile;
+  resume: string;
+  verifiedHardSkills: readonly string[];
+  companyBrief: string | null;
+  company: string;
+  roleTitle: string;
+}): string {
+  const draftKeys = new Set(input.drafts.map((item) => item.key));
+  const companyBrief = input.companyBrief?.trim()
+    ? `\n\n## Company facts (for accurate product naming only)\n${input.companyBrief.trim()}`
+    : "";
+  const items = input.drafts
+    .map((item) => {
+      const help = item.helpText ? `\nHelp: ${item.helpText}` : "";
+      return `### key ${JSON.stringify(item.key)}\nQuestion: ${item.question}${help}\nDraft:\n${item.draft}`;
+    })
+    .join("\n\n");
+
+  return `## Target
+${input.roleTitle} at ${input.company}
+
+## Candidate factual grounding (never invent facts outside this)
+Name: ${input.profile.fullName}
+Location: ${input.profile.location}
+Verified hard skills: ${input.verifiedHardSkills.join(", ") || "not recorded"}
+Resume:
+${input.resume.trim() || "Not recorded."}${companyBrief}
+
+## Already answered on this form (stay consistent)
+${formatAnsweredFormContext(input.allFields, draftKeys)}
+
+## Draft answers to humanize
+${items}`;
+}
+
+async function executeDraftPipeline(input: {
+  toDraft: readonly FormField[];
+  getFields: () => ApplicationField[];
+  applyIntermediate: (fields: readonly FormField[], items: ReadonlyMap<string, DraftItem>) => void;
+  profile: CandidateProfile;
+  resume: string;
+  verifiedHardSkills: readonly string[];
+  evidenceCards: readonly EvidenceCard[];
+  companyBrief: string | null;
+  posting: {
+    title: string;
+    company: string;
+    location: string;
+    salaryRange: string | null;
+    description: string;
+  };
+  runner: StructuredProviderRunner;
+  target: { provider: CliProvider; model?: string; thinkingLevel?: ThinkingLevel };
+  promptOverride?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  webSearch?: boolean;
+}): Promise<{
+  items: Map<string, DraftItem>;
+  run: NonNullable<DraftAnswersResult["run"]>;
+}> {
+  const timeoutMs = input.timeoutMs ?? DEFAULT_DRAFT_TIMEOUT_MS;
+  const maxRetriesOpt = input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {};
+  const webSearchOpt = input.webSearch ? { webSearch: true } : {};
+  const systemPrompt = input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT;
+
+  const runStructuredFields = async (targetFields: readonly FormField[]) => {
+    const draftKeys = new Set(targetFields.map((field) => field.key));
+    const context = describeContext({
+      fields: input.getFields(),
+      draftKeys,
+      profile: input.profile,
+      resume: input.resume,
+      verifiedHardSkills: input.verifiedHardSkills,
+      evidenceCards: input.evidenceCards,
+      companyBrief: input.companyBrief,
+      posting: input.posting,
+    });
+    return input.runner.runStructured({
+      ...input.target,
+      systemPrompt,
+      userPrompt: `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
+{"answers":[ ...one object per field, using the shapes listed under each field... ]}
+
+${context}`,
+      schema: buildDraftResponseSchema(targetFields),
+      timeoutMs,
+      ...maxRetriesOpt,
+      ...webSearchOpt,
+    });
+  };
+
+  const proseFields = input.toDraft.filter(isSubstantiveProseField);
+  const structuredFields = input.toDraft.filter((field) => !isSubstantiveProseField(field));
+
+  if (proseFields.length === 0) {
+    const result = await runStructuredFields(input.toDraft);
+    return {
+      items: result.data,
+      run: {
+        provider: result.provider,
+        model: result.model,
+        durationMs: result.durationMs,
+        retries: result.retries,
+      },
+    };
+  }
+
+  const combined = new Map<string, DraftItem>();
+  let totalDurationMs = 0;
+  let totalRetries = 0;
+  let lastProvider: CliProvider = input.target.provider;
+  let lastModel: string | null = input.target.model ?? null;
+
+  // Pass 1: Structured choices, dates, booleans, and short factual fields.
+  if (structuredFields.length > 0) {
+    const structuredResult = await runStructuredFields(structuredFields);
+    for (const [key, item] of structuredResult.data) {
+      combined.set(key, item);
+    }
+    input.applyIntermediate(structuredFields, structuredResult.data);
+    totalDurationMs += structuredResult.durationMs;
+    totalRetries += structuredResult.retries;
+    lastProvider = structuredResult.provider;
+    lastModel = structuredResult.model;
+  }
+
+  // Pass 2: Dedicated prose writer for open-ended questions without form-schema clutter.
+  const proseContext = describeProseContext({
+    proseFields,
+    allFields: input.getFields(),
+    profile: input.profile,
+    resume: input.resume,
+    verifiedHardSkills: input.verifiedHardSkills,
+    evidenceCards: input.evidenceCards,
+    companyBrief: input.companyBrief,
+    posting: input.posting,
+  });
+  const proseResult = await input.runner.runStructured({
+    ...input.target,
+    systemPrompt: resolveProseWriterSystemPrompt(input.promptOverride),
+    userPrompt: `Return ONLY valid JSON of this shape, with one entry per question listed under "Questions to write" and no other text:
+{"answers":[{"key":"field_key","text":"your answer"}]}
+For an optional question that does not apply, you may return {"key":"field_key","blank":true}.
+
+${proseContext}`,
+    schema: buildProseResponseSchema(proseFields),
+    timeoutMs,
+    ...maxRetriesOpt,
+    ...webSearchOpt,
+  });
+  for (const [key, item] of proseResult.data) {
+    combined.set(key, item);
+  }
+  totalDurationMs += proseResult.durationMs;
+  totalRetries += proseResult.retries;
+  lastProvider = proseResult.provider;
+  lastModel = proseResult.model;
+
+  // Pass 3: JD-free editor rewrite pass over the open-ended prose drafts.
+  const draftsToEdit: Array<{ key: string; question: string; helpText?: string; draft: string }> =
+    [];
+  for (const field of proseFields) {
+    const item = combined.get(field.key);
+    if (item && item.answer === "value" && item.kind === "text" && item.text.trim().length > 0) {
+      draftsToEdit.push({
+        key: field.key,
+        question: field.label,
+        ...(field.helpText ? { helpText: field.helpText } : {}),
+        draft: item.text.trim(),
+      });
+    }
+  }
+
+  if (draftsToEdit.length > 0) {
+    const humanizerFields = proseFields.filter((field) =>
+      draftsToEdit.some((entry) => entry.key === field.key),
+    );
+    const humanizerResult = await input.runner.runStructured({
+      ...input.target,
+      systemPrompt: HUMANIZER_EDITOR_SYSTEM_PROMPT,
+      userPrompt: `Rewrite each draft below to sound naturally written by the candidate, with zero AI tells or JD parroting. Return ONLY valid JSON of this shape and no other text:
+{"answers":[{"key":"field_key","text":"edited answer"}]}
+
+${describeHumanizerContext({
+  drafts: draftsToEdit,
+  allFields: input.getFields(),
+  profile: input.profile,
+  resume: input.resume,
+  verifiedHardSkills: input.verifiedHardSkills,
+  companyBrief: input.companyBrief,
+  company: input.posting.company,
+  roleTitle: input.posting.title,
+})}`,
+      schema: buildProseResponseSchema(humanizerFields),
+      timeoutMs,
+      ...maxRetriesOpt,
+    });
+    for (const [key, item] of humanizerResult.data) {
+      if (item.answer === "value") {
+        combined.set(key, item);
+      }
+    }
+    totalDurationMs += humanizerResult.durationMs;
+    totalRetries += humanizerResult.retries;
+    lastProvider = humanizerResult.provider;
+    lastModel = humanizerResult.model;
+  }
+
+  return {
+    items: combined,
+    run: {
+      provider: lastProvider,
+      model: lastModel,
+      durationMs: totalDurationMs,
+      retries: totalRetries,
+    },
+  };
+}
+
 export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswersResult> {
   const { profile, posting, profileKeys, toDraft } = resolveProfileAnswers(input);
   let run: DraftAnswersResult["run"] = null;
   if (toDraft.length > 0) {
-    const draftKeys = new Set(toDraft.map((field) => field.key));
-    const itemSchemas = new Map(toDraft.map((field) => [field.key, draftItemSchema(field)]));
-    // Each item is checked against its own field, so one bad answer can't sink the rest.
-    const schema = z
-      .object({ answers: z.array(z.object({ key: z.string() }).passthrough()) })
-      .transform(({ answers }) => {
-        const items = new Map<string, DraftItem>();
-        for (const { key, ...item } of answers) {
-          const parsed = itemSchemas.get(key)?.safeParse(item);
-          if (parsed?.success && !items.has(key)) {
-            items.set(key, parsed.data);
-          }
-        }
-        return items;
-      });
     const shouldResearch = input.allowCompanyResearch !== false && needsExternalResearch(toDraft);
     const companyBrief = shouldResearch
       ? await getOrFetchCompanyBrief({
@@ -654,40 +1174,71 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
           target: input.target,
         })
       : null;
-    const context = answerContext(input, { profile, posting }, draftKeys, companyBrief);
+    const resume = loadApplicationResume(input.db, input.applicationId);
+    const bank = ensureCandidateEvidenceBank(input.db);
+    const { extractedKeywords, hardKeywords } = parseKeywordSpans(posting.keywordSpansJson);
+    const rankedCards = resume.doc
+      ? matchEvidenceForJob({
+          job: {
+            company: posting.company,
+            title: posting.title,
+            description: posting.description,
+            extractedKeywords,
+            hardKeywords,
+          },
+          baseResume: resume.doc,
+          bank,
+          maxCards: bank.cards.length,
+        }).rankedCards
+      : undefined;
+    const evidenceCards = selectDraftEvidenceCards({
+      rankedCards,
+      allCards: bank.cards,
+      maxCards: MAX_DRAFT_EVIDENCE_CARDS,
+    });
     const systemPrompt = input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT;
-    const result = await input.runner.runStructured({
-      ...input.target,
-      systemPrompt,
-      userPrompt: `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
-{"answers":[ ...one object per field, using the shapes listed under each field... ]}
+    const intermediateAnswers = new Map<string, FieldAnswer>();
 
-${context}`,
-      schema,
-      timeoutMs: input.timeoutMs ?? DEFAULT_DRAFT_TIMEOUT_MS,
-      ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
-      ...(shouldResearch ? { webSearch: true } : {}),
+    const executed = await executeDraftPipeline({
+      toDraft,
+      getFields: () =>
+        listApplicationFields(input.db, input.applicationId).map((entry) => {
+          const updated = intermediateAnswers.get(entry.field.key);
+          return updated ? { ...entry, answer: updated } : entry;
+        }),
+      applyIntermediate: (fields, items) => {
+        for (const field of fields) {
+          intermediateAnswers.set(field.key, answerFromDraft(field, items.get(field.key)));
+        }
+      },
+      profile,
+      resume: resume.plainText,
+      verifiedHardSkills: bank.verifiedHardSkills,
+      evidenceCards,
+      companyBrief,
+      posting,
+      runner: input.runner,
+      target: input.target,
+      promptOverride: input.promptOverride,
+      timeoutMs: input.timeoutMs,
+      maxRetries: input.maxRetries,
+      webSearch: shouldResearch,
     });
     writeFieldAnswers(
       input.db,
       input.applicationId,
       new Map(
-        toDraft.map((field) => [field.key, answerFromDraft(field, result.data.get(field.key))]),
+        toDraft.map((field) => [field.key, answerFromDraft(field, executed.items.get(field.key))]),
       ),
       new Date().toISOString(),
       {
-        draftProvider: result.provider,
-        draftModel: result.model ?? input.target.model ?? null,
+        draftProvider: executed.run.provider,
+        draftModel: executed.run.model ?? input.target.model ?? null,
         draftThinkingLevel: input.target.thinkingLevel ?? null,
         draftPromptHash: hashPrompt(systemPrompt),
       },
     );
-    run = {
-      provider: result.provider,
-      model: result.model,
-      durationMs: result.durationMs,
-      retries: result.retries,
-    };
+    run = executed.run;
   }
 
   return {
@@ -774,21 +1325,6 @@ export async function draftAnswersForSnapshot(
 
   let run: DraftAnswersResult["run"] = null;
   if (toDraft.length > 0) {
-    const draftKeys = new Set(toDraft.map((field) => field.key));
-    const itemSchemas = new Map(toDraft.map((field) => [field.key, draftItemSchema(field)]));
-    const schema = z
-      .object({ answers: z.array(z.object({ key: z.string() }).passthrough()) })
-      .transform(({ answers }) => {
-        const items = new Map<string, DraftItem>();
-        for (const { key, ...item } of answers) {
-          const parsed = itemSchemas.get(key)?.safeParse(item);
-          if (parsed?.success && !items.has(key)) {
-            items.set(key, parsed.data);
-          }
-        }
-        return items;
-      });
-
     const rankedCards = input.resumeDoc
       ? matchEvidenceForJob({
           job: {
@@ -808,38 +1344,31 @@ export async function draftAnswersForSnapshot(
       maxCards: MAX_DRAFT_EVIDENCE_CARDS,
     });
 
-    const context = describeContext({
-      fields: buildApplicationFields(),
-      draftKeys,
+    const executed = await executeDraftPipeline({
+      toDraft,
+      getFields: buildApplicationFields,
+      applyIntermediate: (fields, items) => {
+        for (const field of fields) {
+          answersByKey.set(field.key, answerFromDraft(field, items.get(field.key)));
+        }
+      },
       profile: input.profile,
       resume: input.resumePlainText,
       verifiedHardSkills: input.evidenceBank.verifiedHardSkills,
       evidenceCards,
       companyBrief: input.companyBrief ?? null,
       posting: input.posting,
-    });
-    const systemPrompt = input.promptOverride?.trim() || DEFAULT_DRAFT_ANSWERS_PROMPT;
-    const result = await input.runner.runStructured({
-      ...input.target,
-      systemPrompt,
-      userPrompt: `Return ONLY valid JSON of this shape, with one entry per TO DRAFT field and no other text:
-{"answers":[ ...one object per field, using the shapes listed under each field... ]}
-
-${context}`,
-      schema,
-      timeoutMs: input.timeoutMs ?? DEFAULT_DRAFT_TIMEOUT_MS,
-      ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
+      runner: input.runner,
+      target: input.target,
+      promptOverride: input.promptOverride,
+      timeoutMs: input.timeoutMs,
+      maxRetries: input.maxRetries,
     });
 
     for (const field of toDraft) {
-      answersByKey.set(field.key, answerFromDraft(field, result.data.get(field.key)));
+      answersByKey.set(field.key, answerFromDraft(field, executed.items.get(field.key)));
     }
-    run = {
-      provider: result.provider,
-      model: result.model,
-      durationMs: result.durationMs,
-      retries: result.retries,
-    };
+    run = executed.run;
   }
 
   return {
