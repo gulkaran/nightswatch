@@ -31,7 +31,7 @@ const RECORDED_SOURCES = new Set<SourceId>(["greenhouse", "lever", "ashby", "wor
 export function chromeUserAgent(raw: string): string {
   return raw
     .replace(/\s*Electron\/[^\s]+/g, "")
-    .replace(/\s*Nightswatch\/[^\s]+/g, "")
+    .replace(/\s*Nightswatch\/[^\s]+/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 }

@@ -16,6 +16,7 @@
       "bundleIdentifier": "dev.nightswatch.mobile",
       "supportsTablet": true,
       "infoPlist": {
+        "CFBundleDisplayName": "nightswatch",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },

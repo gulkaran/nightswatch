@@ -13,11 +13,11 @@ const evidence = resolve(process.argv[2] ?? "artifacts/desktop-local");
 mkdirSync(evidence, { recursive: true });
 const source = fileURLToPath(
   new URL(
-    `../release/${process.arch === "arm64" ? "mac-arm64" : "mac"}/Nightswatch.app`,
+    `../release/${process.arch === "arm64" ? "mac-arm64" : "mac"}/nightswatch.app`,
     import.meta.url,
   ),
 );
-const bundle = join(root, "Nightswatch.app");
+const bundle = join(root, "nightswatch.app");
 cpSync(source, bundle, { recursive: true, verbatimSymlinks: true });
 const runtime = join(bundle, "Contents/Resources/runtime");
 const node = join(runtime, "node");
@@ -29,7 +29,7 @@ env.NODE_PATH = undefined;
 env.NIGHTSWATCH_DB_PATH = undefined;
 const launch = () =>
   _electron.launch({
-    executablePath: join(bundle, "Contents/MacOS/Nightswatch"),
+    executablePath: join(bundle, "Contents/MacOS/nightswatch"),
     args: [`--user-data-dir=${profile}`],
     cwd: root,
     env: { ...env, NIGHTSWATCH_DB_PATH: ":memory:", NIGHTSWATCH_SUBMIT_URL_MAP: "invalid" },
@@ -104,9 +104,8 @@ try {
   assert(providers.some((p) => p.resolvedPath));
   await page.evaluate(() => document.fonts.ready.then(() => true));
   await capture(page, "mission");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByText("Providers", { exact: true }).first().click();
-  await page.getByText("Subscription CLIs", { exact: true }).first().waitFor();
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
+  await page.getByText("Model routing", { exact: true }).first().waitFor();
   await page.locator('[aria-label="Loading providers"]').waitFor({ state: "hidden" });
   await page.getByText("Antigravity", { exact: true }).filter({ visible: true }).first().waitFor();
   await capture(page, "providers");

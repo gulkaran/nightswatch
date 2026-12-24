@@ -36,7 +36,23 @@ Open a prepared application on the employer’s site and select **Autofill**. Th
 
 ![Nightswatch Autofill on an example Stripe application](./.github/readme/extension-ready.webp)
 
-## Quick start
+## Download for Mac
+
+Download the latest Apple Silicon macOS app from [GitHub Releases](https://github.com/gulkaran/nightswatch/releases/latest):
+
+- [Download nightswatch for Mac (Apple Silicon DMG)](https://github.com/gulkaran/nightswatch/releases/latest/download/Nightswatch-mac-arm64.dmg)
+
+Open the `.dmg`, drag **nightswatch.app** to **Applications**, and choose **Run locally** (or connect to a remote Nightswatch server).
+
+> **Note:** Until Apple Developer ID signing is enabled, macOS Gatekeeper blocks unsigned downloads from GitHub on first launch. Clear quarantine once after copying the app to Applications:
+>
+> ```bash
+> xattr -cr /Applications/nightswatch.app
+> ```
+
+Nightswatch bundles its own Node 24 runtime and automatically downloads Tectonic when needed. You only need Google Chrome (for automatic submissions) and at least one signed-in subscription CLI (`claude`, `codex`, or `agy`).
+
+## Run from source
 
 You need Node 24, `pnpm` 12.26.0, Tectonic, Google Chrome, and at least one signed-in CLI (`claude`, `codex`, or `agy`).
 

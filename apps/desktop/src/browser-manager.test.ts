@@ -13,12 +13,13 @@ function field(key: string, required: boolean): FormField {
 }
 
 describe("browser-manager pure helpers", () => {
-  it("strips Electron and Nightswatch tokens from User-Agent", () => {
-    const raw =
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Nightswatch/0.1.0 Chrome/140.0.0.0 Electron/45.7.0 Safari/537.36";
-    expect(chromeUserAgent(raw)).toBe(
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
-    );
+  it("strips Electron and nightswatch tokens from User-Agent", () => {
+    const expected =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+    for (const token of ["Nightswatch/0.1.0", "nightswatch/0.1.0"]) {
+      const raw = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) ${token} Chrome/140.0.0.0 Electron/45.7.0 Safari/537.36`;
+      expect(chromeUserAgent(raw)).toBe(expected);
+    }
   });
 
   it("clamps and rounds viewport bounds", () => {

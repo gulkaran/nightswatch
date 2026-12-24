@@ -1,5 +1,5 @@
 appId: com.nightswatch.desktop
-productName: Nightswatch
+productName: nightswatch
 directories:
   output: release
 files:
@@ -13,6 +13,8 @@ publish:
 mac:
   icon: build/icon.icns
   target: [dmg, zip]
+dmg:
+  artifactName: Nightswatch-${version}-${arch}.${ext}
 extraResources:
   - from: release/runtime
     to: runtime

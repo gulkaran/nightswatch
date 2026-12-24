@@ -51,7 +51,7 @@ function show(origin: string | null, error = false) {
     height: origin ? 840 : 480,
     minWidth: 440,
     minHeight: 360,
-    title: "Nightswatch",
+    title: "nightswatch",
     ...(origin && process.platform === "darwin"
       ? { titleBarStyle: "hidden" as const, trafficLightPosition: TRAFFIC_LIGHTS }
       : {}),
@@ -75,7 +75,7 @@ function show(origin: string | null, error = false) {
       ({ id, title, company }) => {
         if (!Notification.isSupported()) return;
         const notification = new Notification({
-          title: "Nightswatch",
+          title: "nightswatch",
           body: `Application to ${title} at ${company} is ready to submit`,
         });
         notification.once("click", () => {
