@@ -830,6 +830,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!deletedId && !deletedSource) {
       return c.json({ error: "Base resume not found" }, 404);
     }
+    clearOnboardingAgentRuns(db);
     return c.json(
       DeleteKnowledgeDocResponseSchema.parse({
         deleted: true,
