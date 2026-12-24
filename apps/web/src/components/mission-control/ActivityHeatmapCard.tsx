@@ -1,159 +1,159 @@
 import { cn } from "@/lib/cn";
+import { WEEKDAYS, addDays, daysEndingOn, formatDay, weekdayOf } from "@/lib/date-key";
 import { countOf } from "@/lib/plural";
-import type { MissionControlActivity } from "@nightswatch/shared";
+import type { MissionControlActivity, MissionControlMonthlyStats } from "@nightswatch/shared";
+import { useNavigate } from "@tanstack/react-router";
 import { CalendarDays } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { HERO_GRADIENT_TEXT_CLASS, StatCard, StatCardHeader, StatCardLink } from "./StatCard";
+import { useDayButtons } from "./useDayButtons";
 
-const WEEKS_TO_SHOW = 30;
+const number = new Intl.NumberFormat();
+
 const DAYS_PER_WEEK = 7;
+const WEEKS_TO_SHOW = 5;
 
-interface HeatmapCell {
-  dateKey: string;
-  label: string;
-  count: number;
-  level: 0 | 1 | 2 | 3 | 4;
-  isFuture: boolean;
-}
-
-function getIntensityLevel(count: number): 0 | 1 | 2 | 3 | 4 {
-  if (count <= 0) {
-    return 0;
-  }
-  if (count === 1) {
-    return 1;
-  }
-  if (count <= 3) {
-    return 2;
-  }
+function intensityClass(count: number): string {
+  if (count <= 0) return "bg-foreground/[0.06] dark:bg-white/[0.05]";
+  if (count === 1) return "bg-primary/30";
+  if (count <= 3) return "bg-primary/55";
   if (count <= 5) {
-    return 3;
+    return "bg-primary/80 dark:shadow-[0_0_10px_-2px_var(--primary)]";
   }
-  return 4;
+  return "bg-primary dark:shadow-[0_0_14px_-1px_var(--primary)]";
 }
 
-function getLevelClass(level: 0 | 1 | 2 | 3 | 4, isFuture: boolean): string {
-  if (isFuture) {
-    return "bg-foreground/[0.025] dark:bg-white/[0.02]";
-  }
-  switch (level) {
-    case 0:
-      return "bg-foreground/[0.06] dark:bg-white/[0.045]";
-    case 1:
-      return "bg-primary/30";
-    case 2:
-      return "bg-primary/55";
-    case 3:
-      return "bg-primary/80";
-    case 4:
-      return "bg-primary";
-  }
+function countSizeClass(formatted: string): string {
+  if (formatted.length <= 2) return "text-[clamp(3.75rem,44cqi,5.75rem)]";
+  if (formatted.length === 3) return "text-[clamp(3.25rem,36cqi,4.75rem)]";
+  return "text-[clamp(2.5rem,28cqi,3.75rem)]";
 }
 
-function formatUtcDateLabel(date: Date): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(date);
-}
-
-function formatMonthRange(startDate: Date, endDate: Date): string {
-  const formatter = new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    timeZone: "UTC",
-  });
-  return `${formatter.format(startDate)} – ${formatter.format(endDate)}`;
+function currentStreak(countByDay: ReadonlyMap<string, number>, today: string): number {
+  let day = countByDay.get(today) ? today : addDays(today, -1);
+  let streak = 0;
+  while (countByDay.get(day)) {
+    streak += 1;
+    day = addDays(day, -1);
+  }
+  return streak;
 }
 
 export function ActivityHeatmapCard({
   activity,
-  className,
+  thisMonth,
 }: {
   activity: MissionControlActivity;
-  className?: string;
+  thisMonth: MissionControlMonthlyStats;
 }) {
-  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const { today } = activity;
+  const { submitted } = thisMonth;
+  const submittedText = number.format(submitted);
 
-  const { cells, rangeLabel } = useMemo(() => {
-    const countByDate = new Map<string, number>();
-    for (const day of activity.days) {
-      countByDate.set(day.date, day.count);
-    }
-
-    const today = new Date(activity.today);
-    const todayDow = today.getUTCDay(); // 0 = Sun .. 6 = Sat
-    const endOfCurrentWeek = new Date(today);
-    endOfCurrentWeek.setUTCDate(today.getUTCDate() + (6 - todayDow));
-
-    const totalCells = WEEKS_TO_SHOW * DAYS_PER_WEEK;
-    const startUtc = new Date(endOfCurrentWeek);
-    startUtc.setUTCDate(endOfCurrentWeek.getUTCDate() - (totalCells - 1));
-
-    const built: HeatmapCell[] = [];
-    for (let i = 0; i < totalCells; i += 1) {
-      const cellDate = new Date(startUtc);
-      cellDate.setUTCDate(startUtc.getUTCDate() + i);
-      const dateKey = cellDate.toISOString().slice(0, 10);
-      const isFuture = cellDate.getTime() > today.getTime();
-      const count = isFuture ? 0 : (countByDate.get(dateKey) ?? 0);
-
-      built.push({
-        dateKey,
-        label: formatUtcDateLabel(cellDate),
-        count,
-        level: getIntensityLevel(count),
-        isFuture,
-      });
-    }
-
+  const { days, pastDays, countByDay, caption } = useMemo(() => {
+    const counts = new Map(activity.days.map((day) => [day.date, day.count]));
+    const endOfWeek = addDays(today, DAYS_PER_WEEK - 1 - weekdayOf(today));
+    const shown = daysEndingOn(endOfWeek, WEEKS_TO_SHOW * DAYS_PER_WEEK);
+    const streak = currentStreak(counts, today);
     return {
-      cells: built,
-      rangeLabel: formatMonthRange(startUtc, today),
+      days: shown,
+      pastDays: shown.filter((day) => day <= today),
+      countByDay: counts,
+      caption:
+        streak > 1 ? `${streak}d streak` : `${formatDay(shown[0] ?? today)} – ${formatDay(today)}`,
     };
-  }, [activity.days, activity.today]);
+  }, [activity.days, today]);
 
-  const hoveredCell = cells.find((cell) => cell.dateKey === hoveredDate);
+  const { groupRef, activeDay, dayButtonProps } = useDayButtons({
+    days: pastDays,
+    initialDay: today,
+    daysPerRow: DAYS_PER_WEEK,
+  });
 
   return (
-    <section
-      aria-label="Application activity"
-      className={cn("context-glass flex flex-col justify-between gap-3 rounded-2xl p-4", className)}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <CalendarDays className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
-          <span>Activity</span>
-        </div>
-        <span className="h-4 text-right text-2xs tabular-nums text-secondary-label">
-          {hoveredCell
-            ? hoveredCell.isFuture
-              ? hoveredCell.label
-              : `${countOf(hoveredCell.count, "application")} · ${hoveredCell.label}`
-            : rangeLabel}
-        </span>
-      </div>
-
-      <div
-        className="grid grid-flow-col grid-rows-7 gap-[3px]"
-        role="img"
-        aria-label={`Application submission activity over the last ${WEEKS_TO_SHOW} weeks: ${countOf(activity.totalSubmitted, "application")} sent`}
-        onMouseLeave={() => setHoveredDate(null)}
+    <StatCard aria-label="Application activity">
+      <StatCardLink
+        to="/submitted"
+        aria-label={`Activity: ${countOf(submitted, "application")} sent this month. View submitted applications`}
       >
-        {cells.map((cell) => (
+        <StatCardHeader
+          icon={CalendarDays}
+          title="Activity"
+          caption={caption}
+          readout={
+            activeDay &&
+            `${countOf(countByDay.get(activeDay) ?? 0, "application")} · ${formatDay(activeDay)}`
+          }
+        />
+      </StatCardLink>
+
+      <div className="@container flex flex-1 flex-col">
+        <div className="grid flex-1 grid-cols-1 items-center gap-4 @sm:grid-cols-[auto_1fr]">
+          {/* biome-ignore lint/a11y/useSemanticElements: a fieldset cannot lay its children out as a grid. */}
           <div
-            key={cell.dateKey}
-            onMouseEnter={() => setHoveredDate(cell.dateKey)}
-            title={
-              cell.isFuture ? cell.label : `${countOf(cell.count, "application")} on ${cell.label}`
-            }
-            className={cn(
-              "aspect-square w-full rounded-[2.5px] transition-[transform,filter] duration-100 ease-out",
-              !cell.isFuture && "hover:scale-110 hover:brightness-125",
-              getLevelClass(cell.level, cell.isFuture),
-            )}
-          />
-        ))}
+            role="group"
+            ref={groupRef}
+            aria-label={`Applications sent per day over the last ${WEEKS_TO_SHOW} weeks`}
+            className="relative z-10 mx-auto grid w-full max-w-[12.5rem] grid-cols-7 gap-1 @sm:w-[min(12.5rem,43cqi)]"
+          >
+            {WEEKDAYS.map(({ name, initial }) => (
+              <span
+                key={name}
+                aria-hidden="true"
+                className="text-center text-3xs font-medium text-secondary-label"
+              >
+                {initial}
+              </span>
+            ))}
+            {days.map((day) => {
+              if (day > today) {
+                return (
+                  <span
+                    key={day}
+                    aria-hidden="true"
+                    className="aspect-square rounded-[5px] bg-foreground/[0.025] dark:bg-white/[0.02]"
+                  />
+                );
+              }
+              const count = countByDay.get(day) ?? 0;
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  aria-label={`View ${count > 0 ? countOf(count, "application") : "applications"} submitted on ${formatDay(day)}`}
+                  aria-current={day === today ? "date" : undefined}
+                  onClick={() => void navigate({ to: "/submitted", search: { date: day } })}
+                  className={cn(
+                    "aspect-square cursor-pointer rounded-[5px] hover:ring-2 hover:ring-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70 motion-safe:transition-transform motion-safe:duration-100 motion-safe:ease-out motion-safe:hover:scale-110",
+                    intensityClass(count),
+                    day === today && "ring-1 ring-foreground/40",
+                  )}
+                  {...dayButtonProps(day)}
+                />
+              );
+            })}
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="@container flex flex-col items-center justify-center gap-1.5 text-center"
+          >
+            <span
+              className={cn(
+                countSizeClass(submittedText),
+                HERO_GRADIENT_TEXT_CLASS,
+                "tracking-[-0.04em]",
+              )}
+            >
+              {submittedText}
+            </span>
+            <span className="text-[13px] font-medium text-muted-foreground">
+              {submitted === 1 ? "application sent" : "applications sent"}
+            </span>
+          </div>
+        </div>
       </div>
-    </section>
+    </StatCard>
   );
 }

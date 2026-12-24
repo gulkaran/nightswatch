@@ -63,7 +63,10 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - **Providers** lists the providers, then **Model routing**: one row per stage with its model picker. Clicking a row expands that stage's system prompt in the Markdown editor, and a **Custom prompt** tag marks stages whose prompt differs from the default.
 - **Job boards** shows the first 5 matching boards in a bordered list, and **Show more** adds 20 at a time. The current rows stay on screen, dimmed, while a new search or page loads.
 - At `/agents/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
-- `/submitted` lists every submitted application, newest update first. Each row links to its application.
+- `/submitted` lists every submitted application, most recently submitted first. Each row links to its application.
+  - It shares the search, **Filters**, chips, and **Sort by** controls with Recent Findings and adds a **Status** filter. Sort by date submitted or score.
+  - **Date** picks one calendar day in the time zone from **Settings > General**, through **Today**, **Yesterday**, or a month grid that dots days with submissions. The day lives in the URL as `?date=YYYY-MM-DD`, and an invalid date is ignored. Leaving the page resets the other filters.
+  - While filtered, the heading badge reads `filtered / total`. When nothing matches, show **Clear filters**.
 
 ### Needs Your Input reasons
 
@@ -84,12 +87,23 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 Mission Control renders at `/` on app launch and whenever you click **Nightswatch** in the breadcrumb. Recent Findings keeps the search query, filters, and sort order while you navigate between pages. Clearing filters, reloading the app, or ending the signed-in session resets them.
 
 - Place the **Paste job URL** input in the top bar, with **Scan now**, **Pause** or **Resume**, and **Paste Job URL** buttons inside it.
-- Use the time zone in **Settings > General** for the **Activity** heatmap and monthly totals. Start each day at local midnight and leave future cells empty.
+- Show three stat cards of equal height below the top bar. On wide screens they share one row, with **Activity** taking half and the other two compact and roughly square. On medium screens **Activity** spans the row above the other two, and on narrow screens they stack. Each pairs a headline with a chart, and the whole card is a link marked by an arrow at its top right.
+
+| Card | Headline | Chart | Opens |
+| --- | --- | --- | --- |
+| **Activity** | Applications sent this month, on the right | Five calendar weeks on the left, Sunday first, shaded by applications sent. The header shows the current streak, or the date range | `/submitted` |
+| **Responses** | Active applications, in the center of the ring | Ring split by funnel stage | `/gmail`, or `/submitted` until Gmail is connected |
+| **Usage** | Tokens, runs, and estimated cost this month | One line per provider over the last 30 days, in the Usage page's colors, above each provider's logo and token count | `/agents/usage` |
+
+- The **Activity** count uses the gradient text treatment in `HERO_GRADIENT_TEXT_CLASS`.
+- Clicking a day in **Activity** opens `/submitted?date=YYYY-MM-DD`. Arrow keys move between days, and Tab leaves the chart. Hovering or focusing a day shows its count in the card header. Hovering a tick in **Responses** shows that stage's count in the ring, and hovering **Usage** shows a day's tokens in the header.
+- Use the time zone in **Settings > General** for the daily charts and monthly totals. Start each day at local midnight. Future days in **Activity** are dimmed and cannot be clicked.
 - Display **Since You Last Visited** directly below the controls with compact counters for `submitted`, `needsInput`, and `matched`.
 - Use equal vertical gaps below the cards and between **Needs Your Action**, **Working**, and **Recent Findings**.
 - **Needs Your Action** and **Working** start open. Hide **Working** when it is empty. Each heading shows a count and a right-aligned chevron. Animate the chevron and list height when the user toggles the heading. Omit the empty action message.
 - A **Working** row shows its Prepare or Submit Runner progress, such as `Queued to prepare`, `Prepare failed`, `Queued to submit`, or `Submitting`. The whole row links to the application, and its arrow moves up and right on hover or keyboard focus. Respect reduced motion for both animations.
 - **Recent Findings** stays open. Place **Sort by** beside **Filters**. Let users choose time posted or match score and reverse the order with the adjacent sort icon. Pair a clock with time posted and a star with score. Default to newest first, with higher scores first for ties. Show a removable chip for any other order. Removing it restores newest first and leaves the search and filters intact.
+- **Filters** opens straight to its attributes: company, location, work mode, salary, match score, and date. Only the company and location lists have a search. **Date** offers the last 24 hours, 3, 7, 14, or 30 days. Each active filter shows a chip that reopens its options when clicked and has its own remove button.
 - Scores of 75 and up use the matched tone, 55 and up the info tone, and the rest the secondary tone. Hovering the badge shows the points from skills, relevance, title, and freshness.
 - Clicking any row opens `/apps/$id`. A finding with no application yet gets one when you click it.
 - Hovering or focusing a finding row reveals a **Dismiss** button at its right, and a company row reveals **Dismiss company** in the same column. Findings with a submitted application have none. A dismissal removes its rows at once and shows a toast at the bottom center with **Undo** for 8 seconds.

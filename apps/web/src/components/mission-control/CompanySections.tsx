@@ -2,19 +2,20 @@ import { JobMetadata } from "@/components/JobMetadata";
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import {
   ActiveFilterChips,
-  FindingsFilterButton,
-  FindingsSortControls,
+  NoMatchingRoles,
+  RoleFilterToolbar,
 } from "@/components/mission-control/FindingsFilterBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { describeApplicationStatus } from "@/lib/application-status";
+import { APPLICATION_STATUS_LABELS, describeApplicationStatus } from "@/lib/application-status";
 import { cn } from "@/lib/cn";
 import {
   EMPTY_FINDINGS_FILTER,
-  extractFilterFacets,
-  filterFindings,
+  extractRoleFacets,
+  filterRoles,
   hasAnyActiveFilter,
-  sortFindings,
+  sortRoles,
+  toFilterableFinding,
 } from "@/lib/findings-filter";
 import { useSubmitApplication } from "@/lib/submit";
 import { formatLocationPill, formatRelativeTime } from "@nightswatch/shared";
@@ -26,22 +27,9 @@ import {
   nextApplicationAction,
 } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, Loader2, Search, Send, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Loader2, Send, X } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { useFindingsFilter } from "./FindingsFilterContext";
-
-const STATUS_LABELS: Record<ApplicationStatus, string> = {
-  working: "Working",
-  needs_input: "Needs Input",
-  submitted: "Submitted",
-  screening: "Screening",
-  interviewing: "Interviewing",
-  post_interview: "Post-Interview",
-  offer: "Offer",
-  filtered: "Filtered",
-  rejected: "Rejected",
-  withdrawn: "Withdrawn",
-};
 
 const STATUS_VARIANTS: Record<
   ApplicationStatus,
@@ -149,11 +137,14 @@ type ApplicationSectionProps = { items: readonly ApplicationSummary[] } & (
   | { kind: "working"; onDismiss?: never }
 );
 
-/** Collapsible Mission Control section around an {@link ApplicationList}. */
 export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectionProps) {
   const needsAction = kind === "needsInput";
   const [open, setOpen] = useState(true);
   const contentId = useId();
+  const newestFirst = useMemo(
+    () => [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [items],
+  );
 
   return (
     <section>
@@ -189,7 +180,7 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
       >
         <div className="overflow-hidden">
           <ApplicationList
-            items={items}
+            items={newestFirst}
             needsAction={needsAction}
             onDismiss={onDismiss}
             className="mt-2.5"
@@ -200,10 +191,6 @@ export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectio
   );
 }
 
-/**
- * Application rows, newest update first. Each row links to its application. Rows that need
- * action reveal their next step on hover; the rest show an arrow.
- */
 export function ApplicationList({
   items,
   needsAction = false,
@@ -213,22 +200,13 @@ export function ApplicationList({
 }: {
   items: readonly ApplicationSummary[];
   needsAction?: boolean;
-  /**
-   * On the Submitted page every row was submitted, so rows show only the company and badge a
-   * status only once it moves past submitted.
-   */
   submitted?: boolean;
   onDismiss?: (item: ApplicationSummary) => void;
   className?: string;
 }) {
-  const sortedItems = useMemo(
-    () => [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [items],
-  );
-
   return (
     <ul className={cn("space-y-0.5 empty:hidden", className)}>
-      {sortedItems.map((item) => {
+      {items.map((item) => {
         const showSubmit = needsAction && nextApplicationAction(item) === "submit";
         return (
           <li key={item.id} className={GHOST_ROW_CLASS}>
@@ -254,7 +232,8 @@ export function ApplicationList({
                       <>
                         <span className="mx-1.5 opacity-50">·</span>
                         <span>
-                          {describeApplicationStatus(item)?.text ?? STATUS_LABELS[item.status]}
+                          {describeApplicationStatus(item)?.text ??
+                            APPLICATION_STATUS_LABELS[item.status]}
                         </span>
                       </>
                     )}
@@ -269,11 +248,13 @@ export function ApplicationList({
                 )}
               >
                 {submitted && item.status === "submitted" ? null : (
-                  <Badge variant={STATUS_VARIANTS[item.status]}>{STATUS_LABELS[item.status]}</Badge>
+                  <Badge variant={STATUS_VARIANTS[item.status]}>
+                    {APPLICATION_STATUS_LABELS[item.status]}
+                  </Badge>
                 )}
                 <ScoreBadge score={item.matchScore} />
                 <span className="hidden min-w-10 shrink-0 whitespace-nowrap text-right tabular-nums text-xs text-secondary-label sm:inline">
-                  {formatRelativeTime(item.updatedAt)}
+                  {formatRelativeTime((submitted && item.submittedAt) || item.updatedAt)}
                 </span>
                 {!needsAction && (
                   <ArrowUpRight
@@ -350,10 +331,17 @@ export function RecentFindingsSection({
   const [pagination, setPagination] = useState({ filter, count: FINDINGS_PAGE_SIZE });
   const visibleCount = pagination.filter === filter ? pagination.count : FINDINGS_PAGE_SIZE;
 
-  const facets = useMemo(() => extractFilterFacets(findings), [findings]);
+  const { roles, nowMs } = useMemo(
+    () => ({ roles: findings.map(toFilterableFinding), nowMs: Date.now() }),
+    [findings],
+  );
+  const facets = useMemo(
+    () => extractRoleFacets(roles, { mode: "relative", nowMs }),
+    [roles, nowMs],
+  );
   const sortedFindings = useMemo(
-    () => sortFindings(filterFindings(findings, filter), filter.sort),
-    [findings, filter],
+    () => sortRoles(filterRoles(roles, filter, nowMs), filter.sort),
+    [roles, filter, nowMs],
   );
   const visibleFindings = useMemo(
     () => sortedFindings.slice(0, visibleCount),
@@ -377,36 +365,13 @@ export function RecentFindingsSection({
         </div>
 
         {findings.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex items-center">
-              <Search
-                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-icon-muted"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={filter.query}
-                onChange={(event) => setFilter({ ...filter, query: event.target.value })}
-                placeholder="Search roles..."
-                aria-label="Search recent findings"
-                className="h-8 w-44 rounded-lg border border-border/80 bg-transparent py-1 pr-7 pl-8 text-xs text-foreground placeholder:text-placeholder transition-colors focus:border-ring focus:outline-none sm:w-52"
-              />
-              {filter.query.length > 0 ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setFilter({ ...filter, query: "" })}
-                  className="absolute right-1.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-icon-muted hover:text-foreground"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-2">
-              <FindingsFilterButton facets={facets} filter={filter} onChange={setFilter} />
-              <FindingsSortControls filter={filter} onChange={setFilter} />
-            </div>
-          </div>
+          <RoleFilterToolbar
+            facets={facets}
+            filter={filter}
+            onChange={setFilter}
+            searchLabel="Search recent findings"
+            searchPlaceholder="Search roles..."
+          />
         ) : null}
       </div>
 
@@ -422,12 +387,7 @@ export function RecentFindingsSection({
           No open postings have passed your filters yet.
         </p>
       ) : sortedFindings.length === 0 ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-4 py-4 text-[13px] text-muted-foreground">
-          <span>No roles match your current filters.</span>
-          <Button variant="ghost" size="sm" onClick={clearFilters}>
-            Clear filters
-          </Button>
-        </div>
+        <NoMatchingRoles noun="roles" onClear={clearFilters} />
       ) : (
         <>
           <ul className="space-y-0.5">

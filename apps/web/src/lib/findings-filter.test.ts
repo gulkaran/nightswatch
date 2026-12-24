@@ -1,17 +1,29 @@
+import { makeApplication } from "@/test/mission-control";
 import type { Finding } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_FINDINGS_FILTER,
+  EMPTY_SUBMITTED_FILTER,
+  type FilterableFinding,
+  type RelativeDateWindow,
+  type RoleFilterState,
+  clearAttribute,
   countActiveFilters,
-  extractFilterFacets,
-  filterFindings,
+  extractRoleFacets,
+  filterRoles,
+  hasAnyActiveFilter,
   normalizeWorkMode,
   parseSalaryBounds,
-  sortFindings,
+  sortRoles,
+  toFilterableApplication,
+  toFilterableFinding,
 } from "./findings-filter";
 
-function makeFinding(overrides: Partial<Finding> = {}): Finding {
-  return {
+const NOW_MS = Date.parse("2026-12-24T18:00:00.000Z");
+const RELATIVE = { mode: "relative", nowMs: NOW_MS } as const;
+
+function makeFinding(overrides: Partial<Finding> = {}): FilterableFinding {
+  return toFilterableFinding({
     postingId: "posting-1",
     applicationId: null,
     applicationStatus: null,
@@ -32,7 +44,7 @@ function makeFinding(overrides: Partial<Finding> = {}): Finding {
       missingSkills: [],
     },
     ...overrides,
-  };
+  });
 }
 
 describe("parseSalaryBounds", () => {
@@ -71,8 +83,8 @@ describe("normalizeWorkMode", () => {
   });
 });
 
-describe("filterFindings and extractFilterFacets", () => {
-  const sample: Finding[] = [
+describe("filterRoles and extractRoleFacets on findings", () => {
+  const sample = [
     makeFinding({
       postingId: "apple-1",
       company: "Apple",
@@ -132,48 +144,44 @@ describe("filterFindings and extractFilterFacets", () => {
   ];
 
   it("filters by company, location, workMode, salary, score, and text query", () => {
-    expect(filterFindings(sample, EMPTY_FINDINGS_FILTER)).toHaveLength(4);
+    expect(filterRoles(sample, EMPTY_FINDINGS_FILTER)).toHaveLength(4);
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, companies: ["Apple"] }).map(
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, companies: ["Apple"] }).map(
         (f) => f.postingId,
       ),
     ).toEqual(["apple-1", "apple-2"]);
 
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, locations: ["New York, NY"] }).map(
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, locations: ["New York, NY"] }).map(
         (f) => f.postingId,
       ),
     ).toEqual(["notion-1"]);
 
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, workModes: ["Remote"] }).map(
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, workModes: ["Remote"] }).map(
         (f) => f.postingId,
       ),
     ).toEqual(["supabase-1"]);
 
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, salary: "250k" }).map((f) => f.postingId),
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, salary: "250k" }).map((f) => f.postingId),
     ).toEqual(["apple-1"]);
 
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, salary: "listed" }).map(
-        (f) => f.postingId,
-      ),
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, salary: "listed" }).map((f) => f.postingId),
     ).toEqual(["apple-1", "apple-2", "supabase-1"]);
 
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, minScore: "80" }).map((f) => f.postingId),
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, minScore: "80" }).map((f) => f.postingId),
     ).toEqual(["apple-1", "supabase-1"]);
 
     expect(
-      filterFindings(sample, { ...EMPTY_FINDINGS_FILTER, query: "cloudos" }).map(
-        (f) => f.postingId,
-      ),
+      filterRoles(sample, { ...EMPTY_FINDINGS_FILTER, query: "cloudos" }).map((f) => f.postingId),
     ).toEqual(["apple-1"]);
   });
 
   it("consolidates country and city location variants and splits multi-location postings", () => {
-    const canadaFindings: Finding[] = [
+    const canadaFindings = [
       makeFinding({ postingId: "c1", location: "Vancouver, BC, Canada" }),
       makeFinding({ postingId: "c2", location: "Canada" }),
       makeFinding({ postingId: "c3", location: "Burnaby, BC, Canada" }),
@@ -190,7 +198,7 @@ describe("filterFindings and extractFilterFacets", () => {
       makeFinding({ postingId: "u2", location: "SF" }),
     ];
 
-    const facets = extractFilterFacets(canadaFindings);
+    const facets = extractRoleFacets(canadaFindings, RELATIVE);
     const byLabel = new Map(facets.locations.map((f) => [f.label, f]));
 
     expect(byLabel.get("Canada")).toMatchObject({ count: 9, kind: "country" });
@@ -204,20 +212,20 @@ describe("filterFindings and extractFilterFacets", () => {
     expect(facets.locations.some((f) => f.label.includes(";"))).toBe(false);
 
     expect(
-      filterFindings(canadaFindings, { ...EMPTY_FINDINGS_FILTER, locations: ["Canada"] }).map(
+      filterRoles(canadaFindings, { ...EMPTY_FINDINGS_FILTER, locations: ["Canada"] }).map(
         (f) => f.postingId,
       ),
     ).toEqual(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"]);
 
     expect(
-      filterFindings(canadaFindings, {
+      filterRoles(canadaFindings, {
         ...EMPTY_FINDINGS_FILTER,
         locations: ["Toronto, ON, Canada"],
       }).map((f) => f.postingId),
     ).toEqual(["c5", "c6", "c7", "c8"]);
 
     expect(
-      filterFindings(canadaFindings, {
+      filterRoles(canadaFindings, {
         ...EMPTY_FINDINGS_FILTER,
         locations: ["United States"],
       }).map((f) => f.postingId),
@@ -225,7 +233,7 @@ describe("filterFindings and extractFilterFacets", () => {
   });
 
   it("handles street addresses ending in CA and country-prefixed field regions cleanly", () => {
-    const edgeFindings: Finding[] = [
+    const edgeFindings = [
       makeFinding({ postingId: "sd", location: "7540 Metropolitan Dr, San Diego, CA" }),
       makeFinding({
         postingId: "field",
@@ -234,7 +242,7 @@ describe("filterFindings and extractFilterFacets", () => {
       }),
     ];
 
-    const facets = extractFilterFacets(edgeFindings);
+    const facets = extractRoleFacets(edgeFindings, RELATIVE);
     const labels = facets.locations.map((f) => f.label);
 
     expect(labels).toContain("San Diego, CA, United States");
@@ -245,14 +253,14 @@ describe("filterFindings and extractFilterFacets", () => {
       false,
     );
     expect(
-      filterFindings(edgeFindings, { ...EMPTY_FINDINGS_FILTER, locations: ["Canada"] }).map(
+      filterRoles(edgeFindings, { ...EMPTY_FINDINGS_FILTER, locations: ["Canada"] }).map(
         (f) => f.postingId,
       ),
     ).toEqual(["field"]);
   });
 
   it("extracts facet counts and counts active filters", () => {
-    const facets = extractFilterFacets(sample);
+    const facets = extractRoleFacets(sample, RELATIVE);
     expect(facets.companies.map((c) => [c.value, c.count])).toEqual([
       ["Apple", 2],
       ["Notion", 1],
@@ -273,15 +281,15 @@ describe("filterFindings and extractFilterFacets", () => {
   });
 });
 
-describe("sortFindings", () => {
+describe("sortRoles", () => {
   const older = makeFinding({ postingId: "older" });
   const higher = makeFinding({ postingId: "higher", match: { ...older.match, score: 95 } });
   const newer = makeFinding({ postingId: "newer", publishedAt: null });
   const findings = [older, higher, newer];
 
   it("defaults to newest first, using discovery time for undated roles and score for ties", () => {
-    expect(sortFindings(findings, EMPTY_FINDINGS_FILTER.sort)).toEqual([newer, higher, older]);
-    expect(sortFindings(findings, { field: "posted", direction: "asc" })).toEqual([
+    expect(sortRoles(findings, EMPTY_FINDINGS_FILTER.sort)).toEqual([newer, higher, older]);
+    expect(sortRoles(findings, { field: "date", direction: "asc" })).toEqual([
       higher,
       older,
       newer,
@@ -289,12 +297,12 @@ describe("sortFindings", () => {
   });
 
   it("keeps newer roles first for tied scores in both directions", () => {
-    expect(sortFindings(findings, { field: "score", direction: "desc" })).toEqual([
+    expect(sortRoles(findings, { field: "score", direction: "desc" })).toEqual([
       higher,
       newer,
       older,
     ]);
-    expect(sortFindings(findings, { field: "score", direction: "asc" })).toEqual([
+    expect(sortRoles(findings, { field: "score", direction: "asc" })).toEqual([
       newer,
       older,
       higher,
@@ -302,5 +310,154 @@ describe("sortFindings", () => {
     expect(
       countActiveFilters({ ...EMPTY_FINDINGS_FILTER, sort: { field: "score", direction: "asc" } }),
     ).toBe(0);
+  });
+});
+
+describe("relative Date filter", () => {
+  const HOUR = 3_600_000;
+  const aged = (postingId: string, hours: number) =>
+    makeFinding({ postingId, publishedAt: new Date(NOW_MS - hours * HOUR).toISOString() });
+  const findings = [
+    aged("1h", 1),
+    aged("24h", 24),
+    aged("2d", 48),
+    aged("6d", 6 * 24),
+    aged("10d", 10 * 24),
+    aged("29d", 29 * 24),
+    aged("31d", 31 * 24),
+  ];
+  const within = (dateWindow: RelativeDateWindow) =>
+    filterRoles(
+      findings,
+      { ...EMPTY_FINDINGS_FILTER, date: { mode: "relative", dateWindow } },
+      NOW_MS,
+    ).map((finding) => finding.postingId);
+
+  it("keeps findings no older than each window, counting its edge", () => {
+    expect(within("24h")).toEqual(["1h", "24h"]);
+    expect(within("3d")).toEqual(["1h", "24h", "2d"]);
+    expect(within("7d")).toEqual(["1h", "24h", "2d", "6d"]);
+    expect(within("14d")).toEqual(["1h", "24h", "2d", "6d", "10d"]);
+    expect(within("30d")).toEqual(["1h", "24h", "2d", "6d", "10d", "29d"]);
+  });
+
+  it("falls back to discovery time when the board reports no publish time", () => {
+    const undated = makeFinding({
+      postingId: "undated",
+      publishedAt: null,
+      discoveredAt: new Date(NOW_MS - HOUR).toISOString(),
+    });
+    const filter: RoleFilterState = {
+      ...EMPTY_FINDINGS_FILTER,
+      date: { mode: "relative", dateWindow: "24h" },
+    };
+    expect(filterRoles([undated], filter, NOW_MS)).toHaveLength(1);
+  });
+
+  it("counts each window and offers no statuses for findings", () => {
+    const facets = extractRoleFacets(findings, RELATIVE);
+    expect(facets.date).toMatchObject({
+      mode: "relative",
+      windows: [
+        { value: "24h", label: "Last 24 hours", count: 2 },
+        { value: "3d", label: "Last 3 days", count: 3 },
+        { value: "7d", label: "Last 7 days", count: 4 },
+        { value: "14d", label: "Last 14 days", count: 5 },
+        { value: "30d", label: "Last 30 days", count: 6 },
+      ],
+    });
+    expect(facets.statuses).toEqual([]);
+  });
+});
+
+describe("submitted applications", () => {
+  const applications = [
+    makeApplication({
+      id: "late-23",
+      company: "Notion",
+      submittedAt: "2026-12-24T03:30:00.000Z",
+      status: "interviewing",
+      matchScore: 60,
+    }),
+    makeApplication({
+      id: "early-24",
+      company: "Apple",
+      submittedAt: "2026-12-24T05:30:00.000Z",
+      status: "submitted",
+      matchScore: 90,
+    }),
+    makeApplication({
+      id: "undated",
+      company: "Linear",
+      submittedAt: null,
+      updatedAt: "2026-12-22T15:00:00.000Z",
+      status: "rejected",
+      matchScore: 75,
+    }),
+  ];
+  const inZone = (timezone: string) =>
+    applications.map((application) => toFilterableApplication(application, timezone));
+  const toronto = inZone("America/Toronto");
+  const ids = (filter: Partial<RoleFilterState>, roles = toronto) =>
+    filterRoles(roles, { ...EMPTY_SUBMITTED_FILTER, ...filter }).map((role) => role.id);
+  const onDay = (submittedDate: string): Partial<RoleFilterState> => ({
+    date: { mode: "calendar", submittedDate },
+  });
+
+  it("matches the calendar day in the activity time zone", () => {
+    expect(ids(onDay("2026-12-23"))).toEqual(["late-23"]);
+    expect(ids(onDay("2026-12-24"))).toEqual(["early-24"]);
+    expect(ids(onDay("2026-12-24"), inZone("UTC"))).toEqual(["late-23", "early-24"]);
+    expect(ids(onDay("2026-12-22"))).toEqual(["undated"]);
+    expect(ids(onDay("2026-12-21"))).toEqual([]);
+  });
+
+  it("filters by status, company and score together", () => {
+    expect(ids({ statuses: ["interviewing", "rejected"] })).toEqual(["late-23", "undated"]);
+    expect(ids({ statuses: ["interviewing", "rejected"], minScore: "70" })).toEqual(["undated"]);
+    expect(ids({ companies: ["Apple"], statuses: ["rejected"] })).toEqual([]);
+  });
+
+  it("sorts by submission date or score in either direction", () => {
+    const order = (sort: RoleFilterState["sort"]) => sortRoles(toronto, sort).map((r) => r.id);
+    expect(order({ field: "date", direction: "desc" })).toEqual(["early-24", "late-23", "undated"]);
+    expect(order({ field: "date", direction: "asc" })).toEqual(["undated", "late-23", "early-24"]);
+    expect(order({ field: "score", direction: "desc" })).toEqual([
+      "early-24",
+      "undated",
+      "late-23",
+    ]);
+    expect(order({ field: "score", direction: "asc" })).toEqual(["late-23", "undated", "early-24"]);
+  });
+
+  it("counts submissions per day and only the statuses present, in funnel order", () => {
+    const facets = extractRoleFacets(toronto, { mode: "calendar", today: "2026-12-24" });
+    expect(facets.date).toEqual({
+      mode: "calendar",
+      today: "2026-12-24",
+      countByDay: new Map([
+        ["2026-12-23", 1],
+        ["2026-12-24", 1],
+        ["2026-12-22", 1],
+      ]),
+    });
+    expect(facets.statuses.map(({ label, count }) => [label, count])).toEqual([
+      ["Submitted", 1],
+      ["Interviewing", 1],
+      ["Rejected", 1],
+    ]);
+  });
+
+  it("counts Date and Status as active filters and clears each on its own", () => {
+    const filter: RoleFilterState = {
+      ...EMPTY_SUBMITTED_FILTER,
+      ...onDay("2026-12-24"),
+      statuses: ["offer", "rejected"],
+    };
+    expect(countActiveFilters(filter)).toBe(2);
+    const undated = clearAttribute(filter, "date");
+    expect(undated.date).toEqual({ mode: "calendar", submittedDate: null });
+    expect(undated.statuses).toEqual(["offer", "rejected"]);
+    expect(hasAnyActiveFilter(clearAttribute(undated, "status"))).toBe(false);
   });
 });

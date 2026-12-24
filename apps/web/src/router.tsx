@@ -1,6 +1,7 @@
 import { AppShell } from "@/components/AppShell";
 import { parseEvaluationsSearch } from "@/components/evals/eval-meta";
 import { SETTINGS_PAGE_PATHS, type SettingsPageId } from "@/components/settings/settingsPages";
+import { isDateKey } from "@/lib/date-key";
 import { MissionControlPage } from "@/routes/MissionControlPage";
 import {
   createRootRoute,
@@ -52,6 +53,10 @@ const evaluationsRoute = createRoute({
 const submittedRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/submitted",
+  // The router merges this over the raw search, so a rejected date must be overwritten, not omitted.
+  validateSearch: (search: Record<string, unknown>): { date?: string } => ({
+    date: isDateKey(search.date) ? search.date : undefined,
+  }),
   component: lazyRouteComponent(() => import("@/routes/SubmittedPage"), "SubmittedPage"),
 });
 

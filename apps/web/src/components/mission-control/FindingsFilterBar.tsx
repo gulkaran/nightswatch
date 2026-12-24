@@ -1,31 +1,38 @@
 import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { APPLICATION_STATUS_LABELS } from "@/lib/application-status";
 import { cn } from "@/lib/cn";
+import { formatDay } from "@/lib/date-key";
 import {
-  EMPTY_FINDINGS_FILTER,
+  DEFAULT_ROLE_SORT,
+  type DateFilter,
+  FILTER_ATTRIBUTES,
   type FilterAttributeKey,
-  type FindingsFacets,
-  type FindingsFilterState,
-  type FindingsSort,
+  RELATIVE_DATE_OPTIONS,
+  type RoleFacets,
+  type RoleFilterState,
+  type RoleSort,
   SALARY_FILTER_OPTIONS,
   SCORE_FILTER_OPTIONS,
-  type SalaryFilterOption,
-  type ScoreFilterOption,
-  type WorkMode,
+  clearAttribute,
   countActiveFilters,
+  countSelected,
 } from "@/lib/findings-filter";
 import {
   ArrowDownWideNarrow,
   ArrowLeft,
   ArrowUpNarrowWide,
   Building2,
+  Calendar,
   Check,
   ChevronRight,
+  CircleDot,
   Clock,
   DollarSign,
   Laptop,
   ListFilter,
+  type LucideIcon,
   MapPin,
   Search,
   Star,
@@ -33,74 +40,25 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { CalendarDayPicker } from "./CalendarDayPicker";
 
-interface AttributeSpec {
-  key: FilterAttributeKey;
-  label: string;
-  icon: typeof Building2;
-  searchable: boolean;
-  searchPlaceholder: string;
-}
+const ATTRIBUTE_SPECS: Record<
+  FilterAttributeKey,
+  { label: string; icon: LucideIcon; searchPlaceholder?: string }
+> = {
+  company: { label: "Company", icon: Building2, searchPlaceholder: "Search company..." },
+  location: { label: "Location", icon: MapPin, searchPlaceholder: "Search location..." },
+  workMode: { label: "Work mode", icon: Laptop },
+  salary: { label: "Salary", icon: DollarSign },
+  minScore: { label: "Match score", icon: Star },
+  date: { label: "Date", icon: Calendar },
+  status: { label: "Status", icon: CircleDot },
+};
 
-const ATTRIBUTE_SPECS: readonly AttributeSpec[] = [
-  {
-    key: "company",
-    label: "Company",
-    icon: Building2,
-    searchable: true,
-    searchPlaceholder: "Search company...",
-  },
-  {
-    key: "location",
-    label: "Location",
-    icon: MapPin,
-    searchable: true,
-    searchPlaceholder: "Search location...",
-  },
-  {
-    key: "workMode",
-    label: "Work mode",
-    icon: Laptop,
-    searchable: false,
-    searchPlaceholder: "",
-  },
-  {
-    key: "salary",
-    label: "Salary",
-    icon: DollarSign,
-    searchable: false,
-    searchPlaceholder: "",
-  },
-  {
-    key: "minScore",
-    label: "Match score",
-    icon: Star,
-    searchable: false,
-    searchPlaceholder: "",
-  },
-];
-
-function getAttributeSpec(key: FilterAttributeKey): AttributeSpec {
-  const spec = ATTRIBUTE_SPECS.find((item) => item.key === key);
-  if (!spec) {
-    throw new Error(`Unknown filter attribute: ${key}`);
-  }
-  return spec;
-}
-
-function getSelectedCount(filter: FindingsFilterState, key: FilterAttributeKey): number {
-  switch (key) {
-    case "company":
-      return filter.companies.length;
-    case "location":
-      return filter.locations.length;
-    case "workMode":
-      return filter.workModes.length;
-    case "salary":
-      return filter.salary ? 1 : 0;
-    case "minScore":
-      return filter.minScore ? 1 : 0;
-  }
+interface RoleFilterProps {
+  facets: RoleFacets;
+  filter: RoleFilterState;
+  onChange: (next: RoleFilterState) => void;
 }
 
 function toggleInList<T>(list: readonly T[], value: T): T[] {
@@ -224,23 +182,197 @@ function FloatingPopover({
   );
 }
 
-function AttributeValuePicker({
+function FilterOption({
+  type,
+  checked,
+  count,
+  onSelect,
+  children,
+}: {
+  type: "checkbox" | "radio";
+  checked: boolean;
+  count: number;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role={type === "checkbox" ? "menuitemcheckbox" : "menuitemradio"}
+      aria-checked={checked}
+      onClick={onSelect}
+      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <CheckboxIndicator checked={checked} />
+        {children}
+      </span>
+      <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">{count}</span>
+    </button>
+  );
+}
+
+function NoOptions({ children }: { children: ReactNode }) {
+  return <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">{children}</div>;
+}
+
+function AttributeOptions({
   attribute,
+  query,
   facets,
   filter,
   onChange,
-  showSearch = true,
-}: {
-  attribute: FilterAttributeKey;
-  facets: FindingsFacets;
-  filter: FindingsFilterState;
-  onChange: (next: FindingsFilterState) => void;
-  showSearch?: boolean;
-}) {
-  const spec = getAttributeSpec(attribute);
+}: RoleFilterProps & { attribute: FilterAttributeKey; query: string }) {
+  switch (attribute) {
+    case "company": {
+      const visible = facets.companies.filter((item) => item.value.toLowerCase().includes(query));
+      if (visible.length === 0) return <NoOptions>No matching companies</NoOptions>;
+      return visible.map((item) => (
+        <FilterOption
+          key={item.value}
+          type="checkbox"
+          checked={filter.companies.includes(item.value)}
+          count={item.count}
+          onSelect={() =>
+            onChange({ ...filter, companies: toggleInList(filter.companies, item.value) })
+          }
+        >
+          <CompanyAvatar
+            company={item.value}
+            logoUrl={item.logoUrl}
+            className="h-4 w-4 rounded text-[9px]"
+          />
+          <span className="truncate">{item.value}</span>
+        </FilterOption>
+      ));
+    }
+    case "location": {
+      const visible = facets.locations.filter(
+        (item) => item.label.toLowerCase().includes(query) || item.searchText.includes(query),
+      );
+      if (visible.length === 0) return <NoOptions>No matching locations</NoOptions>;
+      return visible.map((item) => (
+        <FilterOption
+          key={item.value}
+          type="checkbox"
+          checked={filter.locations.includes(item.value)}
+          count={item.count}
+          onSelect={() =>
+            onChange({ ...filter, locations: toggleInList(filter.locations, item.value) })
+          }
+        >
+          <span className="truncate">{item.label}</span>
+          {item.kind === "country" ? (
+            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+              Country
+            </span>
+          ) : null}
+        </FilterOption>
+      ));
+    }
+    case "workMode":
+      if (facets.workModes.length === 0) return <NoOptions>No work modes available</NoOptions>;
+      return facets.workModes.map((item) => (
+        <FilterOption
+          key={item.value}
+          type="checkbox"
+          checked={filter.workModes.includes(item.value)}
+          count={item.count}
+          onSelect={() =>
+            onChange({ ...filter, workModes: toggleInList(filter.workModes, item.value) })
+          }
+        >
+          <span className="truncate">{item.label}</span>
+        </FilterOption>
+      ));
+    case "status":
+      return facets.statuses.map((item) => (
+        <FilterOption
+          key={item.value}
+          type="checkbox"
+          checked={filter.statuses.includes(item.value)}
+          count={item.count}
+          onSelect={() =>
+            onChange({ ...filter, statuses: toggleInList(filter.statuses, item.value) })
+          }
+        >
+          <span className="truncate">{item.label}</span>
+        </FilterOption>
+      ));
+    case "salary":
+      return facets.salaries.map((item) => {
+        const checked = filter.salary === item.value;
+        return (
+          <FilterOption
+            key={item.value}
+            type="radio"
+            checked={checked}
+            count={item.count}
+            onSelect={() => onChange({ ...filter, salary: checked ? null : item.value })}
+          >
+            <span className="truncate">{item.label}</span>
+          </FilterOption>
+        );
+      });
+    case "minScore":
+      return facets.scores.map((item) => {
+        const checked = filter.minScore === item.value;
+        return (
+          <FilterOption
+            key={item.value}
+            type="radio"
+            checked={checked}
+            count={item.count}
+            onSelect={() => onChange({ ...filter, minScore: checked ? null : item.value })}
+          >
+            <span className="truncate">{item.label}</span>
+          </FilterOption>
+        );
+      });
+    case "date": {
+      if (facets.date.mode === "calendar") {
+        return (
+          <CalendarDayPicker
+            today={facets.date.today}
+            selected={filter.date.mode === "calendar" ? filter.date.submittedDate : null}
+            countByDay={facets.date.countByDay}
+            onSelect={(submittedDate) =>
+              onChange({ ...filter, date: { mode: "calendar", submittedDate } })
+            }
+          />
+        );
+      }
+      const selected = filter.date.mode === "relative" ? filter.date.dateWindow : null;
+      return facets.date.windows.map((item) => (
+        <FilterOption
+          key={item.value}
+          type="radio"
+          checked={selected === item.value}
+          count={item.count}
+          onSelect={() =>
+            onChange({
+              ...filter,
+              date: {
+                mode: "relative",
+                dateWindow: selected === item.value ? null : item.value,
+              },
+            })
+          }
+        >
+          <span className="truncate">{item.label}</span>
+        </FilterOption>
+      ));
+    }
+  }
+}
+
+function AttributeValuePicker({
+  attribute,
+  ...props
+}: RoleFilterProps & { attribute: FilterAttributeKey }) {
+  const { searchPlaceholder } = ATTRIBUTE_SPECS[attribute];
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
-  const query = search.trim().toLowerCase();
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -254,14 +386,14 @@ function AttributeValuePicker({
 
   return (
     <div ref={containerRef} className="flex flex-col">
-      {showSearch && spec.searchable ? (
+      {searchPlaceholder ? (
         <div className="border-b border-border/60 p-2">
           <div className="relative flex items-center">
             <input
               type="text"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={spec.searchPlaceholder}
+              placeholder={searchPlaceholder}
               className="w-full rounded-lg border border-border/80 bg-background/60 py-1.5 pr-7 pl-2.5 text-xs text-foreground placeholder:text-placeholder focus:border-ring focus:outline-none"
             />
             <Search
@@ -272,186 +404,8 @@ function AttributeValuePicker({
         </div>
       ) : null}
 
-      <div className="max-h-60 overflow-y-auto p-1">
-        {attribute === "company" ? (
-          (() => {
-            const visible = facets.companies.filter(
-              (item) => query.length === 0 || item.value.toLowerCase().includes(query),
-            );
-            if (visible.length === 0) {
-              return (
-                <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
-                  No matching companies
-                </div>
-              );
-            }
-            return visible.map((item) => {
-              const checked = filter.companies.includes(item.value);
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={checked}
-                  onClick={() =>
-                    onChange({
-                      ...filter,
-                      companies: toggleInList(filter.companies, item.value),
-                    })
-                  }
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <CheckboxIndicator checked={checked} />
-                    <CompanyAvatar
-                      company={item.value}
-                      logoUrl={item.logoUrl}
-                      className="h-4 w-4 rounded text-[9px]"
-                    />
-                    <span className="truncate">{item.value}</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                    {item.count}
-                  </span>
-                </button>
-              );
-            });
-          })()
-        ) : attribute === "location" ? (
-          (() => {
-            const visible = facets.locations.filter(
-              (item) =>
-                query.length === 0 ||
-                item.label.toLowerCase().includes(query) ||
-                item.searchText.includes(query),
-            );
-            if (visible.length === 0) {
-              return (
-                <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
-                  No matching locations
-                </div>
-              );
-            }
-            return visible.map((item) => {
-              const checked = filter.locations.includes(item.value);
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={checked}
-                  onClick={() =>
-                    onChange({
-                      ...filter,
-                      locations: toggleInList(filter.locations, item.value),
-                    })
-                  }
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <CheckboxIndicator checked={checked} />
-                    <span className="truncate">{item.label}</span>
-                    {item.kind === "country" ? (
-                      <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                        Country
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                    {item.count}
-                  </span>
-                </button>
-              );
-            });
-          })()
-        ) : attribute === "workMode" ? (
-          facets.workModes.length === 0 ? (
-            <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
-              No work modes available
-            </div>
-          ) : (
-            facets.workModes.map((item) => {
-              const checked = filter.workModes.includes(item.value as WorkMode);
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={checked}
-                  onClick={() =>
-                    onChange({
-                      ...filter,
-                      workModes: toggleInList(filter.workModes, item.value as WorkMode),
-                    })
-                  }
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <CheckboxIndicator checked={checked} />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                    {item.count}
-                  </span>
-                </button>
-              );
-            })
-          )
-        ) : attribute === "salary" ? (
-          facets.salaries.map((item) => {
-            const checked = filter.salary === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={checked}
-                onClick={() =>
-                  onChange({
-                    ...filter,
-                    salary: checked ? null : (item.value as SalaryFilterOption),
-                  })
-                }
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <CheckboxIndicator checked={checked} />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                  {item.count}
-                </span>
-              </button>
-            );
-          })
-        ) : (
-          facets.scores.map((item) => {
-            const checked = filter.minScore === item.value;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={checked}
-                onClick={() =>
-                  onChange({
-                    ...filter,
-                    minScore: checked ? null : (item.value as ScoreFilterOption),
-                  })
-                }
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-foreground/[0.06]"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <CheckboxIndicator checked={checked} />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">
-                  {item.count}
-                </span>
-              </button>
-            );
-          })
-        )}
+      <div className="max-h-80 overflow-y-auto p-1">
+        <AttributeOptions attribute={attribute} query={search.trim().toLowerCase()} {...props} />
       </div>
     </div>
   );
@@ -466,26 +420,22 @@ function triggerClass(active: boolean) {
   );
 }
 
-const sortOptions = {
-  posted: { label: "Time posted", icon: Clock },
-  score: { label: "Score", icon: Star },
-};
-
-function hasCustomSort(sort: FindingsSort) {
-  const defaults = EMPTY_FINDINGS_FILTER.sort;
-  return sort.field !== defaults.field || sort.direction !== defaults.direction;
+function sortOptions(dateMode: DateFilter["mode"]) {
+  return {
+    date: { label: dateMode === "calendar" ? "Date submitted" : "Time posted", icon: Clock },
+    score: { label: "Score", icon: Star },
+  } satisfies Record<RoleSort["field"], { label: string; icon: LucideIcon }>;
 }
 
-export function FindingsSortControls({
-  filter,
-  onChange,
-}: {
-  filter: FindingsFilterState;
-  onChange: (next: FindingsFilterState) => void;
-}) {
+function hasCustomSort(sort: RoleSort) {
+  return sort.field !== DEFAULT_ROLE_SORT.field || sort.direction !== DEFAULT_ROLE_SORT.direction;
+}
+
+function RoleSortControls({ filter, onChange }: Omit<RoleFilterProps, "facets">) {
   const { sort } = filter;
   const ascending = sort.direction === "asc";
-  const option = sortOptions[sort.field];
+  const options = sortOptions(filter.date.mode);
+  const option = options[sort.field];
   const DirectionIcon = ascending ? ArrowUpNarrowWide : ArrowDownWideNarrow;
   const action = ascending ? "Sort descending" : "Sort ascending";
 
@@ -494,7 +444,7 @@ export function FindingsSortControls({
       <Select
         value={sort.field}
         onValueChange={(field) => {
-          if (field === "posted" || field === "score") {
+          if (field === "date" || field === "score") {
             onChange({ ...filter, sort: { ...sort, field } });
           }
         }}
@@ -510,7 +460,7 @@ export function FindingsSortControls({
           Sort by
         </SelectTrigger>
         <SelectContent align="end">
-          {Object.entries(sortOptions).map(([field, { label, icon: Icon }]) => (
+          {Object.entries(options).map(([field, { label, icon: Icon }]) => (
             <SelectItem key={field} value={field}>
               <span className="flex items-center gap-2">
                 <Icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
@@ -536,21 +486,63 @@ export function FindingsSortControls({
   );
 }
 
+export function RoleFilterToolbar({
+  searchLabel,
+  searchPlaceholder,
+  ...props
+}: RoleFilterProps & { searchLabel: string; searchPlaceholder: string }) {
+  const { filter, onChange } = props;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative flex items-center">
+        <Search
+          className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-icon-muted"
+          aria-hidden="true"
+        />
+        <input
+          type="text"
+          value={filter.query}
+          onChange={(event) => onChange({ ...filter, query: event.target.value })}
+          placeholder={searchPlaceholder}
+          aria-label={searchLabel}
+          className="h-8 w-44 rounded-lg border border-border/80 bg-transparent py-1 pr-7 pl-8 text-xs text-foreground placeholder:text-placeholder transition-colors focus:border-ring focus:outline-none sm:w-52"
+        />
+        {filter.query.length > 0 ? (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => onChange({ ...filter, query: "" })}
+            className="absolute right-1.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-icon-muted hover:text-foreground"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-2">
+        <RoleFilterButton {...props} />
+        <RoleSortControls filter={filter} onChange={onChange} />
+      </div>
+    </div>
+  );
+}
+
+export function NoMatchingRoles({ noun, onClear }: { noun: string; onClear: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-4 py-4 text-[13px] text-muted-foreground">
+      <span>No {noun} match your current filters.</span>
+      <Button variant="ghost" size="sm" onClick={onClear}>
+        Clear filters
+      </Button>
+    </div>
+  );
+}
+
 /**
  * The "Filters" trigger button and its two-level attribute/value popover menu.
  */
-export function FindingsFilterButton({
-  facets,
-  filter,
-  onChange,
-}: {
-  facets: FindingsFacets;
-  filter: FindingsFilterState;
-  onChange: (next: FindingsFilterState) => void;
-}) {
+function RoleFilterButton({ facets, filter, onChange }: RoleFilterProps) {
   const [open, setOpen] = useState(false);
   const [activeAttribute, setActiveAttribute] = useState<FilterAttributeKey | null>(null);
-  const [attributeSearch, setAttributeSearch] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const activeCount = countActiveFilters(filter);
@@ -558,13 +550,11 @@ export function FindingsFilterButton({
   const closeMenu = () => {
     setOpen(false);
     setActiveAttribute(null);
-    setAttributeSearch("");
   };
 
-  const filteredSpecs = ATTRIBUTE_SPECS.filter((spec) => {
-    const q = attributeSearch.trim().toLowerCase();
-    return q.length === 0 || spec.label.toLowerCase().includes(q);
-  });
+  const attributes = FILTER_ATTRIBUTES.filter(
+    (attribute) => attribute !== "status" || facets.statuses.length > 0,
+  );
 
   return (
     <>
@@ -612,65 +602,39 @@ export function FindingsFilterButton({
               </button>
             </div>
 
-            <div className="p-2">
-              <div className="relative flex items-center">
-                <input
-                  type="text"
-                  value={attributeSearch}
-                  onChange={(event) => setAttributeSearch(event.target.value)}
-                  placeholder="Search attributes..."
-                  className="w-full rounded-lg border border-border/80 bg-background/60 py-1.5 pr-7 pl-2.5 text-xs text-foreground placeholder:text-placeholder focus:border-ring focus:outline-none"
-                />
-                <Search
-                  className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-icon-muted"
-                  aria-hidden="true"
-                />
-              </div>
-            </div>
-
-            <div className="px-3 pt-1 pb-1.5 text-[11px] font-medium text-muted-foreground">
-              Role attributes
-            </div>
-
-            <div className="p-1 pt-0" role="menu">
-              {filteredSpecs.length === 0 ? (
-                <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
-                  No matching attributes
-                </div>
-              ) : (
-                filteredSpecs.map((spec) => {
-                  const Icon = spec.icon;
-                  const count = getSelectedCount(filter, spec.key);
-                  return (
-                    <button
-                      key={spec.key}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => setActiveAttribute(spec.key)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-foreground hover:bg-foreground/[0.06]"
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
-                        <span className="truncate">{spec.label}</span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {count > 0 ? (
-                          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-muted px-1.5 tabular-nums text-[11px] font-medium text-foreground">
-                            {count}
-                          </span>
-                        ) : null}
-                        <ChevronRight className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
-                      </span>
-                    </button>
-                  );
-                })
-              )}
+            <div className="p-1" role="menu">
+              {attributes.map((attribute) => {
+                const { label, icon: Icon } = ATTRIBUTE_SPECS[attribute];
+                const count = countSelected(filter, attribute);
+                return (
+                  <button
+                    key={attribute}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setActiveAttribute(attribute)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-foreground hover:bg-foreground/[0.06]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {count > 0 ? (
+                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-muted px-1.5 tabular-nums text-[11px] font-medium text-foreground">
+                          {count}
+                        </span>
+                      ) : null}
+                      <ChevronRight className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
           <div className="flex flex-col">
             {(() => {
-              const spec = getAttributeSpec(activeAttribute);
+              const spec = ATTRIBUTE_SPECS[activeAttribute];
               const Icon = spec.icon;
               return (
                 <div className="flex items-center justify-between border-b border-border/60 px-2.5 py-2">
@@ -733,32 +697,24 @@ function FilterChip({
 
 function InteractiveFilterChip({
   attribute,
-  operator,
-  valueContent,
-  facets,
-  filter,
-  onChange,
-  onRemove,
-}: {
-  attribute: FilterAttributeKey;
-  operator: "is" | "is in";
-  valueContent: ReactNode;
-  facets: FindingsFacets;
-  filter: FindingsFilterState;
-  onChange: (next: FindingsFilterState) => void;
-  onRemove: () => void;
-}) {
+  children,
+  ...props
+}: RoleFilterProps & { attribute: FilterAttributeKey; children: ReactNode }) {
+  const { filter, onChange } = props;
   const [open, setOpen] = useState(false);
   const valueButtonRef = useRef<HTMLButtonElement>(null);
-  const spec = getAttributeSpec(attribute);
+  const spec = ATTRIBUTE_SPECS[attribute];
   const Icon = spec.icon;
 
   return (
-    <FilterChip removeLabel={`Remove ${spec.label} filter`} onRemove={onRemove}>
+    <FilterChip
+      removeLabel={`Remove ${spec.label} filter`}
+      onRemove={() => onChange(clearAttribute(filter, attribute))}
+    >
       <span className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
         <Icon className="h-3.5 w-3.5 shrink-0 text-icon-muted" aria-hidden="true" />
         <span className="font-medium text-foreground/90">{spec.label}</span>
-        <span>{operator}</span>
+        <span>{countSelected(filter, attribute) > 1 ? "is in" : "is"}</span>
       </span>
 
       <button
@@ -772,7 +728,7 @@ function InteractiveFilterChip({
           open && "bg-accent/80",
         )}
       >
-        {valueContent}
+        {children}
       </button>
 
       <FloatingPopover
@@ -782,12 +738,7 @@ function InteractiveFilterChip({
         widthClass="w-64"
         onClose={() => setOpen(false)}
       >
-        <AttributeValuePicker
-          attribute={attribute}
-          facets={facets}
-          filter={filter}
-          onChange={onChange}
-        />
+        <AttributeValuePicker attribute={attribute} {...props} />
       </FloatingPopover>
     </FilterChip>
   );
@@ -800,6 +751,59 @@ function summarizeValues(values: readonly string[], maxShown = 2): string {
   return `${values.slice(0, maxShown).join(", ")} +${values.length - maxShown}`;
 }
 
+function describeDate(filter: RoleFilterState, facets: RoleFacets): string | undefined {
+  const { date } = filter;
+  if (date.mode === "relative") {
+    return RELATIVE_DATE_OPTIONS.find((item) => item.value === date.dateWindow)?.label;
+  }
+  if (date.submittedDate === null) return undefined;
+  return formatDay(
+    date.submittedDate,
+    facets.date.mode === "calendar" ? facets.date.today : undefined,
+  );
+}
+
+function SelectedValues({
+  attribute,
+  filter,
+  facets,
+}: Omit<RoleFilterProps, "onChange"> & { attribute: FilterAttributeKey }) {
+  switch (attribute) {
+    case "company":
+      return (
+        <>
+          <span className="flex shrink-0 items-center -space-x-1">
+            {filter.companies.slice(0, 2).map((company) => (
+              <CompanyAvatar
+                key={company}
+                company={company}
+                logoUrl={facets.companies.find((item) => item.value === company)?.logoUrl ?? null}
+                className="h-4 w-4 rounded ring-1 ring-background text-[8px]"
+              />
+            ))}
+          </span>
+          <span className="max-w-[200px] truncate">{summarizeValues(filter.companies)}</span>
+        </>
+      );
+    case "location":
+      return <span className="max-w-[220px] truncate">{summarizeValues(filter.locations)}</span>;
+    case "workMode":
+      return <span className="max-w-[180px] truncate">{summarizeValues(filter.workModes, 3)}</span>;
+    case "salary":
+      return SALARY_FILTER_OPTIONS.find((item) => item.value === filter.salary)?.label;
+    case "minScore":
+      return SCORE_FILTER_OPTIONS.find((item) => item.value === filter.minScore)?.label;
+    case "date":
+      return describeDate(filter, facets);
+    case "status":
+      return (
+        <span className="max-w-[200px] truncate">
+          {summarizeValues(filter.statuses.map((status) => APPLICATION_STATUS_LABELS[status]))}
+        </span>
+      );
+  }
+}
+
 /**
  * Renders the row of active, directly-editable filter chips plus a Clear action.
  */
@@ -808,109 +812,32 @@ export function ActiveFilterChips({
   filter,
   onChange,
   onClear,
-}: {
-  facets: FindingsFacets;
-  filter: FindingsFilterState;
-  onChange: (next: FindingsFilterState) => void;
-  onClear: () => void;
-}) {
-  const activeCount = countActiveFilters(filter);
+}: RoleFilterProps & { onClear: () => void }) {
+  const active = FILTER_ATTRIBUTES.filter((attribute) => countSelected(filter, attribute) > 0);
   const sorted = hasCustomSort(filter.sort);
-  const sortOption = sortOptions[filter.sort.field];
-  if (activeCount === 0 && !sorted) {
+  const sortOption = sortOptions(filter.date.mode)[filter.sort.field];
+  if (active.length === 0 && !sorted) {
     return null;
   }
 
-  const companyLogoMap = new Map(facets.companies.map((c) => [c.value, c.logoUrl]));
-  const salaryLabel =
-    SALARY_FILTER_OPTIONS.find((item) => item.value === filter.salary)?.label ?? filter.salary;
-  const scoreLabel =
-    SCORE_FILTER_OPTIONS.find((item) => item.value === filter.minScore)?.label ?? filter.minScore;
-
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {filter.companies.length > 0 ? (
+      {active.map((attribute) => (
         <InteractiveFilterChip
-          attribute="company"
-          operator={filter.companies.length > 1 ? "is in" : "is"}
+          key={attribute}
+          attribute={attribute}
           facets={facets}
           filter={filter}
           onChange={onChange}
-          onRemove={() => onChange({ ...filter, companies: [] })}
-          valueContent={
-            <>
-              <span className="flex shrink-0 items-center -space-x-1">
-                {filter.companies.slice(0, 2).map((company) => (
-                  <CompanyAvatar
-                    key={company}
-                    company={company}
-                    logoUrl={companyLogoMap.get(company) ?? null}
-                    className="h-4 w-4 rounded ring-1 ring-background text-[8px]"
-                  />
-                ))}
-              </span>
-              <span className="max-w-[200px] truncate">{summarizeValues(filter.companies)}</span>
-            </>
-          }
-        />
-      ) : null}
-
-      {filter.locations.length > 0 ? (
-        <InteractiveFilterChip
-          attribute="location"
-          operator={filter.locations.length > 1 ? "is in" : "is"}
-          facets={facets}
-          filter={filter}
-          onChange={onChange}
-          onRemove={() => onChange({ ...filter, locations: [] })}
-          valueContent={
-            <span className="max-w-[220px] truncate">{summarizeValues(filter.locations)}</span>
-          }
-        />
-      ) : null}
-
-      {filter.workModes.length > 0 ? (
-        <InteractiveFilterChip
-          attribute="workMode"
-          operator={filter.workModes.length > 1 ? "is in" : "is"}
-          facets={facets}
-          filter={filter}
-          onChange={onChange}
-          onRemove={() => onChange({ ...filter, workModes: [] })}
-          valueContent={
-            <span className="max-w-[180px] truncate">{summarizeValues(filter.workModes, 3)}</span>
-          }
-        />
-      ) : null}
-
-      {filter.salary !== null ? (
-        <InteractiveFilterChip
-          attribute="salary"
-          operator="is"
-          facets={facets}
-          filter={filter}
-          onChange={onChange}
-          onRemove={() => onChange({ ...filter, salary: null })}
-          valueContent={<span>{salaryLabel}</span>}
-        />
-      ) : null}
-
-      {filter.minScore !== null ? (
-        <InteractiveFilterChip
-          attribute="minScore"
-          operator="is"
-          facets={facets}
-          filter={filter}
-          onChange={onChange}
-          onRemove={() => onChange({ ...filter, minScore: null })}
-          valueContent={<span>{scoreLabel}</span>}
-        />
-      ) : null}
+        >
+          <SelectedValues attribute={attribute} filter={filter} facets={facets} />
+        </InteractiveFilterChip>
+      ))}
 
       {sorted ? (
         <FilterChip
           removeLabel="Remove sort"
-          onRemove={() => onChange({ ...filter, sort: EMPTY_FINDINGS_FILTER.sort })}
+          onRemove={() => onChange({ ...filter, sort: DEFAULT_ROLE_SORT })}
         >
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 font-medium text-foreground/90">
             <sortOption.icon className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />

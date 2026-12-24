@@ -45,7 +45,7 @@ import { getSchemaVersion } from "../db/client.js";
 import type { ScenarioCatalogMode } from "../db/fixtures/scenarios.js";
 import { getBaseResumeDoc } from "../db/knowledge-repo.js";
 import { insertPostingWithDescription } from "../db/posting-storage.js";
-import { boards } from "../db/schema.js";
+import { aiUsage, applications, boards } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import {
@@ -172,8 +172,13 @@ describe("HTTP API & SSE", () => {
       submit.run("2026-12-01T05:00:00.000Z", "app-airbnb-staff-infra");
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-12-17T02:30:00Z"));
-      const local = await read();
+      const localRaw = (await (await app.request("/api/mission-control")).json()) as Record<
+        string,
+        unknown
+      >;
+      const local = MissionControlResponseSchema.parse(localRaw);
       expect(local.activity).toMatchObject({
+        timezone: "America/Toronto",
         today: "2026-12-16",
         nextDayAt: "2026-12-17T05:00:00.000Z",
         days: [
@@ -182,7 +187,13 @@ describe("HTTP API & SSE", () => {
           { date: "2026-12-16", count: 1 },
         ],
       });
-      expect(local.thisMonth).toMatchObject({ submitted: 2, submittedDelta: 1 });
+      expect(localRaw.activity).not.toHaveProperty("totalMatched");
+      expect(local.thisMonth).toEqual({
+        submitted: 2,
+        submittedDelta: 1,
+      });
+      expect(localRaw.thisMonth).not.toHaveProperty("matched");
+      expect(localRaw.thisMonth).not.toHaveProperty("matchedDelta");
       vi.setSystemTime(new Date("2026-03-08T05:00:00Z"));
       expect((await read()).activity.nextDayAt).toBe("2026-03-09T04:00:00.000Z");
       vi.setSystemTime(new Date("2026-11-01T04:00:00Z"));
@@ -190,10 +201,371 @@ describe("HTTP API & SSE", () => {
       vi.setSystemTime(new Date("2026-12-17T02:30:00Z"));
       expect((await setZone("UTC")).status).toBe(200);
       const utc = await read();
+      expect(utc.activity.timezone).toBe("UTC");
       expect(utc.activity.today).toBe("2026-12-17");
-      expect(utc.thisMonth.submitted).toBe(3);
+      expect(utc.thisMonth).toEqual({
+        submitted: 3,
+        submittedDelta: 3,
+      });
     } finally {
       vi.useRealTimers();
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("partitions submitted applications into disjoint funnel stages and reports gmailConnected", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    const now = "2026-12-16T12:00:00.000Z";
+    const insertApp = (
+      id: string,
+      status: string,
+      opts: { submittedAt?: string | null; dismissedAt?: string | null } = {},
+    ) => {
+      const postingId = `post-${id}`;
+      insertPostingWithDescription(
+        handle.db,
+        {
+          id: postingId,
+          source: "greenhouse",
+          boardId: null,
+          externalId: `ext-${id}`,
+          company: `Co ${id}`,
+          companyLogoUrl: null,
+          title: `Role ${id}`,
+          location: "San Francisco, CA",
+          remotePolicy: "hybrid",
+          salaryRange: "$200k - $240k",
+          url: `https://boards.greenhouse.io/co/jobs/${id}`,
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpansJson: "[]",
+          skillTagsJson: null,
+          skillTagsVersion: null,
+          publishedAt: now,
+          discoveredAt: now,
+          missingSince: null,
+          closedAt: null,
+          closedReason: null,
+          dismissedAt: opts.dismissedAt ?? null,
+          baselined: false,
+        },
+        "Build software.",
+      );
+      handle.db
+        .insert(applications)
+        .values({
+          id,
+          jobPostingId: postingId,
+          status,
+          needsInputReason: status === "needs_input" ? "review_before_submit" : null,
+          submittedAt: opts.submittedAt === undefined ? now : opts.submittedAt,
+          confirmationUrl: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    };
+    const read = async () =>
+      MissionControlResponseSchema.parse(await (await app.request("/api/mission-control")).json());
+    try {
+      insertApp("s-submitted", "submitted");
+      insertApp("s-screening", "screening");
+      insertApp("s-interviewing", "interviewing");
+      insertApp("s-post-interview", "post_interview");
+      insertApp("s-offer", "offer");
+      insertApp("s-rejected", "rejected");
+      insertApp("s-withdrawn", "withdrawn");
+      insertApp("s-dismissed", "interviewing", { dismissedAt: now });
+      insertApp("s-unsubmitted", "needs_input", { submittedAt: null });
+
+      const initial = await read();
+      expect(initial.funnel).toEqual({
+        submitted: 7,
+        awaiting: 1,
+        screening: 1,
+        interviewing: 2,
+        offer: 1,
+        rejected: 2,
+        gmailConnected: false,
+      });
+      expect(
+        initial.funnel.awaiting +
+          initial.funnel.screening +
+          initial.funnel.interviewing +
+          initial.funnel.offer +
+          initial.funnel.rejected,
+      ).toBe(initial.funnel.submitted);
+
+      expect(
+        (
+          await app.request("/api/settings", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              connections: { gmail: { enabled: true, email: "alex@gmail.com" } },
+            }),
+          })
+        ).status,
+      ).toBe(200);
+      expect((await read()).funnel.gmailConnected).toBe(false);
+
+      expect(
+        (
+          await app.request("/api/connections/secrets/gmail_app_password", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value: "abcd efgh ijkl mnop" }),
+          })
+        ).status,
+      ).toBe(200);
+      expect((await read()).funnel.gmailConnected).toBe(true);
+
+      expect(
+        (
+          await app.request("/api/settings", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              connections: { gmail: { enabled: false, email: "alex@gmail.com" } },
+            }),
+          })
+        ).status,
+      ).toBe(200);
+      expect((await read()).funnel.gmailConnected).toBe(false);
+
+      expect(
+        (
+          await app.request("/api/settings", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              connections: { gmail: { enabled: true, email: "alex@gmail.com" } },
+            }),
+          })
+        ).status,
+      ).toBe(200);
+      expect((await read()).funnel.gmailConnected).toBe(true);
+      expect(
+        (
+          await app.request("/api/connections/secrets/gmail_app_password", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ value: null }),
+          })
+        ).status,
+      ).toBe(200);
+      expect((await read()).funnel.gmailConnected).toBe(false);
+    } finally {
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("buckets 30-day usage.dailySeries by timezone and filters to enabled providers", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    const read = async () =>
+      MissionControlResponseSchema.parse(await (await app.request("/api/mission-control")).json());
+    try {
+      expect(
+        (
+          await app.request("/api/settings", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ timezone: "America/Toronto" }),
+          })
+        ).status,
+      ).toBe(200);
+
+      handle.db
+        .insert(aiUsage)
+        .values([
+          {
+            recordedAt: "2026-11-17T04:59:59.999Z",
+            stage: "tailor_resume",
+            provider: "codex",
+            inputTokens: 9000,
+            outputTokens: 1000,
+            costUsd: 1.0,
+          },
+          {
+            recordedAt: "2026-11-17T05:00:00.000Z",
+            stage: "tailor_resume",
+            provider: "codex",
+            inputTokens: 1000,
+            outputTokens: 200,
+            costUsd: 0.05,
+          },
+          {
+            recordedAt: "2026-12-16T04:30:00.000Z",
+            stage: "extract_keywords",
+            provider: "agy",
+            inputTokens: 400,
+            outputTokens: 100,
+            costUsd: 0.02,
+          },
+          {
+            recordedAt: "2026-12-17T01:00:00.000Z",
+            stage: "draft_answers",
+            provider: "codex",
+            inputTokens: 2000,
+            outputTokens: 500,
+            costUsd: 0.15,
+          },
+          {
+            recordedAt: "2026-12-17T01:30:00.000Z",
+            stage: "tailor_resume",
+            provider: "claude",
+            inputTokens: 3000,
+            outputTokens: 1000,
+            costUsd: 0.4,
+          },
+        ])
+        .run();
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-17T02:30:00.000Z"));
+
+      const allEnabled = await read();
+      expect(allEnabled.usage.dailySeries).toHaveLength(30);
+      expect(allEnabled.usage.dailySeries[0]).toEqual({
+        date: "2026-11-17",
+        totalTokens: 1200,
+        runs: 1,
+        costUsd: 0.05,
+        providers: [{ provider: "codex", tokens: 1200, runs: 1, costUsd: 0.05 }],
+      });
+      expect(allEnabled.usage.dailySeries[1]).toEqual({
+        date: "2026-11-18",
+        totalTokens: 0,
+        runs: 0,
+        costUsd: 0,
+        providers: [],
+      });
+      expect(allEnabled.usage.dailySeries.at(-2)).toEqual({
+        date: "2026-12-15",
+        totalTokens: 500,
+        runs: 1,
+        costUsd: 0.02,
+        providers: [{ provider: "agy", tokens: 500, runs: 1, costUsd: 0.02 }],
+      });
+      expect(allEnabled.usage.dailySeries.at(-1)).toEqual({
+        date: "2026-12-16",
+        totalTokens: 6500,
+        runs: 2,
+        costUsd: 0.55,
+        providers: [
+          { provider: "codex", tokens: 2500, runs: 1, costUsd: 0.15 },
+          { provider: "claude", tokens: 4000, runs: 1, costUsd: 0.4 },
+        ],
+      });
+      expect(allEnabled.usage.totalTokens).toBe(7000);
+      expect(allEnabled.usage.totalRuns).toBe(3);
+      expect(allEnabled.usage.totalCostUsd).toBeCloseTo(0.57, 6);
+      expect(allEnabled.usage.providers.find((p) => p.provider === "claude")?.costUsd).toBeCloseTo(
+        0.4,
+        6,
+      );
+
+      expect(
+        (
+          await app.request("/api/providers/claude", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: false }),
+          })
+        ).status,
+      ).toBe(200);
+
+      const claudeDisabled = await read();
+      expect(claudeDisabled.usage.providers.map((p) => p.provider)).not.toContain("claude");
+      expect(claudeDisabled.usage.totalTokens).toBe(3000);
+      expect(claudeDisabled.usage.totalRuns).toBe(2);
+      expect(claudeDisabled.usage.totalCostUsd).toBeCloseTo(0.17, 6);
+      expect(claudeDisabled.usage.dailySeries.at(-1)).toEqual({
+        date: "2026-12-16",
+        totalTokens: 2500,
+        runs: 1,
+        costUsd: 0.15,
+        providers: [{ provider: "codex", tokens: 2500, runs: 1, costUsd: 0.15 }],
+      });
+    } finally {
+      vi.useRealTimers();
+      await app.drainQueues();
+      handle.close();
+    }
+  });
+
+  it("includes location, remotePolicy, and salaryRange on ApplicationSummary across endpoints", async () => {
+    const { app, handle } = createTestHarness({ scenario: "onboarded" });
+    const now = "2026-12-16T12:00:00.000Z";
+    try {
+      insertPostingWithDescription(
+        handle.db,
+        {
+          id: "post-summary-fields",
+          source: "ashby",
+          boardId: null,
+          externalId: "ext-summary-fields",
+          company: "Linear",
+          companyLogoUrl: null,
+          title: "Staff Frontend Engineer",
+          location: "New York, NY",
+          remotePolicy: "hybrid",
+          salaryRange: "$220k - $260k",
+          url: "https://jobs.ashbyhq.com/linear/summary-fields",
+          filterVerdict: "passed",
+          filterReason: null,
+          keywordSpansJson: "[]",
+          skillTagsJson: null,
+          skillTagsVersion: null,
+          publishedAt: now,
+          discoveredAt: now,
+          missingSince: null,
+          closedAt: null,
+          closedReason: null,
+          dismissedAt: null,
+          baselined: false,
+        },
+        "Build Linear.",
+      );
+      handle.db
+        .insert(applications)
+        .values({
+          id: "app-summary-fields",
+          jobPostingId: "post-summary-fields",
+          status: "submitted",
+          needsInputReason: null,
+          submittedAt: now,
+          confirmationUrl: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const expectedMetadata = {
+        location: "New York, NY",
+        remotePolicy: "hybrid",
+        salaryRange: "$220k - $260k",
+      };
+
+      const mc = MissionControlResponseSchema.parse(
+        await (await app.request("/api/mission-control")).json(),
+      );
+      expect(mc.submitted.find((item) => item.id === "app-summary-fields")).toMatchObject(
+        expectedMetadata,
+      );
+
+      const list = z
+        .array(ApplicationSummarySchema)
+        .parse(await (await app.request("/api/applications")).json());
+      expect(list.find((item) => item.id === "app-summary-fields")).toMatchObject(expectedMetadata);
+
+      const detail = ApplicationDetailSchema.parse(
+        await (await app.request("/api/applications/app-summary-fields")).json(),
+      );
+      expect(detail.application).toMatchObject(expectedMetadata);
+    } finally {
       await app.drainQueues();
       handle.close();
     }

@@ -42,7 +42,7 @@ import {
   isApplicationReadOnly,
   tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
-import { and, asc, desc, eq, gte, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getAppSettings } from "../settings/index.js";
 import { getConnectionSecretsStatus } from "../settings/secrets.js";
@@ -55,7 +55,7 @@ import {
 } from "../skills/match.js";
 import { locateProgrammaticSkillSpans } from "../skills/tagger.js";
 import { latestSubmitRun } from "../submit/runs.js";
-import { getProviderUsageMetrics } from "../usage/report.js";
+import { getDailyProviderUsageSeries, getProviderUsageMetrics } from "../usage/report.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
 import { getBaseResumeDoc } from "./knowledge-repo.js";
@@ -254,6 +254,9 @@ function listApplicationsWithScoring(
       company: jobPostings.company,
       companyLogoUrl: jobPostings.companyLogoUrl,
       title: jobPostings.title,
+      location: jobPostings.location,
+      remotePolicy: jobPostings.remotePolicy,
+      salaryRange: jobPostings.salaryRange,
       source: jobPostings.source,
       postingUrl: jobPostings.url,
       status: applications.status,
@@ -520,7 +523,9 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
     return timestamp > lastVisited;
   };
 
-  const { timezone } = getAppSettings(db);
+  const settings = getAppSettings(db);
+  const { timezone } = settings;
+  const { connectionSecrets, logoVersion } = getConnectionSecretsStatus(db);
   const today = Temporal.Instant.fromEpochMilliseconds(nowMs)
     .toZonedDateTimeISO(timezone)
     .toPlainDate();
@@ -530,35 +535,31 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
   const startIso = (date: Temporal.PlainDate) =>
     date.toZonedDateTime(timezone).toInstant().toString({ fractionalSecondDigits: 3 });
   const currentMonthStartIso = startIso(month);
-  const nextMonthStartIso = startIso(nextMonth);
-  const prevMonthStartIso = startIso(previousMonth);
 
-  const matchedStats = db
-    .select({
-      totalMatched: sql<number>`COUNT(*)`,
-      matchedThisMonth: sql<number>`COALESCE(SUM(CASE WHEN ${jobPostings.discoveredAt} >= ${currentMonthStartIso} AND ${jobPostings.discoveredAt} < ${nextMonthStartIso} THEN 1 ELSE 0 END), 0)`,
-      matchedPrevMonth: sql<number>`COALESCE(SUM(CASE WHEN ${jobPostings.discoveredAt} >= ${prevMonthStartIso} AND ${jobPostings.discoveredAt} < ${currentMonthStartIso} THEN 1 ELSE 0 END), 0)`,
-      sinceLastVisitedMatched:
-        lastVisited !== null
-          ? sql<number>`COALESCE(SUM(CASE WHEN ${jobPostings.discoveredAt} > ${lastVisited} THEN 1 ELSE 0 END), 0)`
-          : runtime.onboarded
-            ? sql<number>`COUNT(*)`
-            : sql<number>`0`,
-    })
-    .from(jobPostings)
-    .where(eq(jobPostings.filterVerdict, "passed"))
-    .get();
-
-  const totalMatched = matchedStats?.totalMatched ?? 0;
-  const matchedThisMonth = matchedStats?.matchedThisMonth ?? 0;
-  const matchedPrevMonth = matchedStats?.matchedPrevMonth ?? 0;
+  const sinceLastVisitedMatched =
+    lastVisited !== null
+      ? (db
+          .select({ count: sql<number>`COUNT(*)` })
+          .from(jobPostings)
+          .where(
+            and(eq(jobPostings.filterVerdict, "passed"), gt(jobPostings.discoveredAt, lastVisited)),
+          )
+          .get()?.count ?? 0)
+      : runtime.onboarded
+        ? (db
+            .select({ count: sql<number>`COUNT(*)` })
+            .from(jobPostings)
+            .where(eq(jobPostings.filterVerdict, "passed"))
+            .get()?.count ?? 0)
+        : 0;
 
   const sinceLastVisited = {
     submitted: allApps.filter((app) => isSinceLastVisited(app.submittedAt)).length,
     needsInput: needsInput.filter((app) => isSinceLastVisited(app.updatedAt)).length,
-    matched: matchedStats?.sinceLastVisitedMatched ?? 0,
+    matched: sinceLastVisitedMatched,
   };
 
+  const todayKey = today.toString();
   const monthKey = month.toString();
   const previousMonthKey = previousMonth.toString();
   const nextMonthKey = nextMonth.toString();
@@ -583,43 +584,88 @@ export function getMissionControl(db: AppDatabase): MissionControlResponse {
   }
 
   const activity = {
-    today: today.toString(),
+    timezone,
+    today: todayKey,
     nextDayAt: startIso(today.add({ days: 1 })),
     days: Array.from(dailyCounts.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, count]) => ({ date, count })),
     totalSubmitted,
-    totalMatched,
     totalInterviews: active.length,
   };
 
   const prefs = getProviderPreferences(db);
+  const enabledProviders = new Set(
+    CliProviderSchema.options.filter((provider) => prefs.get(provider)?.enabled ?? true),
+  );
   const providerUsageRows = getProviderUsageMetrics(db, currentMonthStartIso)
-    .filter(({ provider }) => prefs.get(provider)?.enabled ?? true)
+    .filter(({ provider }) => enabledProviders.has(provider))
     .sort((a, b) => b.totalTokens - a.totalTokens || b.runs - a.runs);
+  const dailySeries = getDailyProviderUsageSeries(db, {
+    today,
+    timezone,
+    days: 30,
+    enabledProviders,
+  });
 
   const usage = {
     totalTokens: providerUsageRows.reduce((sum, item) => sum + item.totalTokens, 0),
     totalRuns: providerUsageRows.reduce((sum, item) => sum + item.runs, 0),
+    totalCostUsd: providerUsageRows.reduce((sum, item) => sum + item.costUsd, 0),
     providers: providerUsageRows,
+    dailySeries,
   };
 
   const thisMonth = {
     submitted: submittedThisMonth,
     submittedDelta: submittedThisMonth - submittedPrevMonth,
-    matched: matchedThisMonth,
-    matchedDelta: matchedThisMonth - matchedPrevMonth,
   };
+
+  const funnel = {
+    submitted: submitted.length,
+    awaiting: 0,
+    screening: 0,
+    interviewing: 0,
+    offer: 0,
+    rejected: 0,
+    gmailConnected: Boolean(
+      settings.connections.gmail.enabled &&
+        settings.connections.gmail.email.trim() &&
+        connectionSecrets.gmail_app_password,
+    ),
+  };
+  for (const app of submitted) {
+    switch (app.status) {
+      case "screening":
+        funnel.screening += 1;
+        break;
+      case "interviewing":
+      case "post_interview":
+        funnel.interviewing += 1;
+        break;
+      case "offer":
+        funnel.offer += 1;
+        break;
+      case "rejected":
+      case "withdrawn":
+        funnel.rejected += 1;
+        break;
+      default:
+        funnel.awaiting += 1;
+        break;
+    }
+  }
 
   return {
     onboarded: runtime.onboarded,
     daemonState: runtime.daemonState,
-    logoVersion: getConnectionSecretsStatus(db).logoVersion,
+    logoVersion,
     lastVisitedAt: runtime.lastVisitedAt,
     sinceLastVisited,
     activity,
     usage,
     thisMonth,
+    funnel,
     needsInput,
     working,
     submitted,
@@ -673,6 +719,9 @@ export function getApplicationDetail(
     company: appRow.posting.company,
     companyLogoUrl: appRow.posting.companyLogoUrl,
     title: appRow.posting.title,
+    location: appRow.posting.location,
+    remotePolicy: appRow.posting.remotePolicy,
+    salaryRange: appRow.posting.salaryRange,
     source: appRow.posting.source,
     postingUrl: appRow.posting.url,
     status: appRow.application.status,

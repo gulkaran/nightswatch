@@ -5,7 +5,7 @@ import {
   RecentFindingsSection,
 } from "@/components/mission-control/CompanySections";
 import { JobUrlComposer } from "@/components/mission-control/JobUrlComposer";
-import { ThisMonthCard, UsageCard } from "@/components/mission-control/StatsCards";
+import { ResponsesCard, UsageCard } from "@/components/mission-control/StatsCards";
 import { UndoToast } from "@/components/mission-control/UndoToast";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,11 +16,16 @@ import {
   queryKeys,
   restorePostings,
 } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import type { ApplicationSummary, Finding, MissionControlResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, X } from "lucide-react";
 import { type FormEvent, useCallback, useState } from "react";
+
+const STAT_GRID_CLASS = "grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-12";
+const WIDE_CARD_CLASS = "sm:col-span-2 xl:col-span-6";
+const CARD_CLASS = "sm:col-span-1 xl:col-span-3";
 
 type DismissTarget =
   | { kind: "posting"; finding: Finding }
@@ -182,10 +187,10 @@ export function MissionControlPage() {
       <div className="mx-auto max-w-5xl space-y-6 px-6 py-10">
         <div className="mx-auto h-7 w-40 animate-pulse rounded-md bg-muted" />
         <div className="mx-auto h-12 max-w-2xl animate-pulse rounded-full bg-muted" />
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12">
-          <div className="h-44 animate-pulse rounded-2xl bg-muted md:col-span-2 xl:col-span-6" />
-          <div className="h-44 animate-pulse rounded-2xl bg-muted xl:col-span-3" />
-          <div className="h-44 animate-pulse rounded-2xl bg-muted xl:col-span-3" />
+        <div className={STAT_GRID_CLASS}>
+          <div className={cn(WIDE_CARD_CLASS, "h-52 animate-pulse rounded-2xl bg-muted")} />
+          <div className={cn(CARD_CLASS, "h-52 animate-pulse rounded-2xl bg-muted")} />
+          <div className={cn(CARD_CLASS, "h-52 animate-pulse rounded-2xl bg-muted")} />
         </div>
         <div className="h-48 animate-pulse rounded-2xl bg-muted" />
       </div>
@@ -240,10 +245,16 @@ export function MissionControlPage() {
         />
       </header>
 
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-12">
-        <ActivityHeatmapCard activity={data.activity} className="md:col-span-2 xl:col-span-6" />
-        <UsageCard usage={data.usage} className="md:col-span-1 xl:col-span-3" />
-        <ThisMonthCard thisMonth={data.thisMonth} className="md:col-span-1 xl:col-span-3" />
+      <div className={STAT_GRID_CLASS}>
+        <div className={cn(WIDE_CARD_CLASS, "grid min-w-0")}>
+          <ActivityHeatmapCard activity={data.activity} thisMonth={data.thisMonth} />
+        </div>
+        <div className={cn(CARD_CLASS, "grid min-w-0")}>
+          <ResponsesCard funnel={data.funnel} />
+        </div>
+        <div className={cn(CARD_CLASS, "grid min-w-0")}>
+          <UsageCard usage={data.usage} />
+        </div>
       </div>
 
       {openFindingMutation.isError ? (

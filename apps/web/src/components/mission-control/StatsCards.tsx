@@ -1,212 +1,292 @@
-import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
+import {
+  PROVIDER_LABELS,
+  PROVIDER_TEXT_COLORS,
+  ProviderIcon,
+} from "@/components/brand/ProviderIcon";
+import { formatUsd } from "@/components/evals/eval-meta";
+import { type Point, apportion, monotonePath } from "@/lib/chart-math";
 import { cn } from "@/lib/cn";
+import { formatDay } from "@/lib/date-key";
 import { countOf } from "@/lib/plural";
 import { formatCompactTokens } from "@/lib/tokens";
-import type { MissionControlMonthlyStats, MissionControlUsage } from "@nightswatch/shared";
-import { Calendar, Gauge } from "lucide-react";
+import {
+  CliProviderSchema,
+  type MissionControlFunnel,
+  type MissionControlUsage,
+  type MissionControlUsageDay,
+} from "@nightswatch/shared";
+import { Gauge, MailOpen } from "lucide-react";
+import { type PointerEvent, useId, useMemo, useState } from "react";
+import {
+  StatCard,
+  StatCardHeader,
+  StatCardHero,
+  StatCardLegend,
+  StatCardLegendItem,
+  StatCardLink,
+} from "./StatCard";
 
-function formatCompactCount(value: number): string {
-  const abs = Math.abs(value);
-  const sign = value < 0 ? "-" : "";
-  if (abs >= 1_000_000_000) {
-    const scaled = abs / 1_000_000_000;
-    return `${sign}${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}B`;
-  }
-  if (abs >= 1_000_000) {
-    const scaled = abs / 1_000_000;
-    return `${sign}${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}M`;
-  }
-  if (abs >= 10_000) {
-    const scaled = abs / 1_000;
-    return `${sign}${scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2)}K`;
-  }
-  return new Intl.NumberFormat().format(value);
-}
+const number = new Intl.NumberFormat();
 
-function formatDeltaText(delta: number): string | null {
-  if (delta === 0) {
-    return null;
-  }
-  const compact = formatCompactCount(Math.abs(delta));
-  return delta > 0 ? `+${compact}` : `-${compact}`;
-}
+const RING_TICKS = 28;
 
-/** Scales number size smoothly with both digit count and column width so digits never clip. */
-function monthlyNumberSizeClass(valueText: string): string {
-  const len = valueText.length;
-  if (len <= 2) return "text-[clamp(1.5rem,34cqi,2rem)]";
-  if (len === 3) return "text-[clamp(1.375rem,28cqi,1.875rem)]";
-  if (len === 4) return "text-[clamp(1.125rem,22cqi,1.625rem)]";
-  return "text-[clamp(1rem,18cqi,1.375rem)]";
-}
+type FunnelStage = "offer" | "interviewing" | "screening" | "rejected" | "awaiting";
 
-function heroTokenSizeClass(valueText: string): string {
-  if (valueText.length <= 4) return "text-[clamp(1.375rem,14cqi,1.75rem)]";
-  if (valueText.length <= 6) return "text-[clamp(1.25rem,12cqi,1.5rem)]";
-  return "text-[clamp(1.125rem,10cqi,1.375rem)]";
-}
+const FUNNEL_STAGES: readonly { key: FunnelStage; label: string; tone: string }[] = [
+  { key: "offer", label: "Offer", tone: "text-success" },
+  { key: "interviewing", label: "Interview", tone: "text-primary" },
+  { key: "screening", label: "Screening", tone: "text-cyan-600 dark:text-cyan-400" },
+  { key: "rejected", label: "Rejected", tone: "text-error" },
+  { key: "awaiting", label: "Awaiting", tone: "text-foreground/20" },
+];
 
-function DeltaLabel({ delta }: { delta: number }) {
-  const formatted = formatDeltaText(delta);
-  if (!formatted) {
-    return null;
-  }
-  return (
-    <span
-      className={cn(
-        "shrink-0 tabular-nums text-xs font-medium",
-        delta > 0 ? "text-success-foreground" : "text-error-foreground",
-      )}
-    >
-      {formatted}
-    </span>
+function FunnelRing({ funnel, active }: { funnel: MissionControlFunnel; active: number }) {
+  const [hovered, setHovered] = useState<FunnelStage | null>(null);
+  const hoveredStage = FUNNEL_STAGES.find(({ key }) => key === hovered);
+  const shares = apportion(
+    FUNNEL_STAGES.map(({ key }) => funnel[key]),
+    RING_TICKS,
   );
-}
-
-export function UsageCard({
-  usage,
-  className,
-}: {
-  usage: MissionControlUsage;
-  className?: string;
-}) {
-  const totalTokensLabel = formatCompactTokens(usage.totalTokens);
-
-  return (
-    <section
-      aria-label="Token usage this month"
-      className={cn(
-        "@container context-glass flex min-w-0 flex-col justify-between gap-2.5 overflow-hidden rounded-2xl p-4",
-        className,
-      )}
-    >
-      <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-        <span className="flex items-center gap-2">
-          <Gauge className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
-          <span>Usage</span>
-        </span>
-        <span className="text-2xs font-normal text-secondary-label">This month</span>
-      </div>
-
-      <div className="flex min-w-0 items-baseline gap-2">
-        <span
-          className={cn(
-            "whitespace-nowrap font-semibold leading-none tracking-tight tabular-nums text-foreground",
-            heroTokenSizeClass(totalTokensLabel),
-          )}
-          title={`${new Intl.NumberFormat().format(usage.totalTokens)} tokens`}
-        >
-          {totalTokensLabel}
-        </span>
-        <span className="truncate text-xs tabular-nums text-muted-foreground">
-          {countOf(usage.totalRuns, "run")}
-        </span>
-      </div>
-
-      {usage.providers.length === 0 ? (
-        <div className="text-xs text-muted-foreground">No enabled providers</div>
-      ) : (
-        <ul className="space-y-1.5">
-          {usage.providers.map((item) => {
-            const label = PROVIDER_LABELS[item.provider];
-            const tokensLabel = formatCompactTokens(item.totalTokens);
-
-            return (
-              <li
-                key={item.provider}
-                className="flex min-w-0 items-center justify-between gap-2 leading-tight"
-              >
-                <div className="flex min-w-0 items-baseline gap-1.5">
-                  <ProviderIcon
-                    provider={item.provider}
-                    className="h-3.5 w-3.5 shrink-0 self-center"
-                  />
-                  <span className="truncate text-xs font-medium text-foreground">{label}</span>
-                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                    {countOf(item.runs, "run")}
-                  </span>
-                </div>
-                <span
-                  className="shrink-0 text-xs font-medium tabular-nums text-foreground"
-                  title={`${new Intl.NumberFormat().format(item.totalTokens)} tokens`}
-                >
-                  {tokensLabel}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
+  const ticks = FUNNEL_STAGES.flatMap((stage, index) =>
+    Array.from({ length: shares[index] ?? 0 }, () => stage),
   );
-}
-
-function MonthlySplitColumn({
-  label,
-  value,
-  delta,
-  className,
-}: {
-  label: string;
-  value: number;
-  delta: number;
-  className?: string;
-}) {
-  const formattedValue = formatCompactCount(value);
 
   return (
-    <div className={cn("@container flex min-w-0 flex-col justify-end gap-1.5", className)}>
-      <div className="truncate text-xs text-muted-foreground">{label}</div>
-      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-        <span
-          className={cn(
-            "whitespace-nowrap font-semibold leading-none tracking-tight tabular-nums text-foreground",
-            monthlyNumberSizeClass(formattedValue),
-          )}
-          title={new Intl.NumberFormat().format(value)}
-        >
-          {formattedValue}
+    <div className="relative z-10 size-[min(9.5rem,72cqi)] shrink-0">
+      <svg viewBox="0 0 100 100" className="size-full -rotate-90" aria-hidden="true">
+        {Array.from({ length: RING_TICKS }, (_, index) => {
+          const stage = ticks[index];
+          const angle = (index / RING_TICKS) * 2 * Math.PI;
+          const line = {
+            x1: 50 + 37 * Math.cos(angle),
+            y1: 50 + 37 * Math.sin(angle),
+            x2: 50 + 46 * Math.cos(angle),
+            y2: 50 + 46 * Math.sin(angle),
+          };
+          return (
+            <g
+              key={angle}
+              data-stage={stage?.key}
+              className={cn(
+                "motion-safe:transition-opacity motion-safe:duration-150",
+                stage?.tone ?? "text-foreground/10",
+                stage && stage.key !== "awaiting" && "dark:drop-shadow-[0_0_3px_currentColor]",
+                stage && hovered && stage.key !== hovered && "opacity-25",
+              )}
+              onPointerEnter={() => setHovered(stage?.key ?? null)}
+              onPointerLeave={() => setHovered(null)}
+            >
+              <line {...line} stroke="currentColor" strokeWidth={4.4} strokeLinecap="round" />
+              <line {...line} stroke="transparent" strokeWidth={10} />
+            </g>
+          );
+        })}
+      </svg>
+      <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+        <span className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-foreground">
+          {number.format(hoveredStage ? funnel[hoveredStage.key] : active)}
         </span>
-        <DeltaLabel delta={delta} />
+        <span className="mt-1 text-3xs font-medium uppercase tracking-wide text-muted-foreground">
+          {hoveredStage?.label ?? "Active"}
+        </span>
       </div>
     </div>
   );
 }
 
-export function ThisMonthCard({
-  thisMonth,
-  className,
+export function ResponsesCard({
+  funnel,
 }: {
-  thisMonth: MissionControlMonthlyStats;
-  className?: string;
+  funnel: MissionControlFunnel;
 }) {
-  return (
-    <section
-      aria-label="This month statistics"
-      className={cn(
-        "context-glass flex min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-2xl p-4",
-        className,
-      )}
-    >
-      <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-        <Calendar className="h-3.5 w-3.5 text-icon-muted" aria-hidden="true" />
-        <span>This month</span>
-      </div>
+  const active = funnel.screening + funnel.interviewing + funnel.offer;
+  const heardBack = active + funnel.rejected;
+  const rate = funnel.submitted > 0 ? Math.round((heardBack / funnel.submitted) * 100) : 0;
+  const stageCounts = FUNNEL_STAGES.map(
+    ({ key, label }) => `${funnel[key]} ${label.toLowerCase()}`,
+  ).join(", ");
 
-      <div className="grid grid-cols-2 divide-x divide-border/70">
-        <MonthlySplitColumn
-          label="Sent"
-          value={thisMonth.submitted}
-          delta={thisMonth.submittedDelta}
-          className="pr-3"
-        />
-        <MonthlySplitColumn
-          label="Matched"
-          value={thisMonth.matched}
-          delta={thisMonth.matchedDelta}
-          className="pl-3"
-        />
+  return (
+    <StatCard aria-label="Responses" className="@container">
+      <StatCardLink
+        to={funnel.gmailConnected ? "/gmail" : "/submitted"}
+        aria-label={`Responses: ${rate}% response rate, ${heardBack} of ${countOf(funnel.submitted, "application")} heard back. ${stageCounts}. ${funnel.gmailConnected ? "Open Gmail" : "View submitted applications"}`}
+        className="flex-1 gap-2"
+      >
+        <StatCardHeader icon={MailOpen} title="Responses" caption="Funnel" />
+        <div className="flex flex-1 items-center justify-center">
+          <FunnelRing funnel={funnel} active={active} />
+        </div>
+      </StatCardLink>
+    </StatCard>
+  );
+}
+
+const CHART_TOP_PADDING = 8;
+
+function UsageLines({
+  series,
+  activeIndex,
+  onActiveIndex,
+}: {
+  series: readonly MissionControlUsageDay[];
+  activeIndex: number | null;
+  onActiveIndex: (index: number | null) => void;
+}) {
+  const gradientId = useId();
+  const lines = useMemo(() => {
+    const byProvider = CliProviderSchema.options.map((provider) => ({
+      provider,
+      tokens: series.map(
+        (day) => day.providers.find((entry) => entry.provider === provider)?.tokens ?? 0,
+      ),
+    }));
+    const peak = Math.max(1, ...byProvider.flatMap((line) => line.tokens));
+    return byProvider
+      .filter((line) => line.tokens.some((tokens) => tokens > 0))
+      .map(({ provider, tokens }) => {
+        const points = tokens.map(
+          (value, index): Point => ({
+            x: (index / Math.max(1, tokens.length - 1)) * 100,
+            y: 100 - (value / peak) * (100 - CHART_TOP_PADDING),
+          }),
+        );
+        return { provider, points, path: monotonePath(points) };
+      });
+  }, [series]);
+
+  if (lines.length === 0) {
+    return (
+      <div className="grid min-h-12 flex-1 place-items-center border-b border-dashed border-foreground/20 text-2xs text-muted-foreground">
+        No usage yet
       </div>
-    </section>
+    );
+  }
+
+  const scrub = (event: PointerEvent<HTMLDivElement>) => {
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    const position = width > 0 ? (event.clientX - left) / width : 0;
+    const index = Math.round(position * (series.length - 1));
+    onActiveIndex(Math.min(series.length - 1, Math.max(0, index)));
+  };
+
+  return (
+    <div
+      data-testid="usage-lines"
+      onPointerMove={scrub}
+      onPointerLeave={() => onActiveIndex(null)}
+      className="relative z-10 min-h-12 flex-1 border-b border-foreground/10"
+    >
+      <svg
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="absolute inset-0 size-full overflow-visible"
+        aria-hidden="true"
+      >
+        {lines.map(({ provider, path }) => (
+          <g key={provider} data-provider={provider} className={PROVIDER_TEXT_COLORS[provider]}>
+            <linearGradient id={`${gradientId}-${provider}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="currentColor" stopOpacity="0.22" />
+              <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+            </linearGradient>
+            <path d={`${path}L100,100L0,100Z`} fill={`url(#${gradientId}-${provider})`} />
+            <path
+              d={path}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </g>
+        ))}
+      </svg>
+      {activeIndex === null ? null : (
+        <>
+          <span
+            style={{ left: `${(activeIndex / Math.max(1, series.length - 1)) * 100}%` }}
+            className="pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-foreground/30"
+          />
+          {lines.map(({ provider, points }) => {
+            const point = points[activeIndex];
+            return point ? (
+              <span
+                key={provider}
+                data-dot={provider}
+                style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                className={cn(
+                  "pointer-events-none absolute size-2 -translate-1/2 rounded-full bg-current shadow-[0_0_8px_currentColor] ring-2 ring-background",
+                  PROVIDER_TEXT_COLORS[provider],
+                )}
+              />
+            ) : null;
+          })}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function UsageCard({
+  usage,
+}: {
+  usage: MissionControlUsage;
+}) {
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const activeDay = activeIndex === null ? undefined : usage.dailySeries[activeIndex];
+  const runs = countOf(usage.totalRuns, "run");
+  const cost = usage.totalCostUsd > 0 ? formatUsd(usage.totalCostUsd) : null;
+  const context = cost ? `${runs} · ${cost}` : runs;
+
+  return (
+    <StatCard aria-label="Token usage">
+      <StatCardLink
+        to="/agents/usage"
+        aria-label={`Usage this month: ${countOf(usage.totalTokens, "token")}, ${context}. Open the usage report`}
+        className="flex-1"
+      >
+        <StatCardHeader
+          icon={Gauge}
+          title="Usage"
+          caption="This month"
+          readout={
+            activeDay &&
+            `${formatDay(activeDay.date)} · ${formatCompactTokens(activeDay.totalTokens)}`
+          }
+        />
+        <StatCardHero
+          value={formatCompactTokens(usage.totalTokens)}
+          title={countOf(usage.totalTokens, "token")}
+        >
+          <span
+            title={context}
+            className="flex h-4 min-w-0 flex-wrap gap-x-1 overflow-hidden text-2xs leading-4 tabular-nums text-muted-foreground"
+          >
+            <span>{runs}</span>
+            {cost ? <span>· {cost}</span> : null}
+          </span>
+        </StatCardHero>
+        <UsageLines
+          series={usage.dailySeries}
+          activeIndex={activeIndex}
+          onActiveIndex={setActiveIndex}
+        />
+        {usage.providers.length === 0 ? (
+          <span className="text-2xs text-muted-foreground">No enabled providers</span>
+        ) : (
+          <StatCardLegend>
+            {usage.providers.map(({ provider, totalTokens }) => (
+              <StatCardLegendItem
+                key={provider}
+                marker={<ProviderIcon provider={provider} className="size-3" />}
+                value={formatCompactTokens(totalTokens)}
+                title={PROVIDER_LABELS[provider]}
+              />
+            ))}
+          </StatCardLegend>
+        )}
+      </StatCardLink>
+    </StatCard>
   );
 }

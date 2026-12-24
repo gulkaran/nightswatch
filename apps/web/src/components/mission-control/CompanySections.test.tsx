@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { EMPTY_FINDINGS_FILTER, type FindingsFilterState } from "@/lib/findings-filter";
+import { EMPTY_FINDINGS_FILTER, type RoleFilterState } from "@/lib/findings-filter";
+import { byName, click } from "@/test/mission-control";
 import type { Finding } from "@nightswatch/shared";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -32,7 +33,7 @@ function makeFinding(index: number): Finding {
 }
 
 function Harness({ findings }: { findings: Finding[] }) {
-  const filterState = useState<FindingsFilterState>(EMPTY_FINDINGS_FILTER);
+  const filterState = useState<RoleFilterState>(EMPTY_FINDINGS_FILTER);
   return (
     <FindingsFilterContext.Provider value={filterState}>
       <RecentFindingsSection
@@ -79,6 +80,66 @@ describe("RecentFindingsSection windowing", () => {
       });
       expect(container.querySelectorAll("ul > li")).toHaveLength(1);
       expect(container.textContent).toContain("Principal Rust Engineer");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("RecentFindingsSection filters", () => {
+  it("offers a short attribute menu and filters by a relative date window", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const findings = [
+      { ...makeFinding(1), title: "Fresh role", publishedAt: daysAgo(0.5) },
+      { ...makeFinding(2), title: "Older role", publishedAt: daysAgo(5) },
+      { ...makeFinding(3), title: "Stale role", publishedAt: daysAgo(40) },
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const titles = () =>
+      findings.map(({ title }) => title).filter((title) => container.textContent?.includes(title));
+
+    try {
+      await act(async () => root.render(<Harness findings={findings} />));
+      await click(byName(container, "button", "Filters"));
+
+      const menu = document.querySelector('[role="menu"]')?.parentElement as HTMLElement;
+      expect(menu.querySelector("input")).toBeNull();
+      expect(menu.textContent).not.toContain("Role attributes");
+      expect(
+        Array.from(menu.querySelectorAll('[role="menuitem"]'), (item) => item.textContent),
+      ).toEqual(["Company", "Location", "Work mode", "Salary", "Match score", "Date"]);
+
+      await click(byName(menu, '[role="menuitem"]', "Date"));
+      await click(byName(document.body, '[role="menuitemradio"]', /^Last 7 days/));
+      expect(container.textContent).toContain("DateisLast 7 days");
+      expect(titles()).toEqual(["Fresh role", "Older role"]);
+      await click(byName(document.body, '[role="menuitemradio"]', /^Last 24 hours/));
+      expect(titles()).toEqual(["Fresh role"]);
+
+      await click(byName(container, "button", "Remove Date filter"));
+      expect(titles()).toHaveLength(3);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the search box in the Company picker", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Harness findings={[makeFinding(1)]} />));
+      await click(byName(container, "button", "Filters"));
+      await click(byName(document.body, '[role="menuitem"]', "Company"));
+      expect(document.querySelector('input[placeholder="Search company..."]')).not.toBeNull();
     } finally {
       act(() => root.unmount());
       container.remove();
