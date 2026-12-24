@@ -17,6 +17,11 @@ declare global {
 export const insetTitleBar =
   typeof window !== "undefined" && window.nightswatchDesktop?.titleBar === "inset";
 
+/** The embedded browser, present only in a macOS app build that ships it. */
+export function desktopBrowser() {
+  return typeof window === "undefined" ? undefined : window.nightswatchDesktop?.browser;
+}
+
 type AttentionApplication = Pick<
   ApplicationSummary,
   "id" | "company" | "title" | "source" | "status" | "needsInputReason"

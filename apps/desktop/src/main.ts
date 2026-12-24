@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { AttentionSnapshotSchema, type UpdateState } from "@nightswatch/shared";
+import {
+  AttentionSnapshotSchema,
+  BrowserBoundsSchema,
+  OpenDesktopBrowserRequestSchema,
+  type UpdateState,
+} from "@nightswatch/shared";
 import {
   BrowserWindow,
   Menu,
@@ -12,6 +17,7 @@ import {
 } from "electron";
 import { autoUpdater } from "electron-updater";
 import { createAttention } from "./attention";
+import { DesktopBrowserManager } from "./browser-manager";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
 import { createGithubUpdates, createUpdates, updateMode } from "./updates";
@@ -100,7 +106,67 @@ function show(origin: string | null, error = false) {
       const snapshot = AttentionSnapshotSchema.safeParse(input);
       if (snapshot.success) attention.update(snapshot.data);
     });
-    win.once("closed", attention.reset);
+    const browserManager = new DesktopBrowserManager(win, origin, (state) => {
+      if (current === win && !contents.isDestroyed()) {
+        contents.send("browser-state", state);
+      }
+    });
+    contents.ipc.handle("browser-open", (event, input: unknown) => {
+      if (!authorized(event)) throw new Error("Unauthorized");
+      const parsed = OpenDesktopBrowserRequestSchema.parse(input);
+      return browserManager.open(parsed);
+    });
+    contents.ipc.on("browser-set-bounds", (event, applicationId: unknown, bounds: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string") return;
+      const parsed = BrowserBoundsSchema.safeParse(bounds);
+      if (parsed.success) browserManager.setBounds(applicationId, parsed.data);
+    });
+    contents.ipc.on("browser-set-visible", (event, applicationId: unknown, visible: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string" || typeof visible !== "boolean")
+        return;
+      browserManager.setVisible(applicationId, visible);
+    });
+    contents.ipc.handle("browser-navigate", (event, applicationId: unknown, url: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string" || typeof url !== "string")
+        throw new Error("Unauthorized");
+      return browserManager.navigate(applicationId, url);
+    });
+    contents.ipc.on("browser-go-back", (event, applicationId: unknown) => {
+      if (authorized(event) && typeof applicationId === "string")
+        browserManager.goBack(applicationId);
+    });
+    contents.ipc.on("browser-go-forward", (event, applicationId: unknown) => {
+      if (authorized(event) && typeof applicationId === "string")
+        browserManager.goForward(applicationId);
+    });
+    contents.ipc.on("browser-reload", (event, applicationId: unknown) => {
+      if (authorized(event) && typeof applicationId === "string")
+        browserManager.reload(applicationId);
+    });
+    contents.ipc.handle("browser-autofill", (event, applicationId: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string") throw new Error("Unauthorized");
+      return browserManager.autofill(applicationId);
+    });
+    contents.ipc.handle("browser-mark-submitted", (event, applicationId: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string") throw new Error("Unauthorized");
+      return browserManager.markSubmitted(applicationId);
+    });
+    contents.ipc.handle("browser-capture-snapshot", (event, applicationId: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string") return null;
+      return browserManager.captureSnapshot(applicationId);
+    });
+    contents.ipc.handle("browser-close", (event, applicationId: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string") return;
+      return browserManager.close(applicationId);
+    });
+    contents.ipc.handle("browser-get-state", (event, applicationId: unknown) => {
+      if (!authorized(event) || typeof applicationId !== "string") return null;
+      return browserManager.getState(applicationId);
+    });
+    win.once("closed", () => {
+      attention.reset();
+      browserManager.destroyAll();
+    });
   }
   win.on("close", (event) => {
     if (process.platform === "darwin" && !quitting) {
