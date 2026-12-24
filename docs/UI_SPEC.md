@@ -60,7 +60,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - Highlight the active row with the raised row surface. The collapsed sidebar shows one icon per top item and per group, and a group icon opens its first page. Icon-only sidebar controls show their name in a tooltip to the right on hover or focus.
 - Hover highlights on list rows, such as findings and Gmail, change instantly with no color fade.
 - Render **Settings** in the bottom dock. It opens the Settings modal, which holds only **General**, **Appearance**, and **Notifications**. `Cmd+,` toggles it.
-- **Providers** lists the providers, then **Model routing**: one row per stage with its model picker. Clicking a row expands that stage's system prompt in the Markdown editor, and a **Custom prompt** tag marks stages whose prompt differs from the default.
+- **Providers** lists the providers, then **Model routing**: one row per stage with its [model picker](#model-picker). Clicking a row expands that stage's system prompt in the Markdown editor, and a **Custom prompt** tag marks stages whose prompt differs from the default.
 - **Job boards** shows the first 5 matching boards in a bordered list, and **Show more** adds 20 at a time. The current rows stay on screen, dimmed, while a new search or page loads.
 - At `/agents/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
 - `/submitted` lists every submitted application, newest update first. Each row links to its application.
@@ -111,6 +111,17 @@ Every segment in the top breadcrumb bar is clickable and reflects the active sec
 - On **Application Answers**, render `Nightswatch / [Logo] Company - Job Title / Answers`.
 - Clicking **Nightswatch** navigates to `/`. Clicking **[Logo] Company - Job Title** navigates to `/apps/$id`.
 - Do not create a `/ Trace` route or breadcrumb segment.
+
+## Onboarding
+
+- Fit every step in 1280x760 without scrolling. Center the heading and content as one group, and keep the footer in the same place on every step.
+- Give each step one centered action. Step back with the arrow or dashes in the top bar.
+- Draw every onboarding card with `STEP_CARD_CLASS`, and its fields with the `subtle` variants, so cards and fields share the `--input` border color.
+- Reserve room for anything that arrives late, such as an upload chip, a status line, or an error, so nothing above or below it moves.
+
+## Model picker
+
+Every model choice uses `ModelPickerPopover`: a tab for starred models and one per provider, then search, the model list, and the thinking levels the selected model supports. A provider that cannot run is disabled, and its tooltip says why. Selecting a model without the current thinking level moves to one it has. The picker opens in the browser's top layer, on the roomier side of its trigger, so no card or dialog can clip it.
 
 ## Vertical snap transitions and URL history policy
 

@@ -1,14 +1,20 @@
+import {
+  type ModelPickerValue,
+  isProviderSelectable,
+  supportedThinkingLevel,
+} from "@/components/settings/ModelPickerPopover";
 import type { CliProvider, ProviderHealth } from "@nightswatch/shared";
 
-export interface AgentModelChoice {
-  provider: CliProvider;
-  model: string;
-}
+type ProviderModel = ProviderHealth["models"][number];
 
 const FALLBACK_ORDER: readonly CliProvider[] = ["claude", "codex", "agy"];
 
-function ready(entry: ProviderHealth): boolean {
-  return entry.enabled && entry.installed && entry.authenticated && entry.models.length > 0;
+function atDefaultLevel(provider: CliProvider, model: ProviderModel): ModelPickerValue {
+  return {
+    provider,
+    model: model.id,
+    thinkingLevel: supportedThinkingLevel(model.thinkingLevels, "medium"),
+  };
 }
 
 /**
@@ -16,16 +22,15 @@ function ready(entry: ProviderHealth): boolean {
  * of a ready provider, else the first model of the first ready provider. Matches the
  * server's own choice when the request names no provider.
  */
-export function defaultAgentModel(providers: readonly ProviderHealth[]): AgentModelChoice | null {
-  const usable = providers.filter(ready);
+export function defaultAgentModel(providers: readonly ProviderHealth[]): ModelPickerValue | null {
+  const usable = providers.filter(isProviderSelectable);
   for (const entry of usable) {
     const favorite = entry.models.find((model) => model.favorite);
-    if (favorite) return { provider: entry.provider, model: favorite.id };
+    if (favorite) return atDefaultLevel(entry.provider, favorite);
   }
   for (const provider of FALLBACK_ORDER) {
-    const entry = usable.find((item) => item.provider === provider);
-    const first = entry?.models[0];
-    if (entry && first) return { provider: entry.provider, model: first.id };
+    const first = usable.find((entry) => entry.provider === provider)?.models[0];
+    if (first) return atDefaultLevel(provider, first);
   }
   return null;
 }
@@ -33,13 +38,13 @@ export function defaultAgentModel(providers: readonly ProviderHealth[]): AgentMo
 /** The user's pick while its provider is still ready and still offers it, else the default. */
 export function resolveAgentModel(
   providers: readonly ProviderHealth[],
-  picked: AgentModelChoice | null,
-): AgentModelChoice | null {
-  if (picked) {
-    const entry = providers.find((item) => item.provider === picked.provider);
-    if (entry && ready(entry) && entry.models.some((model) => model.id === picked.model)) {
-      return picked;
-    }
-  }
-  return defaultAgentModel(providers);
+  picked: ModelPickerValue | null,
+): ModelPickerValue | null {
+  const stillOffered = providers.some(
+    (entry) =>
+      entry.provider === picked?.provider &&
+      isProviderSelectable(entry) &&
+      entry.models.some((model) => model.id === picked.model),
+  );
+  return stillOffered ? picked : defaultAgentModel(providers);
 }
