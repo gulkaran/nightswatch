@@ -2181,3 +2181,168 @@ describe("Workday deterministic profile rules", () => {
     });
   });
 });
+
+describe("Oracle Recruiting Cloud deterministic profile rules", () => {
+  const canadianProfile = profileWith({
+    location: "Toronto, ON",
+    address: {
+      line1: "100 King St W",
+      line2: "Suite 500",
+      city: "Toronto",
+      region: "Ontario",
+      postalCode: "M5V2T6",
+      country: "Canada",
+    },
+  });
+  const usProfile = profileWith({
+    location: "Austin, TX",
+    address: {
+      line1: "500 Congress Ave",
+      city: "Austin",
+      region: "Texas",
+      county: "Travis",
+      postalCode: "78701",
+      country: "United States",
+    },
+  });
+  const searchField = (key: string, label: string, required = true): FormField => ({
+    key,
+    label,
+    kind: "single_choice",
+    required,
+    source: "page",
+    options: { mode: "search" },
+  });
+
+  it("emits geo-hierarchy search_choice answers for City, Postal Code, Province/State, and County", () => {
+    expect(planProfileAnswer(searchField("city", "City"), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Toronto",
+          accept: ["Toronto, ON, Canada", "Toronto, ON", "Toronto"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("postalCode", "Postal Code"), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "M5V 2T6",
+          accept: ["M5V 2T6, Toronto, ON", "M5V 2T6", "M5V2T6"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("region3", "Province"), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Ontario",
+          accept: ["Ontario", "ON"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("city", "City"), usProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Austin",
+          accept: ["Austin, Travis, TX", "Austin, TX, United States", "Austin, TX", "Austin"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("postalCode", "Postal Code"), usProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "78701",
+          accept: ["78701, Austin, Travis, TX", "78701, Austin, TX", "78701"],
+        },
+      },
+    });
+    expect(planProfileAnswer(searchField("region1", "County"), usProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Travis",
+          accept: ["Travis, TX", "Travis"],
+        },
+      },
+    });
+  });
+
+  it("leaves honorific Title comboboxes, Address3/Address4, optional SMS preference, and marketing emails off AI draft", () => {
+    const resumeDoc = {
+      header: { name: "Ada Lovelace", email: "ada@example.com" },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Acme",
+          location: "Toronto, ON",
+          roles: [
+            { id: "r1", title: "Senior Software Engineer", dates: "2022 - Present", bullets: [] },
+          ],
+        },
+      ],
+      projects: [],
+      education: [],
+      skills: [],
+    };
+    expect(
+      planProfileAnswer(searchField("title", "Title", false), canadianProfile, { resumeDoc }),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(planProfileAnswer(text("Address3", false), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(planProfileAnswer(text("Address4", false), canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    const marketingCheckbox: FormField = {
+      key: "opt_in",
+      label: "I agree to receive careers emails with news and events",
+      kind: "boolean",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(marketingCheckbox, canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: false } },
+    });
+    const smsPref: FormField = {
+      key: "sms_pref",
+      label: "Use SMS for communication",
+      kind: "boolean",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(smsPref, canadianProfile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+  });
+});
