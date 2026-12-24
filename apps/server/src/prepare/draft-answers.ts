@@ -38,11 +38,7 @@ import {
   ensureCandidateEvidenceBank,
   matchEvidenceForJob,
 } from "../resume/evidence-matcher.js";
-import {
-  getCachedCompanyBrief,
-  getOrFetchCompanyBrief,
-  needsExternalResearch,
-} from "./company-research.js";
+import { needsExternalResearch, researchCompanyBrief } from "./company-research.js";
 import {
   DEFAULT_DRAFT_ANSWERS_PROMPT,
   HUMANIZER_EDITOR_SYSTEM_PROMPT,
@@ -51,7 +47,7 @@ import {
 import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const POSTING_DESCRIPTION_CHARS = 12_000;
-const PROSE_POSTING_OVERVIEW_CHARS = 1_800;
+const PROSE_POSTING_OVERVIEW_CHARS = 12_000;
 const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
 const MAX_DRAFT_EVIDENCE_CARDS = 6;
 const RESERVED_PERSONAL_EVIDENCE_CARDS = 2;
@@ -710,7 +706,6 @@ function describeRevisionContext(input: {
   resume: string;
   verifiedHardSkills: readonly string[];
   evidenceCards: readonly EvidenceCard[];
-  companyBrief: string | null;
   posting: {
     title: string;
     company: string;
@@ -728,9 +723,6 @@ function describeRevisionContext(input: {
       input.evidenceCards.slice(0, MAX_DRAFT_EVIDENCE_CARDS).map(formatEvidenceCard).join("\n\n"),
     );
   }
-  const companyBrief = input.companyBrief?.trim()
-    ? `\n\n## Company brief\n${input.companyBrief.trim()}`
-    : "";
 
   return `## Candidate profile
 ${describeProfile(input.profile)}
@@ -743,7 +735,7 @@ ${evidenceParts.length > 0 ? evidenceParts.join("\n\n") : "None recorded."}
 
 ## Role overview (do NOT copy or echo phrases from this)
 ${input.posting.title} at ${input.posting.company} (${input.posting.location})
-${input.posting.description.slice(0, PROSE_POSTING_OVERVIEW_CHARS)}${companyBrief}
+${input.posting.description.slice(0, PROSE_POSTING_OVERVIEW_CHARS)}
 
 ## Already answered on this form (stay consistent)
 ${formatAnsweredFormContext(input.allFields, new Set([input.fieldKey]))}`;
@@ -754,7 +746,6 @@ export async function reviseAnswerText(
   revision: ReviseFieldRequest & { fieldKey: string; messages: ChatMessage[] },
 ): Promise<string> {
   const candidate = loadCandidateAndPosting(input);
-  const companyBrief = getCachedCompanyBrief(input.db, candidate.posting.company);
   const resume = loadApplicationResume(input.db, input.applicationId);
   const bank = ensureCandidateEvidenceBank(input.db);
   const { extractedKeywords, hardKeywords } = parseKeywordSpans(candidate.posting.keywordSpansJson);
@@ -790,7 +781,6 @@ export async function reviseAnswerText(
     resume: resume.plainText,
     verifiedHardSkills: bank.verifiedHardSkills,
     evidenceCards,
-    companyBrief,
     posting: candidate.posting,
   });
   const basePrompt = input.promptOverride?.trim()
@@ -944,11 +934,19 @@ function describeHumanizerContext(input: {
   profile: CandidateProfile;
   resume: string;
   verifiedHardSkills: readonly string[];
+  evidenceCards: readonly EvidenceCard[];
   companyBrief: string | null;
   company: string;
   roleTitle: string;
 }): string {
   const draftKeys = new Set(input.drafts.map((item) => item.key));
+  const evidenceSection =
+    input.evidenceCards.length > 0
+      ? `\n\n## Candidate evidence\n${input.evidenceCards
+          .slice(0, MAX_DRAFT_EVIDENCE_CARDS)
+          .map(formatEvidenceCard)
+          .join("\n\n")}`
+      : "";
   const companyBrief = input.companyBrief?.trim()
     ? `\n\n## Company facts (for accurate product naming only)\n${input.companyBrief.trim()}`
     : "";
@@ -967,7 +965,7 @@ Name: ${input.profile.fullName}
 Location: ${input.profile.location}
 Verified hard skills: ${input.verifiedHardSkills.join(", ") || "not recorded"}
 Resume:
-${input.resume.trim() || "Not recorded."}${companyBrief}
+${input.resume.trim() || "Not recorded."}${evidenceSection}${companyBrief}
 
 ## Already answered on this form (stay consistent)
 ${formatAnsweredFormContext(input.allFields, draftKeys)}
@@ -1131,6 +1129,7 @@ ${describeHumanizerContext({
   profile: input.profile,
   resume: input.resume,
   verifiedHardSkills: input.verifiedHardSkills,
+  evidenceCards: input.evidenceCards,
   companyBrief: input.companyBrief,
   company: input.posting.company,
   roleTitle: input.posting.title,
@@ -1165,17 +1164,19 @@ export async function draftAnswers(input: DraftAnswersInput): Promise<DraftAnswe
   const { profile, posting, profileKeys, toDraft } = resolveProfileAnswers(input);
   let run: DraftAnswersResult["run"] = null;
   if (toDraft.length > 0) {
+    const resume = loadApplicationResume(input.db, input.applicationId);
+    const bank = ensureCandidateEvidenceBank(input.db);
     const shouldResearch = input.allowCompanyResearch !== false && needsExternalResearch(toDraft);
     const companyBrief = shouldResearch
-      ? await getOrFetchCompanyBrief({
-          db: input.db,
+      ? await researchCompanyBrief({
           company: posting.company,
+          roleTitle: posting.title,
+          postingOverview: posting.description.slice(0, PROSE_POSTING_OVERVIEW_CHARS),
+          candidateSkills: bank.verifiedHardSkills.slice(0, 20),
           runner: input.runner,
           target: input.target,
         })
       : null;
-    const resume = loadApplicationResume(input.db, input.applicationId);
-    const bank = ensureCandidateEvidenceBank(input.db);
     const { extractedKeywords, hardKeywords } = parseKeywordSpans(posting.keywordSpansJson);
     const rankedCards = resume.doc
       ? matchEvidenceForJob({

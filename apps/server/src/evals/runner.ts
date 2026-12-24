@@ -47,7 +47,7 @@ import {
 import type { EventBus } from "../events/bus.js";
 import { extractKeywordsForPosting } from "../pipeline/extract-keywords.js";
 import { DEFAULT_EXTRACT_KEYWORDS_PROMPT } from "../pipeline/prompts.js";
-import { getOrFetchCompanyBrief, needsExternalResearch } from "../prepare/company-research.js";
+import { needsExternalResearch, researchCompanyBrief } from "../prepare/company-research.js";
 import { draftAnswersForSnapshot } from "../prepare/draft-answers.js";
 import { DEFAULT_DRAFT_ANSWERS_PROMPT } from "../prepare/draft-prompt.js";
 import { refreshPreparedNeedsInput } from "../prepare/run.js";
@@ -259,9 +259,11 @@ export async function ensureDraftFixtureCompanyBrief(
     createCliProviderRunner({
       onUsage: deps.recordUsageToDb === false ? undefined : usageRecorder(deps.db, "draft_answers"),
     });
-  const brief = await getOrFetchCompanyBrief({
-    db: deps.db,
+  const brief = await researchCompanyBrief({
     company: fixture.company,
+    roleTitle: fixture.roleTitle,
+    postingOverview: fixture.description,
+    candidateSkills: fixture.evidenceBank.verifiedHardSkills,
     runner,
     target,
   });
