@@ -23,7 +23,6 @@ import {
   deleteSupportingDoc,
   fetchOnboardingAgents,
   fetchOnboardingState,
-  logoutProvider,
   queryKeys,
   startOnboardingAgents,
   updateProviderPreference,
@@ -346,17 +345,6 @@ export function OnboardingFlow({
     },
   });
 
-  const logoutMutation = useMutation({
-    mutationFn: (provider: CliProvider) => logoutProvider(provider),
-    onSuccess: (response) => {
-      queryClient.setQueryData<OnboardingStateResponse>(
-        queryKeys.onboarding,
-        replaceProvider(response.provider),
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
-    },
-  });
-
   const resumeUploadMutation = useMutation({
     mutationFn: (file: File) => uploadOnboardingResume(file),
     onMutate: () => {
@@ -571,7 +559,7 @@ export function OnboardingFlow({
       return false;
     }
     if (profileForm.location.trim().length === 0) {
-      setValidationError("Enter your current location.");
+      setValidationError("Enter your location.");
       return false;
     }
     setValidationError(null);
@@ -639,7 +627,7 @@ export function OnboardingFlow({
   const footerError =
     validationError ??
     completeMutation.error?.message ??
-    (step === 1 ? (logoutMutation.error ?? onboardingQuery.error)?.message : undefined) ??
+    (step === 1 ? onboardingQuery.error?.message : undefined) ??
     (step === 3 ? (startAgentsMutation.error ?? favoritesMutation.error)?.message : undefined);
 
   let footerAction: ReactNode;
@@ -743,7 +731,7 @@ export function OnboardingFlow({
 
       <section
         aria-label="Onboarding setup"
-        className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center px-6 pb-4"
+        className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-6 pb-4"
       >
         <div className="flex flex-col justify-center sm:min-h-[36.5rem]">
           <div
@@ -761,9 +749,7 @@ export function OnboardingFlow({
               <OnboardingProvidersStep
                 providers={providers}
                 isRefreshing={onboardingQuery.isFetching}
-                signingOut={logoutMutation.isPending ? logoutMutation.variables : null}
                 onRefresh={refreshProviders}
-                onLogout={(provider) => logoutMutation.mutate(provider)}
               />
             ) : null}
 

@@ -12,7 +12,7 @@ export const inputVariants = cva(
         ghost:
           "cursor-pointer border-transparent bg-transparent hover:bg-accent focus:cursor-text focus:border-ring focus:bg-muted focus:hover:bg-muted",
         subtle:
-          "border-input bg-card transition-colors hover:border-foreground/25 focus:border-ring dark:bg-white/[0.04] dark:focus:bg-white/[0.06]",
+          "border-input bg-transparent transition-colors hover:border-foreground/25 hover:bg-accent/40 focus:border-ring focus:bg-muted/40",
         muted: "border-transparent bg-muted/60 not-focus:text-muted-foreground focus:border-ring",
       },
       size: {

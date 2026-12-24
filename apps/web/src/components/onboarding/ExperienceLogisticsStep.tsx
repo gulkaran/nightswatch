@@ -83,11 +83,11 @@ function SegmentedBar({
   onChange: (next: YesNoUnknown) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-[13px] font-medium text-foreground">{label}</span>
+    <div className="flex items-center justify-between gap-2">
+      <span className="whitespace-nowrap text-[13px] font-medium text-foreground">{label}</span>
       <fieldset
         aria-label={label}
-        className="grid h-8 w-52 shrink-0 grid-cols-3 gap-0.5 rounded-md border border-input bg-card p-0.5 dark:bg-white/[0.04]"
+        className="grid h-8 w-[156px] shrink-0 grid-cols-3 gap-0.5 rounded-md border border-input bg-transparent p-0.5"
       >
         {YES_NO_OPTIONS.map((option) => {
           const selected = value === option.value;
@@ -140,7 +140,7 @@ export function ExperienceLogisticsStep({
           <SettingsField
             label="Years of experience"
             htmlFor="onboard-yoe"
-            className="sm:col-span-2"
+            className="sm:col-span-3"
           >
             <Input
               id="onboard-yoe"
@@ -148,7 +148,6 @@ export function ExperienceLogisticsStep({
               min={0}
               max={65}
               variant="subtle"
-              size="lg"
               value={form.yearsExperienceText}
               onChange={(event) =>
                 onChange(
@@ -164,7 +163,7 @@ export function ExperienceLogisticsStep({
           <SettingsField
             label="Minimum annual salary"
             htmlFor="onboard-min-salary"
-            className="sm:col-span-4"
+            className="sm:col-span-5"
           >
             <div className="flex gap-2">
               <Input
@@ -173,7 +172,6 @@ export function ExperienceLogisticsStep({
                 min={0}
                 step={5000}
                 variant="subtle"
-                size="lg"
                 className="min-w-0 flex-1"
                 startIcon={
                   <span className="w-4 text-center text-sm">
@@ -188,12 +186,7 @@ export function ExperienceLogisticsStep({
                 value={form.salaryCurrency}
                 onValueChange={(next) => onChange({ salaryCurrency: next as SalaryCurrency })}
               >
-                <SelectTrigger
-                  aria-label="Salary currency"
-                  variant="subtle"
-                  size="lg"
-                  className="shrink-0"
-                >
+                <SelectTrigger aria-label="Salary currency" variant="subtle" className="shrink-0">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -207,44 +200,44 @@ export function ExperienceLogisticsStep({
             </div>
           </SettingsField>
 
+          <SettingsField label="Notice period" htmlFor="onboard-notice" className="sm:col-span-4">
+            <Input
+              id="onboard-notice"
+              variant="subtle"
+              value={form.noticePeriod}
+              onChange={(event) => onChange({ noticePeriod: event.target.value })}
+              placeholder="e.g., 2 weeks"
+            />
+          </SettingsField>
+
           <SettingsField
             label="Citizenship"
             htmlFor="onboard-citizenship"
-            className="sm:col-span-3"
+            className="sm:col-span-5"
           >
             <Input
               id="onboard-citizenship"
               variant="subtle"
-              size="lg"
               value={form.citizenship}
               onChange={(event) => onChange({ citizenship: event.target.value })}
               placeholder="e.g., Canada"
             />
           </SettingsField>
 
-          <SettingsField label="Notice period" htmlFor="onboard-notice" className="sm:col-span-3">
-            <Input
-              id="onboard-notice"
-              variant="subtle"
-              size="lg"
-              value={form.noticePeriod}
-              onChange={(event) => onChange({ noticePeriod: event.target.value })}
-              placeholder="e.g., 2 weeks"
+          <div className="sm:col-span-7">
+            <TagPillInput
+              compact
+              id="onboard-auth-countries"
+              label="Authorized countries"
+              tone="blue"
+              values={form.authorizedCountries}
+              placeholder="e.g., United States"
+              onChange={(authorizedCountries) => onChange({ authorizedCountries })}
             />
-          </SettingsField>
+          </div>
         </div>
 
-        <TagPillInput
-          compact
-          id="onboard-auth-countries"
-          label="Authorized countries"
-          tone="blue"
-          values={form.authorizedCountries}
-          placeholder="e.g., United States"
-          onChange={(authorizedCountries) => onChange({ authorizedCountries })}
-        />
-
-        <div className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
           {WORK_QUESTIONS.map(({ key, label }) => (
             <SegmentedBar
               key={key}
@@ -269,7 +262,12 @@ export function ExperienceLogisticsStep({
                   onChange({ demographics: { ...form.demographics, [key]: next } })
                 }
               >
-                <SelectTrigger id={id} variant="subtle" size="lg" className="w-full">
+                <SelectTrigger
+                  id={id}
+                  variant="subtle"
+                  size="sm"
+                  className="h-8 w-full gap-1.5 px-2 font-normal"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

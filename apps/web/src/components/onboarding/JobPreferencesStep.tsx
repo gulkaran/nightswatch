@@ -1,6 +1,5 @@
 import { EnterKeyButton } from "@/components/onboarding/EnterKeyButton";
 import { TagPillInput } from "@/components/onboarding/TagPillInput";
-import { STEP_CARD_CLASS } from "@/components/onboarding/step-card";
 import type { ProfileFormState } from "@/components/onboarding/types";
 import { Input } from "@/components/ui/input";
 import {
@@ -180,7 +179,7 @@ export function JobPreferencesStep({
         </div>
       </div>
 
-      <section aria-label="Role filters" className={cn(STEP_CARD_CLASS, "space-y-3 p-4")}>
+      <section aria-label="Role filters" className="space-y-3">
         {isCustom ? (
           <div className="space-y-1.5">
             <label
@@ -288,7 +287,7 @@ export function JobPreferencesStep({
                     "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors",
                     selected
                       ? "border-primary/60 bg-info-surface text-info-foreground"
-                      : "border-input bg-card text-muted-foreground hover:bg-accent hover:text-foreground dark:bg-white/[0.04]",
+                      : "border-input bg-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
                   )}
                 >
                   {selected ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}

@@ -50,19 +50,12 @@ function provider(
 
 async function renderStep(providers: ProviderHealth[]) {
   const onRefresh = vi.fn();
-  const onLogout = vi.fn();
   await act(async () => {
     root.render(
-      <OnboardingProvidersStep
-        providers={providers}
-        isRefreshing={false}
-        signingOut={null}
-        onRefresh={onRefresh}
-        onLogout={onLogout}
-      />,
+      <OnboardingProvidersStep providers={providers} isRefreshing={false} onRefresh={onRefresh} />,
     );
   });
-  return { onRefresh, onLogout };
+  return { onRefresh };
 }
 
 function card(name: string): HTMLElement {
@@ -76,20 +69,18 @@ function isMarkedConnected(name: string): boolean {
 }
 
 describe("OnboardingProvidersStep", () => {
-  it("marks only signed-in providers as connected, with their account and a sign out", async () => {
-    const { onLogout } = await renderStep([
+  it("marks only signed-in providers as connected, with nothing else to do on them", async () => {
+    await renderStep([
       provider("codex", { authenticated: true, authDetail: "ChatGPT" }),
       provider("claude"),
       provider("agy", { authenticated: true, authDetail: null }),
     ]);
 
     expect(["Codex", "Claude", "Antigravity"].map(isMarkedConnected)).toEqual([true, false, true]);
-    expect(card("Codex").textContent).toContain("ChatGPT");
-    expect(card("Antigravity").textContent).toContain("Connected");
+    expect(card("Codex").querySelector("button")).toBeNull();
     expect(card("Antigravity").querySelector("button")).toBeNull();
-
-    await act(async () => card("Codex").querySelector("button")?.click());
-    expect(onLogout).toHaveBeenCalledWith("codex");
+    expect(card("Claude").textContent).toContain("claude auth login");
+    expect(container.textContent).not.toContain("Sign out");
   });
 
   it("copies each provider's own sign-in command", async () => {
@@ -105,9 +96,9 @@ describe("OnboardingProvidersStep", () => {
     expect(card("Antigravity").textContent).toContain("Run in terminal");
   });
 
-  it("says when a CLI is missing instead of offering a sign-in button", async () => {
+  it("offers the plain command instead of Google sign-in when the CLI is missing", async () => {
     await renderStep([provider("agy", { installed: false, resolvedPath: null })]);
-    expect(card("Antigravity").textContent).toContain("CLI not installed");
+    expect(card("Antigravity").textContent).toContain("agy login");
     expect(card("Antigravity").textContent).not.toContain("Sign in with Google");
   });
 

@@ -121,7 +121,7 @@ Every segment in the top breadcrumb bar is clickable and reflects the active sec
 
 ## Model picker
 
-Every model choice uses `ModelPickerPopover`: a tab for starred models and one per provider, then search, the model list, and the thinking levels the selected model supports. A provider that cannot run is disabled, and its tooltip says why. Selecting a model without the current thinking level moves to one it has. The picker opens in the browser's top layer, on the roomier side of its trigger, so no card or dialog can clip it.
+Every model choice uses `ModelPickerPopover`: a tab for starred models and one per provider, then the model list, and the thinking levels the selected model supports. A provider that cannot run is disabled, and its tooltip says why. Selecting a model without the current thinking level moves to one it has. The picker opens in the browser's top layer, on the roomier side of its trigger, so no card or dialog can clip it.
 
 ## Vertical snap transitions and URL history policy
 

@@ -289,16 +289,9 @@ describe("ModelPickerPopover", () => {
     expect(levels()).toEqual(at(["Low", "Medium"], "Medium"));
   });
 
-  it("filters by search and closes on Escape", async () => {
+  it("has no search field and closes on Escape", async () => {
     await openPicker();
-    await click(button("Claude models"));
-    const search = container.querySelector<HTMLInputElement>('input[aria-label="Search models"]');
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    await act(async () => {
-      setter?.call(search, "hai");
-      search?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(modelNames()).toEqual(["Haiku"]);
+    expect(container.querySelector('[role="dialog"] input')).toBeNull();
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

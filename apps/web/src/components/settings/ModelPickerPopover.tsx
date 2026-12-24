@@ -1,8 +1,7 @@
 import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import type { CliProvider, ProviderHealth, ThinkingLevel } from "@nightswatch/shared";
-import { ChevronDown, Search, Star } from "lucide-react";
+import { ChevronDown, Star } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["low", "medium", "high", "extra"];
@@ -158,12 +157,10 @@ export function ModelPickerPopover({
   const [activeTab, setActiveTab] = useState<PickerTab>(() =>
     resolveInitialPickerTab(providers, value.provider),
   );
-  const [search, setSearch] = useState("");
   const [lastStarred, setLastStarred] = useState<{ key: string; count: number }>();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
 
   const providerByKey = useMemo(
     () => new Map<CliProvider, ProviderHealth>(providers.map((p) => [p.provider, p])),
@@ -200,8 +197,6 @@ export function ModelPickerPopover({
     if (!open) {
       return;
     }
-    const rafId = window.requestAnimationFrame(() => searchRef.current?.focus());
-
     const handlePointerDown = (event: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setOpen(false);
@@ -218,7 +213,6 @@ export function ModelPickerPopover({
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      window.cancelAnimationFrame(rafId);
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown, true);
     };
@@ -234,7 +228,6 @@ export function ModelPickerPopover({
       : THINKING_LEVELS;
 
   const displayedModels = useMemo(() => {
-    const query = search.trim().toLowerCase();
     return PROVIDER_ORDER.flatMap((provider) => {
       const entry = providerByKey.get(provider);
       if (!entry || (activeTab !== "favorites" && activeTab !== provider)) {
@@ -244,11 +237,7 @@ export function ModelPickerPopover({
         ? null
         : getProviderUnavailableReason(provider, entry);
       return entry.models
-        .filter(
-          (model) =>
-            (activeTab !== "favorites" || model.favorite) &&
-            (model.label.toLowerCase().includes(query) || model.id.toLowerCase().includes(query)),
-        )
+        .filter((model) => activeTab !== "favorites" || model.favorite)
         .map((model) => ({
           ...model,
           key: `${provider}:${model.id}`,
@@ -257,23 +246,22 @@ export function ModelPickerPopover({
           unavailableReason,
         }));
     });
-  }, [providerByKey, activeTab, search]);
+  }, [providerByKey, activeTab]);
 
   const handleToggleOpen = () => {
     if (!open) {
       setActiveTab(resolveInitialPickerTab(providers, value.provider));
-      setSearch("");
       setLastStarred(undefined);
     }
     setOpen(!open);
   };
 
   const emptyMessage =
-    activeTab === "favorites" && search.trim().length === 0
-      ? onToggleFavorite
+    activeTab !== "favorites"
+      ? "No models available."
+      : onToggleFavorite
         ? "Star a model to keep it here."
-        : "No starred models yet."
-      : "No matching models.";
+        : "No starred models yet.";
 
   return (
     <div ref={containerRef} className="relative">
@@ -312,7 +300,7 @@ export function ModelPickerPopover({
           aria-label="Choose model and thinking level"
           style={position ?? undefined}
           className={cn(
-            "fixed inset-auto z-50 m-0 flex w-[310px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-input bg-popover p-2 text-popover-foreground shadow-2xl transition-[opacity,scale] duration-150 ease-out starting:scale-[0.96] starting:opacity-0 motion-reduce:transition-none",
+            "fixed inset-auto z-50 m-0 flex w-[310px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-border bg-popover p-2 text-popover-foreground shadow-2xl transition-[opacity,scale] duration-150 ease-out starting:scale-[0.96] starting:opacity-0 motion-reduce:transition-none",
             position?.bottom === undefined ? "origin-top-right" : "origin-bottom-right",
           )}
         >
@@ -356,19 +344,7 @@ export function ModelPickerPopover({
             })}
           </fieldset>
 
-          <Input
-            ref={searchRef}
-            type="text"
-            variant="subtle"
-            className="mt-2 shrink-0"
-            startIcon={<Search />}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search models..."
-            aria-label="Search models"
-          />
-
-          <ul className="mt-1.5 min-h-24 flex-1 space-y-0.5 overflow-y-auto">
+          <ul className="mt-2 min-h-24 flex-1 space-y-0.5 overflow-y-auto">
             {displayedModels.length === 0 ? (
               <li className="px-3 py-8 text-center text-xs text-muted-foreground">
                 {emptyMessage}
@@ -458,7 +434,7 @@ export function ModelPickerPopover({
           </ul>
 
           {showThinkingLevel ? (
-            <div className="mt-2 shrink-0 border-t border-dashed border-border pt-2">
+            <div className="mt-2 shrink-0">
               <fieldset
                 aria-label="Thinking level"
                 className={cn("grid auto-cols-fr grid-flow-col gap-0.5", SEGMENT_TRACK_CLASS)}
