@@ -216,7 +216,7 @@ const ADDRESS_PARTS: readonly [RegExp, keyof NonNullable<CandidateProfile["addre
   [/^(?:(?:street |home |mailing |current |residential )?address(?: line)? ?1?|street)$/, "line1"],
   [/^(?:(?:street )?address(?: line)? ?2|apt|apartment|suite|unit)(?: number)?$/, "line2"],
   [
-    /^(?:zip(?: code)?|postal code|post ?code|zip postal code|postal code zip code|zip code postal code)$/,
+    /^(?:zip(?: code)?|postal code|post ?code|(?:zip(?: code)? (?:or )?postal|postal(?: code)? (?:or )?zip)(?: code)?)$/,
     "postalCode",
   ],
   [
@@ -229,7 +229,8 @@ const ADDRESS_PARTS: readonly [RegExp, keyof NonNullable<CandidateProfile["addre
 ];
 
 function addressPart(label: string) {
-  return ADDRESS_PARTS.find(([pattern]) => pattern.test(label))?.[1];
+  const cleaned = label.replace(/\s+optional$/, "");
+  return ADDRESS_PARTS.find(([pattern]) => pattern.test(cleaned))?.[1];
 }
 
 function addressAnswer(
