@@ -10,10 +10,14 @@ import {
 } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, LogBox, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { SessionProvider, useSession } from "../src/state/SessionProvider";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
+
+// RN 0.81 Fabric emits this benign Animated native-driver warning during transitions, which
+// renders a Debug LogBox toast over the bottom tab bar and browser toolbar.
+LogBox.ignoreLogs(["Sending `onAnimatedValueUpdate` with no listeners registered."]);
 
 function RootNavigator() {
   const router = useRouter();
@@ -88,6 +92,10 @@ function RootNavigator() {
               headerTransparent: true,
               headerBackButtonDisplayMode: "minimal",
             }}
+          />
+          <Stack.Screen
+            name="apps/browser"
+            options={{ headerShown: false, presentation: "fullScreenModal" }}
           />
           <Stack.Screen
             name="pair"

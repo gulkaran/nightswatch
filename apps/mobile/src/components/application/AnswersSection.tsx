@@ -7,8 +7,18 @@ import {
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import {
+  Alert,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { mobileQueryKeys } from "../../lib/query-keys";
 import {
   answerInputText,
@@ -26,6 +36,9 @@ import { Card, InfoCard, InlineNotice, PillButton } from "../primitives";
 /** A longer option list gets a search box instead of a wall of pills. */
 const MAX_OPTION_PILLS = 12;
 
+const BROWSER_CAPTION =
+  "Best-effort autofill on iPhone. If a page acts up, finish later on your Mac.";
+
 export const answerMutationKey = (applicationId: string) =>
   ["mobile", "answer", applicationId] as const;
 
@@ -39,7 +52,13 @@ export function AnswersSection({
 }) {
   const { application, fields, readOnly } = detail;
   if (fields.length === 0) {
-    return (
+    return !readOnly && !isAutomaticBoard(application.source) ? (
+      <InfoCard
+        title="No form fields"
+        body={`This board doesn't share its form with Nightswatch. ${BROWSER_CAPTION}`}
+        action={<TryBrowserAction applicationId={application.id} />}
+      />
+    ) : (
       <InfoCard
         title="No form fields"
         body="No API form fields for this board. After Prepare finishes, complete the application in Nightswatch on desktop."
@@ -51,7 +70,10 @@ export function AnswersSection({
   return (
     <View style={styles.section}>
       {readOnly || editable ? null : (
-        <InlineNotice tone="muted" text="Finish on desktop to change these answers." />
+        <>
+          <InlineNotice tone="muted" text="Finish on desktop to change these answers." />
+          <TryBrowserCard applicationId={application.id} />
+        </>
       )}
       {fields.map((row) => (
         <Card key={row.field.key} style={styles.field}>
@@ -67,6 +89,39 @@ export function AnswersSection({
           )}
         </Card>
       ))}
+      {editable ? <TryBrowserCard applicationId={application.id} /> : null}
+    </View>
+  );
+}
+
+function TryBrowserCard({ applicationId }: { applicationId: string }) {
+  const { colors, typography } = useTheme();
+  return (
+    <Card style={styles.field}>
+      <TryBrowserAction applicationId={applicationId} />
+      <Text style={[typography.subheadline, { color: colors.mutedForeground }]}>
+        {BROWSER_CAPTION}
+      </Text>
+    </Card>
+  );
+}
+
+function TryBrowserAction({ applicationId }: { applicationId: string }) {
+  const router = useRouter();
+  return (
+    <View style={styles.browserAction}>
+      <PillButton
+        testID="app-try-browser"
+        label="Try in-app browser"
+        onPress={() => {
+          // Blurring commits the focused answer before the browser covers it.
+          Keyboard.dismiss();
+          router.push({ pathname: "/apps/browser", params: { id: applicationId } });
+        }}
+      />
+      <View>
+        <StatusBadge label="Beta" tone="muted" />
+      </View>
     </View>
   );
 }
@@ -428,6 +483,11 @@ const styles = StyleSheet.create({
   field: {
     padding: 14,
     gap: 10,
+  },
+  browserAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   header: {
     gap: 7,

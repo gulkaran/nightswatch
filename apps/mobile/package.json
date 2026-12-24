@@ -4,10 +4,11 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
-    "start": "expo start",
-    "ios": "expo run:ios",
-    "prebuild:ios": "expo prebuild --platform ios --no-install",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "sync-driver": "node scripts/sync-form-driver.mjs",
+    "start": "node scripts/sync-form-driver.mjs && expo start",
+    "ios": "node scripts/sync-form-driver.mjs && expo run:ios",
+    "prebuild:ios": "node scripts/sync-form-driver.mjs && expo prebuild --platform ios --no-install",
+    "typecheck": "node scripts/sync-form-driver.mjs && tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {

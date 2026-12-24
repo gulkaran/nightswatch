@@ -14,7 +14,8 @@
       "artifacts/**",
       "apps/mobile/.expo/**",
       "apps/mobile/ios/**",
-      "apps/mobile/android/**"
+      "apps/mobile/android/**",
+      "apps/mobile/src/lib/form-driver-bundle.generated.ts"
     ]
   },
   "organizeImports": {

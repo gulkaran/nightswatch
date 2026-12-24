@@ -1,6 +1,6 @@
 import { type ApplicationDetail, SOURCE_REGISTRY, formatLocationPill } from "@nightswatch/shared";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useRef, useState } from "react";
@@ -65,6 +65,7 @@ export default function ApplicationDetailScreen() {
 
 function ApplicationDetailView({ id }: { id: string }) {
   const { colors } = useTheme();
+  const router = useRouter();
   const query = useApplication(id);
   const { refreshing, onRefresh } = usePullToRefresh(query.refetch);
   const [section, setSection] = useState<Section>("posting");
@@ -79,16 +80,35 @@ function ApplicationDetailView({ id }: { id: string }) {
         options={{
           headerRight: detail
             ? () => (
-                <Pressable
-                  testID="app-open-posting"
-                  accessibilityRole="link"
-                  accessibilityLabel="Open original posting"
-                  hitSlop={6}
-                  onPress={() => openPosting(detail.jobPosting.url)}
-                  style={styles.headerButton}
-                >
-                  <SymbolView name="safari" size={21} tintColor={colors.foreground} />
-                </Pressable>
+                <View style={styles.headerActions}>
+                  {detail.readOnly ? null : (
+                    <Pressable
+                      testID="app-open-in-app-browser"
+                      accessibilityRole="button"
+                      accessibilityLabel="Try in-app browser"
+                      onPress={() => {
+                        // Blurring commits the focused answer before the browser covers it.
+                        Keyboard.dismiss();
+                        router.push({
+                          pathname: "/apps/browser",
+                          params: { id: detail.application.id },
+                        });
+                      }}
+                      style={styles.headerButton}
+                    >
+                      <SymbolView name="globe" size={21} tintColor={colors.foreground} />
+                    </Pressable>
+                  )}
+                  <Pressable
+                    testID="app-open-posting"
+                    accessibilityRole="link"
+                    accessibilityLabel="Open original posting"
+                    onPress={() => openPosting(detail.jobPosting.url)}
+                    style={styles.headerButton}
+                  >
+                    <SymbolView name="safari" size={21} tintColor={colors.foreground} />
+                  </Pressable>
+                </View>
               )
             : undefined,
         }}
@@ -379,8 +399,11 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
+  headerActions: {
+    flexDirection: "row",
+  },
   headerButton: {
-    width: 36,
+    width: 40,
     height: 36,
     alignItems: "center",
     justifyContent: "center",
