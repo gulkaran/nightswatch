@@ -517,6 +517,7 @@ export const StartOnboardingAgentsRequestSchema = z.object({
   force: z.boolean().optional(),
   provider: CliProviderSchema.optional(),
   model: z.string().trim().min(1).optional(),
+  thinkingLevel: ThinkingLevelSchema.optional(),
 });
 export type StartOnboardingAgentsRequest = z.infer<typeof StartOnboardingAgentsRequestSchema>;
 

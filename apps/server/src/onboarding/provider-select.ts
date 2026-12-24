@@ -1,12 +1,28 @@
-import type { CliProvider, ProviderHealth } from "@nightswatch/shared";
+import type { CliProvider, ProviderHealth, ThinkingLevel } from "@nightswatch/shared";
 import type { AppDatabase } from "../db/client.js";
 import { getProviderPreferences } from "../db/queries.js";
-import { type CliExecutor, type WhichResolver, inspectProviders } from "../providers/index.js";
+import {
+  type CliExecutor,
+  type WhichResolver,
+  inspectProviders,
+  resolveAgyModelId,
+} from "../providers/index.js";
 
 export interface SelectedOnboardingProvider {
   provider: CliProvider;
   model: string | null;
   modelLabel: string;
+}
+
+/** The model id the provider's CLI expects. Antigravity names the thinking level in the id. */
+export function onboardingCliModel(
+  selected: SelectedOnboardingProvider,
+  thinkingLevel: ThinkingLevel = "medium",
+): string | undefined {
+  if (selected.provider === "agy" && selected.model) {
+    return resolveAgyModelId(selected.model, thinkingLevel);
+  }
+  return selected.model ?? undefined;
 }
 
 const PROVIDER_FALLBACK_ORDER: readonly CliProvider[] = ["claude", "codex", "agy"];

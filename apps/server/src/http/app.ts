@@ -819,6 +819,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       force: parsed.data.force,
       provider: parsed.data.provider,
       model: parsed.data.model,
+      thinkingLevel: parsed.data.thinkingLevel,
     });
     return c.json(OnboardingAgentsResponseSchema.parse(state), 202);
   });

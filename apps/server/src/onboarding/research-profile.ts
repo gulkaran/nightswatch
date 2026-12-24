@@ -10,6 +10,7 @@ import {
   type OnboardingAgentStep,
   type OnboardingContactSuggestions,
   type OnboardingResearchFact,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import { z } from "zod";
 import type { AppDatabase } from "../db/client.js";
@@ -31,7 +32,7 @@ import {
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { getCustomStagePrompt } from "../settings/index.js";
 import { usageRecorder } from "../usage/record.js";
-import { selectOnboardingProvider } from "./provider-select.js";
+import { onboardingCliModel, selectOnboardingProvider } from "./provider-select.js";
 import { ONBOARDING_RESEARCH_SYSTEM_PROMPT } from "./research-prompt.js";
 import { type ResearchPage, publicResearchUrl, readResearchPage } from "./research-web.js";
 
@@ -89,6 +90,7 @@ export interface RunOnboardingResearchInput {
   eventBus?: EventBus;
   provider?: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   readPage?: typeof readResearchPage;
   structuredRunner?: StructuredProviderRunner;
   providerWhichImpl?: WhichResolver;
@@ -346,13 +348,13 @@ function formatSiteChipLabel(url: URL, title?: string): string {
     if (shortTitle.toLowerCase().includes(host.toLowerCase())) {
       return shortTitle;
     }
-    return `${host} – ${shortTitle}`;
+    return `${host} · ${shortTitle}`;
   }
   const lastSegment = url.pathname.split("/").filter(Boolean).at(-1);
   if (lastSegment) {
     const readable = decodeURIComponent(lastSegment).replace(/[-_]+/g, " ");
     const capped = readable.length > 26 ? `${readable.slice(0, 25)}…` : readable;
-    return `${host} – ${capped}`;
+    return `${host} · ${capped}`;
   }
   return host;
 }
@@ -773,7 +775,7 @@ export async function runOnboardingProfileResearch(
             fetchUrl: `https://api.github.com/users/${user}`,
             displayUrl: `https://github.com/${user}`,
             chipId: `gh-user-${user.toLowerCase()}`,
-            chipLabel: `GitHub – @${user}`,
+            chipLabel: `GitHub · @${user}`,
             kind: "github",
             contacts: true,
           });
@@ -803,7 +805,7 @@ export async function runOnboardingProfileResearch(
             fetchUrl: url.href,
             displayUrl: url.href,
             chipId: `gh-profile-html-${user.toLowerCase()}`,
-            chipLabel: `GitHub – @${user}`,
+            chipLabel: `GitHub · @${user}`,
             kind: "github",
             showChip: false,
           });
@@ -826,7 +828,7 @@ export async function runOnboardingProfileResearch(
             fetchUrl: `https://api.github.com/users/${user}/repos?sort=updated&per_page=100&page=1`,
             displayUrl: `https://github.com/${user}?tab=repositories`,
             chipId: `gh-repos-${user.toLowerCase()}`,
-            chipLabel: "GitHub – Repositories",
+            chipLabel: "GitHub · Repositories",
             kind: "github",
             showChip: false,
           });
@@ -878,7 +880,7 @@ export async function runOnboardingProfileResearch(
             fetchUrl: `https://api.github.com/repos/${user}/${repoName}/readme`,
             displayUrl: `https://github.com/${user}/${repoName}`,
             chipId: `gh-repo-${user.toLowerCase()}-${repoName.toLowerCase()}`,
-            chipLabel: `GitHub – ${repoName}`,
+            chipLabel: `GitHub · ${repoName}`,
             kind: "github",
           });
           if (!readmePage) {
@@ -896,7 +898,7 @@ export async function runOnboardingProfileResearch(
               fetchUrl: `https://api.github.com/repos/${user}/${repoName}/contents/${docPath}`,
               displayUrl: `https://github.com/${user}/${repoName}/blob/HEAD/${docPath}`,
               chipId: `gh-doc-${repoName.toLowerCase()}-${docPath.toLowerCase()}`,
-              chipLabel: `GitHub – ${repoName}/${docPath}`,
+              chipLabel: `GitHub · ${repoName}/${docPath}`,
               kind: "github",
             });
           }
@@ -908,7 +910,7 @@ export async function runOnboardingProfileResearch(
           fetchUrl: url.href,
           displayUrl: url.href,
           chipId: `li-${slug.toLowerCase()}`,
-          chipLabel: `LinkedIn – ${slug}`,
+          chipLabel: `LinkedIn · ${slug}`,
           kind: "linkedin",
           contacts: true,
         });
@@ -1080,7 +1082,8 @@ export async function runOnboardingProfileResearch(
       }));
       const result = await runner.runStructured({
         provider: selected.provider,
-        model: selected.model ?? undefined,
+        model: onboardingCliModel(selected, input.thinkingLevel),
+        thinkingLevel: input.thinkingLevel,
         systemPrompt: customResearchPrompt ?? ONBOARDING_RESEARCH_SYSTEM_PROMPT,
         userPrompt: JSON.stringify({ sources: payload }),
         schema: RawResearchOutputSchema,
