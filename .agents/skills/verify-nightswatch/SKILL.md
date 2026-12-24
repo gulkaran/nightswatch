@@ -87,12 +87,13 @@ Use [the desktop recipe](features/desktop.md) on a Mac with Chrome. Run this blo
   trap 'node "$S/control-nightswatch.mjs" stop --run-dir "$RUN_DIR"' EXIT
   node "$S/control-nightswatch.mjs" doctor --run-dir "$RUN_DIR" > "$EVIDENCE_DIR/doctor.json"
   node "$S/desktop-live.mjs" "$RUN_DIR" "$EVIDENCE_DIR/desktop"
+  node "$S/desktop-browser-live.mjs" --out-dir "$EVIDENCE_DIR/desktop-browser"
   pnpm run desktop:pack
   node apps/desktop/scripts/smoke-package.mjs "$EVIDENCE_DIR/package"
 )
 ```
 
-Report native banner delivery separately from the simulated click. The update check simulates release events and install handoff.
+Report native banner delivery separately from the simulated click. The update check simulates release events and install handoff. See [Embedded desktop browser](./features/embedded-browser.md) for the standalone `desktop-browser-live.mjs` recipe.
 
 ### iOS app
 
@@ -112,7 +113,13 @@ Use [the iOS recipe](features/ios.md) on a Mac with Xcode Simulator and Maestro.
 )
 ```
 
-Pass `--skip-build` to reuse a cached `Nightswatch.app` when native dependencies have not changed, or `--rebuild` to force a fresh build.
+Pass `--skip-build` to reuse a cached `Nightswatch.app` when native dependencies and `apps/mobile/modules/` have not changed, or `--rebuild` to force a fresh `prebuild:ios`, `pod install`, and `xcodebuild`.
+
+To verify the experimental `Beta` iOS in-app `WKWebView` browser against a loopback Greenhouse fixture on a fresh token-protected `manual-review` seed, run:
+
+```bash
+node "$S/ios-browser-live.mjs" "$RUN_DIR" "$EVIDENCE_DIR/ios-browser"
+```
 
 ### Local Playwright drivers
 
@@ -172,7 +179,7 @@ Open `$BASE_URL` in a browser or preview session and target stable ARIA roles an
 - `/` opens Mission Control. Use button `Toggle sidebar`, region `Paste job URL`, button `Scan now`, and button `Pause daemon` or `Resume daemon`. Under **Needs Your Action**, a hovered row shows button `Submit <title>` on an automatic board ready to submit, or link `Open posting <title>` on an assisted board or a blocked submit. Under **Recent Findings**, open a row for **Prepare Application** or use `Dismiss <title>` on the row. A dismissal opens a status toast with buttons `Undo` and `Close`.
 - `/apps/<id>` opens the Application Canvas on the Job Posting section. A closed posting shows a `Posting closed` badge in the header, and a dismissed one a `Dismissed` badge. A deleted posting shows `This posting is no longer available`. Use navigation `Breadcrumb`, navigation `Application sections` links (`Job Posting`, `Resume`, `Answers`), button `Prepare` or `Prepare again`, and button starting with `Trace` followed by its duration. **Application context** also holds link `Open original posting`, button `Submit` while the application is ready to submit on an automatic board, and, after a submit run, dropdown `Submission` with the outcome, link `View screenshot`, and list `Fill report`.
 - `/apps/<id>/resume` opens Tailored Resume with **Diff**, **PDF** and the [Resume Composer](features/resume-composer.md).
-- `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`.
+- `/apps/<id>/answers` opens the Application Answers form with one typed editor per field. Target each editor by its `aria-label` matching the question text (choice fields are selects, multi-choice fields are fieldsets of checkboxes, phone fields add a `<label>: region` select), then wait for `Saved`. In the macOS Electron app, **Open browser** splits the view with region `Embedded browser` (**Autofill** and **Mark submitted**).
 
 ### Browser extension
 
@@ -241,6 +248,7 @@ Use `curl` for HTTP reads and mutations, and use `control-nightswatch.mjs sse-pr
 - `POST $BASE_URL/api/onboarding/agents/start` launches background `resume_conversion` and `resume_research` onboarding agents, persists run state in `onboarding_agent_runs`, emits `onboarding.agent_updated` SSE events, and returns HTTP `400` before a resume is uploaded.
 - `GET $BASE_URL/api/onboarding/agents` returns the persisted onboarding conversion and research agent run snapshots.
 - `GET $BASE_URL/api/onboarding/resume.pdf` serves the compiled LaTeX base resume PDF (`application/pdf`) or HTTP `404` when absent.
+- `/api/applications/<id>/browser/*` serves the embedded desktop and iOS browser engine API under normal web, cookie, or mobile bearer auth: `GET context`, `POST resolve-profile`, `POST draft`, `GET fields/<fieldKey>/chat`, `POST fields/<fieldKey>/revise`, `POST submitted`, and `POST unsubmit`. See `./features/embedded-browser.md`.
 - `GET $BASE_URL/api/events` streams `connected`, `gmail.updated`, `linq.updated`, `daemon.state_changed`, `application.updated`, `postings.updated` (only on visible finding/application changes or first-sync completion), `postings.dismissal_changed`, `tailor.trace_updated`, `resume_chat.progress`, `onboarding.agent_updated`, and `heartbeat` events.
 
 Seeded application IDs and full step-by-step recipes live in `./features/`.
@@ -295,3 +303,7 @@ Run `node .agents/skills/verify-nightswatch/scripts/gmail-fixture.mjs` to serve 
 - `[--port <port>] [--state <file>] [--evidence-dir <dir>]` prints `{pid, baseUrl, urlMap}`. `POST /__fixture/variant` with `{"board":"<board>","variant":"confirm|captcha|no_confirmation"}` switches a board's page. `GET /__fixture/submissions` lists the POSTs received, which also append to `<evidence-dir>/submissions.jsonl`. `GET /__fixture/page/<board>?variant=<variant>` serves a standalone page for `extension-live.mjs --fixture`.
 
 `pnpm run submit:dry-run -- <applicationId>` runs the Submit Runner up to the submit click against `NIGHTSWATCH_DATA_DIR`, refusing every request but GET, HEAD, and OPTIONS, and prints the gate result, `sawCaptcha`, `sawSignIn`, the fill statuses, and a screenshot path. It writes nothing to the database.
+
+`.agents/skills/verify-nightswatch/scripts/desktop-browser-live.mjs --out-dir <dir>` launches an isolated token-protected `manual-review` server, starts `ats-fixture-server.mjs`, connects the built Electron app, and verifies embedded autofill, Settings modal snapshot occlusion, and Mark submitted SQLite persistence with composite `WebContentsView` screenshots.
+
+`.agents/skills/verify-nightswatch/scripts/ios-browser-live.mjs <run-dir> <evidence-dir> [--udid <udid>] [--port <port>] [--skip-build] [--rebuild]` drives the experimental iOS `WKWebView` in-app browser against an isolated token-protected `manual-review` server and `ats-fixture-server.mjs`, verifying the `Beta` card, native view mount, loopback Greenhouse Autofill, and Mark submitted SQLite persistence.
