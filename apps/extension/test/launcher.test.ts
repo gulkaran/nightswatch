@@ -22,6 +22,14 @@ describe("job page launcher", () => {
       "jobs.smartrecruiters.com/oneclick-ui/company/Acme/publication/c6cb1b81-4a45-4a51-89b0-ef47adf97efa?dcr_ci=Acme",
       "c6cb1b81-4a45-4a51-89b0-ef47adf97efa",
     ],
+    [
+      "careers.smartrecruiters.com/oneclick-ui/company/Acme/publication/c6cb1b81-4a45-4a51-89b0-ef47adf97efa/apply",
+      "c6cb1b81-4a45-4a51-89b0-ef47adf97efa",
+    ],
+    [
+      "jobs.smartrecruiters.com/oneclick-ui/company/Acme/publication/c6cb1b81-4a45-4a51-89b0-ef47adf97efa/confirmation",
+      "c6cb1b81-4a45-4a51-89b0-ef47adf97efa",
+    ],
     ["jobs.smartrecruiters.com/oneclick-ui/company/Acme/publication/111/", "111"],
     ["acme.wd5.myworkdayjobs.com/en-US/External/job/112/apply/autofillWithResume", "112"],
     ["acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX/job/113", "113"],

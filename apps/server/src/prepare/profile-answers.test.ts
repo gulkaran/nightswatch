@@ -1335,6 +1335,32 @@ describe("deterministic contact, link, resume, experience, and survey rules", ()
     ).toMatchObject({
       answer: { origin: "profile", value: { kind: "choice", optionIds: ["ca"] } },
     });
+    expect(
+      planProfileAnswer(
+        {
+          key: "spl-form-element_12",
+          label: "Country code",
+          kind: "single_choice",
+          required: false,
+          source: "page",
+          options: { mode: "search" },
+        },
+        richProfile,
+      ),
+    ).toMatchObject({
+      answer: {
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Canada (+1)",
+          accept: ["Canada (+1)", "Canada", "+1"],
+        },
+      },
+    });
+    expect(planProfileAnswer(text("Confirm your email", true), richProfile)).toMatchObject({
+      kind: "decided",
+      answer: { origin: "profile", value: { kind: "text", text: "alex@example.com" } },
+    });
     expect(planProfileAnswer(text("Phone Extension", false), richProfile)).toMatchObject({
       answer: { status: "ready", origin: "profile", value: null },
     });

@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Easy apply - Senior Back-End Engineer, Sports Platform - bet365</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #fff; color: #1b2430; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px 32px; border-bottom: 1px solid #e5e7eb; }
+  .brand { font-weight: 800; font-size: 20px; line-height: 1.1; }
+  .brand small { display: block; font-weight: 500; font-size: 13px; color: #4b5563; }
+  .job-meta { text-align: right; font-size: 14px; }
+  .job-meta strong { display: block; font-size: 15px; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 20px 64px; }
+  .form-section { padding: 20px 0; border-bottom: 1px solid #e5e7eb; }
+  .section-title { font-size: 22px; font-weight: 700; margin: 0 0 6px; }
+  .section-sub { margin: 0 0 16px; font-size: 13px; color: #4b5563; }
+  .req { color: #dc2626; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .easy-row { display: grid; grid-template-columns: 1fr auto 200px; gap: 18px; align-items: center; }
+  .ext-btn { display: block; width: 100%; padding: 10px 14px; border: 0; border-radius: 999px; background: #2d6cdf; color: #fff; font-weight: 600; font-size: 14px; margin-bottom: 8px; cursor: pointer; }
+  .footer-bar { display: flex; justify-content: flex-end; padding-top: 20px; }
+  .next-btn { background: #0f7b3e; color: #fff; border: 0; border-radius: 999px; padding: 10px 26px; font-weight: 600; font-size: 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<oc-app-root class="oc-content">
+  <spl-wrapper>
+    <oc-oneclick-form-root>
+      <div class="topbar">
+        <div class="brand">bet365<small>Careers</small></div>
+        <div class="job-meta">
+          <strong>Senior Back-End Engineer, Sports Platform</strong>
+          <span>One Platte, 1701 Platte Street, Denver, Colorado, United States</span>
+        </div>
+      </div>
+      <main>
+        <oc-oneclick-form>
+          <div>
+            <oc-easy-apply>
+              <div data-test="easy-apply-container" class="form-section">
+                <h2 class="section-title" data-test="section-title">Easy Apply</h2>
+                <p class="section-sub">Choose an option to autocomplete your application. You can still fill your profile manually.</p>
+                <div class="easy-row">
+                  <oc-apply-with-resume>
+                    <spl-form-field>
+                      <spl-dropzone data-test="apply-with-resume-container" data-input-id="spl-dropzone-file-input-2" hidefilelist=""></spl-dropzone>
+                    </spl-form-field>
+                  </oc-apply-with-resume>
+                  <span>or</span>
+                  <div>
+                    <button type="button" class="ext-btn" aria-label="Apply With LinkedIn">Apply With LinkedIn</button>
+                    <button type="button" class="ext-btn" aria-label="Apply With Indeed">Apply With Indeed</button>
+                  </div>
+                </div>
+              </div>
+            </oc-easy-apply>
+
+            <oc-personal-information>
+              <div data-test="personal-information" class="form-section">
+                <h2 class="section-title" data-test="section-title">Personal information</h2>
+                <p class="section-sub">Fields marked with * are required.</p>
+                <div class="grid-2">
+                  <oc-input><spl-input id="first-name-input" label="First name" type="text" required=""></spl-input></oc-input>
+                  <oc-input><spl-input id="last-name-input" label="Last name" type="text" required=""></spl-input></oc-input>
+                  <oc-input><spl-input id="email-input" label="Email" type="email" required=""></spl-input></oc-input>
+                  <oc-input><spl-input id="confirm-email-input" label="Confirm your email" type="email" required=""></spl-input></oc-input>
+                  <oc-location-autocomplete-wrapper>
+                    <oc-location-autocomplete>
+                      <spl-autocomplete data-test="location-autocomplete" id="spl-form-element_10" label="City" required=""></spl-autocomplete>
+                    </oc-location-autocomplete>
+                  </oc-location-autocomplete-wrapper>
+                  <oc-phone-number>
+                    <spl-phone-field id="spl-form-element_5" label="Phone number" required=""></spl-phone-field>
+                  </oc-phone-number>
+                </div>
+              </div>
+            </oc-personal-information>
+
+            <oc-web>
+              <div class="form-section">
+                <h2 class="section-title" data-test="section-title">Your Profiles</h2>
+                <div class="grid-2">
+                  <oc-input><spl-input id="linkedin-input" label="LinkedIn" type="text"></spl-input></oc-input>
+                  <oc-input><spl-input id="facebook-input" label="Facebook" type="text"></spl-input></oc-input>
+                  <oc-input><spl-input id="twitter-input" label="X (fka Twitter)" type="text"></spl-input></oc-input>
+                  <oc-input><spl-input id="website-input" label="Website" type="text"></spl-input></oc-input>
+                </div>
+              </div>
+            </oc-web>
+
+            <oc-resume-upload>
+              <div data-test="resume-upload-container" class="form-section">
+                <spl-typography-title variant="lg" data-test="section-title" class="section-title">
+                  Resume <span data-test="section-required-mark" class="req">*</span>
+                </spl-typography-title>
+                <spl-form-field>
+                  <spl-dropzone data-test="resume-upload" data-input-id="spl-dropzone-file-input-1"></spl-dropzone>
+                </spl-form-field>
+              </div>
+            </oc-resume-upload>
+
+            <oc-hiring-manager-message>
+              <div class="form-section">
+                <h2 class="section-title" data-test="section-title">Message to the Hiring Team</h2>
+                <oc-textarea>
+                  <spl-textarea id="hiring-manager-message-input" label="Let the company know about your interest working there"></spl-textarea>
+                </oc-textarea>
+              </div>
+            </oc-hiring-manager-message>
+
+            <oc-nav-first-page>
+              <footer data-test="footer" class="footer-bar">
+                <button type="button" class="next-btn" data-test="footer-next">Next</button>
+              </footer>
+            </oc-nav-first-page>
+          </div>
+        </oc-oneclick-form>
+      </main>
+    </oc-oneclick-form-root>
+  </spl-wrapper>
+</oc-app-root>
+
+<script>
+(() => {
+  const inputStyles = `
+    :host { display: block; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #1b2430; }
+    .req { color: #dc2626; }
+    input, textarea { width: 100%; padding: 9px 11px; border: 1px solid #9ca3af; border-radius: 6px; font-size: 14px; font-family: inherit; box-sizing: border-box; }
+  `;
+
+  function buildSplInput(host, opts = {}) {
+    const root = host.attachShadow({ mode: "open" });
+    const id = host.getAttribute("id") || opts.id || "";
+    const label = host.getAttribute("label") || "";
+    const required = host.hasAttribute("required");
+    const type = host.getAttribute("type") || opts.type || "text";
+    root.innerHTML = `<style>${inputStyles}</style><spl-internal-form-field>${
+      label
+        ? `<label for="${id}" id="${id}-label">${label}${required ? '<span class="req" aria-hidden="true">*</span>' : ""}</label>`
+        : ""
+    }<div class="c-spl-input-grid"><div class="c-spl-input-wrapper"><input class="c-spl-input" id="${id}" type="${type}" ${
+      opts.ariaLabel ? `aria-label="${opts.ariaLabel}"` : ""
+    } ${opts.role ? `role="${opts.role}"` : ""} ${
+      opts.ariaControls ? `aria-controls="${opts.ariaControls}" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false"` : ""
+    } ${required ? 'aria-required="true"' : ""}></div></div></spl-internal-form-field>`;
+    return root.querySelector("input");
+  }
+
+  for (const host of document.querySelectorAll("oc-input > spl-input")) {
+    buildSplInput(host);
+  }
+
+  for (const host of document.querySelectorAll("spl-textarea")) {
+    const root = host.attachShadow({ mode: "open" });
+    const id = host.getAttribute("id") || "";
+    const label = host.getAttribute("label") || "";
+    root.innerHTML = `<style>${inputStyles}</style><spl-internal-form-field><label for="${id}">${label}</label><div class="c-spl-textarea-wrapper"><textarea rows="4" id="${id}"></textarea></div></spl-internal-form-field>`;
+  }
+
+  for (const host of document.querySelectorAll("spl-dropzone")) {
+    const root = host.attachShadow({ mode: "open" });
+    const id = host.getAttribute("data-input-id") || "spl-dropzone-file-input";
+    const hideList = host.hasAttribute("hidefilelist");
+    root.innerHTML = `<style>
+      .c-spl-dropzone { border: 1.5px dashed #3b82f6; border-radius: 6px; padding: 22px 16px; text-align: center; cursor: pointer; position: relative; }
+      .c-spl-dropzone label { cursor: pointer; font-size: 13px; color: #1b2430; }
+      .browse { color: #2563eb; font-weight: 600; }
+      .limit { display: block; font-size: 11px; color: #6b7280; margin-top: 4px; }
+      input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+      .c-spl-file-list { list-style: none; padding: 0; margin: 8px 0 0; }
+      .c-spl-file-list li { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 13px; background: #f9fafb; }
+    </style>
+    <div class="c-spl-dropzone-wrapper c-spl-dropzone">
+      <label for="${id}"><span class="browse">Choose a file</span> or drop it here</label>
+      <input type="file" id="${id}" accept=".pdf,.doc,.docx,.rtf,.txt">
+      <span class="limit">10MB size limit</span>
+    </div>
+    ${hideList ? "" : '<ul class="c-spl-file-list"></ul>'}`;
+    const input = root.querySelector('input[type="file"]');
+    const list = root.querySelector(".c-spl-file-list");
+    const renderFile = (file) => {
+      if (!file || !list) return;
+      list.innerHTML = "";
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = file.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Remove file");
+      remove.textContent = "Remove";
+      remove.onclick = () => { list.innerHTML = ""; };
+      li.append(name, remove);
+      list.append(li);
+    };
+    input.addEventListener("change", () => renderFile(input.files?.[0]));
+    root.querySelector(".c-spl-dropzone").addEventListener("drop", (event) => {
+      event.preventDefault();
+      renderFile(event.dataTransfer?.files?.[0]);
+    });
+  }
+
+  const cityHost = document.querySelector("spl-autocomplete");
+  const cityShadow = cityHost.attachShadow({ mode: "open" });
+  cityShadow.innerHTML = `<style>:host { display: block; }</style>
+    <div data-sr-id="location-autocomplete-search-root">
+      <spl-internal-form-field>
+        <spl-dropdown class="c-spl-autocomplete-dropdown">
+          <div slot="trigger" class="c-spl-autocomplete-trigger">
+            <spl-input id="spl-form-element_10" label="City" required="" type="text"></spl-input>
+          </div>
+          <div slot="menu" id="menu-spl-form-element_10" role="listbox"></div>
+        </spl-dropdown>
+      </spl-internal-form-field>
+    </div>`;
+  const cityDropdown = cityShadow.querySelector("spl-dropdown");
+  const cityDropdownShadow = cityDropdown.attachShadow({ mode: "open" });
+  cityDropdownShadow.innerHTML = `<style>
+    .c-spl-dropdown { position: relative; }
+    .c-spl-dropdown-menu-wrapper { position: absolute; left: 0; right: 0; top: 100%; background: #fff; border: 1px solid #d1d5db; border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.08); z-index: 20; }
+    .c-spl-dropdown--close .c-spl-dropdown-menu-wrapper { display: none; }
+  </style>
+  <div class="c-spl-dropdown c-spl-dropdown--close">
+    <span class="c-spl-dropdown-trigger"><slot name="trigger"></slot></span>
+    <div class="c-spl-dropdown-menu-wrapper"><div class="c-spl-dropdown-menu"><slot name="menu"></slot></div></div>
+  </div>`;
+  const cityWrap = cityDropdownShadow.querySelector(".c-spl-dropdown");
+  const cityInput = buildSplInput(cityShadow.querySelector("spl-input"), {
+    role: "combobox",
+    ariaControls: "menu-spl-form-element_10",
+  });
+  const cityMenu = cityShadow.querySelector("#menu-spl-form-element_10");
+  const CITIES = [
+    "San Francisco, CA, US",
+    "Denver, CO, US",
+    "Toronto, ON, CA",
+    "Kleinburg, ON, CA",
+    "New York, NY, US",
+  ];
+  const closeCities = () => {
+    cityWrap.classList.add("c-spl-dropdown--close");
+    cityInput.setAttribute("aria-expanded", "false");
+  };
+  cityInput.addEventListener("input", () => {
+    const q = cityInput.value.trim().toLowerCase();
+    cityMenu.innerHTML = "";
+    if (q.length < 3) {
+      closeCities();
+      return;
+    }
+    const matches = CITIES.filter((c) => c.toLowerCase().includes(q.split(",")[0]));
+    if (!matches.length) {
+      closeCities();
+      return;
+    }
+    cityWrap.classList.remove("c-spl-dropdown--close");
+    cityInput.setAttribute("aria-expanded", "true");
+    for (const label of matches) {
+      const item = document.createElement("spl-dropdown-item");
+      item.textContent = label;
+      const itemShadow = item.attachShadow({ mode: "open" });
+      itemShadow.innerHTML = `<style>.opt { padding: 8px 12px; cursor: pointer; font-size: 13px; } .opt:hover { background: #f3f4f6; }</style><div class="opt" role="option" aria-selected="false"><slot></slot></div>`;
+      itemShadow.querySelector('[role="option"]').addEventListener("click", () => {
+        cityInput.value = label;
+        cityInput.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        closeCities();
+      });
+      cityMenu.append(item);
+    }
+  });
+  cityInput.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeCities();
+  });
+
+  const phoneHost = document.querySelector("spl-phone-field");
+  const phoneShadow = phoneHost.attachShadow({ mode: "open" });
+  phoneShadow.innerHTML = `<style>
+    :host { display: block; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #1b2430; }
+    .req { color: #dc2626; }
+    .c-spl-phone-field-content { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: start; }
+  </style>
+  <spl-internal-form-field>
+    <label for="spl-form-element_5" id="spl-form-element_5-label">Phone number<span class="req" aria-hidden="true">*</span></label>
+    <div class="c-spl-phone-field-content" role="group" aria-labelledby="spl-form-element_5-label">
+      <spl-tooltip class="c-spl-phone-field-select-tooltip">
+        <spl-select class="c-spl-phone-field-select" id="spl-form-element_12">
+          <div slot="triggerPrefix" class="c-spl-phone-field-selected">
+            <spl-typography-body><span dir="ltr">+<!--?lit$171493730$-->1</span></spl-typography-body>
+          </div>
+        </spl-select>
+      </spl-tooltip>
+      <spl-tooltip class="c-spl-phone-field-input-tooltip">
+        <spl-input class="c-spl-phone-field-input" id="spl-form-element_5" type="tel" required=""></spl-input>
+      </spl-tooltip>
+    </div>
+  </spl-internal-form-field>`;
+  const splSelect = phoneShadow.querySelector("spl-select");
+  const triggerPrefix = splSelect.querySelector('[slot="triggerPrefix"] span');
+  const splSelectShadow = splSelect.attachShadow({ mode: "open" });
+  splSelectShadow.innerHTML = `<style>
+    .c-spl-select { position: relative; }
+    .c-spl-select-field { width: 100%; height: 38px; padding: 0 10px; border: 1px solid #9ca3af; border-radius: 6px; background: #fff; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 14px; }
+    .c-spl-dropdown-menu-wrapper { position: absolute; left: 0; top: 100%; min-width: 220px; background: #fff; border: 1px solid #d1d5db; border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.08); z-index: 20; }
+    .c-spl-select--close .c-spl-dropdown-menu-wrapper { display: none; }
+  </style>
+  <div class="c-spl-select c-spl-select--close">
+    <button type="button" class="c-spl-select-field" role="combobox" aria-haspopup="listbox" aria-label="Country code" id="spl-form-element_12" aria-expanded="false" aria-controls="spl-form-element_12-menu">
+      <div class="c-spl-select-content"><slot name="triggerPrefix"></slot></div>
+      <span aria-hidden="true">▾</span>
+    </button>
+    <div class="c-spl-dropdown-menu-wrapper"><div id="spl-form-element_12-menu" role="listbox"><slot></slot></div></div>
+  </div>`;
+  const selectWrap = splSelectShadow.querySelector(".c-spl-select");
+  const selectBtn = splSelectShadow.querySelector("button");
+  for (const [country, code] of [["United States", "1"], ["Canada", "1"], ["United Kingdom", "44"]]) {
+    const opt = document.createElement("spl-select-option");
+    opt.innerHTML = `<span class="country">${country}</span> <span dir="ltr">+<!--?lit$171493730$-->${code}</span>`;
+    const optShadow = opt.attachShadow({ mode: "open" });
+    const ddItem = document.createElement("spl-dropdown-item");
+    ddItem.innerHTML = "<slot></slot>";
+    const ddShadow = ddItem.attachShadow({ mode: "open" });
+    ddShadow.innerHTML = `<style>.opt { padding: 8px 12px; cursor: pointer; font-size: 13px; } .opt:hover { background: #f3f4f6; }</style><div class="opt" role="option"><slot></slot></div>`;
+    ddShadow.querySelector('[role="option"]').addEventListener("click", () => {
+      triggerPrefix.innerHTML = `+<!--?lit$171493730$-->${code}`;
+      selectWrap.classList.add("c-spl-select--close");
+      selectBtn.setAttribute("aria-expanded", "false");
+    });
+    optShadow.append(ddItem);
+    splSelect.append(opt);
+  }
+  selectBtn.addEventListener("click", () => {
+    const closed = selectWrap.classList.toggle("c-spl-select--close");
+    selectBtn.setAttribute("aria-expanded", String(!closed));
+  });
+  selectBtn.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      selectWrap.classList.add("c-spl-select--close");
+      selectBtn.setAttribute("aria-expanded", "false");
+    }
+  });
+  buildSplInput(phoneShadow.querySelector("spl-input"), { ariaLabel: "Phone number" });
+})();
+</script>
+</body>
+</html>

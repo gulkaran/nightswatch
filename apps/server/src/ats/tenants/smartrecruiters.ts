@@ -9,6 +9,7 @@ import {
   humanizeBoardToken,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
+  withRequestTimeout,
 } from "../client.js";
 import { htmlToPlainText } from "../html.js";
 import { hydrateListing } from "../hydrate.js";
@@ -19,9 +20,10 @@ const hosts = ["jobs.smartrecruiters.com", "careers.smartrecruiters.com"];
 const text = z.string().nullish();
 const Job = z.object({
   id: z.string().regex(/^\d+$/),
+  uuid: z.string().trim().min(1).nullish(),
   name: z.string().trim().min(1),
   releasedDate: text,
-  company: z.object({ name: text }).nullish(),
+  company: z.object({ name: text, identifier: text }).nullish(),
   location: z
     .object({
       city: text,
@@ -54,8 +56,93 @@ const Detail = Job.partial().extend({
   }),
 });
 
+const PublicationSummary = z.object({
+  id: z.string().regex(/^\d+$/),
+  uuid: z.string().trim().min(1).nullish(),
+  company: z.object({ identifier: text }).nullish(),
+});
+
+const PUBLICATION_ID_CACHE_LIMIT = 500;
+const PUBLICATION_RESOLVE_TIMEOUT_MS = 5_000;
+const publicationIdCache = new WeakMap<typeof fetch, Map<string, string>>();
+
+function publicationCacheKey(boardToken: string, publicationId: string): string {
+  return `${boardToken.toLowerCase()}:${publicationId.toLowerCase()}`;
+}
+
+function getPublicationCache(fetchImpl: typeof fetch): Map<string, string> {
+  let cache = publicationIdCache.get(fetchImpl);
+  if (!cache) {
+    cache = new Map();
+    publicationIdCache.set(fetchImpl, cache);
+  }
+  return cache;
+}
+
+function rememberPublicationId(
+  fetchImpl: typeof fetch,
+  boardToken: string,
+  publicationId: string,
+  postingId: string,
+): void {
+  const cache = getPublicationCache(fetchImpl);
+  const key = publicationCacheKey(boardToken, publicationId);
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= PUBLICATION_ID_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, postingId);
+}
+
 function postingsUrl(boardToken: string) {
   return `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(boardToken)}/postings`;
+}
+
+export async function resolveSmartRecruitersPostingId(
+  boardToken: string,
+  publicationId: string,
+  options?: AtsFetchOptions,
+): Promise<string | null> {
+  if (/^\d+$/.test(publicationId)) return publicationId;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const cache = getPublicationCache(fetchImpl);
+  const cached = cache.get(publicationCacheKey(boardToken, publicationId));
+  if (cached !== undefined) return cached;
+
+  const { signal } = withRequestTimeout(options, PUBLICATION_RESOLVE_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetchImpl(`${postingsUrl(boardToken)}/${encodeURIComponent(publicationId)}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+  } catch {
+    return null;
+  }
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    return null;
+  }
+  let rawJson: unknown;
+  try {
+    rawJson = await response.json();
+  } catch {
+    return null;
+  }
+  const parsed = PublicationSummary.safeParse(rawJson);
+  if (!parsed.success) return null;
+  if (parsed.data.uuid && parsed.data.uuid.toLowerCase() !== publicationId.toLowerCase()) {
+    return null;
+  }
+  const companyId = parsed.data.company?.identifier?.trim();
+  if (companyId && companyId.toLowerCase() !== boardToken.toLowerCase()) {
+    return null;
+  }
+  rememberPublicationId(fetchImpl, boardToken, publicationId, parsed.data.id);
+  return parsed.data.id;
 }
 
 function listPage(boardToken: string, offset: number, options: AtsFetchOptions) {
@@ -84,8 +171,26 @@ async function detail(params: FetchPostingParams, options?: AtsFetchOptions, lis
     notFoundContext: params,
     options,
   });
-  if (job.id && job.id !== externalId) {
-    throw new AtsRequestError("smartrecruiters", url, 200, "Mismatched posting ID");
+  const isNumericId = /^\d+$/.test(externalId);
+  let canonicalId: string;
+  if (isNumericId) {
+    if (job.id && job.id !== externalId) {
+      throw new AtsRequestError("smartrecruiters", url, 200, "Mismatched posting ID");
+    }
+    canonicalId = externalId;
+  } else {
+    const companyId = job.company?.identifier?.trim();
+    if (
+      !job.id ||
+      job.uuid?.toLowerCase() !== externalId.toLowerCase() ||
+      (companyId && companyId.toLowerCase() !== boardToken.toLowerCase())
+    ) {
+      throw new AtsRequestError("smartrecruiters", url, 200, "Mismatched posting ID");
+    }
+    canonicalId = job.id;
+  }
+  if (job.uuid) {
+    rememberPublicationId(options?.fetchImpl ?? fetch, boardToken, job.uuid, canonicalId);
   }
   const sections = job.jobAd.sections;
   const description =
@@ -98,7 +203,7 @@ async function detail(params: FetchPostingParams, options?: AtsFetchOptions, lis
   const location = locationLabel(place);
   return NormalizedAtsPostingSchema.parse({
     source: "smartrecruiters",
-    externalId,
+    externalId: canonicalId,
     company: job.company?.name?.trim() || params.company || humanizeBoardToken(boardToken),
     companyLogoUrl: params.companyLogoUrl ?? null,
     title: job.name ?? listed?.name,

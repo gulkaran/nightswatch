@@ -1,4 +1,4 @@
-import { closestDeep, isRendered, queryAllDeep } from "./dom.js";
+import { closestDeep, isRendered, queryAllDeep, textWithout } from "./dom.js";
 import { isLoginForm } from "./extract.js";
 
 /** Something on the page that only a person may get past. Nightswatch never tries to. */
@@ -7,11 +7,11 @@ export interface PageBlocker {
   detail: string;
 }
 
-/**
- * Challenge frames by vendor. A frame counts only while it is rendered: an invisible CAPTCHA
- * loads its frames on every page and shows one only when it wants a person, so the mere script
- * or word on a page says nothing.
- */
+const DATA_DOME_URL = /^https:\/\/[^/]*captcha-delivery\.com\//;
+const DATA_DOME_COPY =
+  /\b(?:access is temporarily restricted|we detected unusual activity from your device or network)\b/i;
+const FORM_CONTROLS = 'input:not([type="hidden"]), select, textarea, [role="combobox"]';
+
 const CHALLENGE_FRAMES: readonly { vendor: string; src: RegExp; invisible?: RegExp }[] = [
   { vendor: "hCaptcha", src: /^https:\/\/[^/]*hcaptcha\.com\// },
   {
@@ -21,6 +21,7 @@ const CHALLENGE_FRAMES: readonly { vendor: string; src: RegExp; invisible?: RegE
     invisible: /[?&]size=invisible(?:&|$)/,
   },
   { vendor: "Cloudflare Turnstile", src: /^https:\/\/challenges\.cloudflare\.com\// },
+  { vendor: "DataDome", src: DATA_DOME_URL },
 ];
 
 /** Cloudflare's full-page check that runs before the site itself loads. */
@@ -43,6 +44,16 @@ export function detectBlocker(doc: Document): PageBlocker | null {
   }
   if (doc.querySelector(INTERSTITIAL) || doc.title.trim() === "Just a moment...") {
     return { kind: "captcha", detail: "The page shows Cloudflare's browser check" };
+  }
+  if (!queryAllDeep(doc, FORM_CONTROLS).some(isRendered)) {
+    const hasDataDomeScript = Array.from(doc.querySelectorAll("script[src]")).some((script) =>
+      DATA_DOME_URL.test(script.getAttribute("src") ?? ""),
+    );
+    const visibleText =
+      doc.body && isRendered(doc.body) ? textWithout(doc.body, "script, style, svg") : "";
+    if (hasDataDomeScript || DATA_DOME_COPY.test(visibleText)) {
+      return { kind: "captcha", detail: "The page shows a DataDome access restriction" };
+    }
   }
   const password = queryAllDeep(doc, 'input[type="password"]').find(isRendered);
   if (password && isLoginForm(closestDeep(password, "form") ?? doc.body)) {

@@ -131,7 +131,7 @@ export function optionText(option: Element): string {
   if (option.matches(".pac-item")) {
     return collapse(Array.from(option.childNodes, (node) => node.textContent).join(" "));
   }
-  return collapse(option.textContent) || collapse(option.getAttribute("aria-label"));
+  return textWithout(option, "svg, style, script") || collapse(option.getAttribute("aria-label"));
 }
 
 export function isOpen(input: Element) {

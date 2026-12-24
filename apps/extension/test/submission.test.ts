@@ -67,6 +67,34 @@ describe("the submitting frame after a user click", () => {
       "unrelated",
     );
   });
+
+  it("tracks SmartRecruiters OneClick confirmation redirects for the same publication only", () => {
+    const oneClick = new URL(
+      "https://jobs.smartrecruiters.com/oneclick-ui/company/Bet3651/publication/685bc2aa-84b4-489b-9bf1-273954bd45a9?dcr_ci=Bet3651",
+    );
+    expect(
+      confirmationState(
+        "smartrecruiters",
+        oneClick,
+        new URL(
+          "/oneclick-ui/company/Bet3651/publication/685bc2aa-84b4-489b-9bf1-273954bd45a9/confirmation",
+          oneClick,
+        ),
+        false,
+      ),
+    ).toBe("confirmed");
+    expect(
+      confirmationState(
+        "smartrecruiters",
+        oneClick,
+        new URL(
+          "/oneclick-ui/company/Bet3651/publication/1878eccd-938f-4fa9-80a9-b10d2038ae41/confirmation",
+          oneClick,
+        ),
+        false,
+      ),
+    ).toBe("unrelated");
+  });
 });
 
 describe("submit intent", () => {

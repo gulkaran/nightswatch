@@ -5,7 +5,7 @@ import { matchTab } from "./match.js";
 
 it.each(["acme.fa.oraclecloud.com/cx_1:2620116", "2620116"])(
   "matches Oracle site aliases only on the same host and requisition (%s)",
-  (externalId) => {
+  async (externalId) => {
     const handle = openTestDatabase();
     try {
       const base = "https://acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites";
@@ -26,11 +26,11 @@ it.each(["acme.fa.oraclecloud.com/cx_1:2620116", "2620116"])(
         },
         "Build software",
       );
-      const match = (url: string) => matchTab(handle.db, "", [url]).match;
+      const match = async (url: string) => (await matchTab(handle.db, "", [url])).match;
       const redirect = `${base}/CX/job/2620116/apply/email`;
-      expect(match(redirect)).toBe("not_prepared");
-      expect(match(redirect.replace("acme", "other"))).toBe("unknown");
-      expect(match(redirect.replace("2620116", "2620117"))).toBe("unknown");
+      expect(await match(redirect)).toBe("not_prepared");
+      expect(await match(redirect.replace("acme", "other"))).toBe("unknown");
+      expect(await match(redirect.replace("2620116", "2620117"))).toBe("unknown");
     } finally {
       handle.close();
     }

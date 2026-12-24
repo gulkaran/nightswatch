@@ -1304,13 +1304,15 @@ const RULES: readonly Rule[] = [
       ? textAnswer(field, profile.fullName)
       : null,
   (field, label, profile) =>
-    /^e ?mail( address)?$/.test(label) ? textAnswer(field, profile.email) : null,
+    /^(?:(?:confirm|re ?enter|verify)(?: your)? )?e ?mail( address)?$/.test(label)
+      ? textAnswer(field, profile.email)
+      : null,
   (field, label) =>
     /^(phone )?(device )?type$|^phone device type$/.test(label)
       ? phoneDeviceTypeAnswer(field)
       : null,
   (field, label, profile) =>
-    /^(country phone code|phone country code|dial(ing)? code)$/.test(label)
+    /^(?:country(?: phone)? code|phone country code|dial(?:ing)? code)$/.test(label)
       ? phoneCountryCodeAnswer(field, profile)
       : null,
   (field, label) => (/^(phone )?ext(ension)?$/.test(label) ? blankOrUnresolved(field) : null),
