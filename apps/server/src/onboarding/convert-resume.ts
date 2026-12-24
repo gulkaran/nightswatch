@@ -15,6 +15,7 @@ import {
   type ResumeValidationMetrics,
   ResumeValidationMetricsSchema,
   type TailorTraceSnapshot,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import type { AppDatabase } from "../db/client.js";
 import {
@@ -47,7 +48,7 @@ import { resolveTectonicBinary } from "../resume/tectonic.js";
 import { getCustomStagePrompt } from "../settings/index.js";
 import { usageRecorder } from "../usage/record.js";
 import { buildConvertResumeSystemPrompt, buildConvertResumeUserPrompt } from "./convert-prompt.js";
-import { selectOnboardingProvider } from "./provider-select.js";
+import { onboardingCliModel, selectOnboardingProvider } from "./provider-select.js";
 
 const TOTAL_CONVERSION_STEPS = 5;
 
@@ -57,6 +58,7 @@ export interface RunOnboardingConversionInput {
   eventBus?: EventBus;
   provider?: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
   timeoutMs?: number;
   agenticRunner?: AgenticProviderRunner;
   tectonicBin?: string;
@@ -338,7 +340,8 @@ export async function runOnboardingResumeConversion(
 
     const agentResult = await runner.runAgentic({
       provider: selected.provider,
-      model: selected.model ?? undefined,
+      model: onboardingCliModel(selected, input.thinkingLevel),
+      thinkingLevel: input.thinkingLevel,
       systemPrompt,
       userPrompt,
       runDir,

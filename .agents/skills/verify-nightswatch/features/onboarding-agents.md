@@ -1,20 +1,22 @@
 # Onboarding resume conversion and profile research
 
-During first-run onboarding, uploading a base resume and clicking **Continue** triggers two parallel background agents: **Convert resume to LaTeX** (reproducing the upload in the canonical `template.tex` format with Tectonic + `resume_validate` MCP verification) and **Research online profiles** (crawling GitHub, LinkedIn, and personal portfolios/blogs with SSRF protection, synthesizing quote-verified facts and contact suggestions, and indexing sources into SQLite FTS5). Both agents stream live progress over SSE (`onboarding.agent_updated`) into collapsible thinking-state cards above Steps 3–6.
+During first-run onboarding, uploading a base resume, clicking **Continue** and then **Start agents** on step 3 triggers two parallel background agents: **Convert resume to LaTeX** (reproducing the upload in the canonical `template.tex` format with Tectonic + `resume_validate` MCP verification) and **Research online profiles** (crawling GitHub, LinkedIn, and personal portfolios/blogs with SSRF protection, synthesizing quote-verified facts and contact suggestions, and indexing sources into SQLite FTS5). Both agents stream live progress over SSE (`onboarding.agent_updated`) into collapsible thinking-state cards on step 3. Setup cannot move past step 3 until both agents have succeeded or failed.
 
 ## Sub-features
 
-- `onboard-resume-upload` persists the uploaded resume's raw text, extracted PDF hyperlinks, and SHA-256 hash via `POST /api/onboarding/resume`, clearing stale agent runs when a different resume is uploaded.
-- `onboard-agents-start` launches `resume_conversion` and `resume_research` asynchronously via `POST /api/onboarding/agents/start` (HTTP `202`), rejecting requests with HTTP `400` before any resume is uploaded.
+- `onboard-resume-upload` persists the uploaded resume's raw text, extracted PDF hyperlinks, and SHA-256 hash via `POST /api/onboarding/resume`, clearing stale agent runs when a different resume is uploaded or the resume is deleted.
+- `onboard-agents-start` launches `resume_conversion` and `resume_research` asynchronously via `POST /api/onboarding/agents/start` (HTTP `202`) on the requested `provider`, `model` and `thinkingLevel`, rejecting requests with HTTP `400` before any resume is uploaded.
 - `onboard-agents-sse` broadcasts live `onboarding.agent_updated` SSE frames with searched source chips (`sources`), progressive timeline steps (`steps`), elapsed duration, and terminal status (`succeeded` or `failed`).
 - `onboard-resume-pdf` serves the compiled LaTeX base resume PDF from `GET /api/onboarding/resume.pdf` with `Content-Type: application/pdf` (or HTTP `404` before conversion succeeds).
-- `onboard-agent-cards` renders two collapsible thinking-state cards (**Convert resume to LaTeX** and **Research online profiles**) showing the provider logo, model and step progress, animated `Working for <time>` / `Worked for <time>` timer, expandable searched-site chips with `+N more` / `Show less` toggles, timeline steps, an inline controls-free PDF preview (`ResumePdfPreview`) once conversion finishes, and retry controls.
+- `onboard-agent-cards` renders two collapsible thinking-state cards (**Convert resume to LaTeX** and **Research online profiles**) showing the provider logo, model and step progress, animated `Working for <time>` / `Worked for <time>` timer, expandable searched-site chips with `+N more` / `Show less` toggles, timeline steps, an inline controls-free PDF preview (`ResumePdfPreview`) once conversion finishes, and retry controls. Once both finish, the cards shrink to one row and an open one floats its detail over the form.
+- `onboard-step-gate` keeps **Continue**, **Next step** and the dashes past step 3 disabled from **Start agents** until both runs are terminal. An active run found at server start is marked `failed`, since the process that ran it is gone.
 
 ## How to get to it (user POV)
 
 - Launch a `fresh` instance and open `/` to enter **Onboarding setup**.
 - Advance from Step 1 (**Connect your providers**) to Step 2 (**Upload your resume**), upload a PDF/TXT/TEX resume, and click **Continue**.
-- Observe both collapsible agent cards on Step 3 while they run (**Preparing your profile**), expand either card to inspect searched sources and timeline steps, and watch the auto-filled **Your personal info** card appear once both agents settle.
+- On Step 3 (**Prepare your profile**), pick a model and thinking level for each agent and click **Start agents**.
+- Observe both collapsible agent cards while they run (**Preparing your profile**), check that **Preparing profile...** and **Next step** are disabled, expand either card to inspect searched sources and timeline steps, and watch the auto-filled **Contact** and **Links** fields appear under **Check your details** once both agents settle.
 
 ## Driving it with control-nightswatch
 

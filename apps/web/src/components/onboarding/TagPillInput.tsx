@@ -1,3 +1,4 @@
+import { EnterKeyButton } from "@/components/onboarding/EnterKeyButton";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { X } from "lucide-react";
@@ -8,8 +9,6 @@ export interface TagPillInputProps {
   label: string;
   values: readonly string[];
   placeholder?: string;
-  hint?: string;
-  variant?: "default" | "ghost" | "subtle" | "glass";
   tone?: "blue" | "gray";
   compact?: boolean;
   onChange: (next: string[]) => void;
@@ -31,8 +30,6 @@ export function TagPillInput({
   label,
   values,
   placeholder,
-  hint,
-  variant = "glass",
   tone = "blue",
   compact = false,
   onChange,
@@ -69,19 +66,16 @@ export function TagPillInput({
 
   return (
     <div className={compact ? "space-y-1.5" : "space-y-2"}>
-      <div className="flex items-baseline justify-between gap-2">
-        <label
-          htmlFor={id}
-          className={cn("block font-medium text-foreground", compact ? "text-[13px]" : "text-sm")}
-        >
-          {label}
-        </label>
-        {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
-      </div>
+      <label
+        htmlFor={id}
+        className={cn("block font-medium text-foreground", compact ? "text-[13px]" : "text-sm")}
+      >
+        {label}
+      </label>
 
       <Input
         id={id}
-        variant={variant}
+        variant="subtle"
         size={compact ? "default" : "lg"}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
@@ -92,6 +86,13 @@ export function TagPillInput({
           }
         }}
         placeholder={placeholder}
+        endAdornment={
+          <EnterKeyButton
+            label={`Add to ${label.toLowerCase()}`}
+            disabled={draft.trim().length === 0}
+            onPress={() => commitDraft(draft)}
+          />
+        }
       />
 
       {values.length > 0 ? (

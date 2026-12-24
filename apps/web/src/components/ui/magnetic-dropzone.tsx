@@ -6,9 +6,11 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { type GridSize, drawDot, forEachDotInRing, renderDotGrid } from "./dot-grid";
 
 export const DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -117,12 +119,12 @@ export interface MagneticDropzoneProps {
   className?: string;
 }
 
-interface RippleState {
-  active: boolean;
-  startTime: number;
+interface Ripple {
+  kind: "success" | "error";
   originX: number;
   originY: number;
-  kind: "success" | "error";
+  /** Set on the first frame that draws the ripple, so a busy commit never skips its start. */
+  startTime: number | null;
 }
 
 interface SpringState {
@@ -134,10 +136,40 @@ interface SpringState {
   targetY: number;
 }
 
-const DOT_SPACING = 15;
-const SUCCESS_RIPPLE_DURATION_MS = 950;
-const ERROR_FLASH_DURATION_MS = 520;
+const RIPPLE_DURATION_MS: Record<Ripple["kind"], number> = { success: 950, error: 520 };
 const MAGNETIC_MAX_SHIFT_PX = 7;
+
+const DARK_PALETTE = {
+  grid: { rgb: "255 255 255", alpha: 0.085 },
+  errorGrid: { rgb: "248 113 113", alpha: 0.16 },
+  success: { rgb: "52 211 153", dotAlpha: 0.88, washAlpha: 0.16 },
+};
+const LIGHT_PALETTE: typeof DARK_PALETTE = {
+  grid: { rgb: "24 24 27", alpha: 0.09 },
+  errorGrid: { rgb: "239 68 68", alpha: 0.14 },
+  success: { rgb: "16 185 129", dotAlpha: 0.78, washAlpha: 0.11 },
+};
+
+/** Advances the magnetic pull one frame and reports whether it is still moving. */
+function stepSpring(spring: SpringState): boolean {
+  spring.vx = (spring.vx + (spring.targetX - spring.x) * 0.16) * 0.72;
+  spring.vy = (spring.vy + (spring.targetY - spring.y) * 0.16) * 0.72;
+  spring.x += spring.vx;
+  spring.y += spring.vy;
+  if (
+    Math.abs(spring.x - spring.targetX) < 0.04 &&
+    Math.abs(spring.y - spring.targetY) < 0.04 &&
+    Math.abs(spring.vx) < 0.04 &&
+    Math.abs(spring.vy) < 0.04
+  ) {
+    spring.x = spring.targetX;
+    spring.y = spring.targetY;
+    spring.vx = 0;
+    spring.vy = 0;
+    return false;
+  }
+  return true;
+}
 
 export function MagneticDropzone({
   accept,
@@ -170,306 +202,234 @@ export function MagneticDropzone({
   const [isShaking, setIsShaking] = useState(false);
   const [suppressSuccess, setSuppressSuccess] = useState(false);
 
-  const pointerRef = useRef<{ x: number; y: number; active: boolean }>({
-    x: 0,
-    y: 0,
-    active: false,
-  });
+  const sizeRef = useRef<GridSize>({ width: 0, height: 0 });
+  const restingOriginRef = useRef({ left: 0, top: 0 });
+  const paletteRef = useRef(DARK_PALETTE);
+  const gridRef = useRef<{ canvas: HTMLCanvasElement; dpr: number; rgb: string } | null>(null);
+  const pointerRef = useRef({ x: 0, y: 0, active: false });
   const lastDropOriginRef = useRef<{ x: number; y: number } | null>(null);
   const draggingRef = useRef(false);
   const errorActiveRef = useRef(false);
-  const rippleRef = useRef<RippleState>({
-    active: false,
-    startTime: 0,
-    originX: 0,
-    originY: 0,
-    kind: "success",
-  });
-  const springRef = useRef<SpringState>({
-    x: 0,
-    y: 0,
-    vx: 0,
-    vy: 0,
-    targetX: 0,
-    targetY: 0,
-  });
+  const rippleRef = useRef<Ripple | null>(null);
+  const springRef = useRef<SpringState>({ x: 0, y: 0, vx: 0, vy: 0, targetX: 0, targetY: 0 });
   const rafIdRef = useRef<number | null>(null);
   const reducedMotionRef = useRef(false);
 
   const activeError = localError ?? error;
   const activeSuccess = !activeError && !suppressSuccess && !isDragging ? successMessage : null;
 
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return;
-    }
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    reducedMotionRef.current = mq.matches;
-    const listener = (event: MediaQueryListEvent) => {
-      reducedMotionRef.current = event.matches;
-    };
-    mq.addEventListener("change", listener);
-    return () => mq.removeEventListener("change", listener);
-  }, []);
-
   const drawFrame = useCallback((now: number) => {
+    rafIdRef.current = null;
     const canvas = canvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container) {
-      rafIdRef.current = null;
+    const ctx = canvas?.getContext("2d");
+    const { width, height } = sizeRef.current;
+    if (!canvas || !container || !ctx || width === 0 || height === 0) {
       return;
     }
 
-    const rect = container.getBoundingClientRect();
-    const width = Math.max(1, Math.round(rect.width));
-    const height = Math.max(1, Math.round(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-    }
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      rafIdRef.current = null;
-      return;
-    }
-
-    // Update magnetic spring on the container transform
+    const reducedMotion = reducedMotionRef.current;
     const spring = springRef.current;
-    const stiffness = 0.16;
-    const damping = 0.72;
-    if (reducedMotionRef.current) {
-      spring.x = 0;
-      spring.y = 0;
-      spring.vx = 0;
-      spring.vy = 0;
-    } else {
-      spring.vx = (spring.vx + (spring.targetX - spring.x) * stiffness) * damping;
-      spring.vy = (spring.vy + (spring.targetY - spring.y) * stiffness) * damping;
-      spring.x += spring.vx;
-      spring.y += spring.vy;
-      if (
-        Math.abs(spring.x - spring.targetX) < 0.04 &&
-        Math.abs(spring.y - spring.targetY) < 0.04 &&
-        Math.abs(spring.vx) < 0.04 &&
-        Math.abs(spring.vy) < 0.04
-      ) {
-        spring.x = spring.targetX;
-        spring.y = spring.targetY;
-        spring.vx = 0;
-        spring.vy = 0;
+    const springMoving = !reducedMotion && stepSpring(spring);
+    container.style.transform = `translate3d(${spring.x.toFixed(2)}px, ${spring.y.toFixed(2)}px, 0)`;
+
+    const palette = paletteRef.current;
+    const base = errorActiveRef.current ? palette.errorGrid : palette.grid;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let grid = gridRef.current;
+    if (
+      !grid ||
+      grid.dpr !== dpr ||
+      grid.rgb !== base.rgb ||
+      grid.canvas.width !== Math.round(width * dpr) ||
+      grid.canvas.height !== Math.round(height * dpr)
+    ) {
+      grid = { canvas: grid?.canvas ?? document.createElement("canvas"), dpr, rgb: base.rgb };
+      renderDotGrid(grid.canvas, sizeRef.current, dpr, `rgb(${base.rgb})`);
+      gridRef.current = grid;
+    }
+    if (canvas.width !== grid.canvas.width || canvas.height !== grid.canvas.height) {
+      canvas.width = grid.canvas.width;
+      canvas.height = grid.canvas.height;
+    }
+
+    let ripple = rippleRef.current;
+    let progress = 0;
+    if (ripple) {
+      ripple.startTime ??= now;
+      progress = (now - ripple.startTime) / RIPPLE_DURATION_MS[ripple.kind];
+      if (progress >= 1 || reducedMotion) {
+        rippleRef.current = null;
+        ripple = null;
       }
     }
-    container.style.transform =
-      spring.x !== 0 || spring.y !== 0
-        ? `translate3d(${spring.x.toFixed(2)}px, ${spring.y.toFixed(2)}px, 0)`
-        : "";
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, width, height);
 
-    const isDark = document.documentElement.classList.contains("dark");
-    const baseDotRgb = isDark ? [255, 255, 255] : [24, 24, 27];
-    const baseAlpha = isDark ? 0.085 : 0.09;
-    const successRgb = isDark ? [52, 211, 153] : [16, 185, 129];
-    const errorRgb = isDark ? [248, 113, 113] : [239, 68, 68];
-
-    const ripple = rippleRef.current;
-    let rippleProgress = 0;
-    let rippleActive = false;
-    if (ripple.active) {
-      const duration =
-        ripple.kind === "success" ? SUCCESS_RIPPLE_DURATION_MS : ERROR_FLASH_DURATION_MS;
-      rippleProgress = (now - ripple.startTime) / duration;
-      if (rippleProgress >= 1 || reducedMotionRef.current) {
-        ripple.active = false;
-      } else {
-        rippleActive = true;
-      }
-    }
-
-    const maxDiag = Math.hypot(width, height);
-    const waveRadius = rippleActive ? rippleProgress * maxDiag * 1.05 : 0;
-    const waveBandWidth = Math.max(96, width * 0.24);
-
-    // Subtle radial wash behind the expanding success ripple
-    if (rippleActive && ripple.kind === "success") {
-      const glowAlpha = (1 - rippleProgress) * (isDark ? 0.16 : 0.11);
-      const grad = ctx.createRadialGradient(
+    const waveRadius = progress * Math.hypot(width, height) * 1.05;
+    const waveBand = Math.max(96, width * 0.24);
+    if (ripple?.kind === "success") {
+      const wash = ctx.createRadialGradient(
         ripple.originX,
         ripple.originY,
-        Math.max(0, waveRadius - waveBandWidth),
+        Math.max(0, waveRadius - waveBand),
         ripple.originX,
         ripple.originY,
-        waveRadius + waveBandWidth * 0.4,
+        waveRadius + waveBand * 0.4,
       );
-      grad.addColorStop(0, `rgba(${successRgb[0]}, ${successRgb[1]}, ${successRgb[2]}, 0)`);
-      grad.addColorStop(
-        0.6,
-        `rgba(${successRgb[0]}, ${successRgb[1]}, ${successRgb[2]}, ${glowAlpha.toFixed(3)})`,
-      );
-      grad.addColorStop(1, `rgba(${successRgb[0]}, ${successRgb[1]}, ${successRgb[2]}, 0)`);
-      ctx.fillStyle = grad;
+      const washAlpha = (1 - progress) * palette.success.washAlpha;
+      wash.addColorStop(0, `rgb(${palette.success.rgb} / 0)`);
+      wash.addColorStop(0.6, `rgb(${palette.success.rgb} / ${washAlpha.toFixed(3)})`);
+      wash.addColorStop(1, `rgb(${palette.success.rgb} / 0)`);
+      ctx.fillStyle = wash;
       ctx.fillRect(0, 0, width, height);
     }
 
+    const errorFlash = ripple?.kind === "error" ? Math.sin(progress * Math.PI) * 0.25 : 0;
+    ctx.globalAlpha = base.alpha + errorFlash;
+    ctx.drawImage(grid.canvas, 0, 0, width, height);
+
     const pointer = pointerRef.current;
-    const isDrag = draggingRef.current;
-    const isErr = errorActiveRef.current;
-    const pointerRadius = isDrag ? 150 : 105;
-
-    const offsetX = ((width % DOT_SPACING) + DOT_SPACING) / 2;
-    const offsetY = ((height % DOT_SPACING) + DOT_SPACING) / 2;
-
-    for (let y = offsetY; y < height - 2; y += DOT_SPACING) {
-      for (let x = offsetX; x < width - 2; x += DOT_SPACING) {
-        let dotX = x;
-        let dotY = y;
-        let radius = 1.05;
-        let r = baseDotRgb[0];
-        let g = baseDotRgb[1];
-        let b = baseDotRgb[2];
-        let alpha = baseAlpha;
-
-        if (isErr) {
-          r = errorRgb[0];
-          g = errorRgb[1];
-          b = errorRgb[2];
-          alpha = isDark ? 0.16 : 0.14;
-        }
-
-        // Pointer proximity highlight & gentle magnetic pull
-        if (pointer.active) {
-          const dx = pointer.x - x;
-          const dy = pointer.y - y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < pointerRadius) {
-            const t = 1 - dist / pointerRadius;
-            const eased = t * t;
-            const boost = isDrag ? 0.34 : 0.16;
-            alpha = Math.min(0.65, alpha + eased * boost);
-            radius += eased * (isDrag ? 0.85 : 0.45);
-            if (!reducedMotionRef.current && dist > 1) {
-              const pull = eased * (isDrag ? 2.4 : 1.1);
-              dotX += (dx / dist) * pull;
-              dotY += (dy / dist) * pull;
-            }
-          }
-        }
-
-        // Expanding emerald ripple wave on upload success
-        if (rippleActive && ripple.kind === "success") {
-          const distToOrigin = Math.hypot(x - ripple.originX, y - ripple.originY);
-          const distToWave = Math.abs(distToOrigin - waveRadius);
-          if (distToWave < waveBandWidth) {
-            const bandT = 1 - distToWave / waveBandWidth;
-            const envelope = Math.sin(bandT * Math.PI * 0.5) * (1 - rippleProgress * 0.85);
-            if (envelope > 0.01) {
-              r = successRgb[0];
-              g = successRgb[1];
-              b = successRgb[2];
-              alpha = Math.min(0.95, alpha + envelope * (isDark ? 0.88 : 0.78));
-              radius += envelope * 1.45;
-            }
-          }
-        } else if (rippleActive && ripple.kind === "error") {
-          const flash = Math.sin(rippleProgress * Math.PI);
-          r = errorRgb[0];
-          g = errorRgb[1];
-          b = errorRgb[2];
-          alpha = Math.min(0.55, alpha + flash * 0.25);
-        }
-
-        ctx.beginPath();
-        ctx.arc(dotX, dotY, radius, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
-        ctx.fill();
-      }
+    if (pointer.active) {
+      const dragging = draggingRef.current;
+      const reach = dragging ? 150 : 105;
+      const boost = dragging ? 0.34 : 0.16;
+      const growth = dragging ? 0.85 : 0.45;
+      const pull = reducedMotion ? 0 : dragging ? 2.4 : 1.1;
+      ctx.fillStyle = `rgb(${base.rgb})`;
+      forEachDotInRing(
+        sizeRef.current,
+        { x: pointer.x, y: pointer.y, inner: 0, outer: reach },
+        (x, y, distance) => {
+          const closeness = (1 - distance / reach) ** 2;
+          const shift = distance > 1 ? (closeness * pull) / distance : 0;
+          drawDot(
+            ctx,
+            x + (pointer.x - x) * shift,
+            y + (pointer.y - y) * shift,
+            closeness * growth,
+            closeness * boost,
+          );
+        },
+      );
     }
 
-    ctx.restore();
+    if (ripple?.kind === "success") {
+      const fade = 1 - progress * 0.85;
+      ctx.fillStyle = `rgb(${palette.success.rgb})`;
+      forEachDotInRing(
+        sizeRef.current,
+        {
+          x: ripple.originX,
+          y: ripple.originY,
+          inner: waveRadius - waveBand,
+          outer: waveRadius + waveBand,
+        },
+        (x, y, distance) => {
+          const inBand = 1 - Math.abs(distance - waveRadius) / waveBand;
+          const envelope = Math.sin(inBand * Math.PI * 0.5) * fade;
+          drawDot(ctx, x, y, envelope * 1.45, envelope * palette.success.dotAlpha);
+        },
+      );
+    }
 
-    const springMoving =
-      spring.x !== spring.targetX ||
-      spring.y !== spring.targetY ||
-      spring.vx !== 0 ||
-      spring.vy !== 0;
-
-    if (rippleActive || springMoving || pointer.active || isDrag) {
+    if (ripple || springMoving) {
       rafIdRef.current = window.requestAnimationFrame(drawFrame);
-    } else {
-      rafIdRef.current = null;
     }
   }, []);
 
   const scheduleDraw = useCallback(() => {
-    if (rafIdRef.current === null && typeof window !== "undefined") {
+    if (rafIdRef.current === null) {
       rafIdRef.current = window.requestAnimationFrame(drawFrame);
     }
   }, [drawFrame]);
 
-  // Initial paint + resize observer + theme observer
-  useEffect(() => {
-    scheduleDraw();
-    const container = containerRef.current;
-    if (!container) {
+  const measureRestingOrigin = useCallback(() => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect) {
+      restingOriginRef.current = {
+        left: rect.left - springRef.current.x,
+        top: rect.top - springRef.current.y,
+      };
+    }
+  }, []);
+
+  // Paints both canvases before the first frame, so the first upload finds a warm layer.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
       return;
     }
-    const resizeObserver = new ResizeObserver(() => {
+    const root = document.documentElement;
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const syncEnvironment = () => {
+      paletteRef.current = root.classList.contains("dark") ? DARK_PALETTE : LIGHT_PALETTE;
+      reducedMotionRef.current = motion?.matches ?? false;
+    };
+    const syncSize = () => {
+      sizeRef.current = { width: canvas.clientWidth, height: canvas.clientHeight };
+      measureRestingOrigin();
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+      }
+      drawFrame(performance.now());
+    };
+    const handleEnvironmentChange = () => {
+      syncEnvironment();
       scheduleDraw();
-    });
-    resizeObserver.observe(container);
+    };
 
-    const themeObserver = new MutationObserver(() => {
-      scheduleDraw();
+    syncEnvironment();
+    syncSize();
+    const resizeObserver = new ResizeObserver(() => {
+      const { width, height } = sizeRef.current;
+      if (canvas.clientWidth !== width || canvas.clientHeight !== height) {
+        syncSize();
+      }
     });
-    themeObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
+    resizeObserver.observe(canvas);
+    const themeObserver = new MutationObserver(handleEnvironmentChange);
+    themeObserver.observe(root, { attributes: true, attributeFilter: ["class"] });
+    motion?.addEventListener("change", handleEnvironmentChange);
 
     return () => {
       resizeObserver.disconnect();
       themeObserver.disconnect();
+      motion?.removeEventListener("change", handleEnvironmentChange);
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
     };
-  }, [scheduleDraw]);
+  }, [drawFrame, measureRestingOrigin, scheduleDraw]);
 
-  // Trigger emerald ripple on upload success
+  useEffect(() => {
+    errorActiveRef.current = Boolean(activeError);
+    scheduleDraw();
+  }, [activeError, scheduleDraw]);
+
+  const startRipple = useCallback(
+    (kind: Ripple["kind"], origin = { x: 0, y: 0 }) => {
+      rippleRef.current = { kind, originX: origin.x, originY: origin.y, startTime: null };
+      scheduleDraw();
+    },
+    [scheduleDraw],
+  );
+
   const prevSuccessPulseRef = useRef(successPulse);
   useEffect(() => {
-    if (successPulse <= prevSuccessPulseRef.current) {
-      prevSuccessPulseRef.current = successPulse;
-      return;
-    }
+    const triggered = successPulse > prevSuccessPulseRef.current;
     prevSuccessPulseRef.current = successPulse;
-    if (errorActiveRef.current) {
+    if (!triggered || errorActiveRef.current) {
       return;
     }
     setSuppressSuccess(false);
-
-    const container = containerRef.current;
-    const rect = container?.getBoundingClientRect();
-    const origin = lastDropOriginRef.current ?? {
-      x: (rect?.width ?? 400) / 2,
-      y: (rect?.height ?? 200) / 2,
-    };
+    const { width, height } = sizeRef.current;
+    startRipple("success", lastDropOriginRef.current ?? { x: width / 2, y: height / 2 });
     lastDropOriginRef.current = null;
-    rippleRef.current = {
-      active: true,
-      startTime: performance.now(),
-      originX: origin.x,
-      originY: origin.y,
-      kind: "success",
-    };
-    scheduleDraw();
-  }, [successPulse, scheduleDraw]);
+  }, [successPulse, startRipple]);
 
   const triggerShake = useCallback(() => {
     setIsShaking(false);
@@ -478,30 +438,16 @@ export function MagneticDropzone({
     });
   }, []);
 
-  // Trigger error flash + shake on external error pulse
   const prevErrorPulseRef = useRef(errorPulse);
   useEffect(() => {
-    if (errorPulse <= prevErrorPulseRef.current) {
-      prevErrorPulseRef.current = errorPulse;
+    const triggered = errorPulse > prevErrorPulseRef.current;
+    prevErrorPulseRef.current = errorPulse;
+    if (!triggered) {
       return;
     }
-    prevErrorPulseRef.current = errorPulse;
     triggerShake();
-    rippleRef.current = {
-      active: true,
-      startTime: performance.now(),
-      originX: 0,
-      originY: 0,
-      kind: "error",
-    };
-    scheduleDraw();
-  }, [errorPulse, scheduleDraw, triggerShake]);
-
-  // Redraw whenever error state toggles
-  useEffect(() => {
-    errorActiveRef.current = Boolean(activeError);
-    scheduleDraw();
-  }, [activeError, scheduleDraw]);
+    startRipple("error");
+  }, [errorPulse, startRipple, triggerShake]);
 
   const triggerLocalError = useCallback(
     (message: string) => {
@@ -509,16 +455,9 @@ export function MagneticDropzone({
       setSuppressSuccess(true);
       triggerShake();
       onValidationError?.(message);
-      rippleRef.current = {
-        active: true,
-        startTime: performance.now(),
-        originX: 0,
-        originY: 0,
-        kind: "error",
-      };
-      scheduleDraw();
+      startRipple("error");
     },
-    [onValidationError, scheduleDraw, triggerShake],
+    [onValidationError, startRipple, triggerShake],
   );
 
   const processSelectedFiles = useCallback(
@@ -558,24 +497,19 @@ export function MagneticDropzone({
   );
 
   const updatePointerFromClient = (clientX: number, clientY: number, pullStrength: number) => {
-    const container = containerRef.current;
-    if (!container) {
+    const { width, height } = sizeRef.current;
+    if (width === 0 || height === 0) {
       return;
     }
-    const rect = container.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    const spring = springRef.current;
+    const x = clientX - restingOriginRef.current.left - spring.x;
+    const y = clientY - restingOriginRef.current.top - spring.y;
     pointerRef.current = { x, y, active: true };
 
-    if (pullStrength > 0 && rect.width > 0 && rect.height > 0) {
-      const normX = Math.max(-1, Math.min(1, (x / rect.width - 0.5) * 2));
-      const normY = Math.max(-1, Math.min(1, (y / rect.height - 0.5) * 2));
-      springRef.current.targetX = normX * MAGNETIC_MAX_SHIFT_PX * pullStrength;
-      springRef.current.targetY = normY * MAGNETIC_MAX_SHIFT_PX * pullStrength;
-    } else {
-      springRef.current.targetX = 0;
-      springRef.current.targetY = 0;
-    }
+    const normX = Math.max(-1, Math.min(1, (x / width - 0.5) * 2));
+    const normY = Math.max(-1, Math.min(1, (y / height - 0.5) * 2));
+    spring.targetX = normX * MAGNETIC_MAX_SHIFT_PX * pullStrength;
+    spring.targetY = normY * MAGNETIC_MAX_SHIFT_PX * pullStrength;
     scheduleDraw();
   };
 
@@ -610,6 +544,7 @@ export function MagneticDropzone({
 
     const itemCount = event.dataTransfer.items?.length || event.dataTransfer.files?.length || 1;
     setDragFileCount(itemCount);
+    measureRestingOrigin();
     updatePointerFromClient(event.clientX, event.clientY, 1);
   };
 
@@ -647,14 +582,10 @@ export function MagneticDropzone({
     setIsDragging(false);
     setDragFileCount(0);
 
-    const container = containerRef.current;
-    if (container) {
-      const rect = container.getBoundingClientRect();
-      lastDropOriginRef.current = {
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top,
-      };
-    }
+    lastDropOriginRef.current = {
+      x: event.clientX - restingOriginRef.current.left - springRef.current.x,
+      y: event.clientY - restingOriginRef.current.top - springRef.current.y,
+    };
     resetPointer();
 
     if (disabled || isUploading) {
@@ -701,6 +632,7 @@ export function MagneticDropzone({
         type="button"
         disabled={disabled || isUploading}
         onClick={() => fileInputRef.current?.click()}
+        onMouseEnter={measureRestingOrigin}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
         onDragEnter={handleDragEnter}
@@ -708,17 +640,18 @@ export function MagneticDropzone({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          "group/dropzone relative flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed px-6 py-12 text-center transition-[border-color,background-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-60",
+          "group/dropzone relative flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed px-6 py-10 text-center transition-[border-color,background-color,box-shadow] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none",
+          disabled && "opacity-60",
           isDragging
             ? "border-foreground/45 bg-secondary/70 shadow-sm dark:border-white/30 dark:bg-white/[0.04]"
             : activeError
               ? "border-error/65 bg-error/[0.04] dark:border-error/55 dark:bg-error/[0.06]"
-              : "border-border bg-secondary/30 hover:border-input hover:bg-secondary/50 dark:border-white/12 dark:bg-white/[0.015] dark:hover:border-white/20 dark:hover:bg-white/[0.025]",
+              : "border-input bg-card hover:border-foreground/30 dark:bg-white/[0.02] dark:hover:bg-white/[0.035]",
         )}
       >
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
 
-        <div className="pointer-events-none relative z-10 flex flex-col items-center gap-3">
+        <div className="pointer-events-none relative z-10 flex w-full flex-col items-center gap-2.5">
           <div
             className={cn(
               "flex h-12 w-12 items-center justify-center rounded-xl border shadow-xs transition-[transform,border-color,background-color,color] duration-200",
@@ -726,7 +659,7 @@ export function MagneticDropzone({
                 ? "scale-110 border-foreground/25 bg-card text-foreground dark:border-white/25"
                 : activeError
                   ? "border-error/45 bg-error-surface text-error-foreground"
-                  : "border-border bg-card text-foreground group-hover/dropzone:scale-105 group-hover/dropzone:border-input",
+                  : "border-input bg-card text-foreground group-hover/dropzone:scale-105",
             )}
           >
             {isUploading ? (
@@ -747,16 +680,19 @@ export function MagneticDropzone({
             <p className="text-xs text-muted-foreground">{subtitle}</p>
           </div>
 
-          {activeError ? (
-            <p role="alert" className="mt-1 max-w-md text-xs font-medium text-error-foreground">
-              {activeError}
-            </p>
-          ) : activeSuccess ? (
-            <output className="mt-1 inline-flex max-w-md items-center gap-1.5 text-xs font-medium text-success-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{activeSuccess}</span>
-            </output>
-          ) : null}
+          {/* Reserved at one line, so a result never resizes the dropzone or its canvas. */}
+          <div className="flex h-5 w-full items-center justify-center text-xs font-medium">
+            {activeError ? (
+              <p role="alert" title={activeError} className="truncate text-error-foreground">
+                {activeError}
+              </p>
+            ) : activeSuccess ? (
+              <output className="flex min-w-0 items-center gap-1.5 text-success-foreground">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{activeSuccess}</span>
+              </output>
+            ) : null}
+          </div>
         </div>
       </button>
     </div>

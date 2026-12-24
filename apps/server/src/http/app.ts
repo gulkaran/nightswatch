@@ -821,6 +821,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       force: parsed.data.force,
       provider: parsed.data.provider,
       model: parsed.data.model,
+      thinkingLevel: parsed.data.thinkingLevel,
     });
     return c.json(OnboardingAgentsResponseSchema.parse(state), 202);
   });
@@ -831,6 +832,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     if (!deletedId && !deletedSource) {
       return c.json({ error: "Base resume not found" }, 404);
     }
+    clearOnboardingAgentRuns(db);
     return c.json(
       DeleteKnowledgeDocResponseSchema.parse({
         deleted: true,

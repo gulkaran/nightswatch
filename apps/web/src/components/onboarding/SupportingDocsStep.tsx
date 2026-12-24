@@ -96,36 +96,39 @@ export function SupportingDocsStep({
         onFilesAccepted={handleFilesAccepted}
       />
 
-      {docs.length > 0 ? (
-        <ul
-          aria-label="Uploaded supporting documents"
-          className="flex flex-wrap justify-center gap-2.5 py-0.5"
-        >
-          {docs.map((doc) => {
-            const knownSize = fileSizesByTitle[doc.title];
-            return (
-              <li key={doc.id} className="max-w-full">
-                <Attachment className="max-w-[260px]">
-                  <AttachmentIcon filename={doc.title} />
-                  <AttachmentInfo>
-                    <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
-                    <AttachmentMeta>
-                      {knownSize !== undefined
-                        ? formatFileSize(knownSize)
-                        : `${doc.content.length.toLocaleString()} chars`}
-                    </AttachmentMeta>
-                  </AttachmentInfo>
-                  <AttachmentRemove
-                    aria-label={`Remove ${doc.title}`}
-                    disabled={deletingId === doc.id}
-                    onClick={() => onDeleteDoc(doc.id)}
-                  />
-                </Attachment>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      {/* The extra edge room keeps the scroll container from cutting off the chips' shadows. */}
+      <div className="-mx-6 -mb-10 max-h-[168px] min-h-[100px] overflow-y-auto px-6 pb-10">
+        {docs.length > 0 ? (
+          <ul
+            aria-label="Uploaded supporting documents"
+            className="flex flex-wrap justify-center gap-2.5"
+          >
+            {docs.map((doc) => {
+              const knownSize = fileSizesByTitle[doc.title];
+              return (
+                <li key={doc.id} className="max-w-full">
+                  <Attachment className="max-w-[260px]">
+                    <AttachmentIcon filename={doc.title} />
+                    <AttachmentInfo>
+                      <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
+                      <AttachmentMeta>
+                        {knownSize !== undefined
+                          ? formatFileSize(knownSize)
+                          : `${doc.content.length.toLocaleString()} chars`}
+                      </AttachmentMeta>
+                    </AttachmentInfo>
+                    <AttachmentRemove
+                      aria-label={`Remove ${doc.title}`}
+                      disabled={deletingId === doc.id}
+                      onClick={() => onDeleteDoc(doc.id)}
+                    />
+                  </Attachment>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </div>
     </div>
   );
 }

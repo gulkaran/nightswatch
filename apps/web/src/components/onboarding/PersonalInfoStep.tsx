@@ -1,30 +1,27 @@
 import { SocialIcon, type SocialNetwork } from "@/components/brand/SocialIcon";
+import { STEP_CARD_CLASS } from "@/components/onboarding/step-card";
 import type { ProfileFormState } from "@/components/onboarding/types";
-import { SettingsField, SettingsFieldGrid } from "@/components/settings/SettingsPrimitives";
+import { SettingsField } from "@/components/settings/SettingsPrimitives";
 import { Input } from "@/components/ui/input";
-import { Globe } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { Contact } from "lucide-react";
 
-type ContactKey =
-  | "fullName"
-  | "email"
-  | "phone"
-  | "location"
-  | "linkedin"
-  | "github"
-  | "twitter"
-  | "website";
-
-const CONTACT_FIELDS: readonly {
-  key: ContactKey;
+interface InfoField {
+  key: keyof Pick<
+    ProfileFormState,
+    "fullName" | "email" | "phone" | "location" | "linkedin" | "github" | "twitter" | "website"
+  >;
   label: string;
   placeholder: string;
   type: "text" | "email" | "tel" | "url";
   network?: SocialNetwork;
-}[] = [
+}
+
+const FIELDS: readonly InfoField[] = [
   { key: "fullName", label: "Full name", placeholder: "Alex Rivera", type: "text" },
   { key: "email", label: "Email", placeholder: "alex@example.com", type: "email" },
   { key: "phone", label: "Phone", placeholder: "+1 (415) 555-0199", type: "tel" },
-  { key: "location", label: "Current location", placeholder: "Toronto, ON", type: "text" },
+  { key: "location", label: "Location", placeholder: "Toronto, ON", type: "text" },
   {
     key: "linkedin",
     label: "LinkedIn",
@@ -40,10 +37,10 @@ const CONTACT_FIELDS: readonly {
     network: "github",
   },
   { key: "twitter", label: "X", placeholder: "https://x.com/...", type: "url", network: "x" },
-  { key: "website", label: "Website / Portfolio", placeholder: "https://...", type: "url" },
+  { key: "website", label: "Portfolio / Website", placeholder: "https://...", type: "url" },
 ];
 
-/** Contact details, laid out like Settings > Profile so onboarding and settings read the same. */
+/** The contact details and links the agents filled in, ready to edit. */
 export function PersonalInfoStep({
   form,
   onChange,
@@ -52,31 +49,31 @@ export function PersonalInfoStep({
   onChange: (patch: Partial<ProfileFormState>) => void;
 }) {
   return (
-    <SettingsFieldGrid>
-      {CONTACT_FIELDS.map(({ key, label, placeholder, type, network }) => (
-        <SettingsField
-          key={key}
-          label={label}
-          htmlFor={`onboard-${key}`}
-          icon={
-            network ? (
-              <SocialIcon network={network} />
-            ) : key === "website" ? (
-              <Globe className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            ) : undefined
-          }
-        >
-          <Input
-            id={`onboard-${key}`}
-            type={type}
-            variant="subtle"
-            size="lg"
-            value={form[key]}
-            onChange={(event) => onChange({ [key]: event.target.value })}
-            placeholder={placeholder}
-          />
-        </SettingsField>
-      ))}
-    </SettingsFieldGrid>
+    <section aria-label="Contact & links" className={cn(STEP_CARD_CLASS, "space-y-3 p-4")}>
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+        <Contact className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        Contact & links
+      </h2>
+      <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 sm:grid-cols-2">
+        {FIELDS.map(({ key, label, placeholder, type, network }) => (
+          <SettingsField
+            key={key}
+            label={label}
+            htmlFor={`onboard-${key}`}
+            icon={network ? <SocialIcon network={network} /> : undefined}
+          >
+            <Input
+              id={`onboard-${key}`}
+              type={type}
+              variant="subtle"
+              size="lg"
+              value={form[key]}
+              onChange={(event) => onChange({ [key]: event.target.value })}
+              placeholder={placeholder}
+            />
+          </SettingsField>
+        ))}
+      </div>
+    </section>
   );
 }

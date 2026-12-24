@@ -7,7 +7,7 @@ import {
   OnboardingStateResponseSchema,
   type SseEvent,
 } from "@nightswatch/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
 import { getBaseResumeDoc, listKnowledgeDocs } from "../db/knowledge-repo.js";
 import { searchKnowledgeDocs } from "../db/knowledge-search.js";
@@ -378,9 +378,9 @@ describe("Onboarding resume conversion & profile research agents", () => {
 
       expect(run.status).toBe("succeeded");
       expect(
-        run.sources.some((s) => s.label === "GitHub – @jordanlee" && s.status === "done"),
+        run.sources.some((s) => s.label === "GitHub · @jordanlee" && s.status === "done"),
       ).toBe(true);
-      expect(run.sources.some((s) => s.label === "GitHub – tracer" && s.status === "done")).toBe(
+      expect(run.sources.some((s) => s.label === "GitHub · tracer" && s.status === "done")).toBe(
         true,
       );
       expect(run.sources.some((s) => s.kind === "linkedin" && s.status === "unavailable")).toBe(
@@ -812,6 +812,107 @@ describe("Onboarding resume conversion & profile research agents", () => {
       const state = OnboardingStateResponseSchema.parse(await stateRes.json());
       expect(state.agents.conversion?.status).toBe("succeeded");
       expect(state.agents.research?.status).toBe("succeeded");
+
+      const deleteRes = await app.request("/api/onboarding/resume", { method: "DELETE" });
+      expect(deleteRes.status).toBe(200);
+      const agentsRes = await app.request("/api/onboarding/agents");
+      expect(await agentsRes.json()).toEqual({ conversion: null, research: null });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it.each([
+    { provider: "agy", model: "gemini-4-neon", cliModel: "gemini-4-neon-high" },
+    { provider: "claude", model: "claude-opus-5-5", cliModel: "claude-opus-5-5" },
+  ])("runs both agents on $provider at the requested thinking level", async (target) => {
+    const dataDir = createTempDir();
+    const handle = openTestDatabase();
+    const requests: Record<string, { model?: string; thinkingLevel?: string }> = {};
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
+      saveOnboardingResumeSource(handle.db, { title: "Resume.txt", rawText: "Taylor Kim" });
+      const app = createApp({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        config: {
+          host: "127.0.0.1",
+          port: 3000,
+          dataDir,
+          dbPath: ":memory:",
+          checkpointsDir: path.join(dataDir, "checkpoints"),
+          auth: { mode: "local" },
+          webDistDir: "/tmp/nonexistent",
+          extensionId: null,
+          submitUrlRewrites: [],
+        },
+        eventBus: new EventBus(),
+        tectonicBin: "/usr/bin/true",
+        providerWhichImpl: () => null,
+        agenticRunner: {
+          async runAgentic(req) {
+            requests.conversion = { model: req.model, thinkingLevel: req.thinkingLevel };
+            throw new Error("stop after the request is captured");
+          },
+        },
+        structuredRunner: {
+          async runStructured(req) {
+            requests.research = { model: req.model, thinkingLevel: req.thinkingLevel };
+            throw new Error("stop after the request is captured");
+          },
+        },
+      });
+      const start = (thinkingLevel: string) =>
+        app.request("/api/onboarding/agents/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: target.provider, model: target.model, thinkingLevel }),
+        });
+
+      expect((await start("maximum")).status).toBe(400);
+      expect((await start("high")).status).toBe(202);
+      await vi.waitFor(() => expect(Object.keys(requests)).toHaveLength(2));
+
+      const expected = { model: target.cliModel, thinkingLevel: "high" };
+      expect(requests).toEqual({ conversion: expected, research: expected });
+      await vi.waitFor(async () => {
+        const res = await app.request("/api/onboarding/agents");
+        const state = OnboardingAgentsResponseSchema.parse(await res.json());
+        expect([state.conversion?.status, state.research?.status]).toEqual(["failed", "failed"]);
+      });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("fails a run the last server process left active so it can be started again", async () => {
+    const dataDir = createTempDir();
+    const handle = openTestDatabase();
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "fresh");
+      saveOnboardingResumeSource(handle.db, { title: "Resume.txt", rawText: "Taylor Kim" });
+      let calls = 0;
+      const deps = {
+        db: handle.db,
+        dataDir,
+        providerWhichImpl: () => null,
+        structuredRunner: {
+          runStructured() {
+            calls += 1;
+            return new Promise<never>(() => {});
+          },
+        },
+      };
+      createOnboardingAgentsManager(deps).start({ kinds: ["resume_research"], provider: "claude" });
+      await vi.waitFor(() => expect(calls).toBe(1));
+
+      const restarted = createOnboardingAgentsManager(deps);
+      expect(restarted.getState().research).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("restarted"),
+      });
+      restarted.start({ kinds: ["resume_research"], provider: "claude" });
+      await vi.waitFor(() => expect(calls).toBe(2));
     } finally {
       handle.close();
     }

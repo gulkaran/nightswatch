@@ -1,15 +1,21 @@
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
-import { AgentLaunchRow } from "@/components/onboarding/AgentLaunchRow";
 import { ExperienceLogisticsStep } from "@/components/onboarding/ExperienceLogisticsStep";
 import { JobPreferencesStep } from "@/components/onboarding/JobPreferencesStep";
-import { OnboardingAgentCard } from "@/components/onboarding/OnboardingAgentCard";
-import { PersonalInfoStep } from "@/components/onboarding/PersonalInfoStep";
-import { ProvidersStep } from "@/components/onboarding/ProvidersStep";
+import {
+  OnboardingProvidersStep,
+  isConnected,
+} from "@/components/onboarding/OnboardingProvidersStep";
+import { PrepareProfileStep } from "@/components/onboarding/PrepareProfileStep";
 import { ResumeStep } from "@/components/onboarding/ResumeStep";
+import { StepAction } from "@/components/onboarding/StepAction";
 import { SupportingDocsStep } from "@/components/onboarding/SupportingDocsStep";
-import { type AgentModelChoice, resolveAgentModel } from "@/components/onboarding/agent-model";
+import { resolveAgentModel } from "@/components/onboarding/agent-model";
+import {
+  type OnboardingAgentsPhase,
+  onboardingAgentsPhase,
+} from "@/components/onboarding/agents-phase";
 import type { ProfileFormState } from "@/components/onboarding/types";
-import { ModelPickerPopover } from "@/components/settings/ModelPickerPopover";
+import type { ModelPickerValue } from "@/components/settings/ModelPickerPopover";
 import { Button } from "@/components/ui/button";
 import {
   completeOnboarding,
@@ -17,7 +23,6 @@ import {
   deleteSupportingDoc,
   fetchOnboardingAgents,
   fetchOnboardingState,
-  logoutProvider,
   queryKeys,
   startOnboardingAgents,
   updateProviderPreference,
@@ -35,37 +40,54 @@ import {
   type ProviderHealth,
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Play } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6;
 
 const TOTAL_STEPS = 6;
 
-const STEP_COPY: Record<OnboardingStep, { title: string; subtitle: string }> = {
+interface StepCopy {
+  title: string;
+  subtitle: string;
+}
+
+const STEP_COPY: Record<OnboardingStep, StepCopy> = {
   1: {
     title: "Connect your providers",
-    subtitle: "Sign in with your subscription CLIs and star your favourite models.",
+    subtitle: "Sign in to at least one AI CLI to get started.",
   },
   2: {
     title: "Upload your resume",
-    subtitle: "Next, agents convert it to LaTeX and research your public links.",
+    subtitle: "We will convert it to LaTeX and pull your contact details.",
   },
   3: {
-    title: "Your personal info",
-    subtitle: "Click any field to edit. Used to pre-fill job applications.",
+    title: "Prepare your profile",
+    subtitle: "Pick a model for each step, then start them.",
   },
   4: {
-    title: "What roles are you targeting?",
-    subtitle: "Pick your role and level. You can fine-tune every filter later in Settings.",
+    title: "What roles are you looking for?",
+    subtitle: "Pick a starting track and level. You can adjust any filter later in Settings.",
   },
   5: {
-    title: "Experience & logistics",
-    subtitle: "Set your years of experience, minimum salary, and work authorization.",
+    title: "Experience & work authorization",
+    subtitle: "Add the basics companies ask for on most applications.",
   },
   6: {
     title: "Supporting documents",
-    subtitle: "Optional — add brag docs, project write-ups, or notes for tailoring.",
+    subtitle: "Add project notes, brag docs, or writing samples if you have them. Optional.",
+  },
+};
+
+/** What the profile step says once its agents have started. */
+const STARTED_AGENTS_COPY: Record<Exclude<OnboardingAgentsPhase, "configure">, StepCopy> = {
+  running: {
+    title: "Preparing your profile",
+    subtitle: "Converting your resume to LaTeX and checking your links.",
+  },
+  ready: {
+    title: "Check your details",
+    subtitle: "Review what we pulled from your resume and edit anything that looks off.",
   },
 };
 
@@ -84,7 +106,7 @@ const DEFAULT_PROFILE_FORM: ProfileFormState = {
   salaryCurrency: "USD",
   targetRoles: [...DEFAULT_ONBOARDING_DISCOVERY.targetRoles],
   excludedKeywords: [...DEFAULT_ONBOARDING_DISCOVERY.excludedTitleKeywords],
-  targetLocations: ["San Francisco", "New York", "United States"],
+  targetLocations: ["San Francisco", "New York", "Toronto", "United States", "Canada"],
   allowedRemotePolicies: ["remote", "hybrid"],
   citizenship: "",
   workAuthorization: "yes",
@@ -109,17 +131,14 @@ function parseNonNegativeNumber(value: string, fallback = 0): number {
   return Math.min(65, parsed);
 }
 
-function replaceProviderInCache(
-  prev: OnboardingStateResponse | undefined,
-  updated: ProviderHealth,
-): OnboardingStateResponse | undefined {
-  if (!prev) {
-    return prev;
-  }
-  return {
-    ...prev,
-    providers: prev.providers.map((item) => (item.provider === updated.provider ? updated : item)),
-  };
+function replaceProvider(updated: ProviderHealth) {
+  return (prev: OnboardingStateResponse | undefined): OnboardingStateResponse | undefined =>
+    prev && {
+      ...prev,
+      providers: prev.providers.map((item) =>
+        item.provider === updated.provider ? updated : item,
+      ),
+    };
 }
 
 export function OnboardingFlow({
@@ -133,13 +152,11 @@ export function OnboardingFlow({
   // The furthest step reached, so the progress dashes can jump back and forth.
   const [furthestStep, setFurthestStep] = useState<OnboardingStep>(1);
   const [pickedAgentModels, setPickedAgentModels] = useState<
-    Record<OnboardingAgentKind, AgentModelChoice | null>
+    Record<OnboardingAgentKind, ModelPickerValue | null>
   >({ resume_conversion: null, resume_research: null });
   const [hydrated, setHydrated] = useState(false);
   const [profileForm, setProfileForm] = useState<ProfileFormState>(DEFAULT_PROFILE_FORM);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [providerActionError, setProviderActionError] = useState<string | null>(null);
-  const [busyProvider, setBusyProvider] = useState<CliProvider | null>(null);
   const [resumeUploadError, setResumeUploadError] = useState<string | null>(null);
   const [resumeSuccessPulse, setResumeSuccessPulse] = useState(0);
   const [resumeErrorPulse, setResumeErrorPulse] = useState(0);
@@ -148,7 +165,6 @@ export function OnboardingFlow({
   const [docsSuccessPulse, setDocsSuccessPulse] = useState(0);
   const [docsErrorPulse, setDocsErrorPulse] = useState(0);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
-  const [retryingKind, setRetryingKind] = useState<OnboardingAgentKind | null>(null);
   const editedContactFieldsRef = useRef(new Set<string>());
   const appliedSuggestionsRunIdRef = useRef<string | null>(null);
   const experienceLimitTouchedRef = useRef(false);
@@ -157,6 +173,10 @@ export function OnboardingFlow({
     queryKey: queryKeys.onboarding,
     queryFn: () => fetchOnboardingState(),
   });
+  const { refetch: refetchOnboarding } = onboardingQuery;
+  const refreshProviders = useCallback(() => {
+    void refetchOnboarding({ cancelRefetch: false });
+  }, [refetchOnboarding]);
 
   useEffect(() => {
     if (hydrated || !onboardingQuery.data) {
@@ -218,11 +238,10 @@ export function OnboardingFlow({
   const baseResume = onboardingQuery.data?.baseResume ?? null;
   const supportingDocs = onboardingQuery.data?.supportingDocs ?? [];
   const agents = onboardingQuery.data?.agents ?? { conversion: null, research: null };
-  const agentModels: Record<OnboardingAgentKind, AgentModelChoice | null> = {
+  const agentModels: Record<OnboardingAgentKind, ModelPickerValue | null> = {
     resume_conversion: resolveAgentModel(providers, pickedAgentModels.resume_conversion),
     resume_research: resolveAgentModel(providers, pickedAgentModels.resume_research),
   };
-  const agentsLaunched = Boolean(agents.conversion || agents.research);
 
   const anyAgentRunning =
     agents.conversion?.status === "queued" ||
@@ -297,76 +316,32 @@ export function OnboardingFlow({
   // Each agent starts on its own model, so each kind is its own start request.
   const startAgentsMutation = useMutation({
     mutationFn: async (input: { kinds: OnboardingAgentKind[]; force?: boolean }) => {
-      let latest = agents;
       for (const kind of input.kinds) {
-        latest = await startOnboardingAgents({
+        const latest = await startOnboardingAgents({
           kinds: [kind],
           force: input.force,
           ...agentModels[kind],
         });
+        queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
+          prev ? { ...prev, agents: latest } : prev,
+        );
       }
-      return latest;
-    },
-    onMutate: (input) => {
-      if (input.force && input.kinds.length === 1) {
-        setRetryingKind(input.kinds[0] ?? null);
-      }
-    },
-    onSuccess: (updatedAgents) => {
-      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
-        prev ? { ...prev, agents: updatedAgents } : prev,
-      );
-    },
-    onSettled: () => {
-      setRetryingKind(null);
     },
   });
 
-  const providerPrefMutation = useMutation({
-    mutationFn: (input: {
-      provider: CliProvider;
-      enabled?: boolean;
-      favoriteModels?: string[];
-    }) =>
-      updateProviderPreference(input.provider, {
-        enabled: input.enabled,
-        favoriteModels: input.favoriteModels,
-      }),
-    onMutate: (input) => {
-      setBusyProvider(input.provider);
-      setProviderActionError(null);
-    },
-    onSuccess: (response) => {
-      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
-        replaceProviderInCache(prev, response.provider),
-      );
+  // Runs one at a time, so the server ends on the last star clicked.
+  const favoritesMutation = useMutation({
+    scope: { id: "onboarding-favorites" },
+    mutationFn: ({
+      provider,
+      favoriteModels,
+    }: { provider: CliProvider; favoriteModels: string[] }) =>
+      updateProviderPreference(provider, { favoriteModels }),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
     },
-    onError: (error) => {
-      setProviderActionError(error.message);
-    },
-    onSettled: () => {
-      setBusyProvider(null);
-    },
-  });
-
-  const providerLogoutMutation = useMutation({
-    mutationFn: (provider: CliProvider) => logoutProvider(provider),
-    onMutate: (provider) => {
-      setBusyProvider(provider);
-      setProviderActionError(null);
-    },
-    onSuccess: (response) => {
-      queryClient.setQueryData<OnboardingStateResponse>(queryKeys.onboarding, (prev) =>
-        replaceProviderInCache(prev, response.provider),
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
-    },
-    onError: (error) => {
-      setProviderActionError(error.message);
-    },
-    onSettled: () => {
-      setBusyProvider(null);
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
     },
   });
 
@@ -547,13 +522,22 @@ export function OnboardingFlow({
     if (!current) {
       return;
     }
-    const existingFavorites = current.models
-      .filter((model) => model.favorite)
-      .map((model) => model.id);
-    const nextFavorites = existingFavorites.includes(modelId)
-      ? existingFavorites.filter((id) => id !== modelId)
-      : [...existingFavorites, modelId];
-    providerPrefMutation.mutate({ provider, favoriteModels: nextFavorites });
+    const updated = {
+      ...current,
+      models: current.models.map((model) =>
+        model.id === modelId ? { ...model, favorite: !model.favorite } : model,
+      ),
+    };
+    // A status check already under way would put the old star back.
+    void queryClient.cancelQueries({ queryKey: queryKeys.onboarding });
+    queryClient.setQueryData<OnboardingStateResponse>(
+      queryKeys.onboarding,
+      replaceProvider(updated),
+    );
+    favoritesMutation.mutate({
+      provider,
+      favoriteModels: updated.models.filter((model) => model.favorite).map((model) => model.id),
+    });
   };
 
   const validateResumeStep = (): boolean => {
@@ -575,14 +559,25 @@ export function OnboardingFlow({
       return false;
     }
     if (profileForm.location.trim().length === 0) {
-      setValidationError("Enter your current location.");
+      setValidationError("Enter your location.");
       return false;
     }
     setValidationError(null);
     return true;
   };
 
-  const waitingForAgents = anyAgentRunning || startAgentsMutation.isPending;
+  const agentsPhase = onboardingAgentsPhase(agents, startAgentsMutation.isPending);
+  const agentsToStart: OnboardingAgentKind[] = [];
+  if (!agents.conversion) agentsToStart.push("resume_conversion");
+  if (!agents.research) agentsToStart.push("resume_research");
+  const canStartAgents =
+    agentsToStart.length > 0 && !anyAgentRunning && !startAgentsMutation.isPending;
+
+  const hasConnectedProvider = providers.some(isConnected);
+  const canAdvance =
+    step === 1 ? hasConnectedProvider : step === 3 ? agentsPhase === "ready" : step < TOTAL_STEPS;
+  const isReachable = (target: OnboardingStep) =>
+    target <= furthestStep && (target <= 3 || agentsPhase === "ready");
 
   const goToStep = (next: OnboardingStep) => {
     setValidationError(null);
@@ -591,18 +586,10 @@ export function OnboardingFlow({
   };
 
   const handleContinue = () => {
-    if (step === 2) {
-      if (!validateResumeStep()) {
-        return;
-      }
-    }
-    // Before the agents run, the primary action on this step starts them.
-    if (step === 3 && !agentsLaunched) {
-      startAgentsMutation.mutate({ kinds: ["resume_conversion", "resume_research"] });
+    if (step === 2 && !validateResumeStep()) {
       return;
     }
-    // While the agents work, the form is hidden; it's checked again before finishing.
-    if (step === 3 && !waitingForAgents && !validatePersonalInfoStep()) {
+    if (step === 3 && !validatePersonalInfoStep()) {
       return;
     }
     if (step < TOTAL_STEPS) {
@@ -621,9 +608,9 @@ export function OnboardingFlow({
       setStep(2);
       return;
     }
-    if (waitingForAgents) {
+    if (agentsPhase !== "ready") {
       setStep(3);
-      setValidationError("Your profile is still being prepared. Finish once the agents are done.");
+      setValidationError("Your profile isn't ready yet. Finish this step first.");
       return;
     }
     if (!validatePersonalInfoStep()) {
@@ -635,298 +622,220 @@ export function OnboardingFlow({
   };
 
   const copy =
-    step === 3 && !agentsLaunched
-      ? {
-          title: "Prepare your profile",
-          subtitle: "Choose the model each agent runs on, then start them.",
-        }
-      : step === 3 && waitingForAgents
-        ? {
-            title: "Preparing your profile",
-            subtitle: "Converting your resume to LaTeX and researching your public links.",
-          }
-        : STEP_COPY[step];
+    step === 3 && agentsPhase !== "configure" ? STARTED_AGENTS_COPY[agentsPhase] : STEP_COPY[step];
 
-  const agentModelPicker = (kind: OnboardingAgentKind, title: string) => {
-    const model = agentModels[kind];
-    return model ? (
-      <ModelPickerPopover
-        ariaLabel={`Model for ${title}`}
-        value={{ ...model, thinkingLevel: "medium" }}
-        providers={providers}
-        showThinkingLevel={false}
-        onChange={({ provider, model: id }) =>
-          setPickedAgentModels((prev) => ({ ...prev, [kind]: { provider, model: id } }))
-        }
-        onToggleFavorite={handleToggleFavoriteModel}
-      />
-    ) : null;
-  };
+  const footerError =
+    validationError ??
+    completeMutation.error?.message ??
+    (step === 1 ? onboardingQuery.error?.message : undefined) ??
+    (step === 3 ? (startAgentsMutation.error ?? favoritesMutation.error)?.message : undefined);
+
+  let footerAction: ReactNode;
+  if (step === 1 && !hasConnectedProvider) {
+    footerAction =
+      providers.length > 0 ? (
+        <p className="text-sm text-muted-foreground">Sign in to any provider above to continue</p>
+      ) : null;
+  } else if (step === 3 && canStartAgents) {
+    footerAction = (
+      <StepAction onClick={() => startAgentsMutation.mutate({ kinds: agentsToStart })}>
+        <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+        Start agents
+      </StepAction>
+    );
+  } else if (step === 3 && agentsPhase !== "ready") {
+    footerAction = <StepAction busy>Preparing profile...</StepAction>;
+  } else if (step === TOTAL_STEPS) {
+    footerAction = (
+      <StepAction busy={completeMutation.isPending} onClick={handleFinish}>
+        {completeMutation.isPending ? (
+          "Saving setup..."
+        ) : (
+          <>
+            <Check className="h-4 w-4" aria-hidden="true" />
+            Finish setup
+          </>
+        )}
+      </StepAction>
+    );
+  } else {
+    footerAction = (
+      <div className={cn(step === 1 && "onboarding-step-enter")}>
+        <StepAction icon="arrow" onClick={handleContinue}>
+          Continue
+        </StepAction>
+      </div>
+    );
+  }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-6 py-8 text-foreground">
-      {/* Brand mark in the top bar, after the traffic lights in the macOS app */}
-      <div className="titlebar-inset fixed top-0 left-0 flex h-[var(--workspace-topbar-height)] items-center gap-2 px-6">
+    <div className="relative flex min-h-screen flex-col bg-background text-foreground">
+      <div className="titlebar-inset absolute top-0 left-0 flex h-[var(--workspace-topbar-height)] items-center gap-2 px-6">
         <NightswatchLogo className="h-6 w-6" />
         <span className="text-sm font-semibold tracking-tight lowercase text-foreground">
           nightswatch
         </span>
       </div>
 
-      <section aria-label="Onboarding setup" className="flex w-full max-w-3xl flex-col">
-        {/* Step progress: arrows step back and forth, dashes jump to any step already reached */}
-        <nav
-          aria-label={`Step ${step} of ${TOTAL_STEPS}`}
-          className="mb-6 flex items-center justify-center gap-1"
+      <nav
+        aria-label={`Step ${step} of ${TOTAL_STEPS}`}
+        className="mt-[var(--workspace-topbar-height)] flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-center gap-1 sm:mt-0"
+      >
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Previous step"
+          disabled={step === 1}
+          onClick={handleBack}
         >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Previous step"
-            disabled={step === 1}
-            onClick={handleBack}
+          <ChevronLeft aria-hidden="true" />
+        </Button>
+        <div className="flex items-center">
+          {Array.from({ length: TOTAL_STEPS }, (_, index) => {
+            const dashStep = (index + 1) as OnboardingStep;
+            const reachable = isReachable(dashStep);
+            return (
+              <button
+                key={dashStep}
+                type="button"
+                aria-label={`Go to step ${dashStep}: ${STEP_COPY[dashStep].title}`}
+                aria-current={dashStep === step ? "step" : undefined}
+                disabled={!reachable}
+                onClick={() => goToStep(dashStep)}
+                className="group flex h-7 cursor-pointer items-center px-[3px] disabled:cursor-default"
+              >
+                <span
+                  className={cn(
+                    "h-0.5 w-6 rounded-full transition-colors",
+                    dashStep <= step
+                      ? "bg-foreground"
+                      : reachable
+                        ? "bg-muted-foreground/50 group-hover:bg-muted-foreground"
+                        : "bg-input",
+                  )}
+                />
+              </button>
+            );
+          })}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Next step"
+          disabled={!canAdvance}
+          onClick={handleContinue}
+        >
+          <ChevronRight aria-hidden="true" />
+        </Button>
+      </nav>
+
+      <section
+        aria-label="Onboarding setup"
+        className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-6 pb-4"
+      >
+        <div className="flex flex-col justify-center sm:min-h-[36.5rem]">
+          <div
+            key={step === 3 ? `3-${agentsPhase}` : step}
+            className="onboarding-step-enter space-y-6"
           >
-            <ChevronLeft aria-hidden="true" />
-          </Button>
-          <div className="flex items-center">
-            {Array.from({ length: TOTAL_STEPS }, (_, index) => {
-              const dashStep = (index + 1) as OnboardingStep;
-              const reachable = dashStep <= furthestStep;
-              return (
-                <button
-                  key={dashStep}
-                  type="button"
-                  aria-label={`Go to step ${dashStep}: ${STEP_COPY[dashStep].title}`}
-                  aria-current={dashStep === step ? "step" : undefined}
-                  disabled={!reachable}
-                  onClick={() => goToStep(dashStep)}
-                  className="group flex h-7 cursor-pointer items-center px-[3px] disabled:cursor-default"
-                >
-                  <span
-                    className={cn(
-                      "h-0.5 w-6 rounded-full transition-colors",
-                      dashStep <= step
-                        ? "bg-foreground"
-                        : reachable
-                          ? "bg-muted-foreground/50 group-hover:bg-muted-foreground"
-                          : "bg-border",
-                    )}
-                  />
-                </button>
-              );
-            })}
+            <header className="space-y-1 text-center">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+                {copy.title}
+              </h1>
+              <p className="text-[15px] text-muted-foreground">{copy.subtitle}</p>
+            </header>
+
+            {step === 1 ? (
+              <OnboardingProvidersStep
+                providers={providers}
+                isRefreshing={onboardingQuery.isFetching}
+                onRefresh={refreshProviders}
+              />
+            ) : null}
+
+            {step === 2 ? (
+              <ResumeStep
+                baseResume={baseResume}
+                isUploading={resumeUploadMutation.isPending}
+                isDeleting={resumeDeleteMutation.isPending}
+                uploadError={resumeUploadError}
+                uploadSuccessPulse={resumeSuccessPulse}
+                uploadErrorPulse={resumeErrorPulse}
+                onUploadFile={(file) => resumeUploadMutation.mutate(file)}
+                onDeleteResume={() => resumeDeleteMutation.mutate()}
+              />
+            ) : null}
+
+            {step === 3 ? (
+              <PrepareProfileStep
+                phase={agentsPhase}
+                agents={agents}
+                isStarting={startAgentsMutation.isPending}
+                agentModels={agentModels}
+                providers={providers}
+                form={profileForm}
+                onModelChange={(kind, next) =>
+                  setPickedAgentModels((prev) => ({ ...prev, [kind]: next }))
+                }
+                onToggleFavorite={handleToggleFavoriteModel}
+                onRetry={(kind) => startAgentsMutation.mutate({ kinds: [kind], force: true })}
+                onFormChange={(patch) => {
+                  for (const key of Object.keys(patch)) {
+                    editedContactFieldsRef.current.add(key);
+                  }
+                  setProfileForm((prev) => ({ ...prev, ...patch }));
+                }}
+              />
+            ) : null}
+
+            {step === 4 ? (
+              <JobPreferencesStep
+                form={profileForm}
+                onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
+                onExperienceLimitTouched={() => {
+                  experienceLimitTouchedRef.current = true;
+                }}
+              />
+            ) : null}
+
+            {step === 5 ? (
+              <ExperienceLogisticsStep
+                form={profileForm}
+                preserveExperienceLimit={experienceLimitTouchedRef.current}
+                onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
+              />
+            ) : null}
+
+            {step === 6 ? (
+              <SupportingDocsStep
+                docs={supportingDocs}
+                isUploading={supportingUploadMutation.isPending}
+                deletingId={deletingDocId}
+                error={docsError}
+                lastUploadedTitles={docsLastUploadedTitles}
+                uploadSuccessPulse={docsSuccessPulse}
+                uploadErrorPulse={docsErrorPulse}
+                onUploadFiles={(files) => supportingUploadMutation.mutate(files)}
+                onDeleteDoc={(id) => deleteSupportingMutation.mutate(id)}
+              />
+            ) : null}
           </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Next step"
-            disabled={step === TOTAL_STEPS}
-            onClick={handleContinue}
-          >
-            <ChevronRight aria-hidden="true" />
-          </Button>
-        </nav>
-
-        {/* Centered step heading */}
-        <header className="mb-7 space-y-1.5 text-center">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-          <p className="text-base text-muted-foreground">{copy.subtitle}</p>
-        </header>
-
-        {/* Fixed-height content stage so Back / Continue stay in the same spot */}
-        <div className="min-h-[430px] flex flex-col justify-center">
-          {step === 1 ? (
-            <ProvidersStep
-              providers={providers}
-              isRefreshing={onboardingQuery.isFetching}
-              busyProvider={busyProvider}
-              actionError={providerActionError}
-              onRefresh={() => void onboardingQuery.refetch()}
-              onToggleEnabled={(provider, enabled) =>
-                providerPrefMutation.mutate({ provider, enabled })
-              }
-              onToggleFavoriteModel={handleToggleFavoriteModel}
-              onLogout={(provider) => providerLogoutMutation.mutate(provider)}
-            />
-          ) : null}
-
-          {step === 2 ? (
-            <ResumeStep
-              baseResume={baseResume}
-              isUploading={resumeUploadMutation.isPending}
-              isDeleting={resumeDeleteMutation.isPending}
-              uploadError={resumeUploadError}
-              uploadSuccessPulse={resumeSuccessPulse}
-              uploadErrorPulse={resumeErrorPulse}
-              onUploadFile={(file) => resumeUploadMutation.mutate(file)}
-              onDeleteResume={() => resumeDeleteMutation.mutate()}
-            />
-          ) : null}
-
-          {step === 3 ? (
-            <div className="space-y-4">
-              {!agentsLaunched ? (
-                <section aria-label="Setup agents" className="space-y-2.5">
-                  {(
-                    [
-                      [
-                        "resume_conversion",
-                        "Convert resume to LaTeX",
-                        "Rebuilds your resume in the LaTeX template and checks it compiles.",
-                      ],
-                      [
-                        "resume_research",
-                        "Research online profiles",
-                        "Reads your GitHub, LinkedIn and site to fill in your profile.",
-                      ],
-                    ] as const
-                  ).map(([kind, title, description]) => (
-                    <AgentLaunchRow
-                      key={kind}
-                      kind={kind}
-                      title={title}
-                      description={description}
-                      model={agentModels[kind]}
-                      providers={providers}
-                      onModelChange={(next) =>
-                        setPickedAgentModels((prev) => ({ ...prev, [kind]: next }))
-                      }
-                      onToggleFavorite={handleToggleFavoriteModel}
-                    />
-                  ))}
-                </section>
-              ) : null}
-              {agentsLaunched ? (
-                <section aria-label="Onboarding background agents" className="space-y-2.5">
-                  {agents.conversion ? (
-                    <OnboardingAgentCard
-                      run={agents.conversion}
-                      isRetrying={retryingKind === "resume_conversion"}
-                      modelPicker={agentModelPicker("resume_conversion", agents.conversion.title)}
-                      onRetry={() =>
-                        startAgentsMutation.mutate({
-                          kinds: ["resume_conversion"],
-                          force: true,
-                        })
-                      }
-                    />
-                  ) : null}
-                  {agents.research ? (
-                    <OnboardingAgentCard
-                      run={agents.research}
-                      isRetrying={retryingKind === "resume_research"}
-                      modelPicker={agentModelPicker("resume_research", agents.research.title)}
-                      onRetry={() =>
-                        startAgentsMutation.mutate({
-                          kinds: ["resume_research"],
-                          force: true,
-                        })
-                      }
-                    />
-                  ) : null}
-                </section>
-              ) : null}
-
-              {agentsLaunched && !waitingForAgents ? (
-                <div className="thinking-step-enter">
-                  <PersonalInfoStep
-                    form={profileForm}
-                    onChange={(patch) => {
-                      for (const key of Object.keys(patch)) {
-                        editedContactFieldsRef.current.add(key);
-                      }
-                      setProfileForm((prev) => ({ ...prev, ...patch }));
-                    }}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {step === 4 ? (
-            <JobPreferencesStep
-              form={profileForm}
-              onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
-              onExperienceLimitTouched={() => {
-                experienceLimitTouchedRef.current = true;
-              }}
-            />
-          ) : null}
-
-          {step === 5 ? (
-            <ExperienceLogisticsStep
-              form={profileForm}
-              preserveExperienceLimit={experienceLimitTouchedRef.current}
-              onChange={(patch) => setProfileForm((prev) => ({ ...prev, ...patch }))}
-            />
-          ) : null}
-
-          {step === 6 ? (
-            <SupportingDocsStep
-              docs={supportingDocs}
-              isUploading={supportingUploadMutation.isPending}
-              deletingId={deletingDocId}
-              error={docsError}
-              lastUploadedTitles={docsLastUploadedTitles}
-              uploadSuccessPulse={docsSuccessPulse}
-              uploadErrorPulse={docsErrorPulse}
-              onUploadFiles={(files) => supportingUploadMutation.mutate(files)}
-              onDeleteDoc={(id) => deleteSupportingMutation.mutate(id)}
-            />
-          ) : null}
         </div>
 
-        {/* Inline error feedback */}
-        <div className="mt-3 min-h-6">
-          {validationError ? (
-            <p role="alert" className="text-center text-sm text-error-foreground">
-              {validationError}
-            </p>
-          ) : completeMutation.isError ? (
-            <p role="alert" className="text-center text-sm text-error-foreground">
-              {completeMutation.error.message}
-            </p>
-          ) : null}
-        </div>
-
-        {/* Compact footer navigation that stays in the same spot on every step */}
-        <div className="mt-4 flex items-center justify-between gap-3">
-          {step > 1 ? (
-            <Button variant="ghost" size="lg" onClick={handleBack}>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Back
-            </Button>
-          ) : (
-            <span />
-          )}
-
-          {step === 3 && !agentsLaunched ? (
-            <Button
-              size="lg"
-              className="min-w-36"
-              disabled={startAgentsMutation.isPending}
-              onClick={handleContinue}
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              Start agents
-            </Button>
-          ) : step < TOTAL_STEPS ? (
-            <Button size="lg" className="min-w-36" onClick={handleContinue}>
-              Continue
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          ) : (
-            <Button
-              size="lg"
-              className="min-w-36"
-              disabled={completeMutation.isPending}
-              onClick={handleFinish}
-            >
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              {completeMutation.isPending ? "Saving setup..." : "Finish setup"}
-            </Button>
-          )}
-        </div>
+        <footer className="flex flex-col items-center">
+          <div className="flex min-h-7 items-start text-center text-sm">
+            {footerError ? (
+              <p role="alert" title={footerError} className="line-clamp-2 text-error-foreground">
+                {footerError}
+              </p>
+            ) : step === 3 && agentsPhase === "running" && !canStartAgents ? (
+              <p className="text-muted-foreground">
+                Your autofilled details will appear here once both agents finish.
+              </p>
+            ) : null}
+          </div>
+          <div className="flex h-10 items-center justify-center">{footerAction}</div>
+        </footer>
       </section>
     </div>
   );

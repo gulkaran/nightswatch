@@ -12,18 +12,20 @@ export const inputVariants = cva(
         ghost:
           "cursor-pointer border-transparent bg-transparent hover:bg-accent focus:cursor-text focus:border-ring focus:bg-muted focus:hover:bg-muted",
         subtle:
-          "border-border bg-transparent transition-colors hover:bg-accent/50 focus:border-ring focus:bg-muted/60 focus:hover:bg-muted/60",
+          "border-input bg-transparent transition-colors hover:border-foreground/25 hover:bg-accent/40 focus:border-ring focus:bg-muted/40",
         muted: "border-transparent bg-muted/60 not-focus:text-muted-foreground focus:border-ring",
-        glass:
-          "border-border/80 bg-background/60 hover:bg-accent/60 focus:border-ring focus:bg-card dark:border-white/10 dark:bg-white/[0.05] dark:hover:bg-white/[0.08] dark:focus:border-ring dark:focus:bg-white/[0.09]",
       },
       size: {
         default: "h-8 px-2.5",
         sm: "h-7 px-2 text-xs",
-        lg: "h-10 px-3 text-base",
+        lg: "h-9 px-3",
       },
       hasStartIcon: {
         true: "pl-8",
+        false: "",
+      },
+      hasEndAdornment: {
+        true: "pr-10",
         false: "",
       },
     },
@@ -31,14 +33,17 @@ export const inputVariants = cva(
       variant: "default",
       size: "default",
       hasStartIcon: false,
+      hasEndAdornment: false,
     },
   },
 );
 
 export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> &
-  Omit<VariantProps<typeof inputVariants>, "hasStartIcon"> & {
+  Omit<VariantProps<typeof inputVariants>, "hasStartIcon" | "hasEndAdornment"> & {
     /** Decorative icon rendered inside the leading edge of the field. */
     startIcon?: ReactNode;
+    /** Unit or small control rendered inside the trailing edge of the field. */
+    endAdornment?: ReactNode;
     ref?: Ref<HTMLInputElement>;
   };
 
@@ -46,7 +51,15 @@ export type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> &
  * Text input primitive. `className` lands on the wrapper so call sites only pass
  * layout classes; the field itself owns its look through `variant` and `size`.
  */
-export function Input({ className, variant, size, startIcon, ref, ...props }: InputProps) {
+export function Input({
+  className,
+  variant,
+  size,
+  startIcon,
+  endAdornment,
+  ref,
+  ...props
+}: InputProps) {
   return (
     <div className={cn("relative flex items-center", className)}>
       {startIcon ? (
@@ -59,9 +72,17 @@ export function Input({ className, variant, size, startIcon, ref, ...props }: In
       ) : null}
       <input
         ref={ref}
-        className={inputVariants({ variant, size, hasStartIcon: startIcon !== undefined })}
+        className={inputVariants({
+          variant,
+          size,
+          hasStartIcon: startIcon !== undefined,
+          hasEndAdornment: endAdornment !== undefined,
+        })}
         {...props}
       />
+      {endAdornment !== undefined ? (
+        <span className="absolute right-1.5 flex items-center">{endAdornment}</span>
+      ) : null}
     </div>
   );
 }

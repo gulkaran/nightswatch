@@ -6,6 +6,7 @@ import {
   OnboardingAgentRunSchema,
   type OnboardingAgentsState,
   OnboardingAgentsStateSchema,
+  type ThinkingLevel,
 } from "@nightswatch/shared";
 import type { AppDatabase } from "../db/client.js";
 import {
@@ -44,6 +45,7 @@ export interface StartOnboardingAgentsOptions {
   force?: boolean;
   provider?: CliProvider;
   model?: string;
+  thinkingLevel?: ThinkingLevel;
 }
 
 export interface OnboardingAgentsManager {
@@ -103,9 +105,31 @@ function buildQueuedRun(
   });
 }
 
+/** Runs live in this process, so a run still active in the database died with the last one. */
+function failInterruptedRuns(db: AppDatabase): void {
+  const { conversion, research } = getOnboardingAgentsState(db);
+  const now = new Date().toISOString();
+  for (const run of [conversion, research]) {
+    if (run?.status !== "queued" && run?.status !== "running") {
+      continue;
+    }
+    upsertOnboardingAgentRun(db, {
+      ...run,
+      status: "failed",
+      error: "Nightswatch restarted before this agent finished. Retry to run it again.",
+      steps: run.steps.map((step) =>
+        step.status === "running" ? { ...step, status: "failed" } : step,
+      ),
+      updatedAt: now,
+      finishedAt: now,
+    });
+  }
+}
+
 export function createOnboardingAgentsManager(
   deps: OnboardingAgentsManagerOptions,
 ): OnboardingAgentsManager {
+  failInterruptedRuns(deps.db);
   const inFlight = new Map<OnboardingAgentKind, Promise<OnboardingAgentRun>>();
 
   const shouldStart = (kind: OnboardingAgentKind, resumeHash: string, force: boolean): boolean => {
@@ -175,6 +199,7 @@ export function createOnboardingAgentsManager(
                 eventBus: deps.eventBus,
                 provider: options.provider,
                 model: options.model,
+                thinkingLevel: options.thinkingLevel,
                 agenticRunner: deps.agenticRunner,
                 tectonicBin: deps.tectonicBin,
                 validateFinalTex: deps.validateFinalTex,
@@ -188,6 +213,7 @@ export function createOnboardingAgentsManager(
               eventBus: deps.eventBus,
               provider: options.provider,
               model: options.model,
+              thinkingLevel: options.thinkingLevel,
               readPage: deps.readResearchPage,
               structuredRunner: deps.structuredRunner,
               providerWhichImpl: deps.providerWhichImpl,
