@@ -12,6 +12,7 @@ import {
   queryKeys,
   useNightswatchEvents,
 } from "@/lib/api";
+import { desktopBrowser } from "@/lib/desktop";
 import { EMPTY_FINDINGS_FILTER } from "@/lib/findings-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useRouter } from "@tanstack/react-router";
@@ -116,6 +117,14 @@ function AuthenticatedShell({ logoVersion }: { logoVersion: string | undefined }
       window.nightswatchDesktop?.onOpenApplication((id) => {
         setSettingsOpen(false);
         void navigate({ to: "/apps/$id", params: { id } });
+      }),
+    [navigate],
+  );
+  useEffect(
+    () =>
+      desktopBrowser()?.onDockRequest?.((id) => {
+        setSettingsOpen(false);
+        void navigate({ to: "/apps/$id/answers", params: { id }, search: { browser: 1 } });
       }),
     [navigate],
   );

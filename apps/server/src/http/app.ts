@@ -486,6 +486,13 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   const linq = createLinqService(db, eventBus, {
     request: deps.fetchImpl,
     runner: deps.structuredRunner,
+    verificationCodes,
+    describeApplication: (applicationId) => {
+      const detail = getApplicationDetail(db, applicationId);
+      return detail
+        ? { company: detail.application.company, title: detail.application.title }
+        : null;
+    },
   });
   const alerts = createNotificationService(db, linq.delivery);
   const gmail = createGmailSync(db, eventBus);
@@ -626,6 +633,11 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     eventBus,
     executor: browserHub,
     agenticRunner: deps.agenticRunner,
+    verificationCodes,
+    pollVerificationCode: deps.pollVerificationCode,
+    onAlertQueued: () => {
+      void alerts.drain();
+    },
   });
   mountExtensionApi(app, { db, config, prepareDeps, fetchImpl: deps.fetchImpl });
   mountBrowserApi(app, { db, config, prepareDeps });

@@ -87,6 +87,8 @@ import {
   RestorePostingsRequestSchema,
   type RestorePostingsResponse,
   RestorePostingsResponseSchema,
+  type ResumeBrowserApplyRequest,
+  ResumeBrowserApplyRequestSchema,
   type ResumeChatConflictCode,
   ResumeChatConflictCodeSchema,
   type ResumeChatRequest,
@@ -217,6 +219,8 @@ export const API_ENDPOINTS = {
   applicationSubmitCode: (id: string) => `/api/applications/${encodeURIComponent(id)}/submit-code`,
   applicationBrowserApply: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/browser-apply`,
+  applicationBrowserApplyResume: (id: string) =>
+    `/api/applications/${encodeURIComponent(id)}/browser-apply/resume`,
   applicationBrowserApplyStop: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/browser-apply/stop`,
   submitRunScreenshot: (applicationId: string, runId: string) =>
@@ -723,6 +727,30 @@ export async function startBrowserApply(
   });
 }
 
+/** Continues a paused Browser Agent run on the page as the user left it. */
+export async function resumeBrowserApply(
+  applicationId: string,
+  input: ResumeBrowserApplyRequest = {},
+  fetchImpl?: FetchLike,
+): Promise<BrowserApplyRunResponse> {
+  const validated = ResumeBrowserApplyRequestSchema.safeParse(input);
+  if (!validated.success) {
+    throw new ApiError({
+      message: `Invalid browser apply resume request: ${validated.error.message}`,
+      status: 400,
+      code: "INVALID_REQUEST",
+    });
+  }
+  return requestJson({
+    url: API_ENDPOINTS.applicationBrowserApplyResume(applicationId),
+    method: "POST",
+    body: validated.data,
+    parse: (payload) =>
+      parseApiResponse(BrowserApplyRunResponseSchema, payload, "resume browser apply"),
+    fetchImpl,
+  });
+}
+
 export function stopBrowserApply(
   applicationId: string,
   fetchImpl?: FetchLike,
@@ -736,7 +764,7 @@ export function stopBrowserApply(
   });
 }
 
-/** Delivers a manual verification code to an in-flight Submit Runner run. */
+/** Delivers a manual verification code to the run waiting for one. */
 export function submitVerificationCode(
   applicationId: string,
   code: string,

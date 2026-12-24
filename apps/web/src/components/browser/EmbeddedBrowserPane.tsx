@@ -1,7 +1,14 @@
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { fetchBrowserApplyRun, queryKeys, startBrowserApply, stopBrowserApply } from "@/lib/api";
+import {
+  fetchBrowserApplyRun,
+  queryKeys,
+  resumeBrowserApply,
+  startBrowserApply,
+  stopBrowserApply,
+  submitVerificationCode,
+} from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { desktopBrowser } from "@/lib/desktop";
 import type {
@@ -17,13 +24,14 @@ import {
   ArrowLeft,
   ArrowRight,
   ExternalLink,
+  KeyRound,
   Loader2,
   RotateCw,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 /** Anything that must paint above the page. The Settings modal is a bare open `<dialog>`. */
 const OVERLAY_SELECTOR =
@@ -33,7 +41,7 @@ const SNAPSHOT_TIMEOUT_MS = 200;
 /** Frames the slot must hold still before the native view returns, so it never trails a section slide. */
 const SETTLED_FRAMES = 3;
 
-type PaneAction = "autofill" | "submit" | "agent";
+type PaneAction = "autofill" | "submit" | "agent" | "code";
 
 interface EmbeddedBrowserPaneProps {
   applicationId: string;
@@ -260,6 +268,12 @@ function BrowserPane({
       );
     });
 
+  const sendCode = (code: string) =>
+    runAction("code", async () => {
+      const { accepted } = await submitVerificationCode(applicationId, code);
+      if (!accepted) throw new Error("The agent did not accept this code.");
+    });
+
   const navigateToDraft = () => {
     const target = toWebUrl(urlDraft ?? currentUrl);
     if (!target) {
@@ -425,7 +439,19 @@ function BrowserPane({
         </div>
       </div>
 
-      <BrowserNotice state={state} agentRun={agentRun} actionError={actionError} />
+      {agentRun?.status === "paused" &&
+      !submitted &&
+      (agentRun.awaitingCode || agentRun.pauseReason) ? (
+        <PausedStrip
+          run={agentRun}
+          error={actionError ?? state?.error ?? null}
+          disabled={!ready || filling || pendingAction !== null}
+          onResume={() => void runAgentAction((id) => resumeBrowserApply(id))}
+          onSendCode={(code) => void sendCode(code)}
+        />
+      ) : (
+        <BrowserNotice state={state} agentRun={agentRun} actionError={actionError} />
+      )}
 
       <div ref={viewportRef} className="relative min-h-[520px] flex-1 bg-background">
         {snapshot ? (
@@ -471,14 +497,83 @@ function BrowserNotice({
     );
   }
   // A finished run is history, so it yields to anything the page reports now.
-  if (agentRun?.status === "paused" && agentRun.pauseReason) {
-    return <WarningStrip text={agentRun.pauseReason.detail} />;
-  }
   if (agentRun?.status === "failed" && agentRun.error) return <ErrorStrip text={agentRun.error} />;
   if (agentRun?.status === "completed" && agentRun.summary) {
     return <NoticeStrip className="text-muted-foreground" text={agentRun.summary} />;
   }
   return null;
+}
+
+/** An error takes the label's place, so the way to continue stays on screen for a retry. */
+function PausedStrip({
+  run,
+  error,
+  disabled,
+  onResume,
+  onSendCode,
+}: {
+  run: BrowserAgentRun;
+  error: string | null;
+  disabled: boolean;
+  onResume: () => void;
+  onSendCode: (code: string) => void;
+}) {
+  const [code, setCode] = useState("");
+  const needsCode = run.awaitingCode || run.pauseReason?.kind === "verification_code";
+  const Icon = needsCode ? KeyRound : AlertTriangle;
+  const label = run.awaitingCode ? "Checking Gmail or enter code" : run.pauseReason?.detail;
+  const text = error ?? label;
+  const Label = error ? "span" : "output";
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!disabled && code.trim()) onSendCode(code.trim());
+  };
+
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-3 text-xs">
+      <Label
+        role={error ? "alert" : undefined}
+        title={text}
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-1.5",
+          error ? "text-error-foreground" : "text-warning-foreground",
+        )}
+      >
+        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{text}</span>
+      </Label>
+      {needsCode ? (
+        <form onSubmit={handleSubmit} className="flex shrink-0 items-center gap-1.5">
+          <Input
+            variant="muted"
+            size="sm"
+            className="w-28"
+            aria-label="Verification code"
+            placeholder="Code…"
+            autoComplete="one-time-code"
+            spellCheck={false}
+            maxLength={32}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+          />
+          <Button type="submit" size="sm" disabled={disabled || !code.trim()}>
+            Send code
+          </Button>
+        </form>
+      ) : null}
+      {run.awaitingCode ? null : (
+        <Button
+          variant={needsCode ? "ghost" : "default"}
+          size="sm"
+          disabled={disabled}
+          onClick={onResume}
+        >
+          Resume
+        </Button>
+      )}
+    </div>
+  );
 }
 
 function ErrorStrip({ text }: { text: string }) {

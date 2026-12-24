@@ -65,6 +65,13 @@ if (process.isMainFrame && location.protocol === "file:") {
         ipcRenderer.off("browser-state", listener);
       };
     },
+    onDockRequest(callback) {
+      const listener = (_event: Electron.IpcRendererEvent, id: string) => callback(id);
+      ipcRenderer.on("browser-dock-request", listener);
+      return () => {
+        ipcRenderer.off("browser-dock-request", listener);
+      };
+    },
   };
 
   contextBridge.exposeInMainWorld("nightswatchDesktop", {

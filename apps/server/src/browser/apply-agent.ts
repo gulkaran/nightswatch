@@ -11,6 +11,7 @@ import {
   BrowserBlockerSchema,
   type BrowserBridgeAction,
   BrowserBridgeActionSchema,
+  type NeedsInputReason,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
@@ -20,13 +21,18 @@ import { getCandidateProfile } from "../db/knowledge-repo.js";
 import { getApplicationDetail } from "../db/queries.js";
 import { applications } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
+import { pollGmailVerificationCode } from "../gmail/service.js";
+import { enqueue as enqueueNotification } from "../notifications/service.js";
 import { startTraceStep } from "../pipeline/trace.js";
 import { type AgenticProviderRunner, createCliAgenticRunner } from "../providers/index.js";
 import { getAppSettings, resolveStageTarget } from "../settings/index.js";
+import { getConnectionSecret } from "../settings/secrets.js";
+import type { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { BROWSER_MCP_TOOL_NAMES, resolveBrowserMcpLaunchSpec } from "./browser-mcp.js";
 import type { BrowserCommandExecutor } from "./session-hub.js";
 
 const DEFAULT_MAX_STEPS = 25;
+const DEFAULT_CODE_WAIT_MS = 180_000;
 const FINAL_SUBMIT_RE =
   /\bsubmit(?:\s+(?:my\s+)?application)?\b|\bsend\s+application\b|\bcomplete\s+application\b/i;
 
@@ -36,6 +42,9 @@ export interface BrowserApplyDependencies {
   eventBus?: EventBus;
   executor: BrowserCommandExecutor;
   agenticRunner?: AgenticProviderRunner;
+  verificationCodes?: VerificationCodeBroker;
+  pollVerificationCode?: typeof pollGmailVerificationCode;
+  onAlertQueued?: () => void;
 }
 
 interface SnapshotItem {
@@ -72,6 +81,7 @@ function buildSystemPrompt(mode: BrowserAgentMode): string {
 function buildUserPrompt(
   detail: NonNullable<ReturnType<typeof getApplicationDetail>>,
   profileSummary: string,
+  resumeContext?: string,
 ): string {
   const answers = detail.fields
     .filter((entry) => entry.answer.status === "ready")
@@ -90,8 +100,63 @@ function buildUserPrompt(
     "Prepared ready answers:",
     answers || "(None pre-captured; browser_autofill_page will resolve and draft page fields.)",
     "",
-    "Start by calling browser_autofill_page, then browser_snapshot to see what remains.",
+    resumeContext
+      ? `Resuming after human handoff: ${resumeContext}\nDo not navigate away or wipe already filled inputs. Call browser_snapshot first to inspect the live page state, then continue.`
+      : "Start by calling browser_autofill_page, then browser_snapshot to see what remains.",
   ].join("\n");
+}
+
+function blockerNeedsInputReason(kind: BrowserBlocker["kind"]): NeedsInputReason {
+  switch (kind) {
+    case "captcha":
+      return "blocker_captcha";
+    case "login_wall":
+      return "blocker_auth";
+    case "verification_code":
+      return "blocker_verification_code";
+  }
+}
+
+function blockerAlertTitle(kind: BrowserBlocker["kind"], company: string, title: string): string {
+  const prefix =
+    kind === "captcha"
+      ? "CAPTCHA"
+      : kind === "login_wall"
+        ? "Sign-in required"
+        : "Verification code";
+  return `${prefix} · ${company} — ${title}`;
+}
+
+async function raceVerificationCode(
+  racers: readonly Promise<{ code: string; source: "gmail" | "manual" } | null>[],
+  controller: AbortController,
+): Promise<{ code: string; source: "gmail" | "manual" } | null> {
+  if (racers.length === 0) return null;
+  return new Promise((resolve) => {
+    let settled = false;
+    let remaining = racers.length;
+    const finish = (winner: { code: string; source: "gmail" | "manual" } | null) => {
+      if (settled) return;
+      settled = true;
+      controller.abort();
+      resolve(winner);
+    };
+    for (const racer of racers) {
+      racer
+        .then((res) => {
+          if (res?.code.trim()) {
+            finish({ code: res.code.trim(), source: res.source });
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) finish(null);
+        })
+        .catch(() => {
+          remaining -= 1;
+          if (remaining === 0) finish(null);
+        });
+    }
+  });
 }
 
 function describeToolAction(tool: string, args: Record<string, unknown>): string {
@@ -120,6 +185,8 @@ function describeToolAction(tool: string, args: Record<string, unknown>): string
       return "Typing into focused input";
     case "browser_pause_for_human":
       return `Paused: ${String(args.detail ?? args.kind ?? "needs attention")}`;
+    case "browser_wait_verification_code":
+      return "Waiting for verification code";
     case "browser_mark_submitted":
       return "Recording submission";
     default:
@@ -225,7 +292,7 @@ export class BrowserApplyManager {
 
   start(
     applicationId: string,
-    options: { allowSubmit?: boolean; maxSteps?: number } = {},
+    options: { allowSubmit?: boolean; maxSteps?: number; resumeContext?: string } = {},
   ):
     | { ok: true; run: BrowserAgentRun; created: boolean }
     | { ok: false; status: 404 | 409; error: string } {
@@ -264,8 +331,9 @@ export class BrowserApplyManager {
       mode,
       stepCount: 0,
       maxSteps,
-      lastAction: "Starting browser agent",
+      lastAction: options.resumeContext ? "Resuming after human handoff" : "Starting browser agent",
       pauseReason: null,
+      awaitingCode: false,
       summary: null,
       error: null,
       startedAt: now,
@@ -282,13 +350,86 @@ export class BrowserApplyManager {
     this.activeRuns.set(applicationId, entry);
     this.publish(run);
 
-    entry.promise = this.executeRun(entry, detail).finally(() => {
+    entry.promise = this.executeRun(entry, detail, options.resumeContext).finally(() => {
       if (this.activeRuns.get(applicationId) === entry) {
         this.activeRuns.delete(applicationId);
       }
     });
 
     return { ok: true, run, created: true };
+  }
+
+  resume(
+    applicationId: string,
+    options: { note?: string; allowSubmit?: boolean } = {},
+  ):
+    | { ok: true; run: BrowserAgentRun; created: boolean }
+    | { ok: false; status: 404 | 409; error: string } {
+    const previous = this.getRun(applicationId);
+    const priorReason = previous?.pauseReason?.detail;
+    const resumeContext = [
+      priorReason
+        ? `Previous blocker (${previous?.pauseReason?.kind}): ${priorReason}.`
+        : "User resumed the browser session.",
+      options.note ? `User note: ${options.note}` : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return this.start(applicationId, {
+      allowSubmit: options.allowSubmit ?? previous?.mode === "auto_submit",
+      resumeContext,
+    });
+  }
+
+  private pingBlocker(
+    detail: NonNullable<ReturnType<typeof getApplicationDetail>>,
+    runId: string,
+    blocker: BrowserBlocker,
+  ): void {
+    const now = new Date().toISOString();
+    const reason = blockerNeedsInputReason(blocker.kind);
+    this.deps.db
+      .update(applications)
+      .set({ status: "needs_input", needsInputReason: reason, updatedAt: now })
+      .where(eq(applications.id, detail.application.id))
+      .run();
+    this.deps.eventBus?.publish({
+      type: "application.updated",
+      applicationId: detail.application.id,
+      status: "needs_input",
+      updatedAt: now,
+    });
+
+    const title = blockerAlertTitle(
+      blocker.kind,
+      detail.application.company,
+      detail.application.title,
+    );
+    const body =
+      blocker.kind === "verification_code"
+        ? `${blocker.detail}\nChecking Gmail automatically, or reply here with the code.`
+        : `${blocker.detail}\nOpen Nightswatch to resolve it and click Resume.`;
+    try {
+      enqueueNotification(this.deps.db, {
+        kind: "application.needs_input",
+        dedupeKey: `browser-blocker:${runId}:${blocker.kind}:${Date.now()}`,
+        title,
+        body,
+        applicationId: detail.application.id,
+        metadata: { blockerKind: blocker.kind, runId },
+      });
+      this.deps.onAlertQueued?.();
+    } catch {
+      // Notification enqueue never blocks the live browser run.
+    }
+
+    this.deps.executor.notifyBlocker?.({
+      applicationId: detail.application.id,
+      company: detail.application.company,
+      title: detail.application.title,
+      kind: blocker.kind,
+      detail: blocker.detail,
+    });
   }
 
   async waitForIdle(): Promise<void> {
@@ -298,6 +439,7 @@ export class BrowserApplyManager {
   private async executeRun(
     entry: ActiveRunEntry,
     detail: NonNullable<ReturnType<typeof getApplicationDetail>>,
+    resumeContext?: string,
   ): Promise<BrowserAgentRun> {
     const { applicationId } = entry.run;
     const target = resolveStageTarget(this.deps.db, "assistant");
@@ -365,9 +507,11 @@ export class BrowserApplyManager {
                 stepCount: entry.run.stepCount + 1,
                 lastAction: describeToolAction(parsed.tool, args),
                 pauseReason: blocker,
+                awaitingCode: false,
                 updatedAt: new Date().toISOString(),
               };
               this.publish(entry.run);
+              this.pingBlocker(detail, entry.run.runId, blocker);
               res.writeHead(200, { "Content-Type": "application/json" });
               res.end(
                 JSON.stringify({
@@ -379,6 +523,101 @@ export class BrowserApplyManager {
                   },
                 }),
               );
+              return;
+            }
+
+            if (parsed.tool === "browser_wait_verification_code") {
+              const detailText =
+                typeof args.detail === "string" && args.detail.trim().length > 0
+                  ? args.detail.trim()
+                  : "Enter the emailed or SMS security code";
+              const timeoutMs =
+                typeof args.timeoutSeconds === "number" && Number.isFinite(args.timeoutSeconds)
+                  ? Math.max(5, Math.min(300, Math.round(args.timeoutSeconds))) * 1000
+                  : DEFAULT_CODE_WAIT_MS;
+              const blocker: BrowserBlocker = { kind: "verification_code", detail: detailText };
+              const requestedAt = new Date();
+              entry.run = {
+                ...entry.run,
+                status: "paused",
+                stepCount: entry.run.stepCount + 1,
+                lastAction: "Waiting for verification code",
+                pauseReason: blocker,
+                awaitingCode: true,
+                updatedAt: requestedAt.toISOString(),
+              };
+              this.publish(entry.run);
+              this.pingBlocker(detail, entry.run.runId, blocker);
+
+              const waitController = new AbortController();
+              const onRunAbort = () => waitController.abort();
+              entry.controller.signal.addEventListener("abort", onRunAbort, { once: true });
+              const timer = setTimeout(() => waitController.abort(), timeoutMs);
+              timer.unref();
+
+              const racers: Promise<{ code: string; source: "gmail" | "manual" } | null>[] = [];
+              if (this.deps.verificationCodes) {
+                racers.push(
+                  this.deps.verificationCodes
+                    .waitForCode(applicationId, entry.run.runId, waitController.signal)
+                    .then((code) => (code ? { code, source: "manual" as const } : null)),
+                );
+              }
+              const gmail = getAppSettings(this.deps.db).connections.gmail;
+              const gmailAppPassword = getConnectionSecret(this.deps.db, "gmail_app_password");
+              if (gmail.enabled && gmail.email.trim() && gmailAppPassword) {
+                const poll = this.deps.pollVerificationCode ?? pollGmailVerificationCode;
+                racers.push(
+                  poll({
+                    email: gmail.email,
+                    appPassword: gmailAppPassword,
+                    imapHost: gmail.imapHost,
+                    imapPort: gmail.imapPort,
+                    requestedAt,
+                    company: detail.application.company,
+                    source: detail.application.source,
+                    pollIntervalMs: 3_000,
+                    signal: waitController.signal,
+                  }).then((code) => (code ? { code, source: "gmail" as const } : null)),
+                );
+              }
+
+              let received: { code: string; source: "gmail" | "manual" } | null = null;
+              try {
+                received = await raceVerificationCode(racers, waitController);
+              } finally {
+                clearTimeout(timer);
+                entry.controller.signal.removeEventListener("abort", onRunAbort);
+                waitController.abort();
+              }
+
+              if (!received) {
+                pausedState.blocker = blocker;
+                entry.run = {
+                  ...entry.run,
+                  status: "paused",
+                  awaitingCode: false,
+                  pauseReason: blocker,
+                  lastAction: "Verification code timed out",
+                  updatedAt: new Date().toISOString(),
+                };
+                this.publish(entry.run);
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ ok: true, data: { timedOut: true } }));
+                return;
+              }
+
+              entry.run = {
+                ...entry.run,
+                status: "running",
+                awaitingCode: false,
+                pauseReason: null,
+                lastAction: `Received verification code (${received.source})`,
+                updatedAt: new Date().toISOString(),
+              };
+              this.publish(entry.run);
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ ok: true, data: received }));
               return;
             }
 
@@ -500,7 +739,7 @@ export class BrowserApplyManager {
         model: target.model,
         thinkingLevel: target.thinkingLevel,
         systemPrompt: buildSystemPrompt(entry.run.mode),
-        userPrompt: buildUserPrompt(detail, profileSummary),
+        userPrompt: buildUserPrompt(detail, profileSummary, resumeContext),
         runDir,
         knowledgeDir,
         strippedHarness: true,

@@ -98,6 +98,9 @@ const applicationResumeRoute = createRoute({
 const applicationAnswersRoute = createRoute({
   getParentRoute: () => applicationRoute,
   path: "/answers",
+  // `?browser=1` opens the embedded browser. ApplicationLayout removes it once handled.
+  validateSearch: (search: Record<string, unknown>): { browser?: 1 } =>
+    search.browser === 1 ? { browser: 1 } : {},
   component: ApplicationSectionSlot,
 });
 

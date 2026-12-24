@@ -500,6 +500,7 @@ describe("SseEventSchema", () => {
           maxSteps: 25,
           lastAction: "Autofilled 10/12 fields",
           pauseReason: null,
+          awaitingCode: false,
           summary: null,
           error: null,
           startedAt: NOW,

@@ -143,6 +143,7 @@ export const BrowserAgentRunSchema = z.object({
   maxSteps: z.number().int().positive(),
   lastAction: z.string().nullable(),
   pauseReason: BrowserBlockerSchema.nullable(),
+  awaitingCode: z.boolean().default(false),
   summary: z.string().nullable(),
   error: z.string().nullable(),
   startedAt: z.string().datetime({ offset: true }),
@@ -156,6 +157,12 @@ export const StartBrowserApplyRequestSchema = z.object({
   maxSteps: z.number().int().min(1).max(60).optional(),
 });
 export type StartBrowserApplyRequest = z.infer<typeof StartBrowserApplyRequestSchema>;
+
+export const ResumeBrowserApplyRequestSchema = z.object({
+  note: z.string().trim().max(500).optional(),
+  allowSubmit: z.boolean().optional(),
+});
+export type ResumeBrowserApplyRequest = z.infer<typeof ResumeBrowserApplyRequestSchema>;
 
 export const BrowserApplyRunResponseSchema = z.object({
   run: BrowserAgentRunSchema.nullable(),
@@ -176,4 +183,5 @@ export interface DesktopBrowserBridge {
   close(applicationId: string): Promise<void>;
   getState(applicationId: string): Promise<BrowserViewState | null>;
   onState(callback: (state: BrowserViewState) => void): () => void;
+  onDockRequest?(callback: (applicationId: string) => void): () => void;
 }

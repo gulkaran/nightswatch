@@ -14,7 +14,14 @@ import { JobPostingSection } from "@/routes/JobPostingSection";
 import { ResumeSection } from "@/routes/ResumeSection";
 import { type ApplicationDetail, hasStartedPreparing } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import {
+  Link,
+  Outlet,
+  useNavigate,
+  useParams,
+  useRouterState,
+  useSearch,
+} from "@tanstack/react-router";
 import {
   AlertTriangle,
   Archive,
@@ -147,6 +154,15 @@ export function ApplicationLayout() {
       return { appId: id, sections: next };
     });
   }, [id, activeSection]);
+
+  // Consume the request, so Close sticks and the next one for this application opens it again.
+  const browserRequested = useSearch({ strict: false }).browser === 1;
+  useEffect(() => {
+    if (!browserRequested) return;
+    setBrowserOpenFor(id);
+    setMobileContextOpen(false);
+    void navigate({ to: "/apps/$id/answers", params: { id }, search: {}, replace: true });
+  }, [browserRequested, id, navigate]);
 
   // The narrow context card covers the embedded browser, so it cannot stay open once CSS hides it.
   useEffect(() => {

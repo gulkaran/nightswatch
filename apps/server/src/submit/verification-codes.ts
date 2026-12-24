@@ -5,8 +5,8 @@ interface PendingCodeWait {
 }
 
 /**
- * In-memory handoff between `POST /api/applications/:id/submit-code` and an active Submit Runner
- * run waiting on an emailed security code.
+ * In-memory handoff between `POST /api/applications/:id/submit-code` (or a paired Linq reply)
+ * and an active Submit Runner or Browser Agent run waiting on a security code.
  */
 export class VerificationCodeBroker {
   private readonly pending = new Map<string, PendingCodeWait>();
@@ -42,6 +42,14 @@ export class VerificationCodeBroker {
     });
   }
 
+  hasPending(): boolean {
+    return this.pending.size > 0;
+  }
+
+  pendingApplicationIds(): string[] {
+    return [...this.pending.keys()];
+  }
+
   submitCode(applicationId: string, code: string): boolean {
     const trimmed = code.trim();
     if (!trimmed) {
@@ -55,5 +63,13 @@ export class VerificationCodeBroker {
     entry.cleanup();
     entry.resolve(trimmed);
     return true;
+  }
+
+  submitLatestCode(code: string): string | null {
+    const latestId = [...this.pending.keys()].at(-1);
+    if (!latestId) {
+      return null;
+    }
+    return this.submitCode(latestId, code) ? latestId : null;
   }
 }

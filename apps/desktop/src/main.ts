@@ -116,6 +116,27 @@ function show(origin: string | null, error = false) {
       origin,
       (url, init) => contents.session.fetch(url, init),
       browserManager,
+      (blocker) => {
+        if (current !== win || contents.isDestroyed()) return;
+        const label =
+          blocker.kind === "captcha"
+            ? "CAPTCHA needed"
+            : blocker.kind === "login_wall"
+              ? "Sign-in needed"
+              : "Verification code needed";
+        if (Notification.isSupported()) {
+          const notification = new Notification({
+            title: `${label} · ${blocker.company}`,
+            body: `${blocker.title} — ${blocker.detail}`,
+          });
+          notification.once("click", () => {
+            if (current !== win || navigation(origin, contents.getURL()) !== "allow") return;
+            focusWindow(win);
+            contents.send("browser-dock-request", blocker.applicationId);
+          });
+          notification.show();
+        }
+      },
     );
     browserBridge.start();
     contents.ipc.handle("browser-open", (event, input: unknown) => {

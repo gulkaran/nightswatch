@@ -49,6 +49,7 @@ function agentRun(patch: Partial<BrowserAgentRun> = {}): BrowserAgentRun {
     maxSteps: 40,
     lastAction: null,
     pauseReason: null,
+    awaitingCode: false,
     summary: null,
     error: null,
     startedAt: "2026-12-24T05:00:00.000Z",
@@ -208,6 +209,12 @@ function button(container: HTMLElement, name: string): HTMLButtonElement {
   return match;
 }
 
+const typeInto = (input: HTMLInputElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
 const click = (el: HTMLElement) => act(async () => el.click());
 
 it("renders nothing in a plain browser or a desktop build without the embedded browser", async () => {
@@ -322,10 +329,7 @@ it("navigates from the address field and drives history", async () => {
   const input = container.querySelector("input");
   if (!input) throw new Error("No address field");
   const enter = async (value: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await typeInto(input, value);
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
@@ -509,4 +513,88 @@ it.each<[string, Partial<BrowserAgentRun>, string, string, string]>([
   await fake.emit({ error: "Page crashed" });
   expect(container.querySelector("[role=alert]")?.textContent).toBe("Page crashed");
   expect(container.textContent).not.toContain(text);
+});
+
+it.each(["captcha", "login_wall"] as const)("resumes a run paused on a %s", async (kind) => {
+  const fake = fakeBrowser();
+  const { container } = await mountShown(fake);
+  const detail = "Finish this step, then resume";
+  await emitRun(agentRun({ status: "paused", pauseReason: { kind, detail } }));
+  // The page usually reports the same blocker, which must not hide Resume.
+  await fake.emit({ blocker: { kind, detail: "Page blocker" } });
+  expect(container.querySelector("output")?.textContent).toBe(detail);
+  expect(container.querySelector('[aria-label="Verification code"]')).toBeNull();
+
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "Still blocked" }, { status: 409 }));
+  await click(button(container, "Resume"));
+  await waitUntil(() =>
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("Still blocked"),
+  );
+
+  fetchMock.mockResolvedValueOnce(
+    runResponse(agentRun({ stepCount: 4, updatedAt: "2026-12-24T05:00:05.000Z" })),
+  );
+  await click(button(container, "Resume"));
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    "/api/applications/app-1/browser-apply/resume",
+    expect.objectContaining({ method: "POST", body: "{}" }),
+  );
+  await waitUntil(() =>
+    expect(container.querySelector("output")?.textContent).toBe("Agent · step 4/40"),
+  );
+  expect(() => button(container, "Resume")).toThrow();
+});
+
+it("sends a verification code inline and keeps it for a retry when it fails", async () => {
+  const { container } = await mountShown(fakeBrowser());
+  await emitRun(
+    agentRun({
+      status: "paused",
+      awaitingCode: true,
+      pauseReason: { kind: "verification_code", detail: "Code sent" },
+    }),
+  );
+  expect(container.querySelector("output")?.textContent).toBe("Checking Gmail or enter code");
+  expect(() => button(container, "Resume")).toThrow();
+  const input = container.querySelector<HTMLInputElement>('[aria-label="Verification code"]');
+  if (!input) throw new Error("No code field");
+  const send = button(container, "Send code");
+  expect(send.disabled).toBe(true);
+  await typeInto(input, " 123456 ");
+
+  fetchMock.mockResolvedValueOnce(Response.json({ error: "No run is waiting" }, { status: 409 }));
+  await click(send);
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    "/api/applications/app-1/submit-code",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ code: "123456" }) }),
+  );
+  await waitUntil(() =>
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("No run is waiting"),
+  );
+  expect(input.value).toBe(" 123456 ");
+
+  fetchMock.mockResolvedValueOnce(Response.json({ accepted: false }));
+  await click(send);
+  await waitUntil(() =>
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(
+      "The agent did not accept this code.",
+    ),
+  );
+
+  fetchMock.mockResolvedValueOnce(Response.json({ accepted: true }));
+  await click(send);
+  await waitUntil(() => expect(container.querySelector("[role=alert]")).toBeNull());
+});
+
+it("offers both a code and Resume once the agent stops waiting for the code", async () => {
+  const { container } = await mountShown(fakeBrowser());
+  await emitRun(
+    agentRun({
+      status: "paused",
+      pauseReason: { kind: "verification_code", detail: "No code arrived" },
+    }),
+  );
+  expect(container.querySelector("output")?.textContent).toBe("No code arrived");
+  expect(button(container, "Send code")).toBeDefined();
+  expect(button(container, "Resume").disabled).toBe(false);
 });

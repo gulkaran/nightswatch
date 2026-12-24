@@ -3,14 +3,25 @@ import {
   BrowserBridgeCommandSchema,
   type BrowserBridgeResult,
 } from "@nightswatch/shared";
+import { z } from "zod";
 import type { DesktopBrowserManager } from "./browser-manager";
 
-export function parseBridgeSseFrames(
-  chunk: string,
-  state: { buffer: string },
-): BrowserBridgeCommand[] {
+export const BridgeBlockerNotificationSchema = z.object({
+  applicationId: z.string().min(1),
+  company: z.string().min(1),
+  title: z.string().min(1),
+  kind: z.enum(["captcha", "login_wall", "verification_code"]),
+  detail: z.string().min(1),
+});
+export type BridgeBlockerNotification = z.infer<typeof BridgeBlockerNotificationSchema>;
+
+export type BridgeSseEvent =
+  | { kind: "command"; command: BrowserBridgeCommand }
+  | { kind: "blocker"; blocker: BridgeBlockerNotification };
+
+export function parseBridgeSseEvents(chunk: string, state: { buffer: string }): BridgeSseEvent[] {
   state.buffer += chunk;
-  const commands: BrowserBridgeCommand[] = [];
+  const events: BridgeSseEvent[] = [];
   for (;;) {
     const boundary = state.buffer.indexOf("\n\n");
     if (boundary === -1) break;
@@ -26,17 +37,30 @@ export function parseBridgeSseFrames(
         dataLines.push(line.slice(5).trimStart());
       }
     }
-    if (eventName !== "command" || dataLines.length === 0) continue;
+    if (dataLines.length === 0) continue;
     try {
-      const parsed = BrowserBridgeCommandSchema.safeParse(JSON.parse(dataLines.join("\n")));
-      if (parsed.success) {
-        commands.push(parsed.data);
+      const json: unknown = JSON.parse(dataLines.join("\n"));
+      if (eventName === "command") {
+        const parsed = BrowserBridgeCommandSchema.safeParse(json);
+        if (parsed.success) events.push({ kind: "command", command: parsed.data });
+      } else if (eventName === "blocker") {
+        const parsed = BridgeBlockerNotificationSchema.safeParse(json);
+        if (parsed.success) events.push({ kind: "blocker", blocker: parsed.data });
       }
     } catch {
       // Ignore malformed SSE payload.
     }
   }
-  return commands;
+  return events;
+}
+
+export function parseBridgeSseFrames(
+  chunk: string,
+  state: { buffer: string },
+): BrowserBridgeCommand[] {
+  return parseBridgeSseEvents(chunk, state).flatMap((e) =>
+    e.kind === "command" ? [e.command] : [],
+  );
 }
 
 export class DesktopBrowserBridgeClient {
@@ -47,6 +71,7 @@ export class DesktopBrowserBridgeClient {
     private readonly origin: string,
     private readonly fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
     private readonly manager: DesktopBrowserManager,
+    private readonly onBlocker?: (blocker: BridgeBlockerNotification) => void,
   ) {}
 
   start(): void {
@@ -79,9 +104,12 @@ export class DesktopBrowserBridgeClient {
           const { done, value } = await reader.read();
           if (done || this.controller.signal.aborted) break;
           const text = decoder.decode(value, { stream: true });
-          const commands = parseBridgeSseFrames(text, parserState);
-          for (const command of commands) {
-            void this.handleCommand(command);
+          for (const event of parseBridgeSseEvents(text, parserState)) {
+            if (event.kind === "command") {
+              void this.handleCommand(event.command);
+            } else {
+              this.onBlocker?.(event.blocker);
+            }
           }
         }
       } catch {

@@ -2,6 +2,7 @@ import {
   BrowserApplyRunResponseSchema,
   BrowserBridgeResultSchema,
   BrowserBridgeStatusResponseSchema,
+  ResumeBrowserApplyRequestSchema,
   StartBrowserApplyRequestSchema,
 } from "@nightswatch/shared";
 import type { Hono } from "hono";
@@ -49,9 +50,14 @@ export function mountBrowserAgentApi(app: Hono, deps: BrowserAgentApiDependencie
       };
 
       send("connected", { ok: true });
-      const unsubscribe = hub.subscribe((command) => {
-        send("command", command);
-      });
+      const unsubscribe = hub.subscribe(
+        (command) => {
+          send("command", command);
+        },
+        (blocker) => {
+          send("blocker", blocker);
+        },
+      );
       const heartbeat = setInterval(() => {
         send("heartbeat", { timestamp: new Date().toISOString() });
       }, 20_000);
@@ -121,5 +127,31 @@ export function mountBrowserAgentApi(app: Hono, deps: BrowserAgentApiDependencie
   app.post("/api/applications/:id/browser-apply/stop", (c) => {
     const run = applyManager.stop(c.req.param("id"));
     return c.json(BrowserApplyRunResponseSchema.parse({ run }), 200);
+  });
+
+  app.post("/api/applications/:id/browser-apply/resume", async (c) => {
+    let raw: unknown = {};
+    const contentLength = c.req.header("Content-Length");
+    const contentType = c.req.header("Content-Type") ?? "";
+    if (contentType.includes("application/json") && contentLength !== "0") {
+      try {
+        const text = await c.req.text();
+        if (text.trim().length > 0) raw = JSON.parse(text);
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400);
+      }
+    }
+    const parsed = ResumeBrowserApplyRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid resume request", issues: parsed.error.issues }, 400);
+    }
+    const resumed = applyManager.resume(c.req.param("id"), parsed.data);
+    if (!resumed.ok) {
+      return c.json({ error: resumed.error }, resumed.status);
+    }
+    return c.json(
+      BrowserApplyRunResponseSchema.parse({ run: resumed.run }),
+      resumed.created ? 202 : 200,
+    );
   });
 }

@@ -41,6 +41,7 @@ export const BROWSER_MCP_TOOL_NAMES = [
   "browser_click_at",
   "browser_type_text",
   "browser_pause_for_human",
+  "browser_wait_verification_code",
   "browser_mark_submitted",
 ] as const;
 
@@ -168,6 +169,20 @@ const TOOLS = [
         detail: { type: "string" },
       },
       required: ["kind", "detail"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "browser_wait_verification_code",
+    description:
+      "Wait for a verification/security code by racing Gmail IMAP lookup against user entry in Nightswatch or Linq iMessage. Returns { code, source } when received or { timedOut: true } if none arrived.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        detail: { type: "string" },
+        timeoutSeconds: { type: "integer", minimum: 5, maximum: 300 },
+      },
+      required: ["detail"],
       additionalProperties: false,
     },
   },

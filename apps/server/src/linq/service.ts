@@ -11,6 +11,7 @@ import { generatePairingCode } from "../pairing-code.js";
 import type { StructuredProviderRunner } from "../providers/types.js";
 import { getAppSettings, updateAppSettings } from "../settings/index.js";
 import { getConnectionSecret, setConnectionSecret } from "../settings/secrets.js";
+import type { VerificationCodeBroker } from "../submit/verification-codes.js";
 import { createLinqClient } from "./client.js";
 import { type Inbound, runListener } from "./listener.js";
 
@@ -19,6 +20,19 @@ const unpaired = { pairedAt: null, chatId: null };
 const disconnected = { ...unpaired, status: "disconnected", error: null } as const;
 const welcome = "Hi, I’m Raven from Nightswatch. Save my contact and ask me about your job search.";
 
+export function extractReplyVerificationCode(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || /^[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(trimmed)) return null;
+  const labeled =
+    /^(?:(?:security|verification|confirmation|otp|pass)\s+)?code\s*[:#-]?\s*([A-Za-z0-9]{4,10})$/i.exec(
+      trimmed,
+    );
+  const candidate = labeled?.[1] ?? (/^[A-Za-z0-9]{4,10}$/.test(trimmed) ? trimmed : null);
+  if (!candidate || !/\d/.test(candidate)) return null;
+  if (/^(?:19|20)\d{2}$/.test(candidate)) return null;
+  return candidate;
+}
+
 export function createLinqService(
   db: AppDatabase,
   bus: EventBus,
@@ -26,6 +40,8 @@ export function createLinqService(
     request?: typeof fetch;
     runner?: StructuredProviderRunner;
     listen?: typeof runListener;
+    verificationCodes?: VerificationCodeBroker;
+    describeApplication?: (applicationId: string) => { company: string; title: string } | null;
   } = {},
 ) {
   const config = () => getAppSettings(db).connections.linq;
@@ -154,6 +170,22 @@ export function createLinqService(
     if (isCode || message.chatId !== state.chatId || message.sender !== state.recipientHandle)
       return;
     if (!remember(db, chat, "user", message.text, {}, message.id)) return;
+
+    if (options.verificationCodes?.hasPending()) {
+      const replyCode = extractReplyVerificationCode(message.text);
+      if (replyCode) {
+        const matchedAppId = options.verificationCodes.submitLatestCode(replyCode);
+        if (matchedAppId) {
+          const info = options.describeApplication?.(matchedAppId);
+          const replyText = info
+            ? `Entered the security code for ${info.company} (${info.title}).`
+            : "Entered the security code and resumed the application.";
+          await api.sendMessage(chat.chatId, replyText, message.id);
+          remember(db, chat, "assistant", replyText, { applicationId: matchedAppId });
+          return;
+        }
+      }
+    }
     const current = () => {
       const now = config();
       return (

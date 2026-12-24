@@ -5,6 +5,14 @@ import type {
   BrowserBridgeResult,
 } from "@nightswatch/shared";
 
+export interface BlockerNotificationPayload {
+  applicationId: string;
+  company: string;
+  title: string;
+  kind: "captcha" | "login_wall" | "verification_code";
+  detail: string;
+}
+
 export interface BrowserCommandExecutor {
   isConnected(): boolean;
   execute(
@@ -12,6 +20,7 @@ export interface BrowserCommandExecutor {
     action: BrowserBridgeAction,
     options?: { timeoutMs?: number; signal?: AbortSignal },
   ): Promise<unknown>;
+  notifyBlocker?(payload: BlockerNotificationPayload): void;
 }
 
 interface PendingCommand {
@@ -22,19 +31,33 @@ interface PendingCommand {
 }
 
 type BridgeListener = (command: BrowserBridgeCommand) => void;
+type BlockerListener = (payload: BlockerNotificationPayload) => void;
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 90_000;
 
 export class BrowserSessionHub implements BrowserCommandExecutor {
   private readonly listeners = new Map<string, BridgeListener>();
+  private readonly blockerListeners = new Map<string, BlockerListener>();
   private readonly pending = new Map<string, PendingCommand>();
 
-  subscribe(listener: BridgeListener): () => void {
+  subscribe(listener: BridgeListener, onBlocker?: BlockerListener): () => void {
     const id = randomUUID();
     this.listeners.set(id, listener);
+    if (onBlocker) this.blockerListeners.set(id, onBlocker);
     return () => {
       this.listeners.delete(id);
+      this.blockerListeners.delete(id);
     };
+  }
+
+  notifyBlocker(payload: BlockerNotificationPayload): void {
+    for (const listener of this.blockerListeners.values()) {
+      try {
+        listener(payload);
+      } catch {
+        // Ignore broken client stream.
+      }
+    }
   }
 
   clientCount(): number {
