@@ -9,7 +9,6 @@ import { listApplicationFields, updateFieldAnswerByUser } from "../db/fields-rep
 import {
   applicationFields,
   applications,
-  companyBriefs,
   evalComparisons,
   evalDatasetCases,
   evalRuns,
@@ -1063,18 +1062,13 @@ describe("eval company brief hydration", () => {
     const detail = getEvalComparisonDetail(handle.db, comp.id);
     expect(detail?.status).toBe("succeeded");
     expect(briefCalls).toHaveLength(1);
+    expect(briefCalls[0]).toContain("Company: Ramp");
+    expect(briefCalls[0]).toContain("Role:");
     expect(prosePrompts).toHaveLength(2);
     for (const prompt of prosePrompts) {
       expect(prompt).toContain("## Company brief");
       expect(prompt).toContain("Ramp builds corporate cards and real-time spend automation.");
     }
-
-    const cached = handle.db
-      .select()
-      .from(companyBriefs)
-      .where(eq(companyBriefs.companyKey, "ramp"))
-      .get();
-    expect(cached?.brief).toContain("Ramp builds corporate cards");
 
     handle.close();
   });

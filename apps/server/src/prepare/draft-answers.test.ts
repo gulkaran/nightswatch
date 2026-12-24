@@ -11,10 +11,12 @@ import {
   upsertFormFields,
   writeFieldAnswers,
 } from "../db/fields-repo.js";
-import { candidateProfiles, companyBriefs, knowledgeDocs, tailoredResumes } from "../db/schema.js";
+import { upsertPostingDescription } from "../db/posting-storage.js";
+import { applications, candidateProfiles, knowledgeDocs, tailoredResumes } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import type { ProviderRunRequest, StructuredProviderRunner } from "../providers/index.js";
 import { captureFormSchema } from "./capture-form.js";
+import { researchCompanyBrief } from "./company-research.js";
 import {
   draftAnswers,
   isSubstantiveProseField,
@@ -23,6 +25,11 @@ import {
   selectDraftEvidenceCards,
   selectRevisionEvidenceCards,
 } from "./draft-answers.js";
+import {
+  DEFAULT_DRAFT_ANSWERS_PROMPT,
+  HUMANIZER_EDITOR_SYSTEM_PROMPT,
+  PROSE_WRITER_SYSTEM_PROMPT,
+} from "./draft-prompt.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 const APP_ID = "app-linear-senior-pe";
@@ -226,37 +233,24 @@ function allDraftedKeys(prompts: readonly string[]): string[] {
 }
 
 describe("reviseAnswerText", () => {
-  it.each(["missing", "expired", "fresh"])(
-    "makes one revision call when the brief is %s",
-    async (state) => {
-      const { db } = await setup();
-      const brief = "- Linear builds issue tracking tools.";
-      if (state !== "missing") {
-        db.insert(companyBriefs)
-          .values({
-            companyKey: "linear",
-            company: "Linear",
-            brief,
-            fetchedAt: (state === "fresh" ? new Date() : new Date(0)).toISOString(),
-          })
-          .run();
-      }
-      const runner = stubRunner(() => ({ text: "I build developer tools." }));
-      await reviseAnswerText(
-        { db, applicationId: APP_ID, runner, target: { provider: "codex" } },
-        {
-          fieldKey: "why",
-          fieldLabel: "Why Linear?",
-          currentText: "I enjoy building tools.",
-          instruction: "Shorten",
-          messages: [],
-        },
-      );
-      expect(runner.researchPrompts).toEqual([]);
-      expect(runner.webSearches).toEqual([undefined]);
-      expect(runner.prompts[0]?.includes(brief)).toBe(state === "fresh");
-    },
-  );
+  it("makes one revision call without company research or web search", async () => {
+    const { db } = await setup();
+    const runner = stubRunner(() => ({ text: "I build developer tools." }));
+    await reviseAnswerText(
+      { db, applicationId: APP_ID, runner, target: { provider: "codex" } },
+      {
+        fieldKey: "why",
+        fieldLabel: "Why Linear?",
+        currentText: "I enjoy building tools.",
+        instruction: "Shorten",
+        messages: [],
+      },
+    );
+    expect(runner.researchPrompts).toEqual([]);
+    expect(runner.webSearches).toEqual([undefined]);
+    expect(runner.prompts).toHaveLength(1);
+    expect(runner.prompts[0]).not.toContain("## Company brief");
+  });
 });
 
 describe("draftAnswers", () => {
@@ -827,7 +821,7 @@ describe("draftAnswers", () => {
     expect(choiceRunner.webSearches).toEqual([undefined]);
     expect(choiceRunner.prompts[0]).not.toContain("## Company brief");
 
-    // 2. Textarea form: fetches company brief once and caches it.
+    // 2. Textarea form: runs fresh role-anchored company research with role/skill context.
     upsertFormFields(
       handle.db,
       APP_ID,
@@ -863,21 +857,26 @@ describe("draftAnswers", () => {
       target: { provider: "codex" },
     });
     expect(firstRunner.researchPrompts).toHaveLength(1);
+    expect(firstRunner.researchPrompts[0]).toContain("Company: Linear");
+    expect(firstRunner.researchPrompts[0]).toContain("Role:");
     expect(firstRunner.webSearches).toEqual([true]);
     expect(firstRunner.prompts[0]).toContain("## Company brief");
     expect(firstRunner.prompts[0]).toContain("local-first sync engine");
 
-    // 3. Second call reuses the cached brief without calling the research runner again.
-    const secondRunner = stubRunner(() => ({
-      answers: [
-        {
-          key: "q_why_company",
-          answer: "value",
-          kind: "text",
-          text: "Cached brief still present.",
-        },
-      ],
-    }));
+    // 3. Second call runs fresh research again instead of reading from a DB cache.
+    const secondRunner = stubRunner(
+      () => ({
+        answers: [
+          {
+            key: "q_why_company",
+            answer: "value",
+            kind: "text",
+            text: "Fresh brief included.",
+          },
+        ],
+      }),
+      { brief: "- Linear recently launched sync engine v2." },
+    );
     await draftAnswers({
       db: handle.db,
       applicationId: APP_ID,
@@ -885,12 +884,11 @@ describe("draftAnswers", () => {
       runner: secondRunner,
       target: { provider: "codex" },
     });
-    expect(secondRunner.researchPrompts).toHaveLength(0);
+    expect(secondRunner.researchPrompts).toHaveLength(1);
     expect(secondRunner.webSearches).toEqual([true]);
-    expect(secondRunner.prompts[0]).toContain("local-first sync engine");
+    expect(secondRunner.prompts[0]).toContain("sync engine v2");
 
     // 4. Graceful degradation when company brief fetch fails.
-    handle.db.delete(companyBriefs).run();
     const failingBriefRunner = stubRunner(
       () => ({
         answers: [
@@ -1553,5 +1551,143 @@ describe("draft and humanize pipeline", () => {
     expect(runner.prompts[0]).toContain("## Role overview");
     expect(runner.prompts[0]).not.toContain("## Posting");
     expect(runner.systemPrompts[0]).toContain("conversational human voice");
+  });
+
+  it("passes evidenceCards to Pass 3 humanizer and full JD text beyond 1,800 chars (up to 12,000) to Pass 2 prose writer", async () => {
+    const handle = await setup();
+    const appRow = handle.db
+      .select({ jobPostingId: applications.jobPostingId })
+      .from(applications)
+      .where(eq(applications.id, APP_ID))
+      .get();
+    if (!appRow) {
+      throw new Error("missing app row");
+    }
+
+    const earlyPadding = "A".repeat(2_200);
+    const deepMarker = "DEEP_ROLE_DETAIL_SYNC_PROTOCOL_V4";
+    const overflowPadding = "B".repeat(10_500);
+    const truncatedMarker = "SHOULD_BE_TRUNCATED_PAST_12K";
+    upsertPostingDescription(
+      handle.db,
+      appRow.jobPostingId,
+      `${earlyPadding}\n${deepMarker}\n${overflowPadding}\n${truncatedMarker}`,
+    );
+
+    handle.db
+      .insert(knowledgeDocs)
+      .values({
+        id: "doc-humanizer-evidence",
+        kind: "uploaded_doc",
+        title: "CRDT Sync Engine",
+        content:
+          "# CRDT Sync Engine\n- Built an incremental Merkle-tree sync protocol in TypeScript reducing diff payloads by 68%.",
+        sourceUrl: "https://github.com/candidate/crdt-sync",
+        updatedAt: new Date().toISOString(),
+      })
+      .run();
+
+    upsertFormFields(
+      handle.db,
+      APP_ID,
+      [
+        {
+          key: "why_company",
+          label: "Why do you want to join Linear?",
+          kind: "textarea",
+          required: true,
+          source: "api",
+          options: null,
+        },
+      ],
+      { replace: true, now: new Date().toISOString() },
+    );
+
+    const runner = stubRunner(() => ({
+      answers: [
+        {
+          key: "why_company",
+          answer: "value",
+          kind: "text",
+          text: "I built a Merkle-tree sync protocol and like Linear's fast client.",
+        },
+      ],
+    }));
+
+    await draftAnswers({
+      db: handle.db,
+      applicationId: APP_ID,
+      allowCompanyResearch: false,
+      runner,
+      target: { provider: "codex" },
+    });
+
+    expect(runner.prompts).toHaveLength(1);
+    expect(runner.prompts[0]).toContain(deepMarker);
+    expect(runner.prompts[0]).not.toContain(truncatedMarker);
+
+    expect(runner.humanizerPrompts).toHaveLength(1);
+    expect(runner.humanizerPrompts[0]).toContain("## Candidate evidence");
+    expect(runner.humanizerPrompts[0]).toContain("CRDT Sync Engine");
+    expect(runner.humanizerPrompts[0]).toContain("Merkle-tree sync protocol");
+    expect(runner.humanizerPrompts[0]).not.toContain(deepMarker);
+  });
+
+  it("runs fresh role-anchored web search in researchCompanyBrief with role, overview, and skills", async () => {
+    const requests: Array<{ userPrompt: string; systemPrompt: string; webSearch?: boolean }> = [];
+    const runner: StructuredProviderRunner = {
+      async runStructured<T>(request: ProviderRunRequest<T>) {
+        requests.push({
+          userPrompt: request.userPrompt,
+          systemPrompt: request.systemPrompt,
+          webSearch: request.webSearch,
+        });
+        return {
+          data: request.schema.parse({
+            brief: "- Builds distributed SQL storage and instant branching.",
+          }),
+          provider: request.provider,
+          model: request.model ?? null,
+          durationMs: 12,
+          retries: 0,
+          rawOutput: "",
+        };
+      },
+    };
+
+    const brief = await researchCompanyBrief({
+      company: "Neon",
+      roleTitle: "Staff Storage Engineer",
+      postingOverview: "Own page server compaction and Rust storage pipelines.",
+      candidateSkills: ["Rust", "PostgreSQL", "Linux"],
+      runner,
+      target: { provider: "codex", model: "gpt-test" },
+    });
+
+    expect(brief).toBe("- Builds distributed SQL storage and instant branching.");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.webSearch).toBe(true);
+    expect(requests[0]?.userPrompt).toContain("Company: Neon");
+    expect(requests[0]?.userPrompt).toContain("Role: Staff Storage Engineer");
+    expect(requests[0]?.userPrompt).toContain("Candidate skills: Rust, PostgreSQL, Linux");
+    expect(requests[0]?.userPrompt).toContain(
+      "Own page server compaction and Rust storage pipelines.",
+    );
+  });
+
+  it("removes fictional Acme Cloud few-shot examples and enforces direct product & evidence rules in draft prompts", () => {
+    for (const prompt of [DEFAULT_DRAFT_ANSWERS_PROMPT, PROSE_WRITER_SYSTEM_PROMPT]) {
+      expect(prompt).not.toContain("Acme Cloud");
+      expect(prompt).not.toContain("Style examples");
+      expect(prompt).toContain("never announce 'I haven't used it yet'");
+      expect(prompt).toContain("Never cite internal evidence source URLs or filenames inline");
+    }
+
+    expect(HUMANIZER_EDITOR_SYSTEM_PROMPT).toContain("evidence cards");
+    expect(HUMANIZER_EDITOR_SYSTEM_PROMPT).toContain("concrete technical");
+    expect(HUMANIZER_EDITOR_SYSTEM_PROMPT).toContain("I haven't used X yet");
+    expect(HUMANIZER_EDITOR_SYSTEM_PROMPT).toContain(
+      "never cite evidence card source URLs or filenames inline",
+    );
   });
 });

@@ -60,7 +60,6 @@ import {
   resumeChatTurns,
   tailoredResumes,
 } from "../db/schema.js";
-import { getCachedCompanyBrief } from "../prepare/company-research.js";
 import { isSubstantiveProseField } from "../prepare/draft-answers.js";
 import { ensureCandidateEvidenceBank } from "../resume/evidence-matcher.js";
 import { STAGE_PROMPT_METADATA, getStageModelRoute } from "../settings/index.js";
@@ -284,12 +283,11 @@ export function buildApplicationFixtureSnapshot(
       `Application ${applicationId} (${row.posting.company}) has no captured form fields to draft.`,
     );
   }
-  const companyBrief = getCachedCompanyBrief(db, row.posting.company);
   return {
     fixture: EvalCaseFixtureSchema.parse({
       ...baseMeta,
       stage: "draft_answers",
-      companyBrief,
+      companyBrief: null,
       baseResume,
       profile,
       evidenceBank,

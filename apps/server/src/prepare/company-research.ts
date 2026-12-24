@@ -4,14 +4,12 @@ import {
   type ThinkingLevel,
   normalizeLabel,
 } from "@nightswatch/shared";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import type { AppDatabase } from "../db/client.js";
-import { companyBriefs } from "../db/schema.js";
 import type { StructuredProviderRunner } from "../providers/index.js";
 
-export const COMPANY_BRIEF_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_BRIEF_TIMEOUT_MS = 60_000;
+const MAX_POSTING_OVERVIEW_CHARS = 2_500;
+const MAX_CANDIDATE_SKILLS = 20;
 
 const EXTERNAL_RESEARCH_TEXT_PATTERN =
   /^why\b|\b(hear about|heard about|find out about|learn about|learned about|how did you (hear|find|learn|discover)|where did you (hear|find|learn|discover)|why (do you|are you|did you|join|work|apply)|what (interests|excites|attracts|draws|motivates) you|motivation|interest(?:ed)? in|mission|values|purpose|about (us|our company|this company|the company|this role)|product|feature|feedback|conference|conferences|meetup|summit|event|events|attending|open ?source|oss|community)\b/;
@@ -20,22 +18,18 @@ const CompanyBriefResponseSchema = z.object({
   brief: z.string().trim().min(1),
 });
 
-const COMPANY_BRIEF_SYSTEM_PROMPT = `You research a company for a job candidate preparing application answers. Run headless with no human operator. Use web search to verify current facts.
+const COMPANY_BRIEF_SYSTEM_PROMPT = `You research a company and role for a job candidate preparing application answers. Run headless with no human operator. Use web search to verify current facts.
 
 Return ONLY valid JSON of this shape and no other text:
 {"brief":"- bullet 1\\n- bullet 2\\n..."}
 
-Write 5-7 concise, factual bullet points covering:
-- What the company builds, who uses it, and what makes the product distinct in practice.
-- Company mission, stage, and notable product or engineering principles (only when publicly documented).
-- Recent product launches, engineering blog posts, or open-source projects.
-- High-level technical or product themes relevant to engineers, stated in plain language rather than copied from job postings.
+Anchor your research to the specific role, team, and candidate stack provided in the prompt. Write 5-7 concise, factual bullet points covering:
+- The specific product surfaces, teams, or problem areas tied to this role, and what makes them distinct in practice.
+- Recent product launches, engineering blog posts, open-source projects, or public talks relevant to this role or the candidate's technical stack.
+- Publicly documented architectural themes, technical tradeoffs, or engineering principles relevant to the role, stated in plain language rather than copied from the job posting.
+- Company stage or mission context only when it adds concrete signal for this role.
 
 Stick to verified facts. No hype, no marketing slogans, and no copy-pasted job-posting bullets.`;
-
-export function normalizeCompanyKey(company: string): string {
-  return company.trim().toLowerCase().replace(/\s+/g, " ");
-}
 
 /**
  * Returns true when at least one field to draft benefits from external company or web context:
@@ -54,51 +48,47 @@ export function needsExternalResearch(fields: readonly FormField[]): boolean {
   return false;
 }
 
-export interface GetOrFetchCompanyBriefInput {
-  db: AppDatabase;
+export interface ResearchCompanyInput {
   company: string;
+  roleTitle: string;
+  postingOverview?: string;
+  candidateSkills?: readonly string[];
   runner: StructuredProviderRunner;
   target: { provider: CliProvider; model?: string; thinkingLevel?: ThinkingLevel };
   timeoutMs?: number;
-  now?: Date;
 }
 
-export function getCachedCompanyBrief(
-  db: AppDatabase,
-  company: string,
-  now = new Date(),
-): string | null {
-  const cached = db
-    .select()
-    .from(companyBriefs)
-    .where(eq(companyBriefs.companyKey, normalizeCompanyKey(company)))
-    .get();
-
-  if (cached) {
-    const fetchedMs = Date.parse(cached.fetchedAt);
-    if (Number.isFinite(fetchedMs) && now.getTime() - fetchedMs < COMPANY_BRIEF_TTL_MS) {
-      return cached.brief;
-    }
+function buildResearchUserPrompt(input: {
+  company: string;
+  roleTitle: string;
+  postingOverview?: string;
+  candidateSkills?: readonly string[];
+}): string {
+  const parts = [`Company: ${input.company}`, `Role: ${input.roleTitle || "Not specified"}`];
+  const skills = (input.candidateSkills ?? [])
+    .map((skill) => skill.trim())
+    .filter((skill) => skill.length > 0)
+    .slice(0, MAX_CANDIDATE_SKILLS);
+  if (skills.length > 0) {
+    parts.push(`Candidate skills: ${skills.join(", ")}`);
   }
-  return null;
+  const overview = input.postingOverview?.trim().slice(0, MAX_POSTING_OVERVIEW_CHARS);
+  if (overview) {
+    parts.push(`Role overview excerpt (for context only, do not copy phrasing):\n${overview}`);
+  }
+  parts.push(
+    "Research the specific product surfaces, teams, engineering blog posts, recent launches, and architectural themes at this company that are most relevant to this role and candidate stack. Return a 5-7 bullet factual brief as JSON.",
+  );
+  return parts.join("\n\n");
 }
 
 /**
- * Returns a cached per-company research brief when fresh (< 30 days), otherwise fetches one
- * via web search and caches it in `company_briefs`. Degrades gracefully to null on failure.
+ * Runs fresh role-anchored company research via web search. Degrades gracefully to null on failure.
  */
-export async function getOrFetchCompanyBrief(
-  input: GetOrFetchCompanyBriefInput,
-): Promise<string | null> {
+export async function researchCompanyBrief(input: ResearchCompanyInput): Promise<string | null> {
   const company = input.company.trim();
   if (company.length === 0) {
     return null;
-  }
-
-  const now = input.now ?? new Date();
-  const cached = getCachedCompanyBrief(input.db, company, now);
-  if (cached !== null) {
-    return cached;
   }
 
   try {
@@ -109,28 +99,18 @@ export async function getOrFetchCompanyBrief(
         ? { thinkingLevel: input.target.thinkingLevel }
         : {}),
       systemPrompt: COMPANY_BRIEF_SYSTEM_PROMPT,
-      userPrompt: `Research ${company} and return a 4-6 bullet factual engineering brief as JSON.`,
+      userPrompt: buildResearchUserPrompt({
+        company,
+        roleTitle: input.roleTitle.trim(),
+        postingOverview: input.postingOverview,
+        candidateSkills: input.candidateSkills,
+      }),
       schema: CompanyBriefResponseSchema,
       timeoutMs: input.timeoutMs ?? DEFAULT_BRIEF_TIMEOUT_MS,
       maxRetries: 0,
       webSearch: true,
     });
-    const brief = result.data.brief.trim();
-    const fetchedAt = now.toISOString();
-    input.db
-      .insert(companyBriefs)
-      .values({
-        companyKey: normalizeCompanyKey(company),
-        company,
-        brief,
-        fetchedAt,
-      })
-      .onConflictDoUpdate({
-        target: companyBriefs.companyKey,
-        set: { company, brief, fetchedAt },
-      })
-      .run();
-    return brief;
+    return result.data.brief.trim();
   } catch {
     return null;
   }
