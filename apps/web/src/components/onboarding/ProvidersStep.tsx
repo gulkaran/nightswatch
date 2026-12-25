@@ -1,10 +1,11 @@
 import { ProviderIcon } from "@/components/brand/ProviderIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import type { CliProvider, ProviderHealth } from "@nightswatch/shared";
-import { Check, Copy, LogOut, RefreshCw, Star } from "lucide-react";
+import { LogOut, RefreshCw, Star } from "lucide-react";
 import { useEffect, useState } from "react";
 
 function formatProviderName(provider: CliProvider): string {
@@ -56,7 +57,6 @@ export function ProvidersStep({
   onLogout,
 }: ProvidersStepProps) {
   const [selectedProvider, setSelectedProvider] = useState<CliProvider>("codex");
-  const [copiedProvider, setCopiedProvider] = useState<CliProvider | null>(null);
 
   useEffect(() => {
     if (providers.length === 0) {
@@ -72,18 +72,6 @@ export function ProvidersStep({
 
   const active =
     providers.find((item) => item.provider === selectedProvider) ?? providers[0] ?? null;
-
-  const handleCopyCommand = async (provider: CliProvider, command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedProvider(provider);
-      setTimeout(() => {
-        setCopiedProvider((prev) => (prev === provider ? null : prev));
-      }, 1800);
-    } catch {
-      // Clipboard API may be unavailable in non-secure contexts.
-    }
-  };
 
   if (providers.length === 0) {
     return (
@@ -396,18 +384,11 @@ export function ProvidersStep({
                     <code className="truncate font-mono text-sm text-foreground">
                       {active.loginCommand}
                     </code>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Copy ${active.provider} login command`}
-                      onClick={() => void handleCopyCommand(active.provider, active.loginCommand)}
-                    >
-                      {copiedProvider === active.provider ? (
-                        <Check className="h-3.5 w-3.5 text-success-foreground" aria-hidden="true" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
+                    <CopyButton
+                      key={active.provider}
+                      value={active.loginCommand}
+                      label={`Copy ${active.provider} login command`}
+                    />
                   </div>
                 ) : null}
               </div>

@@ -2,6 +2,7 @@ import { ConnectionIcon } from "@/components/brand/ConnectionIcon";
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import {
@@ -18,7 +19,7 @@ import {
   type UpdateAppSettingsRequest,
 } from "@nightswatch/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, Copy, Download, KeyRound, Save, Terminal } from "lucide-react";
+import { ArrowRight, Download, KeyRound, Save, Terminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { SettingsRow, SettingsSection, SettingsToggle } from "./SettingsPrimitives";
 import { LINQ_CONNECTION_HASH } from "./settingsPages";
@@ -40,44 +41,11 @@ function LinqStatus({ linq }: { linq: LinqConnectionConfig }) {
   return <Badge>Not tested</Badge>;
 }
 
-function CopyButton({ value, label = value }: { value: string; label?: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [state]);
-  return (
-    <>
-      {state === "failed" ? (
-        <span role="alert" className="text-xs text-error-foreground">
-          Copy manually
-        </span>
-      ) : null}
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={state === "copied" ? "Copied" : `Copy ${label}`}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            setState("copied");
-          } catch {
-            setState("failed");
-          }
-        }}
-      >
-        {state === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      </Button>
-    </>
-  );
-}
-
 function Command({ text }: { text: string }) {
   return (
     <div className="flex items-center justify-between gap-2 rounded-md bg-muted/60 pl-2.5 text-xs">
       <code className="break-all select-all">{text}</code>
-      <CopyButton value={text} />
+      <CopyButton value={text} label={`Copy ${text}`} />
     </div>
   );
 }
@@ -140,7 +108,7 @@ function PairPhone({
         >
           {data.code}
         </output>
-        <CopyButton value={data.code} label="pairing code" />
+        <CopyButton value={data.code} label="Copy pairing code" />
         <Button size="sm" variant="ghost" disabled={disabled} onClick={() => code.mutate()}>
           New code
         </Button>

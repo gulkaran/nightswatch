@@ -147,3 +147,27 @@ describe("RecentFindingsSection filters", () => {
     }
   });
 });
+
+describe("RecentFindingsSection empty state", () => {
+  it("renders the flying mascot and reassuring copy when there are no findings", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Harness findings={[]} />));
+
+      expect(container.textContent).not.toContain("No open postings have passed your filters yet.");
+      expect(container.textContent).toContain(
+        "Don't sweat! We're flying far and wide to find more postings.",
+      );
+      const image = container.querySelector('img[src="/nightswatch-flying.png"]');
+      expect(image).not.toBeNull();
+      expect(image?.getAttribute("alt")).toBe("");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});
