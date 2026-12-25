@@ -21,7 +21,7 @@ import { DesktopBrowserManager } from "./browser-manager";
 import { type Connection, connection, readConnection, saveConnection, webUrl } from "./connection";
 import { type RunningServer, startLocalServer } from "./local-server";
 import { createGithubUpdates, createUpdates, updateMode } from "./updates";
-import { focusWindow, navigation, partition } from "./window";
+import { allowPermission, focusWindow, navigation, partition } from "./window";
 
 const setup = pathToFileURL(join(__dirname, "connect.html")).href;
 const file = join(app.getPath("userData"), "connection.json");
@@ -174,8 +174,22 @@ function show(origin: string | null, error = false) {
       win.hide();
     }
   });
-  contents.session.setPermissionRequestHandler((_wc, _permission, respond) => respond(false));
-  contents.session.setPermissionCheckHandler(() => false);
+  contents.session.setPermissionRequestHandler((wc, permission, respond, details) =>
+    respond(
+      wc === contents &&
+        allowPermission(origin, permission, details.requestingUrl, details.isMainFrame),
+    ),
+  );
+  contents.session.setPermissionCheckHandler(
+    (wc, permission, requestingOrigin, details) =>
+      wc === contents &&
+      allowPermission(
+        origin,
+        permission,
+        details.requestingUrl ?? requestingOrigin,
+        details.isMainFrame,
+      ),
+  );
   contents.setWindowOpenHandler(({ url }) => {
     const target = webUrl(url);
     if (origin && target) void shell.openExternal(target.href);

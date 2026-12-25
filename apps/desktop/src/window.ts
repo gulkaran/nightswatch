@@ -11,6 +11,20 @@ export function navigation(origin: string | null, target: string) {
   return url.origin === origin ? "allow" : "external";
 }
 
+export function allowPermission(
+  origin: string | null,
+  permission: string,
+  requestingUrl: string | undefined,
+  isMainFrame: boolean,
+): boolean {
+  return (
+    permission === "clipboard-sanitized-write" &&
+    isMainFrame &&
+    typeof requestingUrl === "string" &&
+    navigation(origin, requestingUrl) === "allow"
+  );
+}
+
 export function focusWindow(win: Electron.BrowserWindow) {
   if (win.isMinimized()) win.restore();
   win.show();
