@@ -383,9 +383,19 @@ export function RecentFindingsSection({
       />
 
       {findings.length === 0 ? (
-        <p className="px-1 py-2 text-[13px] text-muted-foreground">
-          No open postings have passed your filters yet.
-        </p>
+        <div className="flex flex-col items-center justify-center gap-3 px-4 py-10 text-center">
+          <img
+            src="/nightswatch-flying.png"
+            alt=""
+            width={88}
+            height={88}
+            draggable={false}
+            className="mascot-float h-22 w-22 object-contain select-none"
+          />
+          <p className="max-w-md text-balance text-[13px] text-muted-foreground">
+            Don&apos;t sweat! We&apos;re flying far and wide to find more postings.
+          </p>
+        </div>
       ) : sortedFindings.length === 0 ? (
         <NoMatchingRoles noun="roles" onClear={clearFilters} />
       ) : (
