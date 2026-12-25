@@ -349,7 +349,7 @@ const GOVERNMENT_ID_PATTERN =
   /\b(social security|ssn|social insurance|sin|national insurance|(?<!country of )passport(?! (issuing )?(country|nationality))|driver(?: s|s)? licen[cs]e|government (issued )?id|tax (identification|id|number)|tin|date of birth|birth ?date|dob)\b/;
 
 const WORK_AUTHORIZATION_PATTERN =
-  /\b(authori[sz]ed to work|work authori[sz]ation|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|permitted to work|work permit|citizen|citizenship)\b/;
+  /\b(authori[sz](?:ed|ation) to work|work authori[sz]ation|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|permitted to work|work permit|citizen|citizenship)\b/;
 
 const PASSPORT_COUNTRY_PATTERN =
   /\b(country of passport|passport (issuing )?(country|nationality))\b/;

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type ApplicationField,
   type BrowserApplicationContext,
   BrowserApplicationContextSchema,
   type BrowserBlocker,
@@ -8,6 +9,7 @@ import {
   type BrowserViewState,
   BrowserViewStateSchema,
   DraftPageFieldsResponseSchema,
+  type FieldAnswer,
   type FillReport,
   type FormField,
   MarkSubmittedResponseSchema,
@@ -86,8 +88,27 @@ export function summarizeReports(reports: readonly FillReport[]): {
   return { filledCount, totalCount: byKey.size, missingRequiredCount };
 }
 
+export function selectFieldsToDraft(
+  pendingAiKeys: readonly string[],
+  storedByKey: ReadonlyMap<string, ApplicationField>,
+  fallbackByKey: ReadonlyMap<string, FormField>,
+): FormField[] {
+  const result: FormField[] = [];
+  const seen = new Set<string>();
+  for (const key of pendingAiKeys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const entry = storedByKey.get(key);
+    if (entry && entry.answer.origin !== null) continue;
+    const field = entry?.field ?? fallbackByKey.get(key);
+    if (field) {
+      result.push({ ...field, source: "page" });
+    }
+  }
+  return result;
+}
+
 interface FrameProbeResult {
-  fields: FormField[];
   blocker: BrowserBlocker | null;
   confirmed: boolean;
 }
@@ -330,14 +351,11 @@ export class DesktopBrowserManager {
 
   private async probeView(managed: ManagedView, source: SourceId): Promise<FrameProbeResult> {
     const frames = this.eligibleFrames(managed, source);
-    const fields: FormField[] = [];
-    const seenKeys = new Set<string>();
     let blocker: BrowserBlocker | null = null;
     let confirmed = false;
 
     for (const frame of frames) {
       const result = await runInFrame<{
-        fields: FormField[];
         blocker: { kind: "captcha" | "login_wall"; detail: string } | null;
         verificationCode: { detail: string } | null;
         confirmed: boolean;
@@ -346,11 +364,9 @@ export class DesktopBrowserManager {
         `(() => {
           const d = globalThis.NightswatchFormDriver;
           const layout = d.layoutForSource(${JSON.stringify(source)});
-          const extracted = d.extract(document, layout);
           const pageBlocker = d.detectBlocker(document);
           const vc = d.detectVerificationCode(document, layout);
           return {
-            fields: extracted ? extracted.fields.map((entry) => entry.field) : [],
             blocker: pageBlocker,
             verificationCode: vc ? { detail: vc.detail } : null,
             confirmed: d.isConfirmed(document, layout),
@@ -358,12 +374,6 @@ export class DesktopBrowserManager {
         })()`,
       );
       if (!result) continue;
-      for (const field of result.fields) {
-        if (!seenKeys.has(field.key)) {
-          seenKeys.add(field.key);
-          fields.push(field);
-        }
-      }
       if (!blocker && result.blocker) {
         blocker = result.blocker;
       } else if (!blocker && result.verificationCode) {
@@ -372,7 +382,42 @@ export class DesktopBrowserManager {
       if (result.confirmed) confirmed = true;
     }
 
-    return { fields, blocker, confirmed };
+    return { blocker, confirmed };
+  }
+
+  private async probeFieldsToResolve(
+    managed: ManagedView,
+    source: SourceId,
+    planned: ReadonlyArray<{ field: FormField; answer: FieldAnswer }>,
+  ): Promise<FormField[]> {
+    const frames = this.eligibleFrames(managed, source);
+    const fields: FormField[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const frame of frames) {
+      const probed = await runInFrame<FormField[]>(
+        frame,
+        `(async () => {
+          const d = globalThis.NightswatchFormDriver;
+          const layout = d.layoutForSource(${JSON.stringify(source)});
+          return await d.probePageFields({
+            doc: document,
+            layout,
+            fields: ${JSON.stringify(planned)},
+            actuator: d.domActuator(),
+          });
+        })()`,
+      );
+      if (!probed) continue;
+      for (const field of probed) {
+        if (!seenKeys.has(field.key)) {
+          seenKeys.add(field.key);
+          fields.push(field);
+        }
+      }
+    }
+
+    return fields;
   }
 
   private async checkAutoConfirmation(managed: ManagedView): Promise<void> {
@@ -635,29 +680,41 @@ export class DesktopBrowserManager {
       const storedByKey = new Map(
         context.application.fields.map((entry) => [entry.field.key, entry]),
       );
+      const toPlanned = () =>
+        [...storedByKey.values()].map(({ field, answer }) => ({ field, answer }));
 
       let pendingAiKeys: string[] = [];
-      const pageFields = probe.fields.filter((field) => field.source === "page");
-      if (pageFields.length > 0 && context.application.status !== "submitted") {
-        const resolveRes = await this.fetchEngine(
-          `/api/applications/${encodeURIComponent(applicationId)}/browser/resolve-profile`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fields: pageFields }),
-          },
+      const pageFieldsByKey = new Map<string, FormField>();
+      if (context.application.status !== "submitted") {
+        const fieldsToResolve = await this.probeFieldsToResolve(
+          managed,
+          context.source,
+          toPlanned(),
         );
-        if (resolveRes.ok) {
-          const resolved = ResolveProfileResponseSchema.parse(await resolveRes.json());
-          for (const entry of resolved.fields) {
-            storedByKey.set(entry.field.key, entry);
+        for (const field of fieldsToResolve) {
+          pageFieldsByKey.set(field.key, field);
+        }
+        if (fieldsToResolve.length > 0) {
+          const resolveRes = await this.fetchEngine(
+            `/api/applications/${encodeURIComponent(applicationId)}/browser/resolve-profile`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fields: fieldsToResolve }),
+            },
+          );
+          if (resolveRes.ok) {
+            const resolved = ResolveProfileResponseSchema.parse(await resolveRes.json());
+            for (const entry of resolved.fields) {
+              storedByKey.set(entry.field.key, entry);
+            }
+            pendingAiKeys = resolved.pendingAiKeys;
           }
-          pendingAiKeys = resolved.pendingAiKeys;
         }
       }
 
       const runFillPass = async (): Promise<FillReport[]> => {
-        const planned = [...storedByKey.values()].map(({ field, answer }) => ({ field, answer }));
+        const planned = toPlanned();
         const reports: FillReport[] = [];
         for (const frame of this.eligibleFrames(managed, context.source)) {
           const report = await runInFrame<FillReport | null>(
@@ -740,10 +797,7 @@ export class DesktopBrowserManager {
       }
 
       for (let round = 0; round < MAX_DRAFT_ROUNDS; round += 1) {
-        const toDraft = pageFields.filter((field) => {
-          const entry = storedByKey.get(field.key);
-          return pendingAiKeys.includes(field.key) && (!entry || entry.answer.origin === null);
-        });
+        const toDraft = selectFieldsToDraft(pendingAiKeys, storedByKey, pageFieldsByKey);
         if (toDraft.length === 0) break;
 
         managed.reports = reports;
@@ -776,11 +830,12 @@ export class DesktopBrowserManager {
         }
         reports = await runFillPass();
 
-        const nextProbe = await this.probeView(managed, context.source);
-        const newlyAppeared = nextProbe.fields.filter(
-          (field) => field.source === "page" && !storedByKey.has(field.key),
-        );
+        const nextFields = await this.probeFieldsToResolve(managed, context.source, toPlanned());
+        const newlyAppeared = nextFields.filter((field) => !pageFieldsByKey.has(field.key));
         if (newlyAppeared.length === 0) break;
+        for (const field of newlyAppeared) {
+          pageFieldsByKey.set(field.key, field);
+        }
         const nextResolve = await this.fetchEngine(
           `/api/applications/${encodeURIComponent(applicationId)}/browser/resolve-profile`,
           {
@@ -794,8 +849,14 @@ export class DesktopBrowserManager {
         for (const entry of resolved.fields) {
           storedByKey.set(entry.field.key, entry);
         }
-        pageFields.push(...newlyAppeared);
         pendingAiKeys = resolved.pendingAiKeys;
+        if (
+          pendingAiKeys.length === 0 &&
+          resolved.fields.some((entry) => entry.answer.status === "ready")
+        ) {
+          reports = await runFillPass();
+          break;
+        }
       }
 
       const finalProbe = await this.probeView(managed, context.source);

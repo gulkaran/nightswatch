@@ -36,8 +36,10 @@ export {
   type FillPlan,
   type FillStep,
   type PlannedField,
+  type ProbePageFieldsPlan,
   check,
   fill,
+  probePageFields,
 } from "./fill.js";
 export {
   type ReconcileOptions,

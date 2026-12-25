@@ -5,6 +5,7 @@ import {
   ApplicationDetailSchema,
   BrowserApplicationContextSchema,
   DraftPageFieldsResponseSchema,
+  type FieldAnswer,
   FieldChatResponseSchema,
   type FillReport,
   type FormField,
@@ -18,7 +19,8 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ServerConfig } from "../config.js";
-import { tailoredResumes } from "../db/schema.js";
+import { listApplicationFields, upsertFormFields, writeFieldAnswers } from "../db/fields-repo.js";
+import { candidateProfiles, tailoredResumes } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createMobilePairingCode, pairMobileDevice } from "../mobile/pairing.js";
@@ -165,7 +167,7 @@ function createHarness(options: { auth?: ServerConfig["auth"] } = {}) {
       .run();
   };
 
-  return { app, events, pairMobile, writeResumePdf };
+  return { app, db: handle.db, events, pairMobile, writeResumePdf };
 }
 
 function pageField(label: string, kind: "text" | "textarea" = "text"): FormField {
@@ -319,5 +321,247 @@ describe("in-app browser form API", () => {
     expect(unsubmitRes.status).toBe(200);
     const unsubmitted = UnsubmitExtensionApplicationResponseSchema.parse(await unsubmitRes.json());
     expect(unsubmitted.application.status).toBe("needs_input");
+  });
+
+  it("preserves static API choice schemas and answers when page probes send search placeholders", async () => {
+    const { app, db } = createHarness();
+    const applicationId = "app-ramp-senior-fe";
+    const now = new Date().toISOString();
+
+    db.update(candidateProfiles)
+      .set({
+        detailsJson: JSON.stringify({
+          authorizedCountries: ["United States"],
+          sponsorshipNow: "no",
+          sponsorshipLater: "no",
+          demographics: {
+            gender: "male",
+            ethnicity: "asian",
+            hispanicLatino: "no",
+            veteranStatus: "no",
+            disabilityStatus: "no",
+            lgbtqStatus: "decline",
+          },
+        }),
+      })
+      .run();
+
+    const yesNoOptions = {
+      mode: "static" as const,
+      options: [
+        { id: "1", label: "Yes" },
+        { id: "0", label: "No" },
+      ],
+    };
+    const genderOptions = {
+      mode: "static" as const,
+      options: [
+        { id: "1", label: "Male" },
+        { id: "2", label: "Female" },
+        { id: "3", label: "Decline To Self Identify" },
+      ],
+    };
+    const veteranOptions = {
+      mode: "static" as const,
+      options: [
+        { id: "1", label: "I am not a protected veteran" },
+        {
+          id: "2",
+          label: "I identify as one or more of the classifications of a protected veteran",
+        },
+        { id: "3", label: "I don't wish to answer" },
+      ],
+    };
+
+    const apiFields: FormField[] = [
+      {
+        key: "question_35781725003",
+        label: "Are you legally authorized to work in the United States?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: yesNoOptions,
+      },
+      {
+        key: "question_35781726003",
+        label: "Will you now or in the future require sponsorship for employment visa status?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: yesNoOptions,
+      },
+      {
+        key: "question_35781727003",
+        label: "Have you ever been employed by Axon?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: yesNoOptions,
+      },
+      {
+        key: "question_35781728003",
+        label: "Are you able to commute to our Scottsdale office?",
+        kind: "single_choice",
+        required: true,
+        source: "api",
+        options: yesNoOptions,
+      },
+      {
+        key: "gender",
+        label: "Gender",
+        kind: "single_choice",
+        required: false,
+        source: "api",
+        options: genderOptions,
+      },
+      {
+        key: "veteran_status",
+        label: "Veteran Status",
+        kind: "single_choice",
+        required: false,
+        source: "api",
+        options: veteranOptions,
+      },
+    ];
+
+    upsertFormFields(db, applicationId, apiFields, { replace: true, now });
+
+    const initialAnswers = new Map<string, FieldAnswer>([
+      [
+        "question_35781725003",
+        { status: "ready", origin: "profile", value: { kind: "choice", optionIds: ["1"] } },
+      ],
+      [
+        "question_35781726003",
+        { status: "ready", origin: "profile", value: { kind: "choice", optionIds: ["0"] } },
+      ],
+      [
+        "question_35781727003",
+        { status: "ready", origin: "ai", value: { kind: "choice", optionIds: ["0"] } },
+      ],
+      [
+        "question_35781728003",
+        { status: "ready", origin: "ai", value: { kind: "choice", optionIds: ["1"] } },
+      ],
+      [
+        "gender",
+        { status: "ready", origin: "profile", value: { kind: "choice", optionIds: ["1"] } },
+      ],
+      [
+        "veteran_status",
+        { status: "ready", origin: "profile", value: { kind: "choice", optionIds: ["1"] } },
+      ],
+    ]);
+    writeFieldAnswers(db, applicationId, initialAnswers, now);
+
+    const searchPlaceholders: FormField[] = apiFields.map((field) => ({
+      key: field.key,
+      label: field.key === "veteran_status" ? "VeteranStatus" : field.label,
+      kind: "single_choice",
+      required: false,
+      source: "page",
+      options: { mode: "search" },
+    }));
+
+    const res = await app.request(`/api/applications/${applicationId}/browser/resolve-profile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: searchPlaceholders }),
+    });
+    expect(res.status).toBe(200);
+    const resolved = ResolveProfileResponseSchema.parse(await res.json());
+    expect(resolved.pendingAiKeys).toEqual([]);
+
+    const persistedByKey = new Map(
+      listApplicationFields(db, applicationId).map((entry) => [entry.field.key, entry]),
+    );
+    for (const apiField of apiFields) {
+      const responseEntry = resolved.fields.find((entry) => entry.field.key === apiField.key);
+      const persistedEntry = persistedByKey.get(apiField.key);
+      expect(responseEntry?.field).toEqual(apiField);
+      expect(persistedEntry?.field).toEqual(apiField);
+      expect(responseEntry?.answer).toEqual(initialAnswers.get(apiField.key));
+      expect(persistedEntry?.answer).toEqual(initialAnswers.get(apiField.key));
+    }
+  });
+
+  it("upgrades a page search field to static options and resolves it from profile", async () => {
+    const { app, db } = createHarness();
+    const applicationId = "app-ramp-senior-fe";
+
+    db.update(candidateProfiles)
+      .set({
+        detailsJson: JSON.stringify({
+          demographics: {
+            gender: "unset",
+            ethnicity: "unset",
+            hispanicLatino: "no",
+            veteranStatus: "unset",
+            disabilityStatus: "unset",
+            lgbtqStatus: "unset",
+          },
+        }),
+      })
+      .run();
+
+    const searchField: FormField = {
+      key: "hispanic_ethnicity",
+      label: "Are you Hispanic/Latino?",
+      kind: "single_choice",
+      required: false,
+      source: "page",
+      options: { mode: "search" },
+    };
+
+    const firstRes = await app.request(
+      `/api/applications/${applicationId}/browser/resolve-profile`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: [searchField] }),
+      },
+    );
+    expect(firstRes.status).toBe(200);
+
+    const staticOptions = {
+      mode: "static" as const,
+      options: [
+        { id: "Yes", label: "Yes" },
+        { id: "No", label: "No" },
+        { id: "Decline To Self Identify", label: "Decline To Self Identify" },
+      ],
+    };
+    const upgradedField: FormField = {
+      ...searchField,
+      options: staticOptions,
+    };
+
+    const secondRes = await app.request(
+      `/api/applications/${applicationId}/browser/resolve-profile`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: [upgradedField] }),
+      },
+    );
+    expect(secondRes.status).toBe(200);
+    const resolved = ResolveProfileResponseSchema.parse(await secondRes.json());
+    expect(resolved.pendingAiKeys).toEqual([]);
+    expect(resolved.fields[0]?.field.options).toEqual(staticOptions);
+    expect(resolved.fields[0]?.answer).toEqual({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "choice", optionIds: ["No"] },
+    });
+
+    const persisted = listApplicationFields(db, applicationId).find(
+      (entry) => entry.field.key === "hispanic_ethnicity",
+    );
+    expect(persisted?.field.options).toEqual(staticOptions);
+    expect(persisted?.answer).toEqual({
+      status: "ready",
+      origin: "profile",
+      value: { kind: "choice", optionIds: ["No"] },
+    });
   });
 });

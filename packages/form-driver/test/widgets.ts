@@ -16,6 +16,7 @@ export interface ReactSelectBehavior {
   /** The options listed for the typed query. A promise is a network-loaded typeahead. */
   load(query: string): SelectOption[] | Promise<SelectOption[]>;
   onSelect?(option: SelectOption): void;
+  closeOn?: "escape" | "blur";
 }
 
 function required<T>(value: T | null | undefined, what: string): T {
@@ -129,12 +130,19 @@ export function emulateReactSelect(doc: Document, id: string, behavior: ReactSel
     }
   });
   input.addEventListener("input", () => show(input.value));
-  input.addEventListener("keydown", (event) => {
-    if ((event as KeyboardEvent).key === "Escape") {
+  if (behavior.closeOn === "blur") {
+    input.addEventListener("blur", () => {
       input.value = "";
       close();
-    }
-  });
+    });
+  } else {
+    input.addEventListener("keydown", (event) => {
+      if ((event as KeyboardEvent).key === "Escape") {
+        input.value = "";
+        close();
+      }
+    });
+  }
 }
 
 /** react-select's own filter: case-insensitive, anywhere in the label. */

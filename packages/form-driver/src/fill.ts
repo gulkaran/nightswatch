@@ -218,20 +218,24 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     }
   };
 
-  const probeStaticComboboxes = async (pending: readonly ReconciledField[]) => {
-    if (!plan.layout.generic || !plan.draft) return;
+  const probeStaticComboboxes = async (pending: readonly ReconciledField[], redraft: boolean) => {
+    if (!plan.draft) return;
     const discovered: ReconciledField[] = [];
     for (const entry of pending) {
       if (
         entry.page.widget.kind !== "combobox" ||
         entry.field.kind !== "single_choice" ||
         entry.field.options.mode !== "search" ||
+        entry.field.source === "api" ||
         listed.has(entry.field.key)
       ) {
         continue;
       }
       const answer = answers.get(entry.field.key);
-      if (answer?.origin === "user" || (answer && answer.status !== "unresolved")) continue;
+      const refreshSearch =
+        plan.draftUnresolved && answer?.origin === "ai" && answer.value?.kind === "search_choice";
+      if (answer?.origin === "user" || (answer && answer.status !== "unresolved" && !refreshSearch))
+        continue;
       let options: FieldOption[] = [];
       try {
         options = await listOptions(entry.page.widget, plan.actuator, env.timing);
@@ -249,18 +253,20 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
         discovered.push(entry);
       }
     }
-    if (discovered.length > 0) {
+    if (redraft && discovered.length > 0) {
       await draftFields(discovered.map((entry) => entry.field));
     }
   };
 
   const draftGaps = async (pending: readonly ReconciledField[]) => {
+    if (!plan.layout.generic) {
+      await probeStaticComboboxes(pending, false);
+    }
     const gaps = pending.filter(needsDraft);
     for (const entry of gaps) {
       const live = entry.page.field;
       if (live.helpText) entry.field = { ...entry.field, helpText: live.helpText };
       if (
-        plan.layout.generic &&
         plan.draft &&
         live.key === entry.field.key &&
         entry.field.options?.mode === "search" &&
@@ -272,7 +278,9 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       }
     }
     await draftFields(gaps.map((entry) => entry.field));
-    await probeStaticComboboxes(pending);
+    if (plan.layout.generic) {
+      await probeStaticComboboxes(pending, true);
+    }
   };
 
   const step = async (event: FillStep) => {
@@ -345,7 +353,9 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     if (
       outcome.kind === "refused" &&
       outcome.offered?.length &&
-      (plan.layout.generic || entry.page.widget.kind === "prompt") &&
+      (plan.layout.generic ||
+        entry.page.widget.kind === "prompt" ||
+        entry.page.widget.kind === "combobox") &&
       plan.draft &&
       entry.field.kind === "single_choice" &&
       entry.field.options.mode === "search" &&
@@ -456,6 +466,65 @@ function reportFields(
     }
   }
   return fields;
+}
+
+export type ProbePageFieldsPlan = Pick<
+  FillPlan,
+  "doc" | "layout" | "fields" | "actuator" | "timing"
+>;
+
+/**
+ * Reconciles the rendered form against the stored plan and returns only fields that need
+ * profile resolution or drafting, probing closed non-API comboboxes and list buttons for static
+ * options without touching ready stored schemas.
+ */
+export async function probePageFields(plan: ProbePageFieldsPlan): Promise<FormField[]> {
+  const form = extract(plan.doc, plan.layout);
+  if (!form) {
+    return [];
+  }
+  const timing: Timing = { ...DEFAULT_TIMING, ...plan.timing };
+  const answers = new Map(plan.fields.map((entry) => [entry.field.key, entry.answer]));
+  const reconciled = reconcile(
+    plan.fields.map((entry) => entry.field),
+    form.fields,
+    { aliases: plan.layout.generic === true },
+  );
+  const result: FormField[] = [];
+  for (const entry of reconciled.fields) {
+    const existing = answers.get(entry.field.key);
+    const needsResolve =
+      entry.gap ||
+      !existing ||
+      existing.status === "unresolved" ||
+      (plan.layout.generic === true && existing.origin !== "user" && entry.field.kind !== "file") ||
+      (existing.origin === "ai" && existing.value?.kind === "search_choice");
+    if (!needsResolve) {
+      continue;
+    }
+    let field =
+      !entry.field.helpText && entry.page.field.helpText
+        ? { ...entry.field, helpText: entry.page.field.helpText }
+        : entry.field;
+    if (
+      field.kind === "single_choice" &&
+      field.options.mode === "search" &&
+      field.source !== "api" &&
+      (entry.page.widget.kind === "combobox" || entry.page.widget.kind === "list_button")
+    ) {
+      let options: FieldOption[] = [];
+      try {
+        options = await listOptions(entry.page.widget, plan.actuator, timing);
+      } catch {
+        options = [];
+      }
+      if (options.length > 0 && options.length <= 50) {
+        field = { ...field, options: { mode: "static", options } };
+      }
+    }
+    result.push({ ...field, source: "page" });
+  }
+  return result;
 }
 
 /** What `check` reads a field against: the plan without the hands or the walk. */

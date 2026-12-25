@@ -866,6 +866,51 @@ describe("planProfileAnswer for authorized and unauthorized countries", () => {
       },
     });
   });
+
+  it("treats identity and authorization to work verification questions as sensitive work authorization", () => {
+    const verificationAuth = staticChoiceField(
+      "question_35781725003",
+      "Can you provide verification of both your identity and authorization to work in the United States, to the extent required by law?",
+      [
+        ["1", "Yes"],
+        ["0", "No"],
+      ],
+    );
+
+    expect(isSensitiveField(verificationAuth)).toBe(true);
+    expect(
+      planProfileAnswer(verificationAuth, profileWith({ authorizedCountries: ["United States"] })),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["1"] },
+        origin: "profile",
+      },
+    });
+    expect(
+      planProfileAnswer(
+        verificationAuth,
+        profileWith({ unauthorizedCountries: ["United States"] }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        value: { kind: "choice", optionIds: ["0"] },
+        origin: "profile",
+      },
+    });
+    expect(
+      planProfileAnswer(
+        verificationAuth,
+        profileWith({ authorizedCountries: ["Canada"], unauthorizedCountries: [] }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+  });
 });
 
 describe("planProfileAnswer for EEO / demographics", () => {

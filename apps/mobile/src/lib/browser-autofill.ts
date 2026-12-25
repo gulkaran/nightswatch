@@ -1,6 +1,7 @@
 import type {
   BrowserApplicationContext,
   BrowserBlocker,
+  FieldAnswer,
   FillReport,
   FormField,
   SourceId,
@@ -37,7 +38,6 @@ export interface MobileAutofillOutcome {
 }
 
 interface ProbePayload {
-  fields: FormField[];
   blocker: BrowserBlocker | null;
   confirmed: boolean;
 }
@@ -45,16 +45,28 @@ interface ProbePayload {
 const PROBE_FRAME_BODY = `
   const args = JSON.parse(payload);
   const d = globalThis.NightswatchFormDriver;
-  if (!d) return JSON.stringify({ fields: [], blocker: null, confirmed: false });
+  if (!d) return JSON.stringify({ blocker: null, confirmed: false });
   const layout = d.layoutForSource(args.source);
-  const extracted = d.extract(document, layout);
   const pageBlocker = d.detectBlocker(document);
   const vc = d.detectVerificationCode(document, layout);
   return JSON.stringify({
-    fields: extracted ? extracted.fields.map((entry) => entry.field) : [],
     blocker: pageBlocker || (vc ? { kind: "verification_code", detail: vc.detail } : null),
     confirmed: d.isConfirmed(document, layout),
   });
+`;
+
+const PROBE_FIELDS_BODY = `
+  const args = JSON.parse(payload);
+  const d = globalThis.NightswatchFormDriver;
+  if (!d) return JSON.stringify([]);
+  const layout = d.layoutForSource(args.source);
+  const fields = await d.probePageFields({
+    doc: document,
+    layout,
+    fields: args.planned,
+    actuator: d.domActuator(),
+  });
+  return JSON.stringify(fields);
 `;
 
 const FILL_FRAME_BODY = `
@@ -134,26 +146,44 @@ async function probeFrames(runner: MobileFrameRunner, source: SourceId): Promise
     JSON.stringify({ source }),
     RECORDED_SOURCES.has(source),
   );
-  const fields: FormField[] = [];
-  const seen = new Set<string>();
   let blocker: BrowserBlocker | null = null;
   let confirmed = false;
   for (const raw of rawResults) {
     try {
       const parsed = JSON.parse(raw) as ProbePayload;
-      for (const field of parsed.fields ?? []) {
-        if (!seen.has(field.key)) {
-          seen.add(field.key);
-          fields.push(field);
-        }
-      }
       if (!blocker && parsed.blocker) blocker = parsed.blocker;
       if (parsed.confirmed) confirmed = true;
     } catch {
       // Ignore malformed frame reply.
     }
   }
-  return { fields, blocker, confirmed };
+  return { blocker, confirmed };
+}
+
+async function probeFieldsToResolve(
+  runner: MobileFrameRunner,
+  source: SourceId,
+  planned: ReadonlyArray<{ field: FormField; answer: FieldAnswer }>,
+): Promise<FormField[]> {
+  const rawResults = await runner.runInFrames(
+    PROBE_FIELDS_BODY,
+    JSON.stringify({ source, planned }),
+    RECORDED_SOURCES.has(source),
+  );
+  const fields: FormField[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawResults) {
+    try {
+      const parsed = JSON.parse(raw) as FormField[];
+      for (const field of parsed ?? []) {
+        if (!seen.has(field.key)) {
+          seen.add(field.key);
+          fields.push(field);
+        }
+      }
+    } catch {}
+  }
+  return fields;
 }
 
 export async function runBestEffortMobileAutofill(options: {
@@ -192,23 +222,28 @@ export async function runBestEffortMobileAutofill(options: {
   }
 
   const storedByKey = new Map(context.application.fields.map((entry) => [entry.field.key, entry]));
+  const toPlanned = () => [...storedByKey.values()].map(({ field, answer }) => ({ field, answer }));
 
-  const pageFields = initialProbe.fields.filter((field) => field.source === "page");
+  const pageFieldsByKey = new Map<string, FormField>();
   let pendingAiKeys: string[] = [];
-  if (pageFields.length > 0 && context.application.status !== "submitted") {
-    try {
-      const resolved = await client.resolveBrowserProfile(applicationId, pageFields);
-      for (const entry of resolved.fields) {
-        storedByKey.set(entry.field.key, entry);
-      }
-      pendingAiKeys = resolved.pendingAiKeys;
-    } catch {
-      // Best effort: continue filling already-stored answers if profile resolve fails.
+  if (context.application.status !== "submitted") {
+    const fieldsToResolve = await probeFieldsToResolve(runner, context.source, toPlanned());
+    for (const field of fieldsToResolve) {
+      pageFieldsByKey.set(field.key, field);
+    }
+    if (fieldsToResolve.length > 0) {
+      try {
+        const resolved = await client.resolveBrowserProfile(applicationId, fieldsToResolve);
+        for (const entry of resolved.fields) {
+          storedByKey.set(entry.field.key, entry);
+        }
+        pendingAiKeys = resolved.pendingAiKeys;
+      } catch {}
     }
   }
 
   const runFillPass = async (): Promise<FillReport[]> => {
-    const planned = [...storedByKey.values()].map(({ field, answer }) => ({ field, answer }));
+    const planned = toPlanned();
     const rawResults = await runner.runInFrames(
       FILL_FRAME_BODY,
       JSON.stringify({ source: context.source, planned, resume }),
@@ -229,10 +264,15 @@ export async function runBestEffortMobileAutofill(options: {
   let reports = await runFillPass();
 
   for (let round = 0; round < MAX_DRAFT_ROUNDS; round += 1) {
-    const toDraft = pageFields.filter((field) => {
-      const entry = storedByKey.get(field.key);
-      return pendingAiKeys.includes(field.key) && (!entry || entry.answer.origin === null);
-    });
+    const toDraft: FormField[] = [];
+    for (const key of pendingAiKeys) {
+      const entry = storedByKey.get(key);
+      if (entry && entry.answer.origin !== null) continue;
+      const field = entry?.field ?? pageFieldsByKey.get(key);
+      if (field) {
+        toDraft.push({ ...field, source: "page" });
+      }
+    }
     if (toDraft.length === 0) break;
 
     const partial = summarizeMobileFillReports(reports);

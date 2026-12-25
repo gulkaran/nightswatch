@@ -196,25 +196,36 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
         applicationId,
         fields,
       });
+      const pendingKeys = new Set(resolved.pendingAiKeys);
+      let pendingChanged = false;
+      for (const field of fields) {
+        if (!pendingKeys.has(field.key) && pending.delete(field.key)) {
+          pendingChanged = true;
+        }
+      }
       const preserved = new Map<string, (typeof resolved.fields)[number]["answer"]>();
-      if (resolved.pendingAiKeys.length) {
-        const keys = new Set(resolved.pendingAiKeys);
+      if (pendingKeys.size > 0) {
         const readEnv = { files: {}, timing: DEFAULT_TIMING };
         for (const {
           field,
           page: { widget },
         } of reconciled(document, layoutFor(job), job) ?? []) {
-          if (!keys.has(field.key)) continue;
+          if (!pendingKeys.has(field.key)) continue;
           const existing = adapterFor(widget, field, readEnv).read();
           if (existing !== null && !(existing.kind === "boolean" && !existing.value)) {
             preserved.set(field.key, { status: "ready", value: existing, origin: "user" });
+            if (pending.delete(field.key)) pendingChanged = true;
             continue;
           }
-          pending.set(
-            field.key,
-            widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined,
-          );
+          const value =
+            widget.kind === "text" || widget.kind === "textarea" ? widget.input.value : undefined;
+          if (!pending.has(field.key) || pending.get(field.key) !== value) {
+            pending.set(field.key, value);
+            pendingChanged = true;
+          }
         }
+      }
+      if (pendingChanged) {
         updateOverlays();
       }
       return resolved.fields.map(({ field, answer }) => ({
