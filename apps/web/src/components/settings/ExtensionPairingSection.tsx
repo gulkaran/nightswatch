@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import {
   createExtensionPairingCode,
   fetchPairedExtensions,
@@ -8,7 +9,7 @@ import {
 import { formatRelativeTime } from "@nightswatch/shared";
 import type { ExtensionPairingCode, PairedExtensionsResponse } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Puzzle } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SettingsRow, SettingsSection } from "./SettingsPrimitives";
 
@@ -93,14 +94,7 @@ export function ExtensionPairingSection() {
           <output aria-label="Nightswatch address" className="break-all font-mono text-xs">
             {engineUrl}
           </output>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Copy Nightswatch address"
-            onClick={() => void navigator.clipboard?.writeText(engineUrl)}
-          >
-            <Copy aria-hidden="true" />
-          </Button>
+          <CopyButton value={engineUrl} label="Copy Nightswatch address" />
         </SettingsRow>
       )}
       {shown ? (
@@ -111,14 +105,7 @@ export function ExtensionPairingSection() {
           >
             {shown.code}
           </output>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Copy pairing code"
-            onClick={() => void navigator.clipboard?.writeText(shown.code)}
-          >
-            <Copy aria-hidden="true" />
-          </Button>
+          <CopyButton value={shown.code} label="Copy pairing code" />
           <Button
             size="sm"
             variant="ghost"

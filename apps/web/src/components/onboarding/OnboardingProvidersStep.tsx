@@ -3,6 +3,7 @@ import { PROVIDER_LABELS, ProviderIcon } from "@/components/brand/ProviderIcon";
 import { APP_TILE_SURFACE_CLASS } from "@/components/onboarding/app-tile";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { copyToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import type { ProviderHealth } from "@nightswatch/shared";
 import { Check, Copy, RefreshCw } from "lucide-react";
@@ -18,9 +19,7 @@ function useCopied() {
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
+    if (!(await copyToClipboard(text))) {
       return;
     }
     setCopied(true);
