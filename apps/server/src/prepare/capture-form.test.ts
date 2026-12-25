@@ -311,7 +311,7 @@ describe("captureFormSchema", () => {
               {
                 label: "Have you ever been employed by Axon?",
                 description:
-                  '<p>(<em>Note: Contractors &amp; interns count.&nbsp;</em>)</p><div id="extra"></div>',
+                  '<p>(<em>Note: Contractors &amp; interns count.)&nbsp;</em></p><div id="extra"></div>',
                 required: true,
                 fields: [
                   {

@@ -645,7 +645,6 @@ it("clears pending and fills a Greenhouse combobox in pass 1 once probing resolv
 
   expect(result.pending).toBe(0);
   expect(resolveCalls.flat().filter((f) => f.key === "hispanic_ethnicity")).toEqual([
-    expect.objectContaining({ key: "hispanic_ethnicity", options: { mode: "search" } }),
     expect.objectContaining({
       key: "hispanic_ethnicity",
       options: {
@@ -666,6 +665,78 @@ it("clears pending and fills a Greenhouse combobox in pass 1 once probing resolv
   });
   expect(values.querySelector(".select__single-value")?.textContent).toBe("No");
   expect(combo.getAttribute("aria-expanded")).toBe("false");
+  expect(requests).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "frame.draft" }));
+  expect(document.querySelector("nightswatch-field-overlays")).toBeNull();
+});
+
+it("clears pending on a generic combobox when second-pass probing resolves it from profile", async () => {
+  document.body.innerHTML = `<form>
+    <input type="email" name="email" aria-label="Email">
+    <input name="first_name" aria-label="First name">
+    <input id="hispanic_ethnicity" name="hispanic_ethnicity" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Are you Hispanic/Latino?" type="text" value="">
+    <div id="hisp-menu" role="listbox" hidden>
+      <div role="option">Yes</div>
+      <div role="option">No</div>
+      <div role="option">Decline To Self Identify</div>
+    </div>
+  </form>`;
+
+  const combo = input("hispanic_ethnicity");
+  const menu = input("hisp-menu");
+  combo.addEventListener("mousedown", () => {
+    menu.hidden = false;
+    combo.setAttribute("aria-expanded", "true");
+    combo.setAttribute("aria-controls", "hisp-menu");
+  });
+  combo.addEventListener("blur", () => {
+    menu.hidden = true;
+    combo.setAttribute("aria-expanded", "false");
+    combo.removeAttribute("aria-controls");
+  });
+  menu.addEventListener("click", (event) => {
+    combo.value = (event.target as HTMLElement).textContent ?? "";
+    menu.hidden = true;
+    combo.setAttribute("aria-expanded", "false");
+    combo.removeAttribute("aria-controls");
+  });
+
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") {
+      const pendingAiKeys: string[] = [];
+      const fields = event.fields.map((field) => {
+        if (field.key === "hispanic_ethnicity") {
+          if (field.kind === "single_choice" && field.options.mode === "static") {
+            return {
+              field,
+              answer: {
+                status: "ready" as const,
+                origin: "profile" as const,
+                value: { kind: "choice" as const, optionIds: ["No"] },
+              },
+            };
+          }
+          pendingAiKeys.push(field.key);
+        }
+        return { field, answer: UNRESOLVED_ANSWER };
+      });
+      return { fields, pendingAiKeys };
+    }
+  });
+
+  const result = await send({
+    kind: "frame.fill",
+    job: { ...job, source: "oracle", fields: [] },
+    files: {},
+  });
+
+  expect(result.pending).toBe(0);
+  expect(combo.value).toBe("No");
+  expect(
+    result.report?.fields.find((entry) => entry.field.key === "hispanic_ethnicity"),
+  ).toMatchObject({
+    status: "verified",
+    observed: { kind: "choice", optionIds: ["No"] },
+  });
   expect(requests).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "frame.draft" }));
   expect(document.querySelector("nightswatch-field-overlays")).toBeNull();
 });

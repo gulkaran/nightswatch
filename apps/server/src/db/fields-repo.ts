@@ -54,6 +54,27 @@ function answerStillFits(field: FormField, answer: FieldAnswer): boolean {
   return describeAnswerMismatch(field, answer.value) === null;
 }
 
+function mergePageField(existing: FormField, incoming: FormField): FormField {
+  const helpText = incoming.helpText ?? existing.helpText;
+  const base = {
+    label: existing.source === "api" ? existing.label : incoming.label,
+    source: existing.source === "api" ? ("api" as const) : incoming.source,
+    required: existing.required || incoming.required,
+    ...(helpText === undefined ? {} : { helpText }),
+  };
+  if (
+    (incoming.kind === "single_choice" || incoming.kind === "multi_choice") &&
+    existing.kind === incoming.kind
+  ) {
+    const options =
+      existing.options.mode === "static" && incoming.options.mode === "search"
+        ? existing.options
+        : incoming.options;
+    return { ...incoming, ...base, options };
+  }
+  return { ...incoming, ...base };
+}
+
 export function listApplicationFields(db: AppDatabase, applicationId: string): ApplicationField[] {
   return db
     .select()
@@ -112,22 +133,26 @@ export function upsertFormFields(
     let nextAppended = maxPosition + 1;
 
     fields.forEach((field, index) => {
+      const current = existing.get(field.key);
+      const merged =
+        !options.replace && current && field.source === "page" && current.field.kind === field.kind
+          ? mergePageField(current.field, field)
+          : field;
       const schemaColumns = {
-        label: field.label,
-        helpText: field.helpText ?? null,
-        kind: field.kind,
-        required: field.required,
-        optionsJson: field.options === null ? null : JSON.stringify(field.options),
-        schemaSource: field.source,
+        label: merged.label,
+        helpText: merged.helpText ?? null,
+        kind: merged.kind,
+        required: merged.required,
+        optionsJson: merged.options === null ? null : JSON.stringify(merged.options),
+        schemaSource: merged.source,
         updatedAt: options.now,
       };
-      const current = existing.get(field.key);
       if (current) {
         tx.update(applicationFields)
           .set({
             ...schemaColumns,
             ...(options.replace ? { position: index } : {}),
-            ...(answerStillFits(field, current.answer) ? {} : answerColumns(UNRESOLVED_ANSWER)),
+            ...(answerStillFits(merged, current.answer) ? {} : answerColumns(UNRESOLVED_ANSWER)),
           })
           .where(
             and(

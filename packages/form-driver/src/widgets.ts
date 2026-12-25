@@ -581,6 +581,9 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
     if (isOpen(input)) {
       await clearQuery(actuator);
       await actuator.press(input, "Escape");
+      if (isOpen(input)) {
+        input.blur();
+      }
     }
   };
   const commit = async (option: HTMLElement, value: AnswerValue, actuator: Actuator) => {
@@ -808,6 +811,9 @@ export async function listOptions(
   } finally {
     if (isOpen(button)) {
       await actuator.press(button, "Escape");
+      if (isOpen(button)) {
+        button.blur();
+      }
       await waitUntil(() => !isOpen(button) && optionsOf(button).length === 0, probe);
     }
     unwatchPopup(button);

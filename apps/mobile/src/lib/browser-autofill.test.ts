@@ -90,14 +90,11 @@ describe("mobile best-effort browser autofill", () => {
     let fillCalls = 0;
     const runner: MobileFrameRunner = {
       runInFrames: vi.fn(async (body) => {
-        if (body.includes("d.extract")) {
-          return [
-            JSON.stringify({
-              fields: [emailField, essayField, resumeField],
-              blocker: null,
-              confirmed: false,
-            }),
-          ];
+        if (body.includes("d.probePageFields")) {
+          return [JSON.stringify([emailField, essayField, resumeField])];
+        }
+        if (body.includes("d.isConfirmed")) {
+          return [JSON.stringify({ blocker: null, confirmed: false })];
         }
         fillCalls += 1;
         const report: FillReport = {

@@ -8,6 +8,7 @@ import {
 } from "@nightswatch/shared";
 import { z } from "zod";
 import { type AtsFetchOptions, fetchAtsJson } from "../ats/client.js";
+import { htmlToPlainText } from "../ats/html.js";
 
 /** A posting addressed the way its ATS API addresses it. */
 export interface CapturablePosting {
@@ -33,9 +34,16 @@ function cleanLabel(label: string): string {
   return label.trim();
 }
 
+function cleanHelpText(description: string | null | undefined): string | undefined {
+  if (!description) return undefined;
+  const text = htmlToPlainText(description).trim().slice(0, 2000).trim();
+  return text.length > 0 ? text : undefined;
+}
+
 function choiceField(input: {
   key: string;
   label: string;
+  helpText?: string;
   kind: "single_choice" | "multi_choice";
   required: boolean;
   source: SchemaSource;
@@ -44,6 +52,7 @@ function choiceField(input: {
   return {
     key: input.key,
     label: input.label,
+    ...(input.helpText ? { helpText: input.helpText } : {}),
     kind: input.kind,
     required: input.required,
     source: input.source,
@@ -54,17 +63,24 @@ function choiceField(input: {
 function plainField(input: {
   key: string;
   label: string;
+  helpText?: string;
   kind: Exclude<FormFieldKind, "single_choice" | "multi_choice">;
   required: boolean;
   source: SchemaSource;
 }): FormField {
-  return { ...input, options: null };
+  const { helpText, ...rest } = input;
+  return {
+    ...rest,
+    ...(helpText ? { helpText } : {}),
+    options: null,
+  };
 }
 
 /** A choice field, or a text field when the platform listed no options for it. */
 function choiceOrText(input: {
   key: string;
   label: string;
+  helpText?: string;
   kind: "single_choice" | "multi_choice";
   required: boolean;
   source: SchemaSource;
@@ -88,6 +104,7 @@ const GreenhouseFieldSchema = z.object({
 
 const GreenhouseQuestionSchema = z.object({
   label: z.string(),
+  description: z.string().nullish(),
   required: z.boolean().nullish().transform(Boolean),
   fields: z.array(GreenhouseFieldSchema),
 });
@@ -154,6 +171,7 @@ function greenhouseQuestionFields(questions: readonly GreenhouseQuestion[]): For
   const fields: FormField[] = [];
   for (const question of questions) {
     const label = cleanLabel(question.label);
+    const helpText = cleanHelpText(question.description);
     // "Resume/CV" offers an upload and a paste-the-text box; either one answers it.
     const hasUpload = question.fields.some((field) => field.type === "input_file");
     for (const field of question.fields) {
@@ -167,6 +185,7 @@ function greenhouseQuestionFields(questions: readonly GreenhouseQuestion[]): For
           choiceOrText({
             key: field.name,
             label,
+            helpText,
             kind,
             required,
             source: "api",
@@ -174,7 +193,9 @@ function greenhouseQuestionFields(questions: readonly GreenhouseQuestion[]): For
           }),
         );
       } else {
-        fields.push(plainField({ key: field.name, label, kind, required, source: "api" }));
+        fields.push(
+          plainField({ key: field.name, label, helpText, kind, required, source: "api" }),
+        );
       }
     }
   }

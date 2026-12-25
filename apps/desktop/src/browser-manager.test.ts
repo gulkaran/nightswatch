@@ -1,10 +1,11 @@
-import type { FillReport, FormField } from "@nightswatch/shared";
+import type { ApplicationField, FillReport, FormField } from "@nightswatch/shared";
 import { describe, expect, it } from "vitest";
 import {
   chromeUserAgent,
   clampBounds,
   isEligibleFrameUrl,
   normalizeNavigationUrl,
+  selectFieldsToDraft,
   summarizeReports,
 } from "./browser-manager";
 
@@ -106,5 +107,72 @@ describe("browser-manager pure helpers", () => {
       totalCount: 3,
       missingRequiredCount: 1,
     });
+  });
+
+  it("selects fields to draft using upgraded static schemas from storedByKey as page fields", () => {
+    const rawSearchField: FormField = {
+      key: "question_35781728003",
+      label: "Preferred office?",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const staticApiField: FormField = {
+      ...rawSearchField,
+      source: "api",
+      options: {
+        mode: "static",
+        options: [
+          { id: "1", label: "Scottsdale" },
+          { id: "2", label: "Seattle" },
+        ],
+      },
+    };
+    const alreadyAnswered: FormField = {
+      key: "question_35781725003",
+      label: "Authorized to work?",
+      kind: "single_choice",
+      required: true,
+      source: "api",
+      options: {
+        mode: "static",
+        options: [
+          { id: "1", label: "Yes" },
+          { id: "0", label: "No" },
+        ],
+      },
+    };
+    const storedByKey = new Map<string, ApplicationField>([
+      [
+        staticApiField.key,
+        {
+          applicationId: "app-1",
+          field: staticApiField,
+          answer: { status: "unresolved", origin: null, value: null },
+          submittedValue: null,
+          updatedAt: "2026-04-15T18:00:00.000Z",
+        },
+      ],
+      [
+        alreadyAnswered.key,
+        {
+          applicationId: "app-1",
+          field: alreadyAnswered,
+          answer: {
+            status: "ready",
+            origin: "profile",
+            value: { kind: "choice", optionIds: ["1"] },
+          },
+          submittedValue: null,
+          updatedAt: "2026-04-15T18:00:00.000Z",
+        },
+      ],
+    ]);
+    const fallbackByKey = new Map<string, FormField>([[rawSearchField.key, rawSearchField]]);
+
+    expect(
+      selectFieldsToDraft([staticApiField.key, alreadyAnswered.key], storedByKey, fallbackByKey),
+    ).toEqual([{ ...staticApiField, source: "page" }]);
   });
 });
