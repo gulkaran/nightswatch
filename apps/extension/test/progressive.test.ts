@@ -548,3 +548,124 @@ it("overwrites truncated Workday roleDescription text with a deterministic profi
   expect(requests).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "frame.draft" }));
   expect(document.querySelector("nightswatch-field-overlays")).toBeNull();
 });
+
+it("clears pending and fills a Greenhouse combobox in pass 1 once probing resolves it from profile", async () => {
+  document.body.innerHTML = `<form id="application-form">
+    <div class="field"><label for="first_name">First Name*</label><input id="first_name" name="first_name"></div>
+    <div class="select">
+      <div class="select__container">
+        <label id="hispanic_ethnicity-label" for="hispanic_ethnicity">Are you Hispanic/Latino?</label>
+        <div class="select-shell">
+          <div class="select__control">
+            <div class="select__value-container">
+              <div class="select__placeholder">Select...</div>
+              <div class="select__input-container">
+                <input id="hispanic_ethnicity" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-labelledby="hispanic_ethnicity-label" type="text" value="">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </form>`;
+
+  const combo = input("hispanic_ethnicity");
+  const shell = combo.closest(".select-shell") as HTMLElement;
+  const values = combo.closest(".select__value-container") as HTMLElement;
+  let menu: HTMLElement | null = null;
+  const close = () => {
+    menu?.remove();
+    menu = null;
+    combo.setAttribute("aria-expanded", "false");
+    combo.removeAttribute("aria-controls");
+  };
+  const open = () => {
+    if (menu) return;
+    menu = document.createElement("div");
+    menu.className = "select__menu";
+    const list = document.createElement("div");
+    list.setAttribute("role", "listbox");
+    list.id = "react-select-hispanic-listbox";
+    for (const label of ["Yes", "No", "Decline To Self Identify"]) {
+      const opt = document.createElement("div");
+      opt.setAttribute("role", "option");
+      opt.textContent = label;
+      opt.addEventListener("click", () => {
+        values.querySelector(".select__placeholder")?.remove();
+        values.querySelector(".select__single-value")?.remove();
+        const shown = document.createElement("div");
+        shown.className = "select__single-value";
+        shown.textContent = label;
+        values.prepend(shown);
+        close();
+      });
+      list.append(opt);
+    }
+    menu.append(list);
+    shell.append(menu);
+    combo.setAttribute("aria-expanded", "true");
+    combo.setAttribute("aria-controls", list.id);
+  };
+  combo.addEventListener("mousedown", open);
+  combo.addEventListener("blur", close);
+
+  const resolveCalls: FormField[][] = [];
+  requests.mockImplementation((event: FrameEvent) => {
+    if (event.kind === "frame.resolve_profile") {
+      resolveCalls.push(event.fields);
+      const pendingAiKeys: string[] = [];
+      const fields = event.fields.map((field) => {
+        if (field.key === "first_name") {
+          return { field, answer: answer("Ada", "profile") };
+        }
+        if (field.key === "hispanic_ethnicity") {
+          if (field.kind === "single_choice" && field.options.mode === "static") {
+            return {
+              field,
+              answer: {
+                status: "ready" as const,
+                origin: "profile" as const,
+                value: { kind: "choice" as const, optionIds: ["No"] },
+              },
+            };
+          }
+          pendingAiKeys.push(field.key);
+        }
+        return { field, answer: UNRESOLVED_ANSWER };
+      });
+      return { fields, pendingAiKeys };
+    }
+  });
+
+  const result = await send({
+    kind: "frame.fill",
+    job: { ...job, source: "greenhouse", fields: [] },
+    files: {},
+  });
+
+  expect(result.pending).toBe(0);
+  expect(resolveCalls.flat().filter((f) => f.key === "hispanic_ethnicity")).toEqual([
+    expect.objectContaining({ key: "hispanic_ethnicity", options: { mode: "search" } }),
+    expect.objectContaining({
+      key: "hispanic_ethnicity",
+      options: {
+        mode: "static",
+        options: [
+          { id: "Yes", label: "Yes" },
+          { id: "No", label: "No" },
+          { id: "Decline To Self Identify", label: "Decline To Self Identify" },
+        ],
+      },
+    }),
+  ]);
+  expect(
+    result.report?.fields.find((entry) => entry.field.key === "hispanic_ethnicity"),
+  ).toMatchObject({
+    status: "verified",
+    observed: { kind: "choice", optionIds: ["No"] },
+  });
+  expect(values.querySelector(".select__single-value")?.textContent).toBe("No");
+  expect(combo.getAttribute("aria-expanded")).toBe("false");
+  expect(requests).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "frame.draft" }));
+  expect(document.querySelector("nightswatch-field-overlays")).toBeNull();
+});

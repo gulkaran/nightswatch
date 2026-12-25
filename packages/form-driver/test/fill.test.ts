@@ -19,6 +19,7 @@ import {
   fill,
   isConfirmed,
   layoutForSource,
+  probePageFields,
 } from "../src/index.js";
 import {
   FAST,
@@ -575,6 +576,174 @@ describe("fill on a search typeahead", () => {
       status: "unresolved",
       detail: "Prepare never saw this field",
     });
+  });
+
+  it("probes closed Greenhouse comboboxes closing via blur while skipping explicit API typeaheads", async () => {
+    const dom = loadPage("greenhouse");
+    const doc = dom.window.document;
+    const template = query(dom, "#question_39233361002").closest(".select");
+    const clone = template?.cloneNode(true) as HTMLElement;
+    const cloneLabel = clone.querySelector("label") as HTMLLabelElement;
+    const cloneInput = clone.querySelector("input[role='combobox']") as HTMLInputElement;
+    cloneLabel.id = "hispanic_ethnicity-label";
+    cloneLabel.htmlFor = "hispanic_ethnicity";
+    cloneLabel.textContent = "Are you Hispanic/Latino?";
+    cloneInput.id = "hispanic_ethnicity";
+    cloneInput.setAttribute("aria-labelledby", "hispanic_ethnicity-label");
+    cloneInput.setAttribute("aria-required", "false");
+    cloneInput.setAttribute("aria-expanded", "false");
+    template?.after(clone);
+
+    const hispanicOptions: SelectOption[] = [
+      { label: "Yes" },
+      { label: "No" },
+      { label: "Decline To Self Identify" },
+    ];
+    emulateReactSelect(doc, "hispanic_ethnicity", {
+      load: (q) => filtered(hispanicOptions, q),
+      closeOn: "blur",
+    });
+
+    let schoolProbed = 0;
+    emulateReactSelect(doc, "school--0", {
+      load: (q) => {
+        schoolProbed += 1;
+        return filtered(SCHOOLS, q).slice(0, 10);
+      },
+    });
+    let locationProbed = 0;
+    emulateReactSelect(doc, "candidate-location", {
+      load: () => {
+        locationProbed += 1;
+        return [{ label: "Seattle, Washington, United States" }];
+      },
+    });
+
+    const draftedBatches: FormField[][] = [];
+    const report = await run(dom, "greenhouse", {
+      draftUnresolved: true,
+      fields: plan(storedSchema("greenhouse"), {}),
+      draft: async (gaps) => {
+        draftedBatches.push(gaps);
+        return gaps.flatMap((gap) => {
+          if (
+            gap.key === "hispanic_ethnicity" &&
+            gap.kind === "single_choice" &&
+            gap.options.mode === "static"
+          ) {
+            return [
+              {
+                key: gap.key,
+                answer: {
+                  status: "ready" as const,
+                  origin: "profile" as const,
+                  value: { kind: "choice" as const, optionIds: ["No"] },
+                },
+              },
+            ];
+          }
+          return [];
+        });
+      },
+    });
+
+    const hispanicStatic = draftedBatches
+      .flat()
+      .find(
+        (field) =>
+          field.key === "hispanic_ethnicity" &&
+          field.kind === "single_choice" &&
+          field.options.mode === "static",
+      );
+    expect(hispanicStatic).toMatchObject({
+      key: "hispanic_ethnicity",
+      options: {
+        mode: "static",
+        options: [
+          { id: "Yes", label: "Yes" },
+          { id: "No", label: "No" },
+          { id: "Decline To Self Identify", label: "Decline To Self Identify" },
+        ],
+      },
+    });
+    expect(query<HTMLInputElement>(dom, "#hispanic_ethnicity").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    expect(reported(report, "hispanic_ethnicity")).toMatchObject({
+      status: "verified",
+      observed: { kind: "choice", optionIds: ["No"] },
+    });
+    expect(schoolProbed).toBe(0);
+    expect(locationProbed).toBe(0);
+    for (const key of [SCHOOL, "candidate-location"]) {
+      const seen = draftedBatches.flat().filter((field) => field.key === key);
+      expect(seen.every((field) => field.options?.mode === "search")).toBe(true);
+    }
+  });
+});
+
+describe("probePageFields", () => {
+  it("keeps ready API static fields untouched and probes closed page-only comboboxes", async () => {
+    const dom = loadPage("greenhouse");
+    const doc = dom.window.document;
+    const template = query(dom, "#question_39233361002").closest(".select");
+    const clone = template?.cloneNode(true) as HTMLElement;
+    const cloneLabel = clone.querySelector("label") as HTMLLabelElement;
+    const cloneInput = clone.querySelector("input[role='combobox']") as HTMLInputElement;
+    cloneLabel.id = "hispanic_ethnicity-label";
+    cloneLabel.htmlFor = "hispanic_ethnicity";
+    cloneLabel.textContent = "Are you Hispanic/Latino?";
+    cloneInput.id = "hispanic_ethnicity";
+    cloneInput.setAttribute("aria-labelledby", "hispanic_ethnicity-label");
+    cloneInput.setAttribute("aria-required", "false");
+    cloneInput.setAttribute("aria-expanded", "false");
+    template?.after(clone);
+
+    emulateReactSelect(doc, "hispanic_ethnicity", {
+      load: (q) =>
+        filtered([{ label: "Yes" }, { label: "No" }, { label: "Decline To Self Identify" }], q),
+      closeOn: "blur",
+    });
+
+    let schoolOpened = 0;
+    emulateReactSelect(doc, "school--0", {
+      load: () => {
+        schoolOpened += 1;
+        return [{ label: "McMaster University" }];
+      },
+    });
+
+    const fields = plan(storedSchema("greenhouse"), {
+      question_39233361002: { kind: "choice", optionIds: ["1"] },
+      question_39233362002: { kind: "choice", optionIds: ["0"] },
+    });
+
+    const probed = await probePageFields({
+      doc,
+      layout: layout("greenhouse"),
+      fields,
+      actuator: domActuator(),
+      timing: FAST,
+    });
+
+    expect(probed.find((field) => field.key === "question_39233361002")).toBeUndefined();
+    expect(probed.find((field) => field.key === "question_39233362002")).toBeUndefined();
+    expect(probed.find((field) => field.key === "hispanic_ethnicity")).toMatchObject({
+      key: "hispanic_ethnicity",
+      source: "page",
+      kind: "single_choice",
+      options: {
+        mode: "static",
+        options: [
+          { id: "Yes", label: "Yes" },
+          { id: "No", label: "No" },
+          { id: "Decline To Self Identify", label: "Decline To Self Identify" },
+        ],
+      },
+    });
+    expect(cloneInput.getAttribute("aria-expanded")).toBe("false");
+    expect(schoolOpened).toBe(0);
+    expect(probed.find((field) => field.key === SCHOOL)?.options).toEqual({ mode: "search" });
   });
 });
 

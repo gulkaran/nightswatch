@@ -299,4 +299,60 @@ describe("captureFormSchema", () => {
       "workable",
     ]);
   });
+
+  it("captures Greenhouse question HTML descriptions as plain-text helpText and omits blank ones", async () => {
+    const longDescription = `<p>${"a".repeat(2500)}</p>`;
+    const captured = await captureFormSchema(
+      { source: "greenhouse", boardToken: "axon", externalId: "8242783003" },
+      {
+        fetchImpl: routeFetch({
+          "https://boards-api.greenhouse.io/v1/boards/axon/jobs/8242783003?questions=true": {
+            questions: [
+              {
+                label: "Have you ever been employed by Axon?",
+                description:
+                  '<p>(<em>Note: Contractors &amp; interns count.&nbsp;</em>)</p><div id="extra"></div>',
+                required: true,
+                fields: [
+                  {
+                    name: "question_35781727003",
+                    type: "multi_value_single_select",
+                    values: [
+                      { label: "Yes", value: 1 },
+                      { label: "No", value: 0 },
+                    ],
+                  },
+                ],
+              },
+              {
+                label: "Why Axon?",
+                description: "   <div>  </div> ",
+                required: false,
+                fields: [{ name: "question_blank_desc", type: "textarea", values: [] }],
+              },
+              {
+                label: "Additional details",
+                description: longDescription,
+                required: false,
+                fields: [{ name: "question_long_desc", type: "input_text", values: [] }],
+              },
+            ],
+            compliance: [],
+            location_questions: [],
+          },
+        }),
+      },
+    );
+
+    for (const field of captured.fields) {
+      expect(FormFieldSchema.parse(field)).toEqual(field);
+    }
+    expect(byKey(captured.fields, "question_35781727003").helpText).toBe(
+      "(Note: Contractors & interns count.)",
+    );
+    const blankField = byKey(captured.fields, "question_blank_desc");
+    expect("helpText" in blankField).toBe(false);
+    const longField = byKey(captured.fields, "question_long_desc");
+    expect(longField.helpText).toHaveLength(2000);
+  });
 });

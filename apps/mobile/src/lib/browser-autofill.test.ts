@@ -184,4 +184,158 @@ describe("mobile best-effort browser autofill", () => {
       hasUnverifiedFile: false,
     });
   });
+
+  it("uses probePageFields instead of raw extract and sends upgraded static options to draft", async () => {
+    const apiAuthField: FormField = {
+      key: "question_35781725003",
+      label: "Are you legally authorized to work in the United States?",
+      kind: "single_choice",
+      required: true,
+      source: "api",
+      options: {
+        mode: "static",
+        options: [
+          { id: "1", label: "Yes" },
+          { id: "0", label: "No" },
+        ],
+      },
+    };
+    const downgradedApiSearchField: FormField = {
+      ...apiAuthField,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const rawDropdownField: FormField = {
+      key: "question_custom_dropdown",
+      label: "Preferred work location?",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const upgradedDropdownField: FormField = {
+      ...rawDropdownField,
+      options: {
+        mode: "static",
+        options: [
+          { id: "Scottsdale", label: "Scottsdale" },
+          { id: "Seattle", label: "Seattle" },
+        ],
+      },
+    };
+
+    const context: BrowserApplicationContext = {
+      application: {
+        id: "app-gh",
+        status: "needs_input",
+        needsInputReason: "review_before_submit",
+        submittedAt: null,
+        fields: [
+          {
+            applicationId: "app-gh",
+            field: apiAuthField,
+            answer: {
+              status: "ready",
+              origin: "profile",
+              value: { kind: "choice", optionIds: ["1"] },
+            },
+            submittedValue: null,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        resumePath: null,
+      },
+      postingUrl: "https://job-boards.greenhouse.io/axon/jobs/8242783003",
+      source: "greenhouse",
+      company: "Axon",
+      title: "Software Engineer",
+      profile: null,
+      resumeFileName: null,
+      resumeUrl: null,
+    };
+
+    const client = {
+      serverUrl: "http://127.0.0.1:3000",
+      getBrowserContext: vi.fn().mockResolvedValue(context),
+      fetchResumeBase64: vi.fn().mockResolvedValue(null),
+      resolveBrowserProfile: vi.fn().mockResolvedValue({
+        fields: [
+          {
+            applicationId: "app-gh",
+            field: upgradedDropdownField,
+            answer: { status: "unresolved", origin: null, value: null },
+            submittedValue: null,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        pendingAiKeys: [upgradedDropdownField.key],
+      }),
+      draftBrowserFields: vi.fn().mockResolvedValue({
+        fields: [
+          {
+            applicationId: "app-gh",
+            field: upgradedDropdownField,
+            answer: {
+              status: "ready",
+              origin: "ai",
+              value: { kind: "choice", optionIds: ["Seattle"] },
+            },
+            submittedValue: null,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    } as unknown as MobileApiClient;
+
+    let probePageFieldsCalls = 0;
+    const runner: MobileFrameRunner = {
+      runInFrames: vi.fn(async (body, argsJson) => {
+        if (body.includes("d.probePageFields")) {
+          probePageFieldsCalls += 1;
+          const args = JSON.parse(argsJson) as {
+            planned: Array<{ field: FormField }>;
+          };
+          expect(args.planned.some((entry) => entry.field.key === apiAuthField.key)).toBe(true);
+          return [JSON.stringify([rawDropdownField])];
+        }
+        if (body.includes("d.extract")) {
+          return [
+            JSON.stringify({
+              fields: [downgradedApiSearchField, rawDropdownField],
+              blocker: null,
+              confirmed: false,
+            }),
+          ];
+        }
+        if (body.includes("d.isConfirmed")) {
+          return [JSON.stringify({ blocker: null, confirmed: false })];
+        }
+        const report: FillReport = {
+          frameUrl: context.postingUrl,
+          passes: 1,
+          stable: true,
+          fields: [
+            {
+              field: apiAuthField,
+              status: "verified",
+              expected: { kind: "choice", optionIds: ["1"] },
+              observed: { kind: "choice", optionIds: ["1"] },
+              detail: null,
+            },
+          ],
+        };
+        return [JSON.stringify(report)];
+      }),
+    };
+
+    await runBestEffortMobileAutofill({
+      client,
+      runner,
+      applicationId: "app-gh",
+    });
+
+    expect(probePageFieldsCalls).toBe(1);
+    expect(client.resolveBrowserProfile).toHaveBeenCalledWith("app-gh", [rawDropdownField]);
+    expect(client.draftBrowserFields).toHaveBeenCalledWith("app-gh", [upgradedDropdownField]);
+  });
 });
