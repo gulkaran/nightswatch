@@ -3,6 +3,7 @@
 // It relays what frames announce (a form that changed, a gap to draft, a submit) and is the only
 // writer of the session's fill reports. It holds nothing that must survive its own restart.
 import { BOARD_LAYOUTS } from "@nightswatch/form-driver";
+import { parsePrepProblemUrl } from "@nightswatch/shared";
 import { loadConnection, pairedConnection } from "./lib/connection.js";
 import { saveToDisk, setFilesWithDebugger } from "./lib/debugger-attach.js";
 import {
@@ -26,6 +27,8 @@ import {
   type FrameResponses,
   type PanelRequest,
   type PanelResponses,
+  type PendingPrepCapture,
+  type PrepCaptureDraft,
   type Reply,
   type TabForms,
   type WireFiles,
@@ -64,8 +67,69 @@ function queueFor(tabId: number): TabQueue {
   return queue;
 }
 
+function prepKey(tabId: number): string {
+  return `prep:${tabId}`;
+}
+
+async function storedPrepCapture(tabId: number): Promise<PendingPrepCapture | null> {
+  const key = prepKey(tabId);
+  const data = await chrome.storage.session.get(key);
+  const value = data[key];
+  return value && typeof value === "object" ? (value as PendingPrepCapture) : null;
+}
+
+async function handlePrepAccepted(tabId: number, draft: PrepCaptureDraft): Promise<null> {
+  const pending: PendingPrepCapture = {
+    draft,
+    capturedAt: Date.now(),
+    trigger: "accepted",
+  };
+  await chrome.storage.session.set({ [prepKey(tabId)]: pending });
+  await chrome.tabs.sendMessage(tabId, { kind: "panel.show" }, { frameId: 0 }).catch(() => {});
+  const event: WorkerEvent = { kind: "tab.prep_ready", tabId, pending };
+  chrome.runtime.sendMessage(event).catch(() => {});
+  return null;
+}
+
+async function getPendingPrepCapture(tabId: number): Promise<PendingPrepCapture | null> {
+  const stored = await storedPrepCapture(tabId);
+  if (stored) {
+    return stored;
+  }
+  let tabUrl = "";
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    tabUrl = tab.url ?? "";
+  } catch {
+    return null;
+  }
+  if (!parsePrepProblemUrl(tabUrl)) {
+    return null;
+  }
+  const draft = await askFrame(tabId, 0, { kind: "frame.prep_read" });
+  if (!draft) {
+    return null;
+  }
+  return {
+    draft,
+    capturedAt: Date.now(),
+    trigger: "manual",
+  };
+}
+
+async function clearStalePrepCapture(tabId: number, url: string): Promise<void> {
+  const stored = await storedPrepCapture(tabId);
+  if (!stored) return;
+  const parsed = parsePrepProblemUrl(url);
+  if (parsed && parsed.source === stored.draft.source && parsed.slug === stored.draft.slug) {
+    return;
+  }
+  await chrome.storage.session.remove(prepKey(tabId));
+}
+
 chrome.tabs.onRemoved.addListener((tabId) => {
   void chrome.storage.session.remove(`tab:${tabId}`);
+  void chrome.storage.session.remove(prepKey(tabId));
   void chrome.alarms.clear(`submit:${tabId}`);
   clearTimeout(changeTimers.get(tabId));
   changeTimers.delete(tabId);
@@ -221,6 +285,16 @@ async function handlePanel(request: PanelRequest): Promise<PanelResponses[PanelR
       return queueFor(request.tabId).read(() => readTab(request.tabId, request.job));
     case "tab.fill":
       return queueFor(request.tabId).run(() => fillTab(request.tabId, request.job, request.files));
+    case "tab.prep_pending":
+      return getPendingPrepCapture(request.tabId);
+    case "tab.prep_clear":
+      await chrome.storage.session.remove(prepKey(request.tabId));
+      return null;
+    case "tab.panel_close":
+      await chrome.tabs
+        .sendMessage(request.tabId, { kind: "panel.hide" }, { frameId: 0 })
+        .catch(() => {});
+      return null;
     default: {
       const _exhaustive: never = request;
       return _exhaustive;
@@ -463,6 +537,9 @@ function navigation({
   url,
   transitionType,
 }: { tabId: number; frameId: number; url: string; transitionType?: string }) {
+  if (frameId === 0) {
+    void clearStalePrepCapture(tabId, url).catch(() => {});
+  }
   const leftTab =
     frameId === 0 &&
     ["typed", "auto_bookmark", "generated", "keyword", "keyword_generated"].includes(
@@ -525,6 +602,8 @@ chrome.runtime.onMessage.addListener(
       case "frame.field_chat":
       case "frame.draft":
         return respond(handleField(tabId, event), sendResponse);
+      case "frame.prep_accepted":
+        return respond(handlePrepAccepted(tabId, event.draft), sendResponse);
       case "frame.revised":
       case "frame.step":
         // For the panel, which shows the walk's progress.

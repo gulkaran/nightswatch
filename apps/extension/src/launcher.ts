@@ -79,6 +79,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     respond(true);
     return;
   }
+  if (message.kind === "panel.hide") {
+    hide();
+    respond(true);
+    return;
+  }
   if (!panel || message.key !== key) return;
   respond(true);
   if (message.kind === "panel.close") hide();
