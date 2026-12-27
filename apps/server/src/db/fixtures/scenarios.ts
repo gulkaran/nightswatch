@@ -25,6 +25,7 @@ import {
   type KnowledgeDoc,
   KnowledgeDocSchema,
   NeedsInputReasonSchema,
+  PREP_ROOT_PAGE_IDS,
   type ResumeChatTurn,
   ResumeChatTurnSchema,
   type ResumeDocument,
@@ -40,12 +41,18 @@ import {
   TraceStepSchema,
   UNRESOLVED_ANSWER,
   YesNoUnknownSchema,
+  appendChildPageNode,
   applyResumeOps,
+  buildDsaProblemDoc,
+  buildSystemDesignStarterDoc,
   carryResumeDiffReasons,
+  createEmptyPrepDoc,
   diffResumeDocuments,
+  extractPlainTextFromPrepDoc,
   preparedNeedsInputReason,
   scoreToLetterGrade,
 } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { BOARD_INSERT_BATCH_SIZE, boardIdFor } from "../../boards/repo.js";
 import { CURATED_STARTER_BOARDS, getStarterBoards } from "../../boards/starter.js";
@@ -59,6 +66,7 @@ import {
   scoreTailoredResume,
 } from "../../evals/index.js";
 import { postingExperience } from "../../pipeline/experience.js";
+import { ensurePrepRootPages } from "../../prep/repo.js";
 import { renderResumeTex } from "../../resume/renderer.js";
 import { updateAppSettings } from "../../settings/index.js";
 import { tagPendingPostings } from "../../skills/match.js";
@@ -90,6 +98,9 @@ import {
   notifications,
   onboardingAgentRuns,
   onboardingResumeSources,
+  prepDiagrams,
+  prepDsaMeta,
+  prepPages,
   prepareJobs,
   resumeChatTurns,
   runtimeState,
@@ -3058,6 +3069,338 @@ function seedEvalBenchmarks(db: AppDatabase, scenario: "manual-review" | "ready-
     .run();
 }
 
+function buildSeedUrlShortenerSceneJson(): string {
+  const baseBox = (
+    id: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    backgroundColor: string,
+    strokeColor: string,
+    textId: string,
+    seed: number,
+  ) => ({
+    id,
+    type: "rectangle",
+    x,
+    y,
+    width,
+    height,
+    angle: 0,
+    strokeColor,
+    backgroundColor,
+    fillStyle: "solid",
+    strokeWidth: 2,
+    strokeStyle: "solid",
+    roughness: 1,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: { type: 3 },
+    seed,
+    version: 1,
+    versionNonce: seed + 1,
+    isDeleted: false,
+    boundElements: [{ id: textId, type: "text" }],
+    updated: 1744732800000,
+    link: null,
+    locked: false,
+  });
+
+  const boundText = (
+    id: string,
+    containerId: string,
+    text: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    seed: number,
+  ) => ({
+    id,
+    type: "text",
+    x,
+    y,
+    width,
+    height,
+    angle: 0,
+    strokeColor: "#1e1e1e",
+    backgroundColor: "transparent",
+    fillStyle: "solid",
+    strokeWidth: 2,
+    strokeStyle: "solid",
+    roughness: 1,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: null,
+    seed,
+    version: 1,
+    versionNonce: seed + 1,
+    isDeleted: false,
+    boundElements: null,
+    updated: 1744732800000,
+    link: null,
+    locked: false,
+    text,
+    fontSize: 16,
+    fontFamily: 1,
+    textAlign: "center",
+    verticalAlign: "middle",
+    containerId,
+    originalText: text,
+    autoResize: true,
+    lineHeight: 1.25,
+  });
+
+  const arrow = (id: string, x: number, y: number, dx: number, dy: number, seed: number) => ({
+    id,
+    type: "arrow",
+    x,
+    y,
+    width: Math.abs(dx),
+    height: Math.abs(dy),
+    angle: 0,
+    strokeColor: "#495057",
+    backgroundColor: "transparent",
+    fillStyle: "solid",
+    strokeWidth: 2,
+    strokeStyle: "solid",
+    roughness: 1,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: { type: 2 },
+    seed,
+    version: 1,
+    versionNonce: seed + 1,
+    isDeleted: false,
+    boundElements: null,
+    updated: 1744732800000,
+    link: null,
+    locked: false,
+    points: [
+      [0, 0],
+      [dx, dy],
+    ],
+    lastCommittedPoint: null,
+    startBinding: null,
+    endBinding: null,
+    startArrowhead: null,
+    endArrowhead: "arrow",
+  });
+
+  return JSON.stringify({
+    type: "excalidraw",
+    version: 2,
+    source: "nightswatch",
+    elements: [
+      baseBox("box-client", 40, 140, 140, 64, "#e7f5ff", "#1971c2", "txt-client", 101),
+      boundText("txt-client", "box-client", "Client / Browser", 50, 162, 120, 20, 102),
+      arrow("arr-1", 184, 172, 68, 0, 103),
+      baseBox("box-gateway", 256, 140, 160, 64, "#fff3bf", "#e67700", "txt-gateway", 104),
+      boundText("txt-gateway", "box-gateway", "API Gateway", 266, 162, 140, 20, 105),
+      arrow("arr-2", 420, 172, 68, 0, 106),
+      baseBox("box-svc", 492, 140, 180, 64, "#d3f9d8", "#2b8a3e", "txt-svc", 107),
+      boundText("txt-svc", "box-svc", "Shortener Service", 502, 162, 160, 20, 108),
+      arrow("arr-3", 676, 156, 72, -48, 109),
+      arrow("arr-4", 676, 188, 72, 48, 110),
+      baseBox("box-redis", 752, 72, 170, 64, "#ffe3e3", "#c92a2a", "txt-redis", 111),
+      boundText("txt-redis", "box-redis", "Redis Cache", 762, 94, 150, 20, 112),
+      baseBox("box-db", 752, 208, 170, 64, "#f3d9fa", "#862e9c", "txt-db", 113),
+      boundText("txt-db", "box-db", "Sharded Postgres", 762, 230, 150, 20, 114),
+    ],
+    appState: {
+      viewBackgroundColor: "#ffffff",
+      gridSize: null,
+    },
+    files: {},
+  });
+}
+
+function seedPrepWorkspace(db: AppDatabase): void {
+  const dsaCreatedAt = "2026-04-14T16:00:00.000Z";
+  const twoSumId = "prep-seed-two-sum";
+  const twoSumHtml =
+    "<p>Given an array of integers <code>nums</code> and an integer <code>target</code>, return <em>indices of the two numbers such that they add up to <code>target</code></em>.</p><p>You may assume that each input would have <strong>exactly one solution</strong>, and you may not use the <em>same</em> element twice.</p><pre><strong>Input:</strong> nums = [2,7,11,15], target = 9\n<strong>Output:</strong> [0,1]</pre>";
+  const twoSumCode =
+    "class Solution:\n    def twoSum(self, nums: list[int], target: int) -> list[int]:\n        seen: dict[int, int] = {}\n        for i, num in enumerate(nums):\n            complement = target - num\n            if complement in seen:\n                return [seen[complement], i]\n            seen[num] = i\n        return []";
+  const twoSumDoc = buildDsaProblemDoc({
+    title: "Two Sum",
+    source: "leetcode",
+    url: "https://leetcode.com/problems/two-sum/",
+    leetcodeNumber: 1,
+    difficulty: "easy",
+    problemHtml: twoSumHtml,
+    notesMarkdown:
+      "- Store value -> index in a hash map while scanning left to right.\n- Check `target - num` before inserting so we never match an element with itself.\n- Single pass gives O(n) time and O(n) space.",
+    solutionCode: twoSumCode,
+    language: "python",
+    timeComplexity: "O(n)",
+    spaceComplexity: "O(n)",
+    videoUrl: "https://www.youtube.com/watch?v=KLlXCFG5TnA",
+  });
+
+  const lruId = "prep-seed-lru-cache";
+  const lruHtml =
+    "<p>Design a data structure that follows the constraints of a <strong>Least Recently Used (LRU) cache</strong>.</p><p>Implement the <code>LRUCache</code> class with <code>get(key)</code> and <code>put(key, value)</code> each running in <code>O(1)</code> average time complexity.</p>";
+  const lruCode =
+    "class Node:\n    def __init__(self, key: int = 0, val: int = 0):\n        self.key = key\n        self.val = val\n        self.prev = None\n        self.next = None\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        self.cap = capacity\n        self.cache = {}\n        self.head, self.tail = Node(), Node()\n        self.head.next, self.tail.prev = self.tail, self.head";
+  const lruDoc = buildDsaProblemDoc({
+    title: "LRU Cache",
+    source: "leetcode",
+    url: "https://leetcode.com/problems/lru-cache/",
+    leetcodeNumber: 146,
+    difficulty: "medium",
+    problemHtml: lruHtml,
+    notesMarkdown:
+      "- Pair a hash map (`key -> node`) with a doubly linked list using dummy head/tail sentinels.\n- On `get` or `put`, unlink the node and re-insert at the MRU end.\n- When capacity is exceeded, evict `head.next` and remove its key from the map.",
+    solutionCode: lruCode,
+    language: "python",
+    timeComplexity: "O(1)",
+    spaceComplexity: "O(capacity)",
+    videoUrl: "https://www.youtube.com/watch?v=7ABFKPK2hD4",
+  });
+
+  const urlShortenerId = "prep-seed-url-shortener";
+  const urlShortenerDiagramId = "diag-seed-url-shortener-hla";
+  const urlShortenerDoc = buildSystemDesignStarterDoc(urlShortenerDiagramId);
+  urlShortenerDoc.content.push({
+    type: "paragraph",
+    content: [
+      {
+        type: "text",
+        text: "Target 100M daily active redirects with 100:1 read/write ratio, Base62 short codes from range-allocated Snowflake IDs, Redis cache-aside with TTL, and 302 redirects for click analytics.",
+      },
+    ],
+  });
+
+  db.insert(prepPages)
+    .values([
+      {
+        id: twoSumId,
+        parentId: PREP_ROOT_PAGE_IDS.dsa,
+        track: "dsa",
+        isRoot: false,
+        title: "Two Sum",
+        docJson: JSON.stringify(twoSumDoc),
+        searchText: extractPlainTextFromPrepDoc(twoSumDoc),
+        status: "solved",
+        patternsJson: JSON.stringify(["Arrays & Hashing", "Hash Table"]),
+        companiesJson: JSON.stringify([
+          "Google",
+          "Meta",
+          "Amazon",
+          "Apple",
+          "Microsoft",
+          "Bloomberg",
+        ]),
+        createdAt: dsaCreatedAt,
+        updatedAt: "2026-04-15T17:10:00.000Z",
+      },
+      {
+        id: lruId,
+        parentId: PREP_ROOT_PAGE_IDS.dsa,
+        track: "dsa",
+        isRoot: false,
+        title: "LRU Cache",
+        docJson: JSON.stringify(lruDoc),
+        searchText: extractPlainTextFromPrepDoc(lruDoc),
+        status: "revisit",
+        patternsJson: JSON.stringify(["Linked List", "Hash Table", "Design"]),
+        companiesJson: JSON.stringify(["Meta", "Amazon", "Google", "Stripe", "Uber", "Netflix"]),
+        createdAt: "2026-04-15T10:00:00.000Z",
+        updatedAt: "2026-04-15T18:20:00.000Z",
+      },
+      {
+        id: urlShortenerId,
+        parentId: PREP_ROOT_PAGE_IDS.system_design,
+        track: "system_design",
+        isRoot: false,
+        title: "URL Shortener",
+        docJson: JSON.stringify(urlShortenerDoc),
+        searchText: extractPlainTextFromPrepDoc(urlShortenerDoc),
+        status: "in_progress",
+        patternsJson: JSON.stringify(["Caching", "Hashing", "Database Sharding"]),
+        companiesJson: JSON.stringify(["Google", "Meta", "Amazon", "Stripe"]),
+        createdAt: "2026-04-15T11:30:00.000Z",
+        updatedAt: "2026-04-15T18:45:00.000Z",
+      },
+    ])
+    .run();
+
+  db.insert(prepDsaMeta)
+    .values([
+      {
+        pageId: twoSumId,
+        source: "leetcode",
+        externalSlug: "two-sum",
+        leetcodeNumber: 1,
+        difficulty: "easy",
+        url: "https://leetcode.com/problems/two-sum/",
+        listsJson: JSON.stringify(["Blind 75", "NeetCode 150", "NeetCode All"]),
+        timeComplexity: "O(n)",
+        spaceComplexity: "O(n)",
+        language: "python",
+        problemHtml: twoSumHtml,
+        solutionCode: twoSumCode,
+        videoUrl: "https://www.youtube.com/watch?v=KLlXCFG5TnA",
+      },
+      {
+        pageId: lruId,
+        source: "leetcode",
+        externalSlug: "lru-cache",
+        leetcodeNumber: 146,
+        difficulty: "medium",
+        url: "https://leetcode.com/problems/lru-cache/",
+        listsJson: JSON.stringify(["NeetCode 150", "NeetCode All"]),
+        timeComplexity: "O(1)",
+        spaceComplexity: "O(capacity)",
+        language: "python",
+        problemHtml: lruHtml,
+        solutionCode: lruCode,
+        videoUrl: "https://www.youtube.com/watch?v=7ABFKPK2hD4",
+      },
+    ])
+    .run();
+
+  db.insert(prepDiagrams)
+    .values({
+      id: urlShortenerDiagramId,
+      pageId: urlShortenerId,
+      title: "High-Level Architecture",
+      sceneJson: buildSeedUrlShortenerSceneJson(),
+      svgPreview: null,
+      createdAt: "2026-04-15T11:30:00.000Z",
+      updatedAt: "2026-04-15T18:45:00.000Z",
+    })
+    .run();
+
+  const dsaRootDoc = appendChildPageNode(
+    appendChildPageNode(createEmptyPrepDoc(), twoSumId),
+    lruId,
+  );
+  db.update(prepPages)
+    .set({
+      docJson: JSON.stringify(dsaRootDoc),
+      searchText: extractPlainTextFromPrepDoc(dsaRootDoc),
+      updatedAt: "2026-04-15T18:20:00.000Z",
+    })
+    .where(eq(prepPages.id, PREP_ROOT_PAGE_IDS.dsa))
+    .run();
+
+  const sdRootDoc = appendChildPageNode(createEmptyPrepDoc(), urlShortenerId);
+  db.update(prepPages)
+    .set({
+      docJson: JSON.stringify(sdRootDoc),
+      searchText: extractPlainTextFromPrepDoc(sdRootDoc),
+      updatedAt: "2026-04-15T18:45:00.000Z",
+    })
+    .where(eq(prepPages.id, PREP_ROOT_PAGE_IDS.system_design))
+    .run();
+}
+
 export function seedScenario(
   db: AppDatabase,
   sqlite: SqliteDatabase,
@@ -3105,6 +3448,10 @@ export function seedScenario(
     db.delete(stagePrompts).run();
     db.delete(connectionSecrets).run();
     db.delete(companyLogos).run();
+    db.delete(prepDiagrams).run();
+    db.delete(prepDsaMeta).run();
+    db.delete(prepPages).run();
+    ensurePrepRootPages(db);
 
     db.insert(runtimeState)
       .values({
@@ -3355,6 +3702,7 @@ export function seedScenario(
 
     if (scenario === "manual-review" || scenario === "ready-to-submit") {
       seedEvalBenchmarks(db, scenario);
+      seedPrepWorkspace(db);
     }
   });
 

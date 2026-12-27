@@ -513,6 +513,12 @@ describe("SseEventSchema", () => {
         id: "evr-1",
         updatedAt: NOW,
       },
+      {
+        type: "prep.updated",
+        pageId: "prep-page-1",
+        track: "dsa",
+        updatedAt: NOW,
+      },
     ];
 
     const coveredTypes = new Set(events.map((event) => event.type));
