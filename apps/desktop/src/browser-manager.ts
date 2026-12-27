@@ -108,6 +108,16 @@ export function selectFieldsToDraft(
   return result;
 }
 
+export function selectNewlyAppearedFields(
+  probed: readonly FormField[],
+  seenByKey: ReadonlyMap<string, FormField>,
+): FormField[] {
+  return probed.filter((field) => {
+    const previous = seenByKey.get(field.key);
+    return !previous || previous.kind !== field.kind;
+  });
+}
+
 interface FrameProbeResult {
   blocker: BrowserBlocker | null;
   confirmed: boolean;
@@ -798,40 +808,42 @@ export class DesktopBrowserManager {
 
       for (let round = 0; round < MAX_DRAFT_ROUNDS; round += 1) {
         const toDraft = selectFieldsToDraft(pendingAiKeys, storedByKey, pageFieldsByKey);
-        if (toDraft.length === 0) break;
+        if (toDraft.length > 0) {
+          managed.reports = reports;
+          const partial = summarizeReports(reports);
+          managed.state = {
+            ...managed.state,
+            phase: "drafting",
+            pendingDraftCount: toDraft.length,
+            filledCount: partial.filledCount,
+            totalCount: partial.totalCount,
+            missingRequiredCount: partial.missingRequiredCount,
+            lastReport: reports[0] ?? null,
+          };
+          this.emit(managed);
 
-        managed.reports = reports;
-        const partial = summarizeReports(reports);
-        managed.state = {
-          ...managed.state,
-          phase: "drafting",
-          pendingDraftCount: toDraft.length,
-          filledCount: partial.filledCount,
-          totalCount: partial.totalCount,
-          missingRequiredCount: partial.missingRequiredCount,
-          lastReport: reports[0] ?? null,
-        };
-        this.emit(managed);
-
-        const draftRes = await this.fetchEngine(
-          `/api/applications/${encodeURIComponent(applicationId)}/browser/draft`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fields: toDraft }),
-          },
-        );
-        if (!draftRes.ok) {
-          break;
+          const draftRes = await this.fetchEngine(
+            `/api/applications/${encodeURIComponent(applicationId)}/browser/draft`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fields: toDraft }),
+            },
+          );
+          if (!draftRes.ok) {
+            break;
+          }
+          const drafted = DraftPageFieldsResponseSchema.parse(await draftRes.json());
+          for (const entry of drafted.fields) {
+            storedByKey.set(entry.field.key, entry);
+          }
+          pendingAiKeys = [];
+          reports = await runFillPass();
         }
-        const drafted = DraftPageFieldsResponseSchema.parse(await draftRes.json());
-        for (const entry of drafted.fields) {
-          storedByKey.set(entry.field.key, entry);
-        }
-        reports = await runFillPass();
 
+        if (context.application.status === "submitted") break;
         const nextFields = await this.probeFieldsToResolve(managed, context.source, toPlanned());
-        const newlyAppeared = nextFields.filter((field) => !pageFieldsByKey.has(field.key));
+        const newlyAppeared = selectNewlyAppearedFields(nextFields, pageFieldsByKey);
         if (newlyAppeared.length === 0) break;
         for (const field of newlyAppeared) {
           pageFieldsByKey.set(field.key, field);
@@ -850,11 +862,11 @@ export class DesktopBrowserManager {
           storedByKey.set(entry.field.key, entry);
         }
         pendingAiKeys = resolved.pendingAiKeys;
-        if (
-          pendingAiKeys.length === 0 &&
-          resolved.fields.some((entry) => entry.answer.status === "ready")
-        ) {
+        const anyReady = resolved.fields.some((entry) => entry.answer.status === "ready");
+        if (anyReady) {
           reports = await runFillPass();
+        }
+        if (pendingAiKeys.length === 0 && !anyReady) {
           break;
         }
       }

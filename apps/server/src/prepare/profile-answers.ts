@@ -292,7 +292,7 @@ function addressAnswer(
   if (isSearchChoice(field)) {
     const sub = profile.address?.region ? subdivisionNamed(profile.address.region) : null;
     const city = profile.address?.city?.trim() || "";
-    const county = profile.address?.county?.trim() || "";
+    const county = (profile.address?.county?.trim() || "").replace(/\s+county$/i, "").trim();
     if (part === "city") {
       const accept = uniqueStrings([
         county && sub ? `${value}, ${county}, ${sub.code}` : null,
@@ -319,8 +319,14 @@ function addressAnswer(
       return fromProfile({ kind: "search_choice", query, accept });
     }
     if (part === "county") {
-      const accept = uniqueStrings([sub ? `${value}, ${sub.code}` : null, value]);
-      return fromProfile({ kind: "search_choice", query: value, accept });
+      const bare = value.replace(/\s+county$/i, "").trim();
+      const accept = uniqueStrings([
+        bare && sub ? `${bare}, ${sub.code}` : null,
+        bare || null,
+        sub ? `${value}, ${sub.code}` : null,
+        value,
+      ]);
+      return fromProfile({ kind: "search_choice", query: bare || value, accept });
     }
   }
   return textAnswer(field, value);
@@ -1090,6 +1096,144 @@ function nextUnusedLink(profile: CandidateProfile, posting?: PostingContext): st
   return pool.find((url) => !used.has(canonicalLinkKey(url))) ?? "";
 }
 
+interface ResolvedEducation {
+  school: string;
+  degree: string;
+  field: string;
+  startDate: string;
+  endDate: string;
+  dates: string;
+  gpa: string;
+  location: string;
+}
+
+function fieldFromDegreeString(degree: string): string {
+  const trimmed = degree.trim();
+  if (!trimmed) return "";
+  const inMatch = /\bin\s+(.+)$/i.exec(trimmed);
+  if (inMatch?.[1]) return stripFieldMinor(inMatch[1]);
+  const commaMatch =
+    /^(?:ph\.?\s*d\.?|doctor(?:ate)?(?:\s+of\s+[a-z\s]+)?|master(?:'?s)?(?:\s+of\s+[a-z\s]+)?|bachelor(?:'?s)?(?:\s+of\s+[a-z\s]+)?|associate(?:'?s)?(?:\s+of\s+[a-z\s]+)?|m\.?s\.?c?\.?|m\.?eng\.?|m\.?a\.?|m\.?b\.?a\.?|b\.?s\.?c?\.?|b\.?a\.?s\.?c\.?|b\.?a\.?|b\.?eng\.?)\s*[,:-]\s*(.+)$/i.exec(
+      trimmed,
+    );
+  if (commaMatch?.[1]) return stripFieldMinor(commaMatch[1]);
+  const shortPrefixMatch =
+    /^(?:ph\.?\s*d\.?|m\.?s\.?c?\.?|m\.?eng\.?|m\.?a\.?|b\.?s\.?c?\.?|b\.?a\.?s\.?c\.?|b\.?a\.?|b\.?eng\.?)\s+(.+)$/i.exec(
+      trimmed,
+    );
+  if (shortPrefixMatch?.[1] && !/^of\b/i.test(shortPrefixMatch[1])) {
+    return stripFieldMinor(shortPrefixMatch[1]);
+  }
+  return "";
+}
+
+function educationEntry(
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ResolvedEducation | null {
+  const idx = posting?.educationIndex ?? 0;
+  const prof = profile.education?.[idx];
+  const res = posting?.resumeDoc?.education?.[idx];
+  if (!prof && !res) return null;
+  const matchedRes =
+    res ??
+    (prof
+      ? posting?.resumeDoc?.education.find(
+          (entry) => normalizeLabel(entry.school) === normalizeLabel(prof.school),
+        )
+      : undefined);
+  const degree = (prof?.degree || res?.degree || "").trim();
+  return {
+    school: (prof?.school || res?.school || "").trim(),
+    degree,
+    field: (
+      prof?.field ||
+      fieldFromDegreeString(prof?.degree || "") ||
+      fieldFromDegreeString(matchedRes?.degree || "")
+    ).trim(),
+    startDate: (prof?.startDate || "").trim(),
+    endDate: (prof?.endDate || "").trim(),
+    dates: (matchedRes?.dates || "").trim(),
+    gpa: (prof?.gpa || matchedRes?.gpa || "").trim(),
+    location: (matchedRes?.location || "").trim(),
+  };
+}
+
+const MONTH_NUMBER_TO_NAME: Readonly<Record<string, string>> = {
+  "01": "January",
+  "1": "January",
+  "02": "February",
+  "2": "February",
+  "03": "March",
+  "3": "March",
+  "04": "April",
+  "4": "April",
+  "05": "May",
+  "5": "May",
+  "06": "June",
+  "6": "June",
+  "07": "July",
+  "7": "July",
+  "08": "August",
+  "8": "August",
+  "09": "September",
+  "9": "September",
+  "10": "October",
+  "11": "November",
+  "12": "December",
+};
+
+function parseSingleDatePart(raw: string): {
+  month: string | null;
+  year: string | null;
+  current: boolean;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { month: null, year: null, current: false };
+  if (/^(?:present|current|now|ongoing|today)$/i.test(trimmed)) {
+    return { month: null, year: null, current: true };
+  }
+  const iso = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/.exec(trimmed);
+  if (iso?.[1] && iso[2]) {
+    return { month: MONTH_NUMBER_TO_NAME[iso[2]] ?? null, year: iso[1], current: false };
+  }
+  const parsed = parseResumeDateRange(trimmed);
+  return { month: parsed.startMonth, year: parsed.startYear, current: false };
+}
+
+function parseEducationDates(edu: ResolvedEducation) {
+  const fromRange = parseResumeDateRange(edu.dates);
+  const start = parseSingleDatePart(edu.startDate);
+  const end = parseSingleDatePart(edu.endDate);
+  const current = end.current || (!edu.endDate && fromRange.current);
+  return {
+    startMonth: start.month ?? fromRange.startMonth,
+    startYear: start.year ?? fromRange.startYear,
+    endMonth: current ? null : (end.month ?? fromRange.endMonth),
+    endYear: current ? null : (end.year ?? fromRange.endYear),
+    current,
+  };
+}
+
+function graduatedFromDates(dates: ReturnType<typeof parseEducationDates>): boolean | null {
+  if (dates.current) return false;
+  if (!dates.endYear || !/^\d{4}$/.test(dates.endYear)) return null;
+  const endYear = Number(dates.endYear);
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  if (endYear < currentYear) return true;
+  if (endYear > currentYear) return false;
+  if (dates.endMonth) {
+    const endMonth = Number(MONTH_INDEX[dates.endMonth.toLowerCase()] ?? 0);
+    if (endMonth > 0) return endMonth <= now.getMonth() + 1;
+  }
+  return true;
+}
+
+function cityPart(location: string): string {
+  return location.split(",")[0]?.trim() ?? "";
+}
+
 /** Degree level a free-text degree names, so "B.S. Computer Science" meets "Bachelor's Degree". */
 function degreeLevel(text: string): string | null {
   const normalized = normalizeLabel(text);
@@ -1106,20 +1250,67 @@ function degreeLevel(text: string): string | null {
   return null;
 }
 
+function canonicalDegreeLabels(degree: string, level: string | null): string[] {
+  const normalized = normalizeLabel(degree);
+  switch (level) {
+    case "doctorate":
+      return /\bph ?d\b/.test(normalized)
+        ? ["PhD", "Doctorate Degree", "Doctorate"]
+        : ["Doctorate Degree", "Doctorate", "PhD"];
+    case "master":
+      return /\bmba\b/.test(normalized)
+        ? ["MBA", "Master's Degree", "Master"]
+        : ["Master's Degree", "Master's", "Master"];
+    case "bachelor":
+      return ["Bachelor's Degree", "Bachelor's", "Bachelor"];
+    case "associate":
+      return ["Associate Degree", "Associate's Degree", "Associate"];
+    case "high_school":
+      return ["High School Diploma", "High School"];
+    default:
+      return [];
+  }
+}
+
 function degreeAnswer(
   field: FormField,
   profile: CandidateProfile,
   posting?: PostingContext,
 ): ProfilePlan {
-  const degree = profile.education?.[0]?.degree || posting?.resumeDoc?.education[0]?.degree || "";
-  if (degree.trim().length === 0) {
-    return DRAFT;
+  const edu = educationEntry(profile, posting);
+  const degree = edu?.degree ?? "";
+  if (degree.length === 0) {
+    return posting?.educationIndex !== undefined ? blankOrUnresolved(field) : DRAFT;
   }
   if (field.kind === "text") {
     return textAnswer(field, degree);
   }
+  const normalized = normalizeLabel(degree);
   const level = degreeLevel(degree);
-  const option = level === null ? null : pickOption(field, (label) => degreeLevel(label) === level);
+  if (isSearchChoice(field)) {
+    const canonical = canonicalDegreeLabels(degree, level);
+    const query = canonical[0] ?? degree;
+    const accept = uniqueStrings([...canonical, degree]);
+    return fromProfile({ kind: "search_choice", query, accept });
+  }
+  const layers: OptionMatcher[] = [(label) => label === normalized];
+  if (level === "doctorate") {
+    layers.push(
+      /\bph ?d\b/.test(normalized)
+        ? (label) => /\bph ?d\b/.test(label)
+        : (label) => degreeLevel(label) === "doctorate" && !/\bph ?d\b/.test(label),
+    );
+  } else if (level === "master") {
+    layers.push(
+      /\bmba\b/.test(normalized)
+        ? (label) => /\bmba\b/.test(label)
+        : (label) => degreeLevel(label) === "master" && !/\bmba\b/.test(label),
+    );
+  }
+  if (level !== null) {
+    layers.push((label) => degreeLevel(label) === level);
+  }
+  const option = pickOptionByLayers(field, layers);
   return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : DRAFT;
 }
 
@@ -1128,9 +1319,10 @@ function schoolAnswer(
   profile: CandidateProfile,
   posting?: PostingContext,
 ): ProfilePlan {
-  const school = profile.education?.[0]?.school || posting?.resumeDoc?.education[0]?.school || "";
-  if (school.trim().length === 0) {
-    return DRAFT;
+  const edu = educationEntry(profile, posting);
+  const school = edu?.school ?? "";
+  if (school.length === 0) {
+    return posting?.educationIndex !== undefined ? blankOrUnresolved(field) : DRAFT;
   }
   if (
     (field.kind === "single_choice" || field.kind === "multi_choice") &&
@@ -1196,9 +1388,16 @@ function stripFieldMinor(raw: string): string {
     .trim();
 }
 
-function fieldOfStudyAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
-  const raw = (profile.education?.[0]?.field ?? "").trim();
-  if (!raw) return DRAFT;
+function fieldOfStudyAnswer(
+  field: FormField,
+  profile: CandidateProfile,
+  posting?: PostingContext,
+): ProfilePlan {
+  const edu = educationEntry(profile, posting);
+  const raw = edu?.field ?? "";
+  if (!raw) {
+    return posting?.educationIndex !== undefined ? blankOrUnresolved(field) : DRAFT;
+  }
   const primary = stripFieldMinor(raw) || raw;
   const aliases = FIELD_OF_STUDY_ALIASES[normalizeLabel(primary)] ?? [];
   const candidates = [...new Set([primary, ...aliases, raw])];
@@ -1463,6 +1662,8 @@ export interface PostingContext {
   resumeDoc?: ResumeDocument | null;
   usedLinks?: ReadonlySet<string>;
   experienceIndex?: number;
+  educationIndex?: number;
+  sectionKind?: "experience" | "education";
 }
 
 function salaryMidpoint(input: string | null | undefined): number | null {
@@ -1643,6 +1844,80 @@ const RULES: readonly Rule[] = [
     }
     return null;
   },
+  (field, label, profile, posting) => {
+    const sectionKind =
+      posting?.sectionKind ??
+      (/^(?:education|timelineEducation)-\d+--/i.test(field.key)
+        ? "education"
+        : /^(?:workExperience|timelineExperience)-\d+--/i.test(field.key)
+          ? "experience"
+          : undefined);
+    if (sectionKind === "education") {
+      const edu = educationEntry(profile, posting);
+      if (/^(?:school|university|college|institution)(?: name)?$/.test(label)) {
+        return schoolAnswer(field, profile, posting);
+      }
+      if (/^(?:degree|degree type|highest degree|highest level of education)$/.test(label)) {
+        return degreeAnswer(field, profile, posting);
+      }
+      if (/^(?:discipline|major|field of study|area of study)$/.test(label)) {
+        return fieldOfStudyAnswer(field, profile, posting);
+      }
+      if (/^gpa$|^grade point average$/.test(label)) {
+        return edu?.gpa ? textAnswer(field, edu.gpa) : blankOrUnresolved(field);
+      }
+      if (/^(?:city|location)$/.test(label)) {
+        if (!edu?.location) return blankOrUnresolved(field);
+        if (label === "city" && (field.kind === "text" || field.kind === "textarea")) {
+          return textAnswer(field, cityPart(edu.location));
+        }
+        return locationAnswer(field, edu.location);
+      }
+      const dates = edu ? parseEducationDates(edu) : null;
+      if (field.kind === "date" && (/startDate/i.test(field.key) || /^start date$/.test(label))) {
+        const iso = dates ? monthYearIso(dates.startMonth, dates.startYear) : null;
+        return iso ? fromProfile({ kind: "date", iso }) : blankOrUnresolved(field);
+      }
+      if (field.kind === "date" && (/endDate/i.test(field.key) || /^end date$/.test(label))) {
+        if (!dates || dates.current) return blankOrUnresolved(field);
+        const iso = monthYearIso(dates.endMonth, dates.endYear);
+        return iso ? fromProfile({ kind: "date", iso }) : blankOrUnresolved(field);
+      }
+      if (/^start date month$/.test(label)) {
+        return dates?.startMonth ? textAnswer(field, dates.startMonth) : blankOrUnresolved(field);
+      }
+      if (/^start date year$/.test(label)) {
+        return dates?.startYear ? textAnswer(field, dates.startYear) : blankOrUnresolved(field);
+      }
+      if (/^end date month$/.test(label)) {
+        if (!dates || dates.current) return blankOrUnresolved(field);
+        return dates.endMonth ? textAnswer(field, dates.endMonth) : blankOrUnresolved(field);
+      }
+      if (/^end date year$/.test(label)) {
+        if (!dates || dates.current) return blankOrUnresolved(field);
+        return dates.endYear ? textAnswer(field, dates.endYear) : blankOrUnresolved(field);
+      }
+      if (/^(?:graduated|have you graduated)$/.test(label)) {
+        const graduated = dates ? graduatedFromDates(dates) : null;
+        return graduated !== null
+          ? (yesNoAnswer(field, graduated) ?? blankOrUnresolved(field))
+          : blankOrUnresolved(field);
+      }
+    }
+    if (sectionKind === "experience" && /^(?:city|location)$/.test(label)) {
+      const roles =
+        posting?.resumeDoc?.experience.flatMap((exp) =>
+          exp.roles.map((role) => ({ location: exp.location, role })),
+        ) ?? [];
+      const loc = roles[posting?.experienceIndex ?? 0]?.location.trim() ?? "";
+      if (!loc) return blankOrUnresolved(field);
+      if (label === "city" && (field.kind === "text" || field.kind === "textarea")) {
+        return textAnswer(field, cityPart(loc));
+      }
+      return locationAnswer(field, loc);
+    }
+    return null;
+  },
   addressAnswer,
   (field, label, profile) =>
     /^(current |home )?(location|city)( city| state| province| country| of residence)?$/.test(
@@ -1658,9 +1933,9 @@ const RULES: readonly Rule[] = [
     /^(degree|degree type|highest degree|highest level of education)$/.test(label)
       ? degreeAnswer(field, profile, posting)
       : null,
-  (field, label, profile) =>
+  (field, label, profile, posting) =>
     /^(discipline|major|field of study|area of study)$/.test(label)
-      ? fieldOfStudyAnswer(field, profile)
+      ? fieldOfStudyAnswer(field, profile, posting)
       : null,
   (field, label, profile, posting) =>
     /^(?:type to add |add )?skills$/.test(label) || /\bskills\b/i.test(field.key)
@@ -1668,7 +1943,7 @@ const RULES: readonly Rule[] = [
       : null,
   (field, label, profile, posting) => {
     if (!/^gpa$|^grade point average$/.test(label)) return null;
-    const gpa = profile.education?.[0]?.gpa || posting?.resumeDoc?.education[0]?.gpa || "";
+    const gpa = educationEntry(profile, posting)?.gpa ?? "";
     return gpa ? textAnswer(field, gpa) : blankOrUnresolved(field);
   },
   (field, label, _profile, posting) => {
@@ -1724,7 +1999,10 @@ const RULES: readonly Rule[] = [
           ? textAnswer(field, dates.endYear)
           : null;
     }
-    if (/^(current role|i currently work here)$/.test(label) && field.kind === "boolean") {
+    if (
+      /^(?:current (?:role|job|position)|i currently work here)$/.test(label) &&
+      field.kind === "boolean"
+    ) {
       return fromProfile({ kind: "boolean", value: dates.current });
     }
     if (
