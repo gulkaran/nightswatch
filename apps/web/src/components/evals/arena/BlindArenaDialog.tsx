@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   applyEvalComparison,
@@ -17,7 +18,6 @@ import type {
 } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Eye } from "lucide-react";
-import { EvalDialog } from "../EvalPrimitives";
 import { EVAL_STAGE_META } from "../eval-meta";
 import { useSetDefaultRoute } from "../use-set-default-route";
 import { ArenaEntryCard } from "./ArenaEntryCard";
@@ -154,7 +154,7 @@ function ComparisonView({ comparisonId, onClose }: { comparisonId: string; onClo
   const reveal = useComparisonAction(comparisonId, () => revealEvalComparison(comparisonId));
   const comparison = query.data?.comparison;
   return (
-    <EvalDialog
+    <Dialog
       label="Blind Arena"
       size="full"
       onClose={onClose}
@@ -198,7 +198,7 @@ function ComparisonView({ comparisonId, onClose }: { comparisonId: string; onClo
           <Skeleton className="h-96" />
         </div>
       )}
-    </EvalDialog>
+    </Dialog>
   );
 }
 
@@ -221,7 +221,7 @@ export function BlindArenaDialog({
     return <ComparisonView comparisonId={comparisonId} onClose={onClose} />;
   }
   return (
-    <EvalDialog
+    <Dialog
       label="Compare models"
       size="lg"
       onClose={onClose}
@@ -234,6 +234,6 @@ export function BlindArenaDialog({
         targetOptions={targetOptions}
         onCreated={(comparison) => onOpenComparison(comparison.id)}
       />
-    </EvalDialog>
+    </Dialog>
   );
 }

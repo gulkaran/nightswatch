@@ -1481,6 +1481,7 @@ const SSE_EVENT_TYPES: Record<SseEvent["type"], true> = {
   "resume_chat.progress": true,
   "onboarding.agent_updated": true,
   "eval.updated": true,
+  "prep.updated": true,
 };
 const SSE_EVENT_NAMES = ["message", ...Object.keys(SSE_EVENT_TYPES)];
 
@@ -1628,6 +1629,13 @@ export function useNightswatchEvents(): SseConnectionStatus {
           void queryClient.invalidateQueries({ queryKey: ["eval-dataset"] });
           void queryClient.invalidateQueries({ queryKey: ["eval-run"] });
           void queryClient.invalidateQueries({ queryKey: ["eval-comparison"] });
+          break;
+        case "prep.updated":
+          setStatus("connected");
+          void queryClient.invalidateQueries({ queryKey: ["prep-track", parsed.track] });
+          void queryClient.invalidateQueries({ queryKey: ["prep-page", parsed.pageId] });
+          void queryClient.invalidateQueries({ queryKey: ["prep-page"] });
+          void queryClient.invalidateQueries({ queryKey: ["prep-catalog"] });
           break;
         default: {
           const _exhaustive: never = parsed;
