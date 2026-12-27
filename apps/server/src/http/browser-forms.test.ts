@@ -564,4 +564,246 @@ describe("in-app browser form API", () => {
       value: { kind: "choice", optionIds: ["No"] },
     });
   });
+
+  it("resolves Oracle Step 3 scoped Experience and Education fields and unprefixed Education batches accurately", async () => {
+    const { app, db } = createHarness();
+    const applicationId = "app-acme-senior-swe";
+
+    db.update(candidateProfiles)
+      .set({
+        location: "Austin, TX",
+        detailsJson: JSON.stringify({
+          address: {
+            line1: "500 Congress Ave",
+            line2: "",
+            city: "Austin",
+            region: "Texas",
+            county: "Travis",
+            postalCode: "78701",
+            country: "United States",
+          },
+          education: [
+            {
+              id: "edu-1",
+              school: "MIT",
+              degree: "PhD",
+              field: "Computer Science",
+              startDate: "Sep 2016",
+              endDate: "May 2020",
+              gpa: "4.0",
+            },
+          ],
+        }),
+      })
+      .run();
+
+    const resumeDoc = {
+      header: {
+        name: "Alex Chen",
+        phone: "512-555-0100",
+        email: "alex@example.com",
+      },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Linear",
+          location: "San Francisco, CA",
+          roles: [
+            {
+              id: "role-1",
+              title: "Staff Engineer",
+              dates: "Jan 2023 - Present",
+              bullets: [{ id: "b1", text: "Built sync engine." }],
+            },
+          ],
+        },
+        {
+          id: "exp-2",
+          company: "Stripe",
+          location: "Seattle, WA",
+          roles: [
+            {
+              id: "role-2",
+              title: "Senior Engineer",
+              dates: "Jun 2020 - Dec 2022",
+              bullets: [{ id: "b2", text: "Built payments API." }],
+            },
+          ],
+        },
+      ],
+      projects: [],
+      education: [
+        {
+          id: "edu-1",
+          school: "MIT",
+          location: "Cambridge, MA",
+          degree: "Ph.D. in Computer Science",
+          dates: "Sep 2016 - May 2020",
+          gpa: "4.0",
+        },
+        {
+          id: "edu-2",
+          school: "University of Waterloo",
+          location: "Waterloo, ON",
+          degree: "B.ASc. in Computer Engineering",
+          dates: "Sep 2012 - Apr 2016",
+          gpa: "3.9",
+        },
+      ],
+      skills: [{ id: "s1", category: "Languages", items: ["TypeScript"] }],
+    };
+    db.update(tailoredResumes)
+      .set({ resumeJson: JSON.stringify(resumeDoc) })
+      .where(eq(tailoredResumes.applicationId, applicationId))
+      .run();
+
+    const scopedFields: FormField[] = [
+      {
+        key: "timelineExperience-1--employerName",
+        label: "Employer Name",
+        kind: "text",
+        required: true,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "timelineExperience-1--startDate",
+        label: "Start Date Month",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "timelineExperience-1--af-checkbox-currentJobFlag",
+        label: "Current Job",
+        kind: "boolean",
+        required: false,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "timelineEducation-0--startDate#2",
+        label: "Start Date Year",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "timelineEducation-0--city",
+        label: "City",
+        kind: "text",
+        required: false,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "timelineEducation-1--educationalEstablishment",
+        label: "School",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "education-3--fieldOfStudy",
+        label: "Field of Study",
+        kind: "single_choice",
+        required: false,
+        source: "page",
+        options: { mode: "search" },
+      },
+    ];
+
+    const res = await app.request(`/api/applications/${applicationId}/browser/resolve-profile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: scopedFields }),
+    });
+    expect(res.status).toBe(200);
+    const resolved = ResolveProfileResponseSchema.parse(await res.json());
+    const byKey = new Map(resolved.fields.map((entry) => [entry.field.key, entry.answer]));
+
+    expect(byKey.get("timelineExperience-1--employerName")?.value).toEqual({
+      kind: "text",
+      text: "Stripe",
+    });
+    expect(byKey.get("timelineExperience-1--startDate")?.value).toEqual({
+      kind: "search_choice",
+      query: "June",
+      accept: ["June"],
+    });
+    expect(byKey.get("timelineExperience-1--af-checkbox-currentJobFlag")?.value).toEqual({
+      kind: "boolean",
+      value: false,
+    });
+    expect(byKey.get("timelineEducation-0--startDate#2")?.value).toEqual({
+      kind: "search_choice",
+      query: "2016",
+      accept: ["2016"],
+    });
+    expect(byKey.get("timelineEducation-0--city")?.value).toEqual({
+      kind: "text",
+      text: "Cambridge",
+    });
+    expect(byKey.get("timelineEducation-1--educationalEstablishment")?.value).toMatchObject({
+      kind: "search_choice",
+      query: "University of Waterloo",
+    });
+    expect(byKey.get("education-3--fieldOfStudy")?.value).toMatchObject({
+      kind: "search_choice",
+      query: "Computer Science",
+    });
+
+    const unprefixedEdu: FormField[] = [
+      {
+        key: "educationalEstablishment",
+        label: "School",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "startDate#2",
+        label: "Start Date Year",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "edu_city",
+        label: "City",
+        kind: "text",
+        required: false,
+        source: "page",
+        options: null,
+      },
+      {
+        key: "graduatedFlag",
+        label: "Graduated",
+        kind: "boolean",
+        required: false,
+        source: "page",
+        options: null,
+      },
+    ];
+    const eduRes = await app.request(`/api/applications/${applicationId}/browser/resolve-profile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: unprefixedEdu }),
+    });
+    expect(eduRes.status).toBe(200);
+    const eduResolved = ResolveProfileResponseSchema.parse(await eduRes.json());
+    const eduByKey = new Map(eduResolved.fields.map((entry) => [entry.field.key, entry.answer]));
+    expect(eduByKey.get("startDate#2")?.value).toEqual({
+      kind: "search_choice",
+      query: "2016",
+      accept: ["2016"],
+    });
+    expect(eduByKey.get("edu_city")?.value).toEqual({ kind: "text", text: "Cambridge" });
+    expect(eduByKey.get("graduatedFlag")?.value).toEqual({ kind: "boolean", value: true });
+  });
 });

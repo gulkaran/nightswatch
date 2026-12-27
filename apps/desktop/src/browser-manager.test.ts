@@ -1,6 +1,53 @@
 import type { ApplicationField, FillReport, FormField } from "@nightswatch/shared";
-import { describe, expect, it } from "vitest";
+import type { BrowserWindow } from "electron";
+import { describe, expect, it, vi } from "vitest";
+
+const electronState = vi.hoisted(() => ({
+  executeJavaScript: vi.fn(),
+  currentUrl:
+    "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+}));
+
+vi.mock("electron", () => {
+  class FakeWebContentsView {
+    webContents = {
+      isDestroyed: () => false,
+      getURL: () => electronState.currentUrl,
+      getTitle: () => "Oracle Careers",
+      isLoading: () => false,
+      navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+      setWindowOpenHandler: vi.fn(),
+      on: vi.fn(),
+      loadURL: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn(),
+      mainFrame: {
+        isDestroyed: () => false,
+        url: electronState.currentUrl,
+        framesInSubtree: [] as unknown[],
+        executeJavaScript: (...args: unknown[]) => electronState.executeJavaScript(...args),
+      },
+    };
+    constructor() {
+      this.webContents.mainFrame.framesInSubtree = [this.webContents.mainFrame];
+    }
+    setBounds = vi.fn();
+  }
+  return {
+    WebContentsView: FakeWebContentsView,
+    app: { getPath: () => "/tmp" },
+    session: {
+      fromPartition: () => ({
+        getUserAgent: () => "Chrome/140.0.0.0",
+        setUserAgent: vi.fn(),
+        setPermissionRequestHandler: vi.fn(),
+        setPermissionCheckHandler: vi.fn(),
+      }),
+    },
+  };
+});
+
 import {
+  DesktopBrowserManager,
   chromeUserAgent,
   clampBounds,
   isEligibleFrameUrl,
@@ -174,5 +221,224 @@ describe("browser-manager pure helpers", () => {
     expect(
       selectFieldsToDraft([staticApiField.key, alreadyAnswered.key], storedByKey, fallbackByKey),
     ).toEqual([{ ...staticApiField, source: "page" }]);
+  });
+
+  it("re-probes and resolves newly mounted or kind-changed fields after Country remount even when pendingAiKeys is empty", async () => {
+    const countryField: FormField = {
+      key: "country",
+      label: "Country",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const usAddressLine1: FormField = {
+      key: "addressLine1",
+      label: "Address Line 1",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const caAddressLine1: FormField = {
+      key: "addressLine1",
+      label: "Address Line 1",
+      kind: "text",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    const provinceField: FormField = {
+      key: "region3",
+      label: "Province",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+
+    const now = new Date().toISOString();
+    const resolveBodies: FormField[][] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/browser/context")) {
+        return new Response(
+          JSON.stringify({
+            application: {
+              id: "app-oracle",
+              status: "needs_input",
+              needsInputReason: "extension_required",
+              submittedAt: null,
+              fields: [],
+              resumePath: null,
+            },
+            postingUrl: electronState.currentUrl,
+            source: "oracle",
+            company: "Oracle Demo",
+            title: "SWE",
+            profile: null,
+            resumeFileName: null,
+            resumeUrl: null,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/browser/resolve-profile")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { fields: FormField[] };
+        resolveBodies.push(parsed.fields);
+        return new Response(
+          JSON.stringify({
+            fields: parsed.fields.map((f) => ({
+              applicationId: "app-oracle",
+              field: f,
+              answer:
+                f.key === "country"
+                  ? {
+                      status: "ready",
+                      origin: "profile",
+                      value: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+                    }
+                  : f.key === "region3"
+                    ? {
+                        status: "ready",
+                        origin: "profile",
+                        value: {
+                          kind: "search_choice",
+                          query: "Ontario",
+                          accept: ["Ontario", "ON"],
+                        },
+                      }
+                    : f.kind === "text"
+                      ? {
+                          status: "ready",
+                          origin: "profile",
+                          value: { kind: "text", text: "100 King St W" },
+                        }
+                      : {
+                          status: "ready",
+                          origin: "profile",
+                          value: {
+                            kind: "search_choice",
+                            query: "100 King St W",
+                            accept: ["100 King St W"],
+                          },
+                        },
+              submittedValue: null,
+              updatedAt: now,
+            })),
+            pendingAiKeys: [],
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    let remounted = false;
+    let fillCalls = 0;
+    electronState.executeJavaScript.mockImplementation(async (script: string) => {
+      if (script.includes("typeof globalThis.NightswatchFormDriver")) {
+        return true;
+      }
+      if (script.includes("d.isConfirmed")) {
+        return { blocker: null, verificationCode: null, confirmed: false };
+      }
+      if (script.includes("d.probePageFields")) {
+        return remounted
+          ? [countryField, caAddressLine1, provinceField]
+          : [countryField, usAddressLine1];
+      }
+      if (script.includes("d.fill(")) {
+        fillCalls += 1;
+        if (!remounted) {
+          remounted = true;
+          const report: FillReport = {
+            frameUrl: electronState.currentUrl,
+            passes: 1,
+            stable: false,
+            fields: [
+              {
+                field: countryField,
+                status: "verified",
+                expected: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+                observed: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+                detail: null,
+              },
+              {
+                field: caAddressLine1,
+                status: "unresolved",
+                expected: null,
+                observed: null,
+                detail: "Prepare never saw this field",
+              },
+              {
+                field: provinceField,
+                status: "unresolved",
+                expected: null,
+                observed: null,
+                detail: "Prepare never saw this field",
+              },
+            ],
+          };
+          return report;
+        }
+        const hasProvince = script.includes('"key":"region3"');
+        const hasTextAddress =
+          script.includes('"key":"addressLine1"') && script.includes('"kind":"text"');
+        const report: FillReport = {
+          frameUrl: electronState.currentUrl,
+          passes: 1,
+          stable: true,
+          fields: [
+            {
+              field: countryField,
+              status: "verified",
+              expected: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+              observed: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+              detail: null,
+            },
+            {
+              field: caAddressLine1,
+              status: hasTextAddress ? "verified" : "unresolved",
+              expected: hasTextAddress ? { kind: "text", text: "100 King St W" } : null,
+              observed: hasTextAddress ? { kind: "text", text: "100 King St W" } : null,
+              detail: null,
+            },
+            {
+              field: provinceField,
+              status: hasProvince ? "verified" : "unresolved",
+              expected: hasProvince
+                ? { kind: "search_choice", query: "Ontario", accept: ["Ontario", "ON"] }
+                : null,
+              observed: hasProvince
+                ? { kind: "search_choice", query: "Ontario", accept: ["Ontario", "ON"] }
+                : null,
+              detail: null,
+            },
+          ],
+        };
+        return report;
+      }
+      return null;
+    });
+
+    const fakeWin = {
+      webContents: { session: { fetch: fetchMock } },
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+    } as unknown as BrowserWindow;
+
+    const manager = new DesktopBrowserManager(fakeWin, "http://127.0.0.1:3000", vi.fn());
+    await manager.open({
+      applicationId: "app-oracle",
+      url: electronState.currentUrl,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
+    });
+
+    const finalState = await manager.autofill("app-oracle");
+
+    expect(fillCalls).toBe(2);
+    expect(resolveBodies).toHaveLength(2);
+    expect(resolveBodies[1]).toEqual([caAddressLine1, provinceField]);
+    expect(finalState.filledCount).toBe(3);
+    expect(finalState.missingRequiredCount).toBe(0);
   });
 });
