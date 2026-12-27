@@ -60,6 +60,19 @@ After you press Submit, the extension watches for a confirmation page or a visib
 
 The extension never presses the employer's submit button. **Automation > Connections** lists each paired browser with its last use, and **Revoke** stops its token at once.
 
+### Interview Prep capture
+
+On `leetcode.com/problems/*` and `neetcode.io/problems/*`, the extension stays hidden while you solve the problem. When a submission passes with an Accepted result, the side panel opens automatically with the captured problem metadata, passing code, and suggested NeetCode patterns and company tags so you can write your intuition notes in place. Saving creates or updates the DSA page in Nightswatch, shows a checkmark confirmation, and closes the panel so you stay in your browser tab.
+
+## Interview Prep
+
+**Interview Prep** groups notes and problem tracking under **DSA** and **System Design**.
+
+- Each track opens a hybrid index with a search and filter bar (search, pattern, company, difficulty on DSA, and status) above a rich Markdown document where `/page` rows link directly to child pages.
+- Pages use a rich Markdown editor with live shortcuts (`### `, lists, checklists, fenced code) and slash commands (`/page`, `/problem`, `/solution`, `/diagram`, `/callout`).
+- **DSA** includes a bundled NeetCode problem catalog and on-demand LeetCode GraphQL import to create pages with problem statements, patterns, company tags, complexity, and solution code.
+- **System Design** embeds Excalidraw canvases (`/diagram`) with preloaded system design stencils, inline SVG previews, and a fullscreen whiteboard.
+
 ## iOS app
 
 The Nightswatch iOS app (`apps/mobile`) connects to your Nightswatch server over HTTP and SSE with native Liquid Glass navigation. It holds no database and runs no AI.
@@ -113,6 +126,7 @@ A harvest grows the catalog with boards found on the web. It reads Common Crawl'
 The collapsible sidebar holds navigation and two status cards. Mission Control is the one page that lists all applications.
 
 - **Mission Control**, **Submitted**, and **Gmail** sit at the top. **Submitted** lists every application you have sent.
+- **Interview Prep** holds **DSA** and **System Design**.
 - **Candidate** holds **Profile** and **Job Discovery**. **Agents** holds **Providers** and **Usage**. **Automation** holds **Schedules & Night Mode** and **Connections**. Each opens its own page and saves edits automatically.
 - **Settings** at the bottom opens a modal with **General**, **Appearance**, and **Notifications**.
 - **Needs your action**, directly under **Mission Control**, lists the first three applications waiting on you on every page. **Plan headroom** shows how much of each enabled provider's plan is left and warns when a window drops below 20%.

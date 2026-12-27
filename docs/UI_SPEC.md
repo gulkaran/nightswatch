@@ -45,10 +45,12 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - **Needs your action** sits directly under **Mission Control** on every page of the expanded sidebar. It is a collapsible group styled like **Candidate**, with the waiting count in the warning tone. It lists the first three waiting applications by company logo and job title, with the logo of the provider that last worked on each, and a link to the rest in Mission Control. The collapsed sidebar hides it and shows the count on **Mission Control** instead.
 - **Plan headroom** sits at the bottom of the expanded sidebar with no card or background. It shows one line per enabled provider: its logo, a bar for the tightest plan window, and the share left. Below 20% the bar and share turn to the warning tone. Hovering shows the window and its reset time.
 - At the top, list **Mission Control** (`/`), **Submitted** (`/submitted`), and **Gmail** (`/gmail`). **Submitted** shows its count in a muted tone.
-- Below them, render the **Candidate**, **Agents**, and **Automation** groups. Each group header has an icon and a chevron, starts open, and collapses on click. Its pages hang off a guide line, and each opens its own page:
+- Below them, render the **Interview Prep**, **Candidate**, **Agents**, and **Automation** groups. Each group header has an icon and a chevron, starts open, and collapses on click. Its pages hang off a guide line, and each opens its own page:
 
 | Group | Page | Route |
 | --- | --- | --- |
+| Interview Prep | DSA | `/prep/dsa` |
+| Interview Prep | System Design | `/prep/system-design` |
 | Candidate | Profile | `/candidate/profile` |
 | Candidate | Job Discovery | `/candidate/discovery` |
 | Agents | Providers | `/agents/providers` |
@@ -194,3 +196,12 @@ Read-only status follows `isApplicationReadOnly(status)` in `packages/shared/src
 - Once an application is read-only, lock **Tailored Resume** edits and disable its composer.
 - Once an application is read-only, render **Application Answers** as read-only text and disable its composer.
 - Keep the **Job Posting** chat thread active after submission so you can use it for interview preparation.
+
+## Interview Prep
+
+Interview Prep uses the main canvas with clickable breadcrumbs (`Nightswatch / Interview Prep / <Track> / <Page>`) and TipTap v3 rich Markdown editing.
+
+- `/prep/dsa` and `/prep/system-design` use a hybrid layout: a compact URL-synced filter bar (search, pattern, company, difficulty on DSA, status) sits above the root document. When filters are active, the page switches to a compact list of matching child pages; clearing filters returns to the root document with inline `/page` rows.
+- `/prep/$pageId` renders an inline editable title, a compact metadata bar (status, patterns, companies with `CompanyAvatar`, and DSA difficulty and complexity pills), and the autosaving TipTap editor with live Markdown shortcuts and slash commands (`/page`, `/problem`, `/solution`, `/diagram`, `/callout`).
+- Embedded `/diagram` blocks render a lightweight themed SVG preview inline and load the Excalidraw whiteboard with preloaded system design stencils on Edit or Fullscreen.
+- Interview Prep omits voice recording and audio controls.
