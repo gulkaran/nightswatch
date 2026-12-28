@@ -2,7 +2,24 @@ import type {
   ExcalidrawElementSkeleton,
   convertToExcalidrawElements,
 } from "@excalidraw/excalidraw/data/transform";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { LibraryItems } from "@excalidraw/excalidraw/types";
+import {
+  Archive,
+  Cpu,
+  Database,
+  Gauge,
+  GitFork,
+  Globe,
+  HardDrive,
+  Layers,
+  type LucideIcon,
+  Monitor,
+  Radio,
+  Server,
+  Shield,
+  Zap,
+} from "lucide-react";
 
 const WIDTH = 160;
 const HEIGHT = 80;
@@ -47,12 +64,23 @@ function box(
   };
 }
 
-function stroke(color: Color, points: [number, number][]): ExcalidrawElementSkeleton {
+function stroke(
+  color: Color,
+  [fromX, fromY]: [number, number],
+  [toX, toY]: [number, number],
+): ExcalidrawElementSkeleton {
+  const [width, height] = [toX - fromX, toY - fromY];
   return {
     type: "line",
-    x: 0,
-    y: 0,
-    points: points as never,
+    x: fromX,
+    y: fromY,
+    width,
+    height,
+    // Excalidraw draws nothing for a line whose points do not start at its own origin.
+    points: [
+      [0, 0],
+      [width, height],
+    ] as never,
     ...paint(color),
     backgroundColor: "transparent",
   };
@@ -64,10 +92,7 @@ function queue(text: string, color: Color): ExcalidrawElementSkeleton[] {
   return [
     box(text, color, "rectangle", [width, HEIGHT]),
     ...[12, 24, 36].map((inset) =>
-      stroke(color, [
-        [width - inset, 10],
-        [width - inset, HEIGHT - 10],
-      ]),
+      stroke(color, [width - inset, 10], [width - inset, HEIGHT - 10]),
     ),
   ];
 }
@@ -84,10 +109,7 @@ function cylinder(text: string, color: Color): ExcalidrawElementSkeleton[] {
 function browser(text: string, color: Color): ExcalidrawElementSkeleton[] {
   return [
     box(text, color, "rectangle", [WIDTH, 100]),
-    stroke(color, [
-      [0, 20],
-      [WIDTH, 20],
-    ]),
+    stroke(color, [0, 20], [WIDTH, 20]),
     ...[12, 24, 36].map(
       (x): ExcalidrawElementSkeleton => ({
         type: "ellipse",
@@ -102,40 +124,107 @@ function browser(text: string, color: Color): ExcalidrawElementSkeleton[] {
   ];
 }
 
-interface Stencil {
+export interface Stencil {
   id: string;
+  /** Full name, shown in Excalidraw's library. */
   name: string;
+  /** Short name, shown in the Components strip. */
+  label: string;
+  icon: LucideIcon;
+  /** The body comes first. */
   parts: ExcalidrawElementSkeleton[];
 }
 
 export const SYSTEM_DESIGN_STENCILS: readonly Stencil[] = [
-  { id: "client", name: "Client / Browser", parts: browser("Client", "gray") },
-  { id: "dns", name: "DNS", parts: [box("DNS", "gray", "ellipse", [120, HEIGHT])] },
-  { id: "cdn", name: "CDN", parts: [box("CDN", "yellow", "ellipse", [140, HEIGHT])] },
+  {
+    id: "client",
+    name: "Client / Browser",
+    label: "Client",
+    icon: Monitor,
+    parts: browser("Client", "gray"),
+  },
+  {
+    id: "dns",
+    name: "DNS",
+    label: "DNS",
+    icon: Radio,
+    parts: [box("DNS", "gray", "ellipse", [120, HEIGHT])],
+  },
+  {
+    id: "cdn",
+    name: "CDN",
+    label: "CDN",
+    icon: Globe,
+    parts: [box("CDN", "yellow", "ellipse", [140, HEIGHT])],
+  },
   {
     id: "load-balancer",
     name: "Load Balancer",
+    label: "Load Balancer",
+    icon: GitFork,
     parts: [box("Load\nBalancer", "violet", "diamond", [180, 130])],
   },
-  { id: "api-gateway", name: "API Gateway", parts: [box("API Gateway", "violet")] },
+  {
+    id: "api-gateway",
+    name: "API Gateway",
+    label: "API Gateway",
+    icon: Shield,
+    parts: [box("API Gateway", "violet")],
+  },
   {
     id: "rate-limiter",
     name: "Rate Limiter",
+    label: "Rate Limiter",
+    icon: Gauge,
     parts: [box("Rate\nLimiter", "red", "diamond", [170, 120])],
   },
-  { id: "app-server", name: "App Server", parts: [box("App Server", "blue")] },
+  {
+    id: "app-server",
+    name: "App Server",
+    label: "App Server",
+    icon: Server,
+    parts: [box("App Server", "blue")],
+  },
   {
     id: "worker",
     name: "Worker Service",
+    label: "Worker",
+    icon: Cpu,
     parts: [{ ...box("Worker", "blue"), strokeStyle: "dashed" } as ExcalidrawElementSkeleton],
   },
-  { id: "sql", name: "SQL Database", parts: cylinder("SQL DB", "green") },
-  { id: "nosql", name: "NoSQL Database", parts: cylinder("NoSQL DB", "orange") },
-  { id: "cache", name: "Cache (Redis)", parts: cylinder("Cache\n(Redis)", "red") },
-  { id: "queue", name: "Message Queue / Kafka", parts: queue("Queue / Kafka", "yellow") },
+  {
+    id: "sql",
+    name: "SQL Database",
+    label: "SQL DB",
+    icon: Database,
+    parts: cylinder("SQL DB", "green"),
+  },
+  {
+    id: "nosql",
+    name: "NoSQL Database",
+    label: "NoSQL",
+    icon: HardDrive,
+    parts: cylinder("NoSQL DB", "orange"),
+  },
+  {
+    id: "cache",
+    name: "Cache (Redis)",
+    label: "Cache",
+    icon: Zap,
+    parts: cylinder("Cache\n(Redis)", "red"),
+  },
+  {
+    id: "queue",
+    name: "Message Queue / Kafka",
+    label: "Queue",
+    icon: Layers,
+    parts: queue("Queue / Kafka", "yellow"),
+  },
   {
     id: "object-storage",
     name: "Object Storage (S3)",
+    label: "Object Store",
+    icon: Archive,
     parts: cylinder("Object\nStore (S3)", "gray"),
   },
 ];
@@ -161,4 +250,55 @@ export function systemDesignLibrary(convert: typeof convertToExcalidrawElements)
     };
   });
   return library;
+}
+
+const STAMP_STEP = 24;
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+const centerOf = ({
+  x,
+  y,
+  width,
+  height,
+}: Pick<ExcalidrawElement, "x" | "y" | "width" | "height">) => ({
+  x: x + width / 2,
+  y: y + height / 2,
+});
+
+/**
+ * Makes a new copy of a stencil centered on a point. It steps diagonally past anything already
+ * centered there, so repeated clicks never stack copies out of sight.
+ */
+export function stampStencil(
+  { id, parts }: Stencil,
+  convert: typeof convertToExcalidrawElements,
+  center: Point,
+  existing: readonly ExcalidrawElement[],
+) {
+  const taken = existing.filter((element) => !element.isDeleted).map(centerOf);
+  const spot = { ...center };
+  const near = (point: Point) =>
+    Math.abs(point.x - spot.x) < STAMP_STEP / 2 && Math.abs(point.y - spot.y) < STAMP_STEP / 2;
+  while (taken.some(near)) {
+    spot.x += STAMP_STEP;
+    spot.y += STAMP_STEP;
+  }
+  const elements = convert(parts);
+  const [body] = elements;
+  if (!body) return { groupId: null, elements };
+  const from = centerOf(body);
+  const groupId = `${id}-${crypto.randomUUID()}`;
+  return {
+    groupId,
+    elements: elements.map((element) => ({
+      ...element,
+      x: element.x + spot.x - from.x,
+      y: element.y + spot.y - from.y,
+      groupIds: [groupId],
+    })),
+  };
 }

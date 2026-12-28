@@ -1,4 +1,5 @@
 import {
+  CaptureUpdateAction,
   Excalidraw,
   convertToExcalidrawElements,
   exportToSvg,
@@ -7,11 +8,25 @@ import {
   serializeAsJSON,
 } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
+import { Button } from "@/components/ui/button";
 import { useResolvedTheme } from "@/lib/appearance";
 import type { ImportedDataState } from "@excalidraw/excalidraw/data/types";
 import type { ExcalidrawImperativeAPI, ExcalidrawProps } from "@excalidraw/excalidraw/types";
-import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { systemDesignLibrary } from "./system-design-stencils";
+import {
+  type MouseEvent,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import {
+  SYSTEM_DESIGN_STENCILS,
+  type Stencil,
+  stampStencil,
+  systemDesignLibrary,
+} from "./system-design-stencils";
 
 const SAVE_DELAY_MS = 900;
 /** Server limit on `svgPreview`. */
@@ -56,6 +71,35 @@ async function exportDrawing([elements, appState, files]: Scene): Promise<Diagra
   return { sceneJson, svgPreview: svgPreview.length > MAX_PREVIEW_LENGTH ? null : svgPreview };
 }
 
+/** One row of stencils that each add a copy to the middle of the visible canvas. */
+function ComponentStrip({
+  disabled,
+  onInsert,
+}: { disabled: boolean; onInsert: (stencil: Stencil, event: MouseEvent) => void }) {
+  return (
+    <div
+      role="toolbar"
+      aria-label="Components"
+      className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-border px-1.5 py-1 [scrollbar-width:none]"
+    >
+      {SYSTEM_DESIGN_STENCILS.map((stencil) => (
+        <Button
+          key={stencil.id}
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          disabled={disabled}
+          title={`Add ${stencil.name}`}
+          onClick={(event) => onInsert(stencil, event)}
+        >
+          <stencil.icon className="size-3.5" aria-hidden="true" />
+          {stencil.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 export default function PrepDiagramCanvas({
   name,
   sceneJson,
@@ -75,6 +119,7 @@ export default function PrepDiagramCanvas({
   const theme = useResolvedTheme();
   const [initialData] = useState(() => parseScene(sceneJson));
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene | null>(null);
   const savedVersion = useRef<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -131,14 +176,58 @@ export default function PrepDiagramCanvas({
     timer.current = window.setTimeout(() => void save(), SAVE_DELAY_MS);
   };
 
+  const insert = (stencil: Stencil, event: MouseEvent) => {
+    if (!api) return;
+    const { width, height, scrollX, scrollY, zoom } = api.getAppState();
+    const center = {
+      x: width / 2 / zoom.value - scrollX,
+      y: height / 2 / zoom.value - scrollY,
+    };
+    const current = api.getSceneElementsIncludingDeleted();
+    const { groupId, elements } = stampStencil(
+      stencil,
+      convertToExcalidrawElements,
+      center,
+      current,
+    );
+    if (!groupId) return;
+    api.setActiveTool({ type: "selection" });
+    api.updateScene({
+      elements: [...current, ...elements],
+      appState: {
+        // Excalidraw selects a container and leaves out the text bound to it.
+        selectedElementIds: Object.fromEntries(
+          elements
+            .filter((element) => !(element.type === "text" && element.containerId))
+            .map((element) => [element.id, true as const]),
+        ),
+        selectedGroupIds: { [groupId]: true },
+        editingGroupId: null,
+      },
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+    // After a pointer click, Delete, arrows, and undo should act on the new shape. A click from
+    // the keyboard has no detail and keeps focus on the strip.
+    if (event.detail > 0) {
+      canvasRef.current
+        ?.querySelector<HTMLElement>(".excalidraw-container")
+        ?.focus({ preventScroll: true });
+    }
+  };
+
   return (
-    <Excalidraw
-      name={name}
-      theme={theme}
-      initialData={{ ...initialData, scrollToContent: true }}
-      excalidrawAPI={setApi}
-      onChange={handleChange}
-      UIOptions={{ canvasActions: { toggleTheme: false, saveToActiveFile: false } }}
-    />
+    <div className="flex size-full flex-col">
+      <ComponentStrip disabled={!api} onInsert={insert} />
+      <div ref={canvasRef} className="relative min-h-0 flex-1">
+        <Excalidraw
+          name={name}
+          theme={theme}
+          initialData={{ ...initialData, scrollToContent: true }}
+          excalidrawAPI={setApi}
+          onChange={handleChange}
+          UIOptions={{ canvasActions: { toggleTheme: false, saveToActiveFile: false } }}
+        />
+      </div>
+    </div>
   );
 }

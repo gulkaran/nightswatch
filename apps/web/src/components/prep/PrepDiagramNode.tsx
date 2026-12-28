@@ -240,7 +240,7 @@ function DiagramCard({
           )}
         </div>
         {editing ? (
-          <div className={cn("relative w-full", fullscreen ? "min-h-0 flex-1" : "h-[30rem]")}>
+          <div className={cn("relative w-full", fullscreen ? "min-h-0 flex-1" : "h-[32rem]")}>
             <CanvasErrorBoundary onRetry={() => setCanvas(createCanvas)}>
               <Suspense
                 fallback={

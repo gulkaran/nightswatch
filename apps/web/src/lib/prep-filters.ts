@@ -1,7 +1,7 @@
 import type { PrepTrackFilters } from "@/lib/prep-api";
-import { PrepDifficultySchema, PrepStatusSchema } from "@nightswatch/shared";
+import { PrepDifficultySchema } from "@nightswatch/shared";
 
-export type PrepFilterKey = "q" | "pattern" | "company" | "difficulty" | "status";
+export type PrepFilterKey = "q" | "pattern" | "company" | "difficulty";
 export type PrepIndexFilters = Pick<PrepTrackFilters, PrepFilterKey>;
 
 /** Reads filters from the URL. Every key is present so an invalid value is cleared, not kept. */
@@ -15,7 +15,6 @@ export function parsePrepFilters(search: Record<string, unknown>): PrepIndexFilt
     pattern: text(search.pattern),
     company: text(search.company),
     difficulty: PrepDifficultySchema.safeParse(search.difficulty).data,
-    status: PrepStatusSchema.safeParse(search.status).data,
   };
 }
 

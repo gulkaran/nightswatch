@@ -94,6 +94,7 @@ export const PrepPageSummarySchema = z.object({
   track: PrepTrackSchema,
   isRoot: z.boolean(),
   title: z.string().min(1),
+  icon: z.string().trim().min(1).max(16).nullable(),
   status: PrepStatusSchema.nullable(),
   patterns: z.array(z.string().min(1)),
   companies: z.array(z.string().min(1)),
@@ -111,6 +112,7 @@ export type PrepPageSummary = z.infer<typeof PrepPageSummarySchema>;
 export const PrepAncestorSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
+  icon: z.string().trim().min(1).max(16).nullable(),
   track: PrepTrackSchema,
   isRoot: z.boolean(),
 });
@@ -154,6 +156,7 @@ export type PrepTrackIndexResponse = z.infer<typeof PrepTrackIndexResponseSchema
 export const CreatePrepPageRequestSchema = z.object({
   parentId: z.string().min(1),
   title: z.string().trim().min(1).max(200),
+  icon: z.string().trim().min(1).max(16).nullable().optional(),
   status: PrepStatusSchema.nullable().optional(),
   patterns: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
   companies: z.array(z.string().trim().min(1).max(80)).max(40).optional(),
@@ -168,6 +171,7 @@ export type CreatePrepPageRequest = z.infer<typeof CreatePrepPageRequestSchema>;
 
 export const UpdatePrepPageRequestSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
+  icon: z.string().trim().min(1).max(16).nullable().optional(),
   doc: PrepDocJsonSchema.optional(),
   status: PrepStatusSchema.nullable().optional(),
   patterns: z.array(z.string().trim().min(1).max(80)).max(30).optional(),

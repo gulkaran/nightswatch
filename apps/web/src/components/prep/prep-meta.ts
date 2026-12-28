@@ -1,5 +1,5 @@
 import type { BadgeProps } from "@/components/ui/badge";
-import type { PrepDifficulty, PrepStatus, PrepTrack } from "@nightswatch/shared";
+import { type PrepDifficulty, PrepDifficultySchema, type PrepTrack } from "@nightswatch/shared";
 
 export const UNTITLED_PAGE = "Untitled";
 
@@ -8,27 +8,19 @@ export const PREP_TRACK_META = {
   system_design: { label: "System Design", path: "/prep/system-design" },
 } as const satisfies Record<PrepTrack, { label: string; path: string }>;
 
-type Meta = { label: string; badge: BadgeProps["variant"] };
-
-export const PREP_STATUS_META: Record<PrepStatus, Meta> = {
-  todo: { label: "Todo", badge: "secondary" },
-  in_progress: { label: "In Progress", badge: "info" },
-  solved: { label: "Solved", badge: "matched" },
-  revisit: { label: "Revisit", badge: "stretch" },
-};
-
-export const PREP_DIFFICULTY_META: Record<PrepDifficulty, Meta> = {
+export const PREP_DIFFICULTY_META: Record<
+  PrepDifficulty,
+  { label: string; badge: BadgeProps["variant"] }
+> = {
   easy: { label: "Easy", badge: "matched" },
   medium: { label: "Medium", badge: "stretch" },
   hard: { label: "Hard", badge: "missing" },
 };
 
-function toOptions<T extends string>(meta: Record<T, Meta>) {
-  return (Object.keys(meta) as T[]).map((value) => ({ value, label: meta[value].label }));
-}
-
-export const PREP_STATUS_OPTIONS = toOptions(PREP_STATUS_META);
-export const PREP_DIFFICULTY_OPTIONS = toOptions(PREP_DIFFICULTY_META);
+export const PREP_DIFFICULTY_OPTIONS = PrepDifficultySchema.options.map((value) => ({
+  value,
+  label: PREP_DIFFICULTY_META[value].label,
+}));
 
 /** Page documents can hold pasted or captured links, so only web links become clickable. */
 export function safeWebUrl(value: unknown): string | null {

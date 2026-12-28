@@ -1,12 +1,14 @@
 import { NightswatchLogo } from "@/components/brand/NightswatchLogo";
 import { cn } from "@/lib/cn";
-import type { PrepAncestor, PrepTrack } from "@nightswatch/shared";
+import type { PrepAncestor, PrepPageSummary, PrepTrack } from "@nightswatch/shared";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { PrepPageIcon } from "./PrepPageIcon";
 import { PREP_TRACK_META } from "./prep-meta";
 
 const LINK_CLASS = "min-w-0 truncate font-medium text-muted-foreground hover:text-foreground";
+const CRUMB_CLASS = cn(LINK_CLASS, "flex items-center gap-1.5");
 
 function Separator() {
   return <ChevronRight className="size-3.5 shrink-0 text-icon-muted" aria-hidden="true" />;
@@ -15,13 +17,13 @@ function Separator() {
 export function PrepBreadcrumbs({
   track,
   ancestors = [],
-  title,
+  page,
 }: {
   track: PrepTrack;
   /** Pages between the track and this one, outermost first. */
   ancestors?: readonly PrepAncestor[];
   /** The current page, or nothing on the track itself. */
-  title?: string;
+  page?: PrepPageSummary;
 }) {
   const trackMeta = PREP_TRACK_META[track];
   return (
@@ -37,11 +39,11 @@ export function PrepBreadcrumbs({
       <Separator />
       <Link
         to={trackMeta.path}
-        aria-current={title === undefined ? "page" : undefined}
+        aria-current={page === undefined ? "page" : undefined}
         className={cn(
           LINK_CLASS,
           "shrink-0",
-          title === undefined && "font-semibold text-foreground",
+          page === undefined && "font-semibold text-foreground",
         )}
       >
         {trackMeta.label}
@@ -51,16 +53,21 @@ export function PrepBreadcrumbs({
         .map((ancestor) => (
           <span key={ancestor.id} className="contents">
             <Separator />
-            <Link to="/prep/$pageId" params={{ pageId: ancestor.id }} className={LINK_CLASS}>
-              {ancestor.title}
+            <Link to="/prep/$pageId" params={{ pageId: ancestor.id }} className={CRUMB_CLASS}>
+              {ancestor.icon ? <PrepPageIcon page={{ ...ancestor, difficulty: null }} /> : null}
+              <span className="truncate">{ancestor.title}</span>
             </Link>
           </span>
         ))}
-      {title === undefined ? null : (
+      {page === undefined ? null : (
         <>
           <Separator />
-          <span aria-current="page" className="min-w-0 truncate font-semibold text-foreground">
-            {title}
+          <span
+            aria-current="page"
+            className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground"
+          >
+            {page.icon || page.difficulty ? <PrepPageIcon page={page} /> : null}
+            <span className="truncate">{page.title}</span>
           </span>
         </>
       )}

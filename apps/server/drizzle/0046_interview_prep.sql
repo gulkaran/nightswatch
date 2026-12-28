@@ -4,6 +4,7 @@ CREATE TABLE `prep_pages` (
   `track` text NOT NULL,
   `is_root` integer NOT NULL DEFAULT 0,
   `title` text NOT NULL,
+  `icon` text,
   `doc_json` text NOT NULL,
   `search_text` text NOT NULL DEFAULT '',
   `status` text,

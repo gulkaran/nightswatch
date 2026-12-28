@@ -9,20 +9,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { type PrepFilterKey, type PrepIndexFilters, parsePrepFilters } from "@/lib/prep-filters";
-import {
-  PrepDifficultySchema,
-  PrepStatusSchema,
-  type PrepTrack,
-  type PrepTrackFacets,
-} from "@nightswatch/shared";
+import { PrepDifficultySchema, type PrepTrack, type PrepTrackFacets } from "@nightswatch/shared";
 import { Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import {
-  PREP_DIFFICULTY_META,
-  PREP_DIFFICULTY_OPTIONS,
-  PREP_STATUS_META,
-  PREP_STATUS_OPTIONS,
-} from "./prep-meta";
+import { PREP_DIFFICULTY_META, PREP_DIFFICULTY_OPTIONS } from "./prep-meta";
 
 const SEARCH_DELAY_MS = 200;
 const ALL = "all";
@@ -131,9 +121,6 @@ export function PrepFilterBar({
     const { label } = PREP_DIFFICULTY_META[filters.difficulty];
     chips.push({ key: "difficulty", name: "Difficulty", label });
   }
-  if (filters.status) {
-    chips.push({ key: "status", name: "Status", label: PREP_STATUS_META[filters.status].label });
-  }
 
   return (
     <div className="space-y-2">
@@ -167,12 +154,6 @@ export function PrepFilterBar({
             }
           />
         ) : null}
-        <FilterSelect
-          label="Status"
-          value={filters.status}
-          options={PREP_STATUS_OPTIONS}
-          onChange={(value) => onChange({ status: PrepStatusSchema.safeParse(value).data })}
-        />
       </search>
       {chips.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5">

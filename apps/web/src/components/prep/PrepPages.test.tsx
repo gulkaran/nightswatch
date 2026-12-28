@@ -2,22 +2,29 @@
 import { existsSync } from "node:fs";
 import { applyPrepPatch } from "@/lib/prep-api";
 import { byName, click, makeMissionControl, mountApp } from "@/test/mission-control";
+import type {
+  ExcalidrawElementSkeleton,
+  convertToExcalidrawElements,
+} from "@excalidraw/excalidraw/data/transform";
 import {
   PREP_NODE_TYPES,
   PREP_ROOT_PAGE_IDS,
   type PrepDiagram,
   type PrepDocNode,
+  PrepDsaMetaSchema,
   type PrepPageDetail,
   type PrepPageSummary,
   type PrepTrack,
   type PrepTrackIndexResponse,
 } from "@nightswatch/shared";
 import { Editor, type JSONContent } from "@tiptap/core";
+import { Plugin } from "@tiptap/pm/state";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseEmoji } from "./PrepPageIcon";
 import { filterSlashItems } from "./PrepSlashMenu";
-import { ProblemHtml, statementToHtml } from "./ProblemHtml";
+import { ProblemHtml } from "./ProblemHtml";
 import { findUnlinkedPages } from "./UnlinkedPages";
 import { PREVIEW_FONTS, embedPreviewFonts, sceneHasElements } from "./diagram-canvas";
 import {
@@ -26,6 +33,7 @@ import {
   parsePrepDoc,
   prepBaseExtensions,
 } from "./prep-extensions";
+import { SYSTEM_DESIGN_STENCILS, stampStencil } from "./system-design-stencils";
 
 // The real whiteboard needs a canvas, which jsdom does not have.
 const canvas = vi.hoisted(() => ({ broken: false }));
@@ -45,6 +53,7 @@ function makePage(overrides: Partial<PrepPageSummary> = {}): PrepPageSummary {
     track: "dsa",
     isRoot: false,
     title: "Two Sum",
+    icon: null,
     status: "solved",
     patterns: ["Hash Map"],
     companies: ["Google"],
@@ -109,6 +118,22 @@ const lruCache = makePage({
   companies: [],
 });
 
+const urlShortener = makePage({
+  id: "url-shortener",
+  parentId: PREP_ROOT_PAGE_IDS.system_design,
+  track: "system_design",
+  title: "URL Shortener",
+  icon: "🔗",
+  patterns: ["Caching"],
+  difficulty: null,
+  leetcodeNumber: null,
+  source: null,
+  externalSlug: null,
+});
+
+const TWO_SUM_HTML =
+  '<p>Given <code>nums</code>.</p><p><strong class="example">Example 1:</strong></p><pre><strong>Input:</strong> nums = [2,7], target = 9\n<strong>Output:</strong> [0,1]\n<strong>Explanation:</strong> 10<sup>4</sup> fits.</pre><p><strong class="example">Example 2:</strong></p><pre><strong>Input:</strong> nums = [3,3]\n<strong>Output:</strong> [0,1]</pre><p><strong>Constraints:</strong></p><ul><li>one</li></ul><p>&nbsp;</p><strong>Follow-up:</strong> Can you do better?';
+
 /** An in-memory engine that answers the endpoints these pages call. */
 function makeServer({ diagrams = [] }: { diagrams?: PrepDiagram[] } = {}) {
   const patches: { url: string; body: Record<string, unknown> }[] = [];
@@ -128,9 +153,29 @@ function makeServer({ diagrams = [] }: { diagrams?: PrepDiagram[] } = {}) {
     ]),
     diagrams,
   };
-  let detail = makeDetail(twoSum, [text("My notes")], {
-    ancestors: [{ id: root.page.id, title: "DSA", track: "dsa", isRoot: true }],
+  const card = {
+    type: PREP_NODE_TYPES.problemCard,
+    attrs: { title: "Two Sum", leetcodeNumber: 1, difficulty: "easy", problemHtml: TWO_SUM_HTML },
+  };
+  const dsaMeta = PrepDsaMetaSchema.parse({
+    source: "leetcode",
+    externalSlug: "two-sum",
+    leetcodeNumber: 1,
+    difficulty: "easy",
+    url: "https://leetcode.com/problems/two-sum/",
+    timeComplexity: "O(n)",
+    spaceComplexity: "O(n)",
+    language: null,
+    problemHtml: null,
+    solutionCode: null,
+    videoUrl: null,
   });
+  let detail = makeDetail(twoSum, [text("My notes"), card, { type: "paragraph" }], {
+    dsaMeta,
+    ancestors: [{ id: root.page.id, title: "DSA", icon: null, track: "dsa", isRoot: true }],
+  });
+
+  let design = makeDetail(urlShortener, [text("Design notes")]);
 
   const respond = (input: string, init?: RequestInit): unknown => {
     const url = new URL(input, "http://localhost");
@@ -153,6 +198,14 @@ function makeServer({ diagrams = [] }: { diagrams?: PrepDiagram[] } = {}) {
         detail.page.updatedAt = new Date(Date.parse(NOW) + patches.length * 1000).toISOString();
       }
       return detail;
+    }
+    if (url.pathname === `/api/prep/pages/${urlShortener.id}`) {
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patches.push({ url: url.pathname, body });
+        design = applyPrepPatch(design, body);
+      }
+      return design;
     }
     return null;
   };
@@ -232,7 +285,11 @@ describe("track index", () => {
     const editor = app.main().querySelector(".prep-editor") as HTMLElement;
     expect(editor.textContent).toContain("Study plan");
     const row = editor.querySelector("a[href='/prep/two-sum']");
-    expect(row?.textContent).toMatch(/Two Sum.*Hash Map.*Google.*Easy.*Solved/);
+    expect(row?.textContent).toMatch(/Two Sum.*Hash Map/);
+    expect(row?.textContent).not.toMatch(/Easy|Solved|Google/);
+    expect(row?.querySelector("[role='img'][aria-label='Easy']")).toBeTruthy();
+    expect(row?.querySelector("[role='img'][aria-label='Google']")).toBeTruthy();
+    expect(app.main().querySelector("[aria-label='Filter by status']")).toBeNull();
 
     const unlinked = app.main().querySelector("[aria-label='Unlinked pages']");
     expect(unlinked?.textContent).toContain("LRU Cache");
@@ -373,17 +430,128 @@ describe("diagrams", () => {
 describe("page details", () => {
   it("adds and removes tags, and saves each change", async () => {
     const { app, server } = await open("/prep/two-sum");
-    const add = byName(app.main(), "input", "Add pattern");
+    expect(app.main().querySelector("[aria-label='Page details'] input")).toBeNull();
+    await click(byName(app.main(), "button", "Add pattern"));
+    const add = byName(app.main(), "input", "New pattern");
     await type(add, "Two Pointers, hash map");
     await press(add, "Enter");
     await until(() =>
       expect(server.patches.at(-1)?.body).toEqual({ patterns: ["Hash Map", "Two Pointers"] }),
     );
+    await press(add, "Escape");
+    expect(app.main().querySelector("[aria-label='New pattern']")).toBeNull();
+    expect(document.activeElement).toBe(byName(app.main(), "button", "Add pattern"));
     await click(byName(app.main(), "button", "Remove Google"));
     await until(() => expect(server.patches.at(-1)?.body).toEqual({ companies: [] }));
     const details = app.main().querySelector("[aria-label='Page details']");
     expect(details?.textContent).toContain("Two Pointers");
     expect(details?.textContent).not.toContain("Google");
+  });
+
+  it("keeps patterns, companies, and the problem link on one line", async () => {
+    const { app } = await open("/prep/two-sum");
+    const details = app.main().querySelector("[aria-label='Page details']") as HTMLElement;
+    const pattern = byName(details, "span", "Hash Map");
+    expect(pattern.className).toContain("text-info-foreground");
+    expect(details.querySelector("[role='combobox'], input")).toBeNull();
+    expect(details.textContent).not.toMatch(/Solved|Easy|#1|Patterns|Companies/);
+
+    const links = Array.from(document.querySelectorAll("a"));
+    const problemLinks = links.filter((link) => link.textContent === "LeetCode");
+    expect(problemLinks).toHaveLength(1);
+    expect(details.contains(problemLinks[0] as Node)).toBe(true);
+  });
+
+  it("shows a company name only while its logo is pointed at", async () => {
+    const { app } = await open("/prep/two-sum");
+    const details = app.main().querySelector("[aria-label='Page details']") as HTMLElement;
+    const chip = byName(details, "button", "Remove Google").closest("[data-expanded]");
+    const over = (target: Element, relatedTarget: Element | null) =>
+      act(async () => {
+        relatedTarget?.dispatchEvent(
+          new MouseEvent("mouseout", { bubbles: true, relatedTarget: target }),
+        );
+        if (!relatedTarget) {
+          target.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        }
+      });
+    expect(chip?.getAttribute("data-expanded")).toBe("false");
+    await over(chip as Element, null);
+    expect(chip?.getAttribute("data-expanded")).toBe("true");
+    // Pointing at the gap beside a chip that wrapped must not close it, or it would flicker.
+    await over(details, chip);
+    expect(chip?.getAttribute("data-expanded")).toBe("true");
+    await over(document.body, details);
+    expect(chip?.getAttribute("data-expanded")).toBe("false");
+  });
+
+  it("lets a System Design page pick, type, and remove its icon", async () => {
+    const { app, server } = await open("/prep/url-shortener");
+    const trigger = () => byName(app.main(), "button", "Change page icon");
+    const picker = () => app.main().querySelector("[role='dialog']");
+    expect(trigger().textContent).toBe("🔗");
+
+    await click(trigger());
+    await click(byName(app.main(), "button", "Cart"));
+    expect(picker()).toBeNull();
+    expect(trigger().textContent).toBe("🛒");
+    expect(server.patches.at(-1)?.body).toEqual({ icon: "🛒" });
+
+    await click(trigger());
+    await type(byName(app.main(), "input", "Custom emoji"), "🚀 rocket");
+    await click(byName(app.main(), "button", "Use"));
+    await until(() => expect(server.patches.at(-1)?.body).toEqual({ icon: "🚀" }));
+
+    await click(trigger());
+    await click(byName(app.main(), "button", "Remove"));
+    await until(() => expect(server.patches.at(-1)?.body).toEqual({ icon: null }));
+    expect(trigger().textContent).toBe("");
+
+    await click(trigger());
+    await press(picker() as Element, "Escape");
+    expect(picker()).toBeNull();
+  });
+
+  it("shows a fixed difficulty icon on a DSA page", async () => {
+    const { app } = await open("/prep/two-sum");
+    const title = byName(app.main(), "input", "Page title");
+    const icon = title.parentElement?.querySelector("[role='img']");
+    expect(icon?.getAttribute("aria-label")).toBe("Easy");
+    expect(icon?.closest("button")).toBeNull();
+    expect(app.main().querySelector("[aria-label='Change page icon']")).toBeNull();
+  });
+
+  it("accepts only an emoji as a custom icon", () => {
+    expect(parseEmoji(" 👩‍💻 dev")).toBe("👩‍💻");
+    expect(parseEmoji("🇨🇦")).toBe("🇨🇦");
+    expect(parseEmoji("abc")).toBeNull();
+    expect(parseEmoji("")).toBeNull();
+  });
+
+  it("keeps presses in a problem statement away from the editor", async () => {
+    const { app } = await open("/prep/two-sum");
+    const { editor } = app.main().querySelector(".prep-editor") as Element & { editor: Editor };
+    const seen = vi.fn(() => true);
+    editor.registerPlugin(
+      new Plugin({ props: { handleDOMEvents: { mousedown: seen, copy: seen } } }),
+    );
+    const statement = app.main().querySelector(".prep-problem-html") as HTMLElement;
+    for (const name of ["mousedown", "copy"]) {
+      const event = new Event(name, { bubbles: true, cancelable: true });
+      statement.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect(statement.closest(".select-text.cursor-text")).toBeTruthy();
+
+    // Selecting text must not select the card, or the next key typed would replace it.
+    editor.view.focus();
+    const before = editor.state.selection;
+    document.getSelection()?.selectAllChildren(statement.querySelector("dd") as Element);
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(editor.state.selection.eq(before)).toBe(true);
+    expect(String(document.getSelection())).toContain("nums = [2,7]");
+    expect(app.main().querySelector("[aria-label='Edit problem']")).toBeNull();
   });
 
   it("saves a new title without resetting the editor", async () => {
@@ -491,7 +659,92 @@ describe("problem statements", () => {
     );
   });
 
-  it("turns plain text into paragraphs and escapes comparisons", () => {
-    expect(statementToHtml("1 < n\nnext\n\nlast")).toBe("<p>1 &lt; n<br>next</p><p>last</p>");
+  const parse = (html: string) => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(<ProblemHtml html={html} />);
+    const fields = (label: string) =>
+      Array.from(host.querySelectorAll(`section[aria-label="${label}"] dt`), (term) => [
+        term.textContent,
+        term.nextElementSibling?.innerHTML,
+      ]);
+    return { host, fields };
+  };
+
+  it("pulls examples and constraints out of the prose", () => {
+    const { host, fields } = parse(TWO_SUM_HTML);
+    expect(fields("Example 1")).toEqual([
+      ["Input", "nums = [2,7], target = 9"],
+      ["Output", "[0,1]"],
+      ["Explanation", "10<sup>4</sup> fits."],
+    ]);
+    expect(fields("Example 2")).toHaveLength(2);
+    expect(host.querySelector("section[aria-label='Constraints'] li")?.textContent).toBe("one");
+    expect(host.textContent).toMatch(/^Given nums\..*Follow-up: Can you do better\?$/);
+  });
+
+  it("reads plain-text and block examples, and keeps pictures", () => {
+    const { host, fields } = parse(
+      '<div><p><strong>Example 1:</strong></p><img src="https://x.test/a.png"><pre><code>Input: a = 1\n\nOutput: 2</code></pre><p>A note.</p><p><strong>Example 2:</strong></p><div class="example-block"><p><strong>Input</strong>: <span>b</span></p><p><strong>Output:</strong> 3</p><p><strong>Explanation:</strong></p><p>Why <code>b</code>.</p></div></div>',
+    );
+    expect(fields("Example 1")).toEqual([
+      ["Input", "a = 1"],
+      ["Output", "2"],
+    ]);
+    expect(host.querySelector("section img")).toBeTruthy();
+    expect(host.textContent).toContain("A note.");
+    expect(fields("Example 2")).toEqual([
+      ["Input", "<span>b</span>"],
+      ["Output", "3"],
+      ["Explanation", "<p>Why <code>b</code>.</p>"],
+    ]);
+  });
+
+  it("shows the whole statement when an example has no fields to read", () => {
+    const { host } = parse("<p>Intro</p><p><strong>Example 1:</strong></p><p>Just prose.</p>");
+    expect(host.querySelector("section")).toBeNull();
+    expect(host.textContent).toBe("IntroExample 1:Just prose.");
+  });
+});
+
+describe("system design components", () => {
+  // Stands in for Excalidraw's converter, which needs a canvas to measure text.
+  let made = 0;
+  const convert = ((parts: ExcalidrawElementSkeleton[]) =>
+    parts.map((part) => ({
+      ...part,
+      id: `element-${made++}`,
+      isDeleted: false,
+    }))) as unknown as typeof convertToExcalidrawElements;
+
+  it("offers all 13 components", () => {
+    expect(SYSTEM_DESIGN_STENCILS.map((stencil) => stencil.label)).toEqual([
+      "Client",
+      "DNS",
+      "CDN",
+      "Load Balancer",
+      "API Gateway",
+      "Rate Limiter",
+      "App Server",
+      "Worker",
+      "SQL DB",
+      "NoSQL",
+      "Cache",
+      "Queue",
+      "Object Store",
+    ]);
+  });
+
+  it("stamps each copy as its own group, beside the last one", () => {
+    const sql = SYSTEM_DESIGN_STENCILS.find((stencil) => stencil.id === "sql");
+    if (!sql) throw new Error("The SQL stencil should exist");
+    const center = { x: 500, y: 300 };
+    const first = stampStencil(sql, convert, center, []);
+    const second = stampStencil(sql, convert, center, first.elements);
+    expect(first.elements[0]).toMatchObject({ x: 430, y: 250 });
+    // The lid stays 16 above the body it belongs to.
+    expect(first.elements[1]).toMatchObject({ x: 430, y: 234 });
+    expect(second.elements[0]).toMatchObject({ x: 454, y: 274 });
+    expect(first.elements.every((element) => element.groupIds[0] === first.groupId)).toBe(true);
+    expect(second.groupId).not.toBe(first.groupId);
   });
 });

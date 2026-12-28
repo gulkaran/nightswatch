@@ -4,9 +4,10 @@ import {
   type PrepMarkdownEditorHandle,
 } from "@/components/prep/PrepMarkdownEditor";
 import { PrepMetadataBar } from "@/components/prep/PrepMetadataBar";
+import { PrepIconPicker, PrepPageIcon } from "@/components/prep/PrepPageIcon";
 import { PrepSaveStatus } from "@/components/prep/PrepSaveStatus";
 import { UnlinkedPages } from "@/components/prep/UnlinkedPages";
-import { PREP_TRACK_META, UNTITLED_PAGE, safeWebUrl } from "@/components/prep/prep-meta";
+import { PREP_TRACK_META, UNTITLED_PAGE } from "@/components/prep/prep-meta";
 import { type PrepPageSaver, usePrepPageSaver } from "@/components/prep/usePrepPageSaver";
 import { useSyncedDraft } from "@/components/prep/useSyncedDraft";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,7 @@ import {
 import type { PrepPageDetail } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams } from "@tanstack/react-router";
-import { ExternalLink, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
 function TitleInput({
@@ -123,35 +124,37 @@ function PrepPageView({ detail: saved }: { detail: PrepPageDetail }) {
     () => applyPrepPatch(saved, saver.unsavedFields),
     [saved, saver.unsavedFields],
   );
-  const { page, dsaMeta } = detail;
-  const problemUrl = safeWebUrl(dsaMeta?.url);
+  const { page } = detail;
 
   return (
     <PrepPageShell
-      breadcrumbs={
-        <PrepBreadcrumbs track={page.track} ancestors={detail.ancestors} title={page.title} />
-      }
+      breadcrumbs={<PrepBreadcrumbs track={page.track} ancestors={detail.ancestors} page={page} />}
       actions={
         <>
           <PrepSaveStatus saver={saver} />
-          {problemUrl ? (
-            <a
-              href={problemUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-              {problemUrl.includes("neetcode.io") ? "NeetCode" : "LeetCode"}
-            </a>
-          ) : null}
           <DeletePageButton detail={detail} saver={saver} />
         </>
       }
     >
       <div className="space-y-4">
-        <TitleInput title={page.title} saver={saver} onDone={() => editorRef.current?.focus()} />
-        <PrepMetadataBar detail={detail} saver={saver} />
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            {page.track === "system_design" ? (
+              <PrepIconPicker
+                page={page}
+                onPick={(icon) => saver.save({ icon }, { immediate: true })}
+              />
+            ) : (
+              <PrepPageIcon page={page} size="lg" />
+            )}
+            <TitleInput
+              title={page.title}
+              saver={saver}
+              onDone={() => editorRef.current?.focus()}
+            />
+          </div>
+          <PrepMetadataBar detail={detail} saver={saver} />
+        </div>
         <PrepMarkdownEditor ref={editorRef} detail={saved} saver={saver} />
         <UnlinkedPages detail={saved} />
       </div>

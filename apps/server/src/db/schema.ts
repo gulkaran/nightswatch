@@ -821,6 +821,7 @@ export const prepPages = sqliteTable(
     track: text("track").$type<PrepTrack>().notNull(),
     isRoot: integer("is_root", { mode: "boolean" }).notNull().default(false),
     title: text("title").notNull(),
+    icon: text("icon"),
     docJson: text("doc_json").notNull(),
     searchText: text("search_text").notNull().default(""),
     status: text("status").$type<PrepStatus>(),

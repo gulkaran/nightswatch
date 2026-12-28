@@ -16,8 +16,9 @@ import { TaskItem } from "@tiptap/extension-task-item";
 import { TaskList } from "@tiptap/extension-task-list";
 import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
-import { ReactNodeViewRenderer } from "@tiptap/react";
+import { type ReactNodeViewProps, ReactNodeViewRenderer } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
+import type { ComponentType } from "react";
 import { PrepCalloutNode } from "./PrepCalloutNode";
 import { PrepChildPageNode } from "./PrepChildPageNode";
 import { PrepDiagramNode } from "./PrepDiagramNode";
@@ -75,6 +76,21 @@ function prepBlock(options: {
   });
 }
 
+/**
+ * A block that handles its own pointer, keyboard, clipboard, and text selection. ProseMirror would
+ * otherwise turn a selection made inside it into a selection of the whole block, so its text could
+ * not be copied and the next key typed would replace it.
+ */
+function selfContained(component: ComponentType<ReactNodeViewProps>): NodeViewRenderer {
+  const createView = ReactNodeViewRenderer(component, { stopEvent: () => true });
+  return (props) => {
+    const view = createView(props);
+    // Tiptap reads its own `ignoreMutation` option only for blocks with editable content.
+    view.ignoreMutation = () => true;
+    return view;
+  };
+}
+
 export const prepNodes = [
   prepBlock({
     name: PREP_NODE_TYPES.childPage,
@@ -94,7 +110,7 @@ export const prepNodes = [
       videoUrl: null,
       collapsed: false,
     },
-    view: () => ReactNodeViewRenderer(PrepProblemCardNode),
+    view: () => selfContained(PrepProblemCardNode),
   }),
   prepBlock({
     name: PREP_NODE_TYPES.solutionBlock,
@@ -106,7 +122,7 @@ export const prepNodes = [
       memory: "",
       code: "",
     },
-    view: () => ReactNodeViewRenderer(PrepSolutionBlockNode),
+    view: () => selfContained(PrepSolutionBlockNode),
   }),
   prepBlock({
     name: PREP_NODE_TYPES.callout,
@@ -117,8 +133,7 @@ export const prepNodes = [
   prepBlock({
     name: PREP_NODE_TYPES.diagram,
     attributes: { diagramId: null, title: "" },
-    // The canvas handles its own pointer, keyboard, and clipboard events.
-    view: () => ReactNodeViewRenderer(PrepDiagramNode, { stopEvent: () => true }),
+    view: () => selfContained(PrepDiagramNode),
   }),
 ];
 

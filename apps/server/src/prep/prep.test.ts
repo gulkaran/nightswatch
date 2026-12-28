@@ -188,10 +188,34 @@ describe("prep root seeding and scenarios", () => {
     );
     expect(sdTrack.pages).toHaveLength(1);
     expect(sdTrack.pages[0]?.title).toBe("URL Shortener");
+    expect(sdTrack.pages[0]?.icon).toBe("🔗");
     const sdDetail = PrepPageDetailSchema.parse(
       await (await app.request(`/api/prep/pages/${sdTrack.pages[0]?.id}`)).json(),
     );
     expect(sdDetail.diagrams).toHaveLength(1);
+
+    // Custom icon updates persist on System Design pages, while DSA pages stay null.
+    const iconPatched = PrepPageDetailSchema.parse(
+      await (
+        await app.request(`/api/prep/pages/${sdDetail.page.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ icon: "⚡" }),
+        })
+      ).json(),
+    );
+    expect(iconPatched.page.icon).toBe("⚡");
+
+    const dsaIconAttempt = PrepPageDetailSchema.parse(
+      await (
+        await app.request("/api/prep/pages/prep-seed-two-sum", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ icon: "⚡" }),
+        })
+      ).json(),
+    );
+    expect(dsaIconAttempt.page.icon).toBeNull();
     expect(JSON.parse(sdDetail.diagrams[0]?.sceneJson ?? "{}")).toMatchObject({
       type: "excalidraw",
       version: 2,

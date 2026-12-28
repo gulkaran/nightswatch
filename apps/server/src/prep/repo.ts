@@ -133,6 +133,7 @@ function mapPageSummary(
     track: row.track,
     isRoot: row.isRoot,
     title: row.title,
+    icon: row.icon ?? null,
     status: row.status,
     patterns: parseStringArrayJson(row.patternsJson),
     companies: parseStringArrayJson(row.companiesJson),
@@ -282,6 +283,7 @@ export function getPrepPageDetail(db: AppDatabase, pageId: string): PrepPageDeta
         id: prepPages.id,
         parentId: prepPages.parentId,
         title: prepPages.title,
+        icon: prepPages.icon,
         track: prepPages.track,
         isRoot: prepPages.isRoot,
       })
@@ -292,6 +294,7 @@ export function getPrepPageDetail(db: AppDatabase, pageId: string): PrepPageDeta
     ancestors.push({
       id: parentRow.id,
       title: parentRow.title,
+      icon: parentRow.icon ?? null,
       track: parentRow.track,
       isRoot: parentRow.isRoot,
     });
@@ -569,6 +572,7 @@ export function createPrepPage(
         track,
         isRoot: false,
         title: input.title.trim(),
+        icon: track === "dsa" ? null : normalizeNullableString(input.icon),
         docJson: JSON.stringify(doc),
         searchText,
         status: input.status ?? null,
@@ -653,6 +657,9 @@ export function updatePrepPage(
 
     if (patch.title !== undefined) {
       updates.title = patch.title.trim();
+    }
+    if (patch.icon !== undefined && existing.track !== "dsa") {
+      updates.icon = normalizeNullableString(patch.icon);
     }
     if (patch.doc !== undefined) {
       updates.docJson = JSON.stringify(patch.doc);

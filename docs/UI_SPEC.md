@@ -201,7 +201,7 @@ Read-only status follows `isApplicationReadOnly(status)` in `packages/shared/src
 
 Interview Prep uses the main canvas with clickable breadcrumbs (`Nightswatch / Interview Prep / <Track> / <Page>`) and TipTap v3 rich Markdown editing.
 
-- `/prep/dsa` and `/prep/system-design` use a hybrid layout: a compact URL-synced filter bar (search, pattern, company, difficulty on DSA, status) sits above the root document. When filters are active, the page switches to a compact list of matching child pages; clearing filters returns to the root document with inline `/page` rows.
-- `/prep/$pageId` renders an inline editable title, a compact metadata bar (status, patterns, companies with `CompanyAvatar`, and DSA difficulty and complexity pills), and the autosaving TipTap editor with live Markdown shortcuts and slash commands (`/page`, `/problem`, `/solution`, `/diagram`, `/callout`).
-- Embedded `/diagram` blocks render a lightweight themed SVG preview inline and load the Excalidraw whiteboard with preloaded system design stencils on Edit or Fullscreen.
+- `/prep/dsa` and `/prep/system-design` use a hybrid layout: a compact URL-synced filter bar (search, pattern, company, and difficulty on DSA) sits above the root document. When filters are active, the page switches to a compact list of matching child pages; clearing filters returns to the root document with inline `/page` rows.
+- `/prep/$pageId` renders a page icon beside the inline editable title (read-only green, amber, or red difficulty icon on DSA; selectable Notion-style emoji picker on System Design), a single-line subheader (icon with blue pattern chips, icon with hover-to-expand company logos, and the external LeetCode or NeetCode link on DSA), and the autosaving TipTap editor with live Markdown shortcuts and slash commands (`/page`, `/problem`, `/solution`, `/diagram`, `/callout`).
+- Embedded `/diagram` blocks render a lightweight themed SVG preview inline and load the Excalidraw whiteboard with a visible 13-component system design stencil toolbar on Edit or Fullscreen.
 - Interview Prep omits voice recording and audio controls.
