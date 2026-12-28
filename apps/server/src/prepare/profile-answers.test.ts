@@ -2437,4 +2437,387 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
       answer: { status: "unresolved", origin: null, value: null },
     });
   });
+
+  it("strips trailing County suffix when emitting US county search_choice queries and accepts", () => {
+    const maProfile = profileWith({
+      location: "Cambridge, MA",
+      address: {
+        line1: "150 Second St",
+        line2: "",
+        city: "Cambridge",
+        region: "Massachusetts",
+        county: "Middlesex County",
+        postalCode: "02141",
+        country: "United States",
+      },
+    });
+    expect(planProfileAnswer(searchField("region1", "County"), maProfile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "Middlesex",
+          accept: ["Middlesex, MA", "Middlesex", "Middlesex County, MA", "Middlesex County"],
+        },
+      },
+    });
+  });
+
+  it("resolves Oracle Step 3 Experience and Education subform fields without home-address or cross-section leakage", () => {
+    const resumeDoc = {
+      header: { name: "Ada Lovelace", email: "ada@example.com", phone: "617-555-0100" },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Linear",
+          location: "San Francisco, CA",
+          roles: [
+            {
+              id: "role-1",
+              title: "Staff Engineer",
+              dates: "Jan 2023 - Present",
+              bullets: [{ id: "b1", text: "Led sync engine." }],
+            },
+          ],
+        },
+        {
+          id: "exp-2",
+          company: "Stripe",
+          location: "",
+          roles: [
+            {
+              id: "role-2",
+              title: "Software Engineer",
+              dates: "Jun 2020 - Dec 2022",
+              bullets: [{ id: "b2", text: "Built billing pipelines." }],
+            },
+          ],
+        },
+      ],
+      projects: [],
+      education: [
+        {
+          id: "edu-1",
+          school: "Massachusetts Institute of Technology",
+          degree: "Ph.D. in Computer Science",
+          location: "Cambridge, MA",
+          dates: "Sep 2016 - May 2020",
+          gpa: "4.0",
+        },
+        {
+          id: "edu-2",
+          school: "University of Waterloo",
+          degree: "Bachelor of Applied Science in Software Engineering",
+          location: "Waterloo, ON",
+          dates: "Sep 2012 - Apr 2016",
+          gpa: "3.9",
+        },
+      ],
+      skills: [],
+    };
+    const profile = profileWith({
+      location: "Austin, TX",
+      address: {
+        line1: "500 Congress Ave",
+        line2: "",
+        city: "Austin",
+        region: "Texas",
+        county: "Travis",
+        postalCode: "78701",
+        country: "United States",
+      },
+      education: [
+        {
+          id: "edu-1",
+          school: "Massachusetts Institute of Technology",
+          degree: "PhD",
+          field: "Computer Science",
+          startDate: "Sep 2016",
+          endDate: "May 2020",
+          gpa: "4.0",
+        },
+      ],
+    });
+
+    const boolField = (key: string, label: string, required = false): FormField => ({
+      key,
+      label,
+      kind: "boolean",
+      required,
+      source: "page",
+      options: null,
+    });
+    const scopedText = (key: string, label: string, required = false): FormField => ({
+      key,
+      label,
+      kind: "text",
+      required,
+      source: "page",
+      options: null,
+    });
+
+    expect(
+      planProfileAnswer(
+        boolField("timelineExperience-0--af-checkbox-currentJobFlag", "Current Job"),
+        profile,
+        {
+          resumeDoc,
+          experienceIndex: 0,
+          sectionKind: "experience",
+        },
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: true } },
+    });
+    expect(
+      planProfileAnswer(scopedText("timelineExperience-0--city", "City"), profile, {
+        resumeDoc,
+        experienceIndex: 0,
+        sectionKind: "experience",
+      }),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "text", text: "San Francisco" },
+      },
+    });
+    expect(
+      planProfileAnswer(scopedText("timelineExperience-1--city", "City"), profile, {
+        resumeDoc,
+        experienceIndex: 1,
+        sectionKind: "experience",
+      }),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+
+    const eduCtx0 = { resumeDoc, educationIndex: 0, sectionKind: "education" as const };
+    expect(
+      planProfileAnswer(
+        searchField("timelineEducation-0--startDate", "Start Date Month"),
+        profile,
+        eduCtx0,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "search_choice", query: "September", accept: ["September"] },
+      },
+    });
+    expect(
+      planProfileAnswer(
+        searchField("timelineEducation-0--startDate#2", "Start Date Year"),
+        profile,
+        eduCtx0,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "search_choice", query: "2016", accept: ["2016"] },
+      },
+    });
+    expect(
+      planProfileAnswer(
+        searchField("timelineEducation-0--endDate", "End Date Month"),
+        profile,
+        eduCtx0,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "search_choice", query: "May", accept: ["May"] },
+      },
+    });
+    expect(
+      planProfileAnswer(
+        searchField("timelineEducation-0--endDate#2", "End Date Year"),
+        profile,
+        eduCtx0,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "search_choice", query: "2020", accept: ["2020"] },
+      },
+    });
+    expect(
+      planProfileAnswer(scopedText("timelineEducation-0--city", "City"), profile, eduCtx0),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text: "Cambridge" } },
+    });
+    expect(
+      planProfileAnswer(
+        boolField("timelineEducation-0--af-checkbox-graduatedFlag", "Graduated"),
+        profile,
+        eduCtx0,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: true } },
+    });
+
+    const oracleDegreePills = staticChoiceField("timelineEducation-0--generic:degree", "Degree", [
+      ["High School Diploma", "High School Diploma"],
+      ["Associate Degree", "Associate Degree"],
+      ["Bachelor's Degree", "Bachelor's Degree"],
+      ["Master's Degree", "Master's Degree"],
+      ["MBA", "MBA"],
+      ["Doctorate Degree", "Doctorate Degree"],
+      ["PhD", "PhD"],
+      ["Other", "Other"],
+    ]);
+    expect(planProfileAnswer(oracleDegreePills, profile, eduCtx0)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["PhD"] },
+      },
+    });
+    expect(
+      planProfileAnswer(
+        oracleDegreePills,
+        profileWith({
+          education: [
+            {
+              id: "doc-1",
+              school: "Harvard University",
+              degree: "Doctorate",
+              field: "Law",
+              startDate: "2018",
+              endDate: "2021",
+              gpa: "",
+            },
+          ],
+        }),
+        { educationIndex: 0, sectionKind: "education" },
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["Doctorate Degree"] },
+      },
+    });
+    expect(
+      planProfileAnswer(searchField("timelineEducation-0--degree", "Degree"), profile, eduCtx0),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: {
+          kind: "search_choice",
+          query: "PhD",
+          accept: ["PhD", "Doctorate Degree", "Doctorate"],
+        },
+      },
+    });
+
+    const eduCtx1 = { resumeDoc, educationIndex: 1, sectionKind: "education" as const };
+    expect(
+      planProfileAnswer(
+        searchField("timelineEducation-1--educationalEstablishment", "School"),
+        profile,
+        eduCtx1,
+      ),
+    ).toMatchObject({
+      kind: "decided",
+      answer: {
+        value: { kind: "search_choice", query: "University of Waterloo" },
+      },
+    });
+    expect(
+      planProfileAnswer(
+        scopedText("timelineEducation-1--fieldOfStudy", "Field of Study"),
+        profile,
+        eduCtx1,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "text", text: "Software Engineering" },
+      },
+    });
+    expect(
+      planProfileAnswer(scopedText("timelineEducation-1--city", "City"), profile, eduCtx1),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text: "Waterloo" } },
+    });
+
+    const eduCtx2 = { resumeDoc, educationIndex: 2, sectionKind: "education" as const };
+    expect(
+      planProfileAnswer(
+        searchField("timelineEducation-2--educationalEstablishment", "School", false),
+        profile,
+        eduCtx2,
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+    expect(
+      planProfileAnswer(scopedText("timelineEducation-2--city", "City", false), profile, eduCtx2),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+
+    const ongoingResume = {
+      ...resumeDoc,
+      education: [
+        {
+          id: "edu-now",
+          school: "Stanford University",
+          degree: "M.S. Computer Science",
+          location: "",
+          dates: "Sep 2025 - Present",
+        },
+      ],
+    };
+    const ongoingProfile = profileWith({
+      location: "Austin, TX",
+      address: profile.address,
+      education: [],
+    });
+    expect(
+      planProfileAnswer(
+        boolField("timelineEducation-0--af-checkbox-graduatedFlag", "Graduated"),
+        ongoingProfile,
+        { resumeDoc: ongoingResume, educationIndex: 0, sectionKind: "education" },
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: false } },
+    });
+    expect(
+      planProfileAnswer(scopedText("timelineEducation-0--city", "City"), ongoingProfile, {
+        resumeDoc: ongoingResume,
+        educationIndex: 0,
+        sectionKind: "education",
+      }),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: null },
+    });
+  });
 });

@@ -1,8 +1,15 @@
 import type { AnswerValue, FieldAnswer, FormField } from "@nightswatch/shared";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { domActuator, extract, fill, GENERIC_BOARD_LAYOUT as layout } from "../src/index.js";
-import { optionText } from "../src/popup.js";
+import {
+  domActuator,
+  extract,
+  fill,
+  GENERIC_BOARD_LAYOUT as layout,
+  probePageFields,
+} from "../src/index.js";
+import { listboxOf, optionText, optionsOf, shownLabels } from "../src/popup.js";
+import { listOptions } from "../src/widgets.js";
 import { ready, reported } from "./page.js";
 
 const timing = { pollMs: 5, quietMs: 40, timeoutMs: 1200 };
@@ -22,6 +29,7 @@ interface CxSelectConfig {
   name: string;
   label: string;
   required?: boolean;
+  popupVariant?: "listbox" | "grid";
   initialValue?: string;
   initialOptions: readonly CxOption[];
   searchMode?: "startsWith" | "contains";
@@ -32,6 +40,7 @@ interface CxSelectConfig {
 }
 
 function mountCxSelect(doc: Document, container: HTMLElement, config: CxSelectConfig) {
+  const isGrid = config.popupVariant === "grid";
   const row = doc.createElement("div");
   row.className = "input-row input-row--has-picker geo-hierarchy-form-element";
   row.innerHTML = `
@@ -43,7 +52,7 @@ function mountCxSelect(doc: Document, container: HTMLElement, config: CxSelectCo
         <div class="input-field-container">
           <div class="input-field-container__left">
             <input autocomplete="none" name="${config.name}" id="${config.id}" type="text"
-              role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
+              role="combobox" aria-autocomplete="list" aria-haspopup="${isGrid ? "grid" : "listbox"}"
               aria-controls="${config.id}-listbox" aria-expanded="false"
               ${config.required ? 'aria-required="true"' : ""} class="cx-select-input">
           </div>
@@ -73,11 +82,12 @@ function mountCxSelect(doc: Document, container: HTMLElement, config: CxSelectCo
   const renderList = (options: readonly CxOption[], term: string, busy = false) => {
     if (!listbox) {
       listbox = doc.createElement("div");
-      listbox.setAttribute("role", "listbox");
       listbox.id = `${config.id}-listbox`;
       listbox.className = "cx-select__list";
+      if (isGrid) listbox.tabIndex = -1;
       host.append(listbox);
     }
+    listbox.setAttribute("role", busy && isGrid ? "status" : isGrid ? "grid" : "listbox");
     listbox.setAttribute("aria-busy", String(busy));
     listbox.innerHTML = "";
     if (busy) return;
@@ -87,7 +97,7 @@ function mountCxSelect(doc: Document, container: HTMLElement, config: CxSelectCo
     }
     for (const opt of options) {
       const item = doc.createElement("div");
-      item.setAttribute("role", "option");
+      item.setAttribute("role", isGrid ? "gridcell" : "option");
       item.tabIndex = -1;
       item.className = "cx-select__list-item";
       item.innerHTML = `<div class="cx-select__list-item-container"><span class="cx-select__list-item--content">${highlightHtml(opt.display, term)}</span></div>`;
@@ -97,7 +107,14 @@ function mountCxSelect(doc: Document, container: HTMLElement, config: CxSelectCo
         close();
         config.onSelect?.(opt);
       });
-      listbox.append(item);
+      if (isGrid) {
+        const gridRow = doc.createElement("div");
+        gridRow.setAttribute("role", "row");
+        gridRow.append(item);
+        listbox.append(gridRow);
+      } else {
+        listbox.append(item);
+      }
     }
   };
 
@@ -508,5 +525,872 @@ describe("Oracle Recruiting Cloud autofill behavior", () => {
     expect(reported(report, "US-STANDARD-ORA_VETERAN_STATUS-STANDARD").status).toBe("verified");
     expect(genderInput.value).toBe("Female");
     expect(vetInput.value).toBe("I AM NOT A PROTECTED VETERAN");
+  });
+
+  it("handles live Oracle ARIA grid comboboxes, async role=status loading, single-option gridcell clicks, and ignores unrelated data grids", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <div role="grid" id="unrelated-table"><div role="row"><div role="gridcell" tabindex="-1">Unrelated Cell</div></div></div>
+        <form class="apply-flow__content apply-flow__content-form">
+          <div id="gender-host"></div>
+          <div id="county-host"></div>
+          <div id="other-host"></div>
+          <div class="input-row"><label for="fn-1">First Name</label><input id="fn-1" name="firstName" type="text"></div>
+        </form>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+      },
+    );
+    const doc = dom.window.document;
+
+    function mountGridCxSelect(
+      container: HTMLElement,
+      config: {
+        id: string;
+        name: string;
+        label: string;
+        initialOptions: CxOption[];
+        initialLoadMs?: number;
+        remoteSearch?: (term: string) => CxOption[];
+      },
+    ) {
+      const row = doc.createElement("div");
+      row.className = "input-row input-row--has-picker";
+      row.innerHTML = `
+        <label class="input-row__label cx-select__label" for="${config.id}">${config.label}</label>
+        <div class="cx-select-container">
+          <input autocomplete="none" name="${config.name}" id="${config.id}" type="text"
+            role="combobox" aria-autocomplete="list" aria-haspopup="grid"
+            aria-controls="${config.id}-listbox" aria-expanded="false" class="cx-select-input">
+          <div class="cx-select__listbox" id="${config.id}-listbox-container"></div>
+        </div>`;
+      container.append(row);
+      const input = required(row.querySelector<HTMLInputElement>(`#${config.id}`));
+      const box = required(row.querySelector<HTMLElement>(`#${config.id}-listbox-container`));
+      let open = false;
+      let loaded = false;
+      let gridClicks = 0;
+
+      const renderLoading = () => {
+        box.innerHTML = `<div role="status" id="${config.id}-listbox" aria-busy="true" tabindex="-1" class="cx-select__list">Loading...</div>`;
+      };
+
+      const renderGrid = (options: readonly CxOption[]) => {
+        box.innerHTML = "";
+        const grid = doc.createElement("div");
+        grid.setAttribute("role", "grid");
+        grid.id = `${config.id}-listbox`;
+        grid.setAttribute("aria-busy", "false");
+        grid.tabIndex = -1;
+        grid.className = "cx-select__list";
+        grid.addEventListener("click", (event) => {
+          if (event.target === grid) gridClicks += 1;
+        });
+        options.forEach((opt, idx) => {
+          const r = doc.createElement("div");
+          r.setAttribute("role", "row");
+          const cell = doc.createElement("div");
+          cell.tabIndex = -1;
+          cell.setAttribute("role", "gridcell");
+          cell.id = `${config.id}-listitem-${idx}`;
+          cell.setAttribute("aria-selected", "false");
+          cell.className = "cx-select__list-item";
+          cell.textContent = opt.display;
+          cell.addEventListener("click", () => {
+            input.value = opt.value;
+            open = false;
+            input.setAttribute("aria-expanded", "false");
+            box.innerHTML = "";
+          });
+          r.append(cell);
+          grid.append(r);
+        });
+        box.append(grid);
+      };
+
+      input.addEventListener("click", () => {
+        if (open) return;
+        open = true;
+        input.setAttribute("aria-expanded", "true");
+        if (!loaded && config.initialLoadMs) {
+          renderLoading();
+          setTimeout(() => {
+            loaded = true;
+            if (open) renderGrid(config.initialOptions);
+          }, config.initialLoadMs);
+          return;
+        }
+        loaded = true;
+        renderGrid(config.initialOptions);
+      });
+
+      input.addEventListener("input", () => {
+        open = true;
+        input.setAttribute("aria-expanded", "true");
+        const term = input.value;
+        const results = config.remoteSearch
+          ? config.remoteSearch(term)
+          : config.initialOptions.filter((o) =>
+              o.display.toLowerCase().includes(term.toLowerCase()),
+            );
+        renderGrid(results);
+      });
+
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          open = false;
+          input.setAttribute("aria-expanded", "false");
+          box.innerHTML = "";
+        }
+      });
+
+      return { input, getGridClicks: () => gridClicks };
+    }
+
+    const gender = mountGridCxSelect(required(doc.querySelector("#gender-host")), {
+      id: "gender-10",
+      name: "gender",
+      label: "Gender",
+      initialLoadMs: timing.quietMs * 3,
+      initialOptions: [
+        { display: "Female", value: "Female" },
+        { display: "Male", value: "Male" },
+        { display: "Nonbinary", value: "Nonbinary" },
+      ],
+    });
+
+    const county = mountGridCxSelect(required(doc.querySelector("#county-host")), {
+      id: "region1-11",
+      name: "region1",
+      label: "County",
+      initialOptions: Array.from({ length: 60 }, (_, i) => ({
+        display: `County ${i + 1}, MA`,
+        value: `County ${i + 1}`,
+      })),
+      remoteSearch: (term) =>
+        term.trim().toLowerCase() === "middlesex"
+          ? [{ display: "Middlesex", value: "Middlesex" }]
+          : [],
+    });
+
+    const otherHost = required(doc.querySelector("#other-host"));
+    otherHost.innerHTML = `<label for="plain-cb">Other</label><input id="plain-cb" name="other" role="combobox" aria-haspopup="listbox">`;
+    const plainCb = required(doc.querySelector<HTMLInputElement>("#plain-cb"));
+    expect(listboxOf(plainCb)).toBeNull();
+
+    const probedGender = await listOptions(
+      { kind: "combobox", input: gender.input },
+      domActuator(),
+      timing,
+    );
+    expect(probedGender.map((o) => o.label)).toEqual(["Female", "Male", "Nonbinary"]);
+
+    gender.input.click();
+    expect(optionsOf(gender.input).map(optionText)).toEqual(["Female", "Male", "Nonbinary"]);
+    expect(shownLabels(gender.input)).toEqual([]);
+    gender.input.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+
+    const report = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "region1") {
+            return [
+              {
+                key: field.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "Middlesex",
+                  accept: ["Middlesex, MA", "Middlesex"],
+                }),
+              },
+            ];
+          }
+          if (field.key === "gender" && field.options?.mode === "static") {
+            const male = field.options.options.find((o) => o.label === "Male");
+            if (male)
+              return [{ key: field.key, answer: ready({ kind: "choice", optionIds: [male.id] }) }];
+          }
+          if (field.key === "firstName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Ada" }) }];
+          }
+          return [];
+        }),
+    });
+
+    expect(county.getGridClicks()).toBe(0);
+    expect(county.input.value).toBe("Middlesex");
+    expect(reported(report, "region1").status).toBe("verified");
+    expect(gender.input.value).toBe("Male");
+    expect(reported(report, "gender").status).toBe("verified");
+  });
+
+  it("extracts cx-select-input--auto-suggest as free-text, commits on blur, and clears aria-invalid without wiping", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <form class="apply-flow__content apply-flow__content-form">
+          <div class="input-row"><label for="firstName-1">First Name</label><input id="firstName-1" name="firstName" type="text"></div>
+          <div class="input-row"><label for="lastName-2">Last Name</label><input id="lastName-2" name="lastName" type="text"></div>
+          <div class="input-row">
+            <label for="addressLine1-38">Address Line 1 *</label>
+            <div class="cx-select-container">
+              <input name="addressLine1" id="addressLine1-38" type="text"
+                role="combobox" aria-autocomplete="list" aria-haspopup="grid"
+                aria-controls="addressLine1-38-listbox" aria-expanded="false"
+                aria-invalid="true" aria-required="true"
+                class="cx-select-input cx-select-input--auto-suggest">
+              <div class="cx-select__listbox" id="addressLine1-38-listbox-container"></div>
+            </div>
+          </div>
+        </form>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+      },
+    );
+    const doc = dom.window.document;
+    const addrInput = required(doc.querySelector<HTMLInputElement>("#addressLine1-38"));
+    const box = required(doc.querySelector<HTMLElement>("#addressLine1-38-listbox-container"));
+    let blurred = false;
+    let committedValue = "";
+
+    // Simulate Oracle Maps auto-suggest offering a differently formatted suggestion while open,
+    // and Knockout committing the free-text value + clearing aria-invalid ONLY on blur.
+    addrInput.addEventListener("input", () => {
+      addrInput.setAttribute("aria-expanded", "true");
+      box.innerHTML = `<div role="grid" id="addressLine1-38-listbox" tabindex="-1"><div role="row"><div role="gridcell" tabindex="-1">150 2nd St, CAMBRIDGE, MASSACHUSETTS, 02141</div></div></div>`;
+    });
+    addrInput.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        addrInput.setAttribute("aria-expanded", "false");
+        box.innerHTML = "";
+      }
+    });
+    addrInput.addEventListener("blur", () => {
+      blurred = true;
+      committedValue = addrInput.value;
+      if (committedValue.trim()) {
+        addrInput.setAttribute("aria-invalid", "false");
+      }
+    });
+
+    const extracted = extract(doc, layout);
+    const addrField = extracted?.fields.find((f) => f.field.key === "addressLine1");
+    expect(addrField?.widget.kind).toBe("text");
+    expect(addrField?.field.kind).toBe("text");
+
+    const report = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "addressLine1") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "150 Second St" }) }];
+          }
+          if (field.key === "firstName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Ada" }) }];
+          }
+          if (field.key === "lastName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Lovelace" }) }];
+          }
+          return [];
+        }),
+    });
+
+    expect(blurred).toBe(true);
+    expect(committedValue).toBe("150 Second St");
+    expect(addrInput.value).toBe("150 Second St");
+    expect(addrInput.getAttribute("aria-invalid")).toBe("false");
+    expect(addrInput.getAttribute("aria-expanded")).toBe("false");
+    expect(reported(report, "addressLine1").status).toBe("verified");
+  });
+
+  it("never corrupts large search comboboxes into static options after a filtered search refusal", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <form class="apply-flow__content apply-flow__content-form">
+          <div id="postal-host"></div>
+          <div class="input-row"><label for="fn-2">First Name</label><input id="fn-2" name="firstName" type="text"></div>
+          <div class="input-row"><label for="ln-2">Last Name</label><input id="ln-2" name="lastName" type="text"></div>
+        </form>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+      },
+    );
+    const doc = dom.window.document;
+
+    const manyPostals: CxOption[] = Array.from({ length: 60 }, (_, i) => ({
+      display: `${String(10001 + i)}, TOWN ${i}, MA`,
+      value: String(10001 + i),
+    }));
+
+    mountCxSelect(doc, required(doc.querySelector("#postal-host")), {
+      id: "postalCode-1",
+      name: "postalCode",
+      label: "Postal Code",
+      required: true,
+      initialOptions: manyPostals,
+      remoteSearch: () => [
+        { display: "02141, CAMBRIDGE, MA", value: "02141" },
+        { display: "02142, CAMBRIDGE, MA", value: "02142" },
+      ],
+    });
+
+    const draftedModesForPostal: string[] = [];
+    const report = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "postalCode") {
+            draftedModesForPostal.push(field.options?.mode ?? "none");
+            return [
+              {
+                key: field.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "99999",
+                  accept: ["99999"],
+                }),
+              },
+            ];
+          }
+          if (field.key === "firstName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Ada" }) }];
+          }
+          if (field.key === "lastName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Lovelace" }) }];
+          }
+          return [];
+        }),
+    });
+
+    expect(draftedModesForPostal).toEqual(["search"]);
+    expect(reported(report, "postalCode").field.options).toEqual({ mode: "search" });
+  });
+
+  it("waits for cascading remount spinners to clear before re-extracting newly mounted address fields", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <form class="apply-flow__content apply-flow__content-form">
+          <div id="country-host"></div>
+          <div id="address-fields"></div>
+          <div id="spinner-host"></div>
+          <div class="input-row"><label for="fn-3">First Name</label><input id="fn-3" name="firstName" type="text"></div>
+        </form>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+      },
+    );
+    const doc = dom.window.document;
+    const addressFields = required(doc.querySelector<HTMLElement>("#address-fields"));
+    const spinnerHost = required(doc.querySelector<HTMLElement>("#spinner-host"));
+
+    mountCxSelect(doc, addressFields, {
+      id: "region2-1",
+      name: "region2",
+      label: "State",
+      required: true,
+      initialOptions: [{ display: "MA", value: "MA" }],
+    });
+
+    mountCxSelect(doc, required(doc.querySelector("#country-host")), {
+      id: "country-1",
+      name: "country",
+      label: "Country",
+      required: true,
+      initialValue: "United States",
+      initialOptions: [
+        { display: "United States", value: "United States" },
+        { display: "Canada", value: "Canada" },
+      ],
+      onSelect: () => {
+        addressFields.innerHTML = "";
+        spinnerHost.innerHTML = `<div class="inline-spinner--loading" aria-busy="true">Loading...</div>`;
+        setTimeout(() => {
+          spinnerHost.innerHTML = "";
+          mountCxSelect(doc, addressFields, {
+            id: "region3-2",
+            name: "region3",
+            label: "Province",
+            required: true,
+            initialOptions: [
+              { display: "ON", value: "ON" },
+              { display: "BC", value: "BC" },
+            ],
+          });
+        }, timing.quietMs * 3);
+      },
+    });
+
+    const report = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "country") {
+            return [
+              {
+                key: field.key,
+                answer: ready({ kind: "search_choice", query: "Canada", accept: ["Canada"] }),
+              },
+            ];
+          }
+          if (field.key === "region3") {
+            if (field.options?.mode === "static") {
+              const on = field.options.options.find((o) => o.label === "ON");
+              if (on) {
+                return [{ key: field.key, answer: ready({ kind: "choice", optionIds: [on.id] }) }];
+              }
+            }
+            return [
+              {
+                key: field.key,
+                answer: ready({ kind: "search_choice", query: "ON", accept: ["ON"] }),
+              },
+            ];
+          }
+          if (field.key === "firstName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Ada" }) }];
+          }
+          return [];
+        }),
+    });
+
+    expect(reported(report, "region3").status).toBe("verified");
+    expect(doc.querySelector<HTMLInputElement>('input[name="region3"]')?.value).toBe("ON");
+  });
+
+  it("scopes Step 3 Add Experience and Add Education inline subforms by section, saved card count, and strips volatile checkbox suffixes", async () => {
+    const expDom = new JSDOM(
+      `<!doctype html><html><body>
+        <div class="beautiful-timeline">
+          <div class="beautiful-timeline__column beautiful-timeline__column--left" data-bind="foreach: experiences">
+            <div class="timeline-card">Saved Experience 1</div>
+          </div>
+          <div class="beautiful-timeline__column beautiful-timeline__column--right" data-bind="foreach: educations"></div>
+          <timeline-form-inline>
+            <div class="standard-apply-flow-timeline-form">
+              <div class="timeline-form-content">
+                <form novalidate="">
+                  <label for="employerName-10">Employer Name</label>
+                  <input id="employerName-10" name="employerName" type="text">
+                  <label for="jobTitle-11">Job Title</label>
+                  <input id="jobTitle-11" name="jobTitle" type="text">
+                  <label for="month-startDate-12">Start Date Month</label>
+                  <input id="month-startDate-12" name="startDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="year-startDate-13">Start Date Year</label>
+                  <input id="year-startDate-13" name="startDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="month-endDate-14">End Date Month</label>
+                  <input id="month-endDate-14" name="endDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="year-endDate-15">End Date Year</label>
+                  <input id="year-endDate-15" name="endDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <input id="af-checkbox-currentJobFlag-57" type="checkbox">
+                  <label for="af-checkbox-currentJobFlag-57">Current Job</label>
+                  <button type="submit">Add Experience</button>
+                </form>
+              </div>
+            </div>
+          </timeline-form-inline>
+        </div>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/3",
+      },
+    );
+    const expForm = extract(expDom.window.document, layout);
+    expect(expForm?.fields.map(({ field }) => field.key)).toEqual([
+      "timelineExperience-1--employerName",
+      "timelineExperience-1--jobTitle",
+      "timelineExperience-1--startDate",
+      "timelineExperience-1--startDate#2",
+      "timelineExperience-1--endDate",
+      "timelineExperience-1--endDate#2",
+      "timelineExperience-1--af-checkbox-currentJobFlag",
+    ]);
+
+    const editBtn = required(expDom.window.document.querySelector('button[type="submit"]'));
+    editBtn.textContent = "Save Experience";
+    const editForm = extract(expDom.window.document, layout);
+    expect(editForm?.fields.map(({ field }) => field.key)).toEqual([
+      "timelineExperience-0--employerName",
+      "timelineExperience-0--jobTitle",
+      "timelineExperience-0--startDate",
+      "timelineExperience-0--startDate#2",
+      "timelineExperience-0--endDate",
+      "timelineExperience-0--endDate#2",
+      "timelineExperience-0--af-checkbox-currentJobFlag",
+    ]);
+
+    const eduDom = new JSDOM(
+      `<!doctype html><html><body>
+        <div class="beautiful-timeline">
+          <div class="beautiful-timeline__column beautiful-timeline__column--left" data-bind="foreach: experiences">
+            <div class="timeline-card">Saved Experience 1</div>
+          </div>
+          <div class="beautiful-timeline__column beautiful-timeline__column--right" data-bind="foreach: educations"></div>
+          <timeline-form-inline>
+            <div class="standard-apply-flow-timeline-form">
+              <div class="timeline-form-content">
+                <form novalidate="">
+                  <div role="radiogroup" aria-labelledby="deg-lbl">
+                    <label id="deg-lbl">Degree</label>
+                    <button type="button" role="radio">High School Diploma</button>
+                    <button type="button" role="radio">Associate Degree</button>
+                    <button type="button" role="radio">Bachelor's Degree</button>
+                    <button type="button" role="radio">Master's Degree</button>
+                    <button type="button" role="radio">MBA</button>
+                    <button type="button" role="radio">Doctorate Degree</button>
+                    <button type="button" role="radio">PhD</button>
+                    <button type="button" role="radio">Other</button>
+                  </div>
+                  <label for="school-20">School</label>
+                  <input id="school-20" name="educationalEstablishment" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="month-startDate-21">Start Date Month</label>
+                  <input id="month-startDate-21" name="startDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="year-startDate-22">Start Date Year</label>
+                  <input id="year-startDate-22" name="startDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="month-endDate-23">End Date Month</label>
+                  <input id="month-endDate-23" name="endDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="year-endDate-24">End Date Year</label>
+                  <input id="year-endDate-24" name="endDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                  <label for="city-25">City</label>
+                  <input id="city-25" name="city" type="text">
+                  <input id="af-checkbox-graduatedFlag-89" type="checkbox">
+                  <label for="af-checkbox-graduatedFlag-89">Graduated</label>
+                  <button type="submit">Add Education</button>
+                </form>
+              </div>
+            </div>
+          </timeline-form-inline>
+        </div>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/3",
+      },
+    );
+    const eduForm = extract(eduDom.window.document, layout);
+    expect(eduForm?.fields.map(({ field }) => field.key)).toEqual([
+      "timelineEducation-0--generic:degree",
+      "timelineEducation-0--educationalEstablishment",
+      "timelineEducation-0--startDate",
+      "timelineEducation-0--startDate#2",
+      "timelineEducation-0--endDate",
+      "timelineEducation-0--endDate#2",
+      "timelineEducation-0--city",
+      "timelineEducation-0--af-checkbox-graduatedFlag",
+    ]);
+
+    const probed = await probePageFields({
+      doc: eduDom.window.document,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing: { pollMs: 5, quietMs: 10, timeoutMs: 50 },
+    });
+    expect(probed.map((f) => f.key)).toEqual([
+      "timelineEducation-0--generic:degree",
+      "timelineEducation-0--educationalEstablishment",
+      "timelineEducation-0--startDate",
+      "timelineEducation-0--startDate#2",
+      "timelineEducation-0--endDate",
+      "timelineEducation-0--endDate#2",
+      "timelineEducation-0--city",
+      "timelineEducation-0--af-checkbox-graduatedFlag",
+    ]);
+  });
+
+  it("ignores toggle dropdown arrow buttons after commit and re-drafts fields whose kind changes on Country remount", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <form class="apply-flow__content apply-flow__content-form">
+          <div id="country-host"></div>
+          <div id="address-fields"></div>
+          <div class="input-row"><label for="fn-4">First Name</label><input id="fn-4" name="firstName" type="text"></div>
+        </form>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+      },
+    );
+    const doc = dom.window.document;
+    const addressFields = required(doc.querySelector<HTMLElement>("#address-fields"));
+
+    const mountUsComboboxesWithArrows = () => {
+      addressFields.innerHTML = "";
+      const postal = mountCxSelect(doc, addressFields, {
+        id: "postalCode-10",
+        name: "postalCode",
+        label: "ZIP Code",
+        required: true,
+        popupVariant: "grid",
+        initialOptions: [{ display: "02141, Cambridge, Middlesex, MA", value: "02141" }],
+        onSelect: () => {
+          const right = postal.closest(".input-field-container");
+          if (right && !right.querySelector(".icon-dropdown-arrow")) {
+            const btn = doc.createElement("button");
+            btn.type = "button";
+            btn.className = "icon-dropdown-arrow";
+            btn.setAttribute("aria-label", "Open the drop-down list for ZIP Code.");
+            right.append(btn);
+          }
+        },
+      });
+      mountCxSelect(doc, addressFields, {
+        id: "city-11",
+        name: "city",
+        label: "City",
+        required: true,
+        popupVariant: "grid",
+        initialOptions: [{ display: "Cambridge, Middlesex, MA", value: "Cambridge" }],
+      });
+    };
+
+    const mountCanadianTextAddress = () => {
+      addressFields.innerHTML = `
+        <div class="input-row"><label for="city-20">City</label><input id="city-20" name="city" type="text"></div>
+        <div class="input-row"><label for="postal-21">Postal Code</label><input id="postal-21" name="postalCode" type="text"></div>
+      `;
+    };
+
+    mountCxSelect(doc, required(doc.querySelector("#country-host")), {
+      id: "country-10",
+      name: "country",
+      label: "Country",
+      required: true,
+      popupVariant: "grid",
+      initialValue: "United States",
+      initialOptions: [
+        { display: "United States", value: "United States" },
+        { display: "Canada", value: "Canada" },
+      ],
+      onSelect: (opt) => {
+        if (opt.value === "Canada") {
+          addressFields.innerHTML = "";
+          setTimeout(mountCanadianTextAddress, 15);
+        }
+      },
+    });
+    mountUsComboboxesWithArrows();
+
+    const usReport = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "country") {
+            return [
+              {
+                key: field.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "United States",
+                  accept: ["United States"],
+                }),
+              },
+            ];
+          }
+          if (field.key === "postalCode") {
+            return [
+              {
+                key: field.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "02141",
+                  accept: ["02141, Cambridge, MA", "02141"],
+                }),
+              },
+            ];
+          }
+          if (field.key === "city") {
+            return [
+              {
+                key: field.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "Cambridge",
+                  accept: ["Cambridge, MA", "Cambridge"],
+                }),
+              },
+            ];
+          }
+          if (field.key === "firstName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Ada" }) }];
+          }
+          return [];
+        }),
+    });
+    expect(reported(usReport, "postalCode").status).toBe("verified");
+    expect(reported(usReport, "postalCode").observed).toEqual({
+      kind: "search_choice",
+      query: "02141",
+      accept: ["02141"],
+    });
+
+    const caReport = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "country") {
+            return [
+              {
+                key: field.key,
+                answer: ready({ kind: "search_choice", query: "Canada", accept: ["Canada"] }),
+              },
+            ];
+          }
+          if (field.key === "city") {
+            return [
+              {
+                key: field.key,
+                answer: ready(
+                  field.kind === "text"
+                    ? { kind: "text", text: "Toronto" }
+                    : { kind: "search_choice", query: "Toronto", accept: ["Toronto"] },
+                ),
+              },
+            ];
+          }
+          if (field.key === "postalCode") {
+            return [
+              {
+                key: field.key,
+                answer: ready(
+                  field.kind === "text"
+                    ? { kind: "text", text: "M5V 2T6" }
+                    : { kind: "search_choice", query: "M5V 2T6", accept: ["M5V 2T6"] },
+                ),
+              },
+            ];
+          }
+          if (field.key === "firstName") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Ada" }) }];
+          }
+          return [];
+        }),
+    });
+    expect(reported(caReport, "country").status).toBe("verified");
+    expect(reported(caReport, "city").status).toBe("verified");
+    expect(reported(caReport, "postalCode").status).toBe("verified");
+    expect(doc.querySelector<HTMLInputElement>('input[name="city"]')?.value).toBe("Toronto");
+    expect(doc.querySelector<HTMLInputElement>('input[name="postalCode"]')?.value).toBe("M5V 2T6");
+  });
+
+  it("matches Oracle school grid options carrying parenthetical acronyms like University of Washington (UW)", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><html><body>
+        <timeline-form-inline>
+          <div class="standard-apply-flow-timeline-form">
+            <div class="timeline-form-content">
+              <form novalidate="">
+                <div id="school-host"></div>
+                <div class="input-row"><label for="edu-city-30">City</label><input id="edu-city-30" name="city" type="text"></div>
+                <div class="input-row"><label for="edu-major-30">Major</label><input id="edu-major-30" name="major" type="text"></div>
+                <div class="input-row"><input id="af-checkbox-graduatedFlag-30" type="checkbox"><label for="af-checkbox-graduatedFlag-30">Graduated</label></div>
+                <button type="submit">Add Education</button>
+              </form>
+            </div>
+          </div>
+        </timeline-form-inline>
+      </body></html>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/3",
+      },
+    );
+    const doc = dom.window.document;
+    const schoolInput = mountCxSelect(doc, required(doc.querySelector("#school-host")), {
+      id: "educationalEstablishment-30",
+      name: "educationalEstablishment",
+      label: "School",
+      popupVariant: "grid",
+      debounceMs: 60,
+      initialOptions: Array.from({ length: 60 }, (_, i) => ({
+        display: `School ${i + 1}`,
+        value: `School ${i + 1}`,
+      })),
+      remoteSearch: (term) =>
+        /university of washington/i.test(term)
+          ? [
+              {
+                display: "Michael G. Foster School of Business, University of Washington (UW)",
+                value: "Michael G. Foster School of Business, University of Washington (UW)",
+              },
+              {
+                display: "University of Washington (UW)",
+                value: "University of Washington (UW)",
+              },
+              {
+                display: "University of Washington, Bothell (UW Bothell)",
+                value: "University of Washington, Bothell (UW Bothell)",
+              },
+            ]
+          : [],
+    });
+
+    const report = await fill({
+      doc,
+      layout,
+      fields: [],
+      actuator: domActuator(),
+      timing,
+      draftUnresolved: true,
+      draft: async (gaps: FormField[]) =>
+        gaps.flatMap((field) => {
+          if (field.key === "timelineEducation-0--educationalEstablishment") {
+            return [
+              {
+                key: field.key,
+                answer: ready({
+                  kind: "search_choice",
+                  query: "University of Washington",
+                  accept: ["University of Washington"],
+                  fallbackOptionLabel: "Other",
+                }),
+              },
+            ];
+          }
+          if (field.key === "timelineEducation-0--city") {
+            return [{ key: field.key, answer: ready({ kind: "text", text: "Seattle" }) }];
+          }
+          return [];
+        }),
+    });
+
+    expect(reported(report, "timelineEducation-0--educationalEstablishment").status).toBe(
+      "verified",
+    );
+    expect(schoolInput.value).toBe("University of Washington (UW)");
+    expect(reported(report, "timelineEducation-0--city").status).toBe("verified");
   });
 });

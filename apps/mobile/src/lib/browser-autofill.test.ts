@@ -331,8 +331,220 @@ describe("mobile best-effort browser autofill", () => {
       applicationId: "app-gh",
     });
 
-    expect(probePageFieldsCalls).toBe(1);
+    expect(probePageFieldsCalls).toBeGreaterThanOrEqual(1);
+    expect(client.resolveBrowserProfile).toHaveBeenCalledTimes(1);
     expect(client.resolveBrowserProfile).toHaveBeenCalledWith("app-gh", [rawDropdownField]);
     expect(client.draftBrowserFields).toHaveBeenCalledWith("app-gh", [upgradedDropdownField]);
+  });
+
+  it("re-probes and fills newly mounted or kind-changed fields after Country remount even when pendingAiKeys is empty", async () => {
+    const countryField: FormField = {
+      key: "country",
+      label: "Country",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const usAddressLine1: FormField = {
+      key: "addressLine1",
+      label: "Address Line 1",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+    const caAddressLine1: FormField = {
+      key: "addressLine1",
+      label: "Address Line 1",
+      kind: "text",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    const provinceField: FormField = {
+      key: "region3",
+      label: "Province",
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: { mode: "search" },
+    };
+
+    const context: BrowserApplicationContext = {
+      application: {
+        id: "app-oracle",
+        status: "needs_input",
+        needsInputReason: "extension_required",
+        submittedAt: null,
+        fields: [],
+        resumePath: null,
+      },
+      postingUrl:
+        "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/1",
+      source: "oracle",
+      company: "Oracle Demo",
+      title: "SWE",
+      profile: null,
+      resumeFileName: null,
+      resumeUrl: null,
+    };
+
+    const now = new Date().toISOString();
+    const client = {
+      serverUrl: "http://127.0.0.1:3000",
+      getBrowserContext: vi.fn().mockResolvedValue(context),
+      fetchResumeBase64: vi.fn().mockResolvedValue(null),
+      resolveBrowserProfile: vi.fn(async (_appId: string, fields: FormField[]) => ({
+        fields: fields.map((field) => ({
+          applicationId: "app-oracle",
+          field,
+          answer:
+            field.key === "country"
+              ? {
+                  status: "ready" as const,
+                  origin: "profile" as const,
+                  value: { kind: "search_choice" as const, query: "Canada", accept: ["Canada"] },
+                }
+              : field.key === "region3"
+                ? {
+                    status: "ready" as const,
+                    origin: "profile" as const,
+                    value: {
+                      kind: "search_choice" as const,
+                      query: "Ontario",
+                      accept: ["Ontario", "ON"],
+                    },
+                  }
+                : field.kind === "text"
+                  ? {
+                      status: "ready" as const,
+                      origin: "profile" as const,
+                      value: { kind: "text" as const, text: "100 King St W" },
+                    }
+                  : {
+                      status: "ready" as const,
+                      origin: "profile" as const,
+                      value: {
+                        kind: "search_choice" as const,
+                        query: "100 King St W",
+                        accept: ["100 King St W"],
+                      },
+                    },
+          submittedValue: null,
+          updatedAt: now,
+        })),
+        pendingAiKeys: [],
+      })),
+      draftBrowserFields: vi.fn(),
+    } as unknown as MobileApiClient;
+
+    let remounted = false;
+    let fillPassCount = 0;
+    const runner: MobileFrameRunner = {
+      runInFrames: vi.fn(async (body, argsJson) => {
+        if (body.includes("d.isConfirmed")) {
+          return [JSON.stringify({ blocker: null, confirmed: false })];
+        }
+        if (body.includes("d.probePageFields")) {
+          return [
+            JSON.stringify(
+              remounted
+                ? [countryField, caAddressLine1, provinceField]
+                : [countryField, usAddressLine1],
+            ),
+          ];
+        }
+        fillPassCount += 1;
+        const args = JSON.parse(argsJson) as {
+          planned: Array<{ field: FormField; answer: { value: unknown } }>;
+        };
+        if (!remounted) {
+          remounted = true;
+          const report: FillReport = {
+            frameUrl: context.postingUrl,
+            passes: 1,
+            stable: false,
+            fields: [
+              {
+                field: countryField,
+                status: "verified",
+                expected: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+                observed: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+                detail: null,
+              },
+              {
+                field: caAddressLine1,
+                status: "unresolved",
+                expected: null,
+                observed: null,
+                detail: "Prepare never saw this field",
+              },
+              {
+                field: provinceField,
+                status: "unresolved",
+                expected: null,
+                observed: null,
+                detail: "Prepare never saw this field",
+              },
+            ],
+          };
+          return [JSON.stringify(report)];
+        }
+        const hasProvince = args.planned.some((entry) => entry.field.key === "region3");
+        const hasTextAddress = args.planned.some(
+          (entry) => entry.field.key === "addressLine1" && entry.field.kind === "text",
+        );
+        const report: FillReport = {
+          frameUrl: context.postingUrl,
+          passes: 1,
+          stable: true,
+          fields: [
+            {
+              field: countryField,
+              status: "verified",
+              expected: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+              observed: { kind: "search_choice", query: "Canada", accept: ["Canada"] },
+              detail: null,
+            },
+            {
+              field: caAddressLine1,
+              status: hasTextAddress ? "verified" : "unresolved",
+              expected: hasTextAddress ? { kind: "text", text: "100 King St W" } : null,
+              observed: hasTextAddress ? { kind: "text", text: "100 King St W" } : null,
+              detail: null,
+            },
+            {
+              field: provinceField,
+              status: hasProvince ? "verified" : "unresolved",
+              expected: hasProvince
+                ? { kind: "search_choice", query: "Ontario", accept: ["Ontario", "ON"] }
+                : null,
+              observed: hasProvince
+                ? { kind: "search_choice", query: "Ontario", accept: ["Ontario", "ON"] }
+                : null,
+              detail: null,
+            },
+          ],
+        };
+        return [JSON.stringify(report)];
+      }),
+    };
+
+    const outcome = await runBestEffortMobileAutofill({
+      client,
+      runner,
+      applicationId: "app-oracle",
+    });
+
+    expect(fillPassCount).toBe(2);
+    expect(client.resolveBrowserProfile).toHaveBeenCalledTimes(2);
+    expect(client.resolveBrowserProfile).toHaveBeenNthCalledWith(2, "app-oracle", [
+      caAddressLine1,
+      provinceField,
+    ]);
+    expect(client.draftBrowserFields).not.toHaveBeenCalled();
+    expect(outcome.filledCount).toBe(3);
+    expect(outcome.missingRequiredCount).toBe(0);
   });
 });

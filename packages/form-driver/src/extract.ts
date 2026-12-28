@@ -557,6 +557,9 @@ function widgetFor(controls: Control[], root: Element): Widget {
     return { kind: "textarea", input: first };
   }
   if (first.getAttribute("role") === "combobox") {
+    if (isInput(first) && /auto-?suggest/i.test(first.className)) {
+      return { kind: "text", input: first };
+    }
     const editor =
       !isInput(first) && queryDeep<HTMLInputElement>(first, 'input:not([type="hidden"])');
     return { kind: "combobox", input: editor || first };
@@ -756,6 +759,86 @@ function* buttonGroups(root: Element, includeNativeButtons = true) {
   }
 }
 
+const TIMELINE_SUBFORM_EXPLICIT =
+  'timeline-form-inline, .standard-apply-flow-timeline-form, [role="dialog"]';
+const EXPERIENCE_FIELD_KEY = /(?:employerName|jobTitle|currentJobFlag)/i;
+const EDUCATION_FIELD_KEY = /(?:educationalEstablishment|graduatedFlag|fieldOfStudy)/i;
+const PERSONAL_INFO_FIELD_KEY = /(?:firstName|lastName|email|addressLine1|postalCode)/i;
+const EXPERIENCE_LABEL =
+  /^(?:employer(?: name)?|company(?: name)?|job title|current (?:job|role|position)|i currently work here)$/i;
+const EDUCATION_LABEL =
+  /^(?:school|university|college|institution|degree|degree type|field of study|major|graduated)$/i;
+const PERSONAL_INFO_LABEL =
+  /^(?:(?:legal )?(?:first|last) name|e ?mail(?: address)?|(?:street )?address(?: line)? ?1|postal code|zip(?: code)?)$/i;
+
+interface TimelineScope {
+  kind: "experience" | "education";
+  index: number;
+}
+
+function classifyTimelineSubform(subform: Element): TimelineScope | null {
+  const controls = queryAllDeep<Control>(subform, CONTROLS);
+  const hasPersonalInfo = controls.some((control) => {
+    const keyHint = `${control.getAttribute("name") ?? ""} ${control.getAttribute("id") ?? ""}`;
+    if (PERSONAL_INFO_FIELD_KEY.test(keyHint)) return true;
+    const text = ownLabel(control)?.text;
+    return text ? PERSONAL_INFO_LABEL.test(normalizeLabel(text)) : false;
+  });
+  if (hasPersonalInfo) return null;
+
+  const actionLabels = queryAllDeep<HTMLElement>(
+    subform,
+    'button, input[type="submit"], h1, h2, h3, h4, [role="heading"]',
+  ).map(buttonLabel);
+  const hasExpAction = actionLabels.some((t) =>
+    /\b(?:add|edit|save|update)?\s*(?:work\s+)?experience\b/i.test(t),
+  );
+  const hasEduAction = actionLabels.some((t) =>
+    /\b(?:add|edit|save|update)?\s*education\b/i.test(t),
+  );
+
+  const labelTexts = [
+    ...controls.map((control) => ownLabel(control)?.text ?? ""),
+    ...queryAllDeep<HTMLElement>(subform, "label, legend").map(labelText),
+  ].map(normalizeLabel);
+  const keyHints = controls.map(
+    (control) => `${control.getAttribute("name") ?? ""} ${control.getAttribute("id") ?? ""}`,
+  );
+
+  const hasExpField =
+    keyHints.some((hint) => EXPERIENCE_FIELD_KEY.test(hint)) ||
+    labelTexts.some((text) => EXPERIENCE_LABEL.test(text));
+  const hasEduField =
+    keyHints.some((hint) => EDUCATION_FIELD_KEY.test(hint)) ||
+    labelTexts.some((text) => EDUCATION_LABEL.test(text));
+
+  const isExp = (hasExpAction || hasExpField) && !(hasEduAction || hasEduField);
+  const isEdu = (hasEduAction || hasEduField) && !(hasExpAction || hasExpField);
+  if (!isExp && !isEdu) return null;
+
+  const kind = isExp ? "experience" : "education";
+  const buttons = queryAllDeep<HTMLElement>(subform, 'button, input[type="submit"]').map(
+    buttonLabel,
+  );
+  const isAdding = buttons.some((text) => /^add\b/i.test(text));
+  let index = 0;
+  if (isAdding) {
+    const column = queryDeep(
+      subform.ownerDocument,
+      kind === "experience"
+        ? ".beautiful-timeline__column--left"
+        : ".beautiful-timeline__column--right",
+    );
+    if (column) {
+      index = Array.from(column.children).filter(
+        (child) =>
+          isRendered(child) && !containsDeep(child, subform) && !containsDeep(subform, child),
+      ).length;
+    }
+  }
+  return { kind, index };
+}
+
 /**
  * Reads the application form this frame renders into fields, scoped to the board's form root(s) so
  * a job-alert signup beside the application is never read or written. Null when this frame
@@ -770,11 +853,53 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
   const claimed = new Set<Element>();
   const usedKeys = new Set<string>();
   const fields: PageField[] = [];
+  const subformScopes = new Map<Element, TimelineScope | null>();
   let syntheticIndex = 0;
 
-  const syntheticKey = (label: QuestionLabel): string => {
+  const timelineScopeOf = (el: Element): TimelineScope | null => {
+    if (!generic) return null;
+    const explicit = closestDeep(el, TIMELINE_SUBFORM_EXPLICIT);
+    const form = explicit ? null : closestDeep(el, "form");
+    if (form && queryDeep(form, `${TIMELINE_SUBFORM_EXPLICIT}, form`) !== null) {
+      return null;
+    }
+    const subform = explicit ?? form;
+    if (!subform) return null;
+    if (
+      !explicit &&
+      !closestDeep(subform, ".beautiful-timeline") &&
+      !closestDeep(parentDeep(subform) ?? subform, "form") &&
+      !queryAllDeep<HTMLElement>(subform, 'button, input[type="submit"]')
+        .map(buttonLabel)
+        .some((t) => /\b(?:add|edit|save|update)\s+(?:(?:work\s+)?experience|education)\b/i.test(t))
+    ) {
+      return null;
+    }
+    let scope = subformScopes.get(subform);
+    if (scope === undefined) {
+      scope = classifyTimelineSubform(subform);
+      subformScopes.set(subform, scope);
+    }
+    return scope;
+  };
+
+  const scopeKeyPrefix = (scope: TimelineScope) =>
+    scope.kind === "experience"
+      ? `timelineExperience-${scope.index}--`
+      : `timelineEducation-${scope.index}--`;
+
+  const applyScopePrefix = (key: string, scope: TimelineScope | null): string => {
+    if (!scope) return key;
+    const prefix = scopeKeyPrefix(scope);
+    if (key.startsWith(prefix)) return key;
+    const cleaned = key.replace(/^(af-checkbox-.+)-\d+$/i, "$1");
+    return `${prefix}${cleaned}`;
+  };
+
+  const syntheticKey = (label: QuestionLabel, scope: TimelineScope | null): string => {
     const slug = normalizeLabel(label.text).replace(/\s+/g, "_").slice(0, 48);
-    const base = slug ? `generic:${slug}` : `generic:field_${++syntheticIndex}`;
+    const rawBase = slug ? `generic:${slug}` : `generic:field_${++syntheticIndex}`;
+    const base = scope ? `${scopeKeyPrefix(scope)}${rawBase}` : rawBase;
     if (!usedKeys.has(base)) {
       return base;
     }
@@ -800,15 +925,18 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
       if (key === null && !generic) {
         return;
       }
+      const scope = timelineScopeOf(controls[0] as Control);
+      const scopedKey = key === null ? null : applyScopePrefix(key, scope);
       const own = new Set<Element>(controls);
       const holdsOthers = (container: Element) =>
-        queryAllDeep<Control>(container, CONTROLS).some(
-          (el) =>
-            !own.has(el) &&
-            !claimed.has(el) &&
-            usable(el, root, generic) &&
-            (key === null || keyOf(el, root, layout) !== key),
-        );
+        queryAllDeep<Control>(container, CONTROLS).some((el) => {
+          if (own.has(el) || claimed.has(el) || !usable(el, root, generic)) return false;
+          if (scopedKey === null) return true;
+          const otherRaw = keyOf(el, root, layout);
+          const otherKey =
+            otherRaw === null ? null : applyScopePrefix(otherRaw, timelineScopeOf(el));
+          return otherKey !== scopedKey;
+        });
       let label = knownLabel ?? questionLabel(controls, layout, root, holdsOthers);
       if (widget.kind === "text") {
         const { input } = widget;
@@ -842,7 +970,8 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
           label = { text: "Resume", required: label.required || (!!card && hasRequiredMark(card)) };
         }
       }
-      const resolvedKey = key && !usedKeys.has(key) ? key : syntheticKey(label);
+      const resolvedKey =
+        scopedKey && !usedKeys.has(scopedKey) ? scopedKey : syntheticKey(label, scope);
       usedKeys.add(resolvedKey);
       const field = fieldFor(resolvedKey, widget, label, controls);
       const help = controls.flatMap((control) => referenced(control, "aria-describedby"));
@@ -1159,7 +1288,8 @@ export function extract(doc: Document, layout: BoardLayout): PageForm | null {
       }
       if (generic && isInput(el) && closestDeep(parentDeep(el) ?? el, '[role="combobox"]'))
         continue;
-      const key = keyOf(el, root, layout);
+      const rawKey = keyOf(el, root, layout);
+      const key = rawKey === null ? null : applyScopePrefix(rawKey, timelineScopeOf(el));
       if (key === null) {
         if (generic) {
           standalone.push({ key: null, control: el });

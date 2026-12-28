@@ -88,6 +88,14 @@ function canonicalGroup(field: FormField): string | null {
   return null;
 }
 
+const SCOPED_KEY_PREFIX =
+  /^((?:workExperience|timelineExperience|education|timelineEducation)-\d+)--/i;
+
+function scopePrefix(key: string): string | null {
+  const match = SCOPED_KEY_PREFIX.exec(key);
+  return match?.[1] ? match[1].toLowerCase() : null;
+}
+
 export interface ReconcileOptions {
   /**
    * When true (generic board layouts), also pair unpaired `source: "profile"` fields across
@@ -124,9 +132,13 @@ export function reconcile(
   const unpairedPage = page.filter((entry) => !pairs.has(entry));
   for (const entry of unpairedPage) {
     const wanted = label(entry.field);
-    const rivals = unpairedPage.filter((other) => label(other.field) === wanted);
+    const scope = scopePrefix(entry.field.key);
+    const rivals = unpairedPage.filter(
+      (other) => label(other.field) === wanted && scopePrefix(other.field.key) === scope,
+    );
     const candidates = unpairedStored.filter(
-      (field) => label(field) === wanted && accepts(entry.widget, field),
+      (field) =>
+        label(field) === wanted && scopePrefix(field.key) === scope && accepts(entry.widget, field),
     );
     if (rivals.length === 1 && candidates.length === 1) {
       const stored = candidates[0] as FormField;
@@ -145,9 +157,15 @@ export function reconcile(
       if (!group) {
         continue;
       }
-      const rivals = stillUnpairedPage.filter((other) => canonicalGroup(other.field) === group);
+      const scope = scopePrefix(entry.field.key);
+      const rivals = stillUnpairedPage.filter(
+        (other) => canonicalGroup(other.field) === group && scopePrefix(other.field.key) === scope,
+      );
       const candidates = stillUnpairedStored.filter(
-        (field) => canonicalGroup(field) === group && accepts(entry.widget, field),
+        (field) =>
+          canonicalGroup(field) === group &&
+          scopePrefix(field.key) === scope &&
+          accepts(entry.widget, field),
       );
       if (rivals.length === 1 && candidates.length === 1) {
         const stored = candidates[0] as FormField;

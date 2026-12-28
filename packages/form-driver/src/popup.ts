@@ -13,18 +13,33 @@ import {
 
 const MENU =
   '[role="listbox"], [role="menu"], .pac-container, [popover], ul, ol, [class*="dropdown" i], [class*="autocomplete" i], [class*="results" i], [class*="typeahead" i], [class*="popover" i], [class*="suggest" i], [class*="menu" i], [class*="listbox" i], [class*="options" i], [style*="absolute"], [style*="fixed"]';
-const OPTION = '[role="option"], [role="menuitem"], [role="menuitemradio"], .pac-item';
+const OPTION =
+  '[role="option"], [role="menuitem"], [role="menuitemradio"], [role="gridcell"], .pac-item';
+const CONTAINER_ROLES = '[role="grid"],[role="listbox"],[role="menu"],[role="row"],[role="tree"]';
 const popups = new WeakMap<Element, { before: Set<Element>; current?: Element }>();
 
 function menus(input: Element) {
+  const acceptsGrid = input.getAttribute("aria-haspopup") === "grid";
   const candidates = new Set(queryAllDeep(input.ownerDocument, MENU));
+  if (acceptsGrid) {
+    for (const grid of queryAllDeep(input.ownerDocument, '[role="grid"]')) {
+      candidates.add(grid);
+    }
+  }
   for (const option of queryAllDeep(input.ownerDocument, OPTION)) {
+    if (option.matches('[role="gridcell"]')) {
+      if (!acceptsGrid) continue;
+      const grid = closestDeep(option, '[role="grid"]');
+      if (grid && !grid.matches("body,form,main")) candidates.add(grid);
+      continue;
+    }
     const parent = parentDeep(option);
     if (parent && !parent.matches("body,form,main")) candidates.add(parent);
   }
   return [...candidates].filter(
     (el) =>
       !el.matches(OPTION) &&
+      !el.matches("button, input, textarea, select") &&
       !el.matches('[data-automation-id="selectedItemList"]') &&
       !containsDeep(el, input) &&
       isRendered(el),
@@ -44,13 +59,22 @@ export function listboxOf(input: Element): Element | null {
   for (const el of [...referenced(input, "aria-controls"), ...referenced(input, "aria-owns")]) {
     if (
       !containsDeep(el, input) &&
-      (el.matches(MENU) || el.querySelector(`${OPTION},li,button,[data-value]`))
+      (el.matches(MENU) ||
+        el.matches('[role="grid"], [role="status"][aria-busy="true"]') ||
+        queryDeep(el, `${OPTION},li,button,[data-value]`) !== null)
     )
       return el;
   }
   const watch = popups.get(input);
   if (!watch) return null;
   if (watch.current?.isConnected && isRendered(watch.current)) return watch.current;
+  const acceptsGrid = input.getAttribute("aria-haspopup") === "grid";
+  const semanticMenu = acceptsGrid
+    ? '[role="listbox"],[role="menu"],[role="grid"],.pac-container,[popover]'
+    : '[role="listbox"],[role="menu"],.pac-container,[popover]';
+  const preferredMenu = acceptsGrid
+    ? '[role="listbox"],[role="menu"],[role="grid"],.pac-container'
+    : '[role="listbox"],[role="menu"],.pac-container';
   const rect = input.getBoundingClientRect();
   let distance = Number.POSITIVE_INFINITY;
   let best: Element | undefined;
@@ -70,17 +94,9 @@ export function listboxOf(input: Element): Element | null {
         field.nextElementSibling?.contains(menu)) &&
       !queryDeep(menu, "input,textarea,select") &&
       menu.childElementCount > 0;
-    if (
-      existing &&
-      !local &&
-      (!measured || !menu.matches('[role="listbox"],[role="menu"],.pac-container,[popover]'))
-    )
-      continue;
+    if (existing && !local && (!measured || !menu.matches(semanticMenu))) continue;
     const score =
-      gap +
-      horizontal +
-      (existing && !local ? 200 : 0) +
-      (menu.matches('[role="listbox"],[role="menu"],.pac-container') ? 0 : 20);
+      gap + horizontal + (existing && !local ? 200 : 0) + (menu.matches(preferredMenu) ? 0 : 20);
     if (score < distance) {
       best = menu;
       distance = score;
@@ -92,13 +108,13 @@ export function listboxOf(input: Element): Element | null {
 
 export function optionsOf(input: Element): HTMLElement[] {
   const list = listboxOf(input);
-  if (!list || !isRendered(list)) return [];
+  if (!list || !isRendered(list) || list.matches('[role="status"][aria-busy="true"]')) return [];
   let options = queryAllDeep<HTMLElement>(list, OPTION);
   if (!options.length)
     options = queryAllDeep<HTMLElement>(
       list,
       'li,button,[role="button"],[data-value],[tabindex]',
-    ).filter((el) => !el.querySelector('button,[role="button"]'));
+    ).filter((el) => !el.matches(CONTAINER_ROLES) && !el.querySelector('button,[role="button"]'));
   if (!options.length) {
     // A single results wrapper may sit between the popup and its clickable rows.
     const rows = Array.from(list.children).filter(
@@ -108,6 +124,7 @@ export function optionsOf(input: Element): HTMLElement[] {
     options = Array.from(container.children).filter(
       (el): el is HTMLElement =>
         el.tagName === "DIV" &&
+        !el.matches(CONTAINER_ROLES) &&
         !/^(loading|no (options|results|matches|suggestions)|nothing found|type to search)\b/i.test(
           optionText(el),
         ),
@@ -146,7 +163,7 @@ const OTHER = 'input:not([type="hidden"]),textarea,select,[role="combobox"]';
 function displayText(el: Element) {
   const text = textWithout(
     el,
-    'label, button, [role="listbox"], [role="menu"], [class*="placeholder" i], [data-placeholder]',
+    'label, button, [role="listbox"], [role="menu"], [role="grid"], [class*="placeholder" i], [data-placeholder]',
   );
   return /^(?:please )?(?:select|choose|search|type to search)\b/i.test(text) ||
     /^[-–—]+$/.test(text) ||
@@ -167,7 +184,7 @@ export function shownLabels(input: HTMLElement): string[] {
     const nodes = queryAllDeep(el, VALUE).filter(
       (node) =>
         !containsDeep(node, input) &&
-        !closestDeep(node, '[role="listbox"],[role="menu"]') &&
+        !closestDeep(node, '[role="listbox"],[role="menu"],[role="grid"]') &&
         isRendered(node),
     );
     const values = nodes

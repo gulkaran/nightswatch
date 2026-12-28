@@ -533,14 +533,72 @@ function countriesFromAnsweredField(field: FormField, value: AnswerValue | null)
 }
 
 function experienceIndexForKey(key: string, seen: Map<string, number>): number | undefined {
-  const match = /^(workExperience-\d+)--/i.exec(key);
-  if (!match?.[1]) return undefined;
-  const prefix = match[1].toLowerCase();
+  const explicit = /^timelineExperience-(\d+)--/i.exec(key);
+  if (explicit?.[1]) return Number(explicit[1]);
+  const workday = /^(workExperience-\d+)--/i.exec(key);
+  if (!workday?.[1]) return undefined;
+  const prefix = workday[1].toLowerCase();
   const existing = seen.get(prefix);
   if (existing !== undefined) return existing;
   const next = seen.size;
   seen.set(prefix, next);
   return next;
+}
+
+function educationIndexForKey(key: string, workdaySeen: Map<string, number>): number | undefined {
+  const explicit = /^timelineEducation-(\d+)--/i.exec(key);
+  if (explicit?.[1]) return Number(explicit[1]);
+  const workday = /^(education-\d+)--/i.exec(key);
+  if (!workday?.[1]) return undefined;
+  const prefix = workday[1].toLowerCase();
+  const existing = workdaySeen.get(prefix);
+  if (existing !== undefined) return existing;
+  const next = workdaySeen.size;
+  workdaySeen.set(prefix, next);
+  return next;
+}
+
+function inferBatchSectionKind(
+  activeFields: readonly FormField[],
+): "experience" | "education" | undefined {
+  const unprefixed = activeFields.filter(
+    (field) =>
+      !/^(?:workExperience|timelineExperience|education|timelineEducation)-\d+--/i.test(field.key),
+  );
+  if (unprefixed.length === 0) return undefined;
+  const hasPersonalInfo = unprefixed.some((field) => {
+    const label = normalizeLabel(field.label);
+    return (
+      /^(?:(?:legal )?(?:first|last) name|e ?mail(?: address)?|(?:street )?address(?: line)? ?1|postal code|zip(?: code)?)$/.test(
+        label,
+      ) || /\b(?:firstName|lastName|email|addressLine1|postalCode)\b/i.test(field.key)
+    );
+  });
+  if (hasPersonalInfo) return undefined;
+  const hasEducation = unprefixed.some(
+    (field) =>
+      /\b(school|university|college|institution|degree|field of study|major|graduated)\b/.test(
+        normalizeLabel(field.label),
+      ) || /educationalEstablishment|graduatedFlag/i.test(field.key),
+  );
+  const hasExperience = unprefixed.some(
+    (field) =>
+      /\b(employer|company|job title|current job|current role|currently work here)\b/.test(
+        normalizeLabel(field.label),
+      ) || /employerName|jobTitle|currentJobFlag/i.test(field.key),
+  );
+  if (hasEducation && !hasExperience) return "education";
+  if (hasExperience && !hasEducation) return "experience";
+  return undefined;
+}
+
+function sectionKindForField(
+  key: string,
+  batchSectionKind: "experience" | "education" | undefined,
+): "experience" | "education" | undefined {
+  if (/^(?:workExperience|timelineExperience)-\d+--/i.test(key)) return "experience";
+  if (/^(?:education|timelineEducation)-\d+--/i.test(key)) return "education";
+  return batchSectionKind;
 }
 
 export function resolveProfileAnswers(
@@ -550,15 +608,22 @@ export function resolveProfileAnswers(
   const { doc: resumeDoc } = loadApplicationResume(input.db, input.applicationId);
   const fields = listApplicationFields(input.db, input.applicationId);
   const requested = input.fieldKeys ? new Set(input.fieldKeys) : null;
+  const activeFields = requested
+    ? fields.filter(({ field }) => requested.has(field.key)).map(({ field }) => field)
+    : fields.map(({ field }) => field);
+  const batchSectionKind = inferBatchSectionKind(activeFields);
 
   const decided = new Map<string, FieldAnswer>();
   const toDraft: FormField[] = [];
   let priorCountries: Country[] = [];
   const usedLinks = new Set<string>();
   const experienceIds = new Map<string, number>();
+  const workdayEducationIds = new Map<string, number>();
 
   for (const { field, answer } of fields) {
     const experienceIndex = experienceIndexForKey(field.key, experienceIds);
+    const educationIndex = educationIndexForKey(field.key, workdayEducationIds);
+    const sectionKind = sectionKindForField(field.key, batchSectionKind);
     const isTarget = requested ? requested.has(field.key) : answer.origin === null;
     let effectiveValue = answer.value;
     if (isTarget && !(input.refreshProfile && answer.origin === "user")) {
@@ -568,6 +633,8 @@ export function resolveProfileAnswers(
         resumeDoc,
         usedLinks,
         experienceIndex,
+        educationIndex,
+        sectionKind,
       });
       if (plan.kind === "decided") {
         decided.set(field.key, plan.answer);

@@ -10,13 +10,14 @@ import {
 } from "@nightswatch/shared";
 import type { Actuator, FileRef } from "./actuator.js";
 import type { BoardLayout } from "./boards.js";
-import { sleep, waitUntil } from "./dom.js";
+import { isRendered, queryAllDeep, sleep, waitUntil } from "./dom.js";
 import { type PageField, type PageForm, extract, widgetAnchor } from "./extract.js";
 import { type ReconciledField, type Reconciliation, reconcile } from "./reconcile.js";
 import { answersMatch } from "./values.js";
 import {
   type AdapterEnv,
   DEFAULT_TIMING,
+  MAX_STATIC_OPTIONS,
   type Timing,
   adapterFor,
   listOptions,
@@ -164,7 +165,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
   const schema = plan.fields.map((entry) => entry.field);
   const answers = new Map(plan.fields.map((entry) => [entry.field.key, entry.answer]));
   const outcomes = new Map<string, { outcome: WriteOutcome; anchor: HTMLElement }>();
-  const drafted = new Set<string>();
+  const drafted = new Map<string, FormField["kind"]>();
   const notes = new Map<string, string>();
   const outcomeOf = (key: string) => outcomes.get(key)?.outcome;
   const isSettled = (entry: ReconciledField) => {
@@ -179,7 +180,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
    * field can't take, such as a phone answer for the plain text box Ashby renders.
    */
   const needsDraft = (entry: ReconciledField) => {
-    if (drafted.has(entry.field.key)) {
+    if (drafted.get(entry.field.key) === entry.field.kind) {
       return false;
     }
     const answer = answers.get(entry.field.key);
@@ -202,8 +203,12 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       return;
     }
     const keys = new Set(gaps.map((field) => field.key));
-    for (const key of keys) {
-      drafted.add(key);
+    for (const field of gaps) {
+      drafted.set(field.key, field.kind);
+      const index = schema.findIndex((existing) => existing.key === field.key);
+      if (index >= 0 && schema[index]?.kind !== field.kind) {
+        schema[index] = field;
+      }
     }
     try {
       for (const { key, answer } of await plan.draft(gaps)) {
@@ -243,7 +248,7 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
         options = [];
       }
       listed.set(entry.field.key, options);
-      if (options.length > 0 && options.length <= 50) {
+      if (options.length > 0 && options.length <= MAX_STATIC_OPTIONS) {
         entry.field = { ...entry.field, options: { mode: "static", options } };
         const index = schema.findIndex((field) => field.key === entry.field.key);
         if (index >= 0) schema[index] = entry.field;
@@ -352,7 +357,9 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
     let outcome = await write(entry, answers.get(key), env, plan.actuator);
     if (
       outcome.kind === "refused" &&
-      outcome.offered?.length &&
+      outcome.offered &&
+      outcome.offered.length > 0 &&
+      outcome.offered.length <= MAX_STATIC_OPTIONS &&
       (plan.layout.generic ||
         entry.page.widget.kind === "prompt" ||
         entry.page.widget.kind === "combobox") &&
@@ -416,9 +423,14 @@ export async function fill(plan: FillPlan): Promise<FillReport | null> {
       );
       await draftGaps(others);
     }
+    const hasVisibleSpinner = () =>
+      queryAllDeep(plan.doc, '[aria-busy="true"], .inline-spinner--loading').some(isRendered);
     for (const entry of others) {
       if (!widgetAnchor(entry.page.widget).isConnected) {
         await sleep(env.timing.quietMs);
+        if (hasVisibleSpinner()) {
+          await waitUntil(() => !hasVisibleSpinner(), env.timing);
+        }
         break;
       }
       await fillEntry(entry);
@@ -518,7 +530,7 @@ export async function probePageFields(plan: ProbePageFieldsPlan): Promise<FormFi
       } catch {
         options = [];
       }
-      if (options.length > 0 && options.length <= 50) {
+      if (options.length > 0 && options.length <= MAX_STATIC_OPTIONS) {
         field = { ...field, options: { mode: "static", options } };
       }
     }

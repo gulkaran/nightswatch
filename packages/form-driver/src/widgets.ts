@@ -61,6 +61,7 @@ export interface Timing {
 }
 
 export const DEFAULT_TIMING: Timing = Object.freeze({ pollMs: 50, quietMs: 400, timeoutMs: 6000 });
+export const MAX_STATIC_OPTIONS = 50;
 
 export interface AdapterEnv {
   files: Partial<Record<AnswerAsset, FileRef>>;
@@ -284,6 +285,17 @@ function textAdapter(
           }
         }
         await actuator.press(input, "Escape");
+      } else if (
+        isInput(input) &&
+        (input.getAttribute("role") === "combobox" || input.hasAttribute("aria-autocomplete"))
+      ) {
+        input.focus();
+        if (input.value !== text) await actuator.setValue(input, text);
+        if (isOpen(input)) {
+          await actuator.press(input, "Escape");
+        }
+        input.blur();
+        return OK;
       }
       if (input.value !== text) await actuator.setValue(input, text);
       return OK;
@@ -462,7 +474,7 @@ function isLoading(input: Element): boolean {
   return (
     input.getAttribute("aria-busy") === "true" ||
     listbox?.getAttribute("aria-busy") === "true" ||
-    listbox?.querySelector('[class*="loading"]') != null
+    listbox?.querySelector('[aria-busy="true"], [class*="loading"]') != null
   );
 }
 
@@ -475,13 +487,7 @@ function firstWanted(
   options: readonly HTMLElement[],
   wanted: readonly string[],
 ): HTMLElement | null {
-  for (const label of wanted) {
-    const option = bestMatchingOption(options, optionText, label, true);
-    if (option) {
-      return option;
-    }
-  }
-  return null;
+  return bestPromptMatch(options, wanted);
 }
 
 /**
@@ -543,7 +549,8 @@ function searchTermsFor(query: string, accept: readonly string[]): string[] {
 
 function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): Adapter {
   const read = () => valueFromLabels(field, shownLabels(input));
-  const shows = (label: string) => shownLabels(input).some((shown) => placeScore(label, shown) > 0);
+  const shows = (label: string) =>
+    shownLabels(input).some((shown) => promptLabelScore(label, shown) > 0);
 
   const editor = () => {
     if (isInput(input) && !input.readOnly) return input;
@@ -611,68 +618,87 @@ function comboboxAdapter(input: HTMLElement, field: FormField, timing: Timing): 
       if (answersMatch(value, read(), field)) {
         return OK;
       }
-      if (value.kind === "search_choice" || value.kind === "text") {
-        const search =
-          value.kind === "text"
-            ? {
-                kind: "search_choice" as const,
-                query: value.text,
-                accept: [value.text],
-                fallbackOptionLabel: undefined,
+      try {
+        if (value.kind === "search_choice" || value.kind === "text") {
+          const search =
+            value.kind === "text"
+              ? {
+                  kind: "search_choice" as const,
+                  query: value.text,
+                  accept: [value.text],
+                  fallbackOptionLabel: undefined,
+                }
+              : value;
+          const { accept, fallbackOptionLabel: fallback } = search;
+          await open(actuator);
+          const unfiltered = offeredOptions(input);
+          const initialOffered =
+            unfiltered.length > 0 && unfiltered.length <= MAX_STATIC_OPTIONS
+              ? unfiltered
+              : undefined;
+          let option = firstWanted(optionsOf(input), accept);
+          if (!option && editor()) {
+            const tried = new Set<string>();
+            for (const term of searchTermsFor(search.query, accept)) {
+              const norm = normalizeLabel(term);
+              if (optionsOf(input).length > 0 && [...tried].some((prev) => norm.includes(prev))) {
+                continue;
               }
-            : value;
-        const { accept, fallbackOptionLabel: fallback } = search;
-        await open(actuator);
-        let option = firstWanted(optionsOf(input), accept);
-        if (!option && editor()) {
-          const tried = new Set<string>();
-          for (const term of searchTermsFor(search.query, accept)) {
-            const norm = normalizeLabel(term);
-            if (optionsOf(input).length > 0 && [...tried].some((prev) => norm.includes(prev))) {
-              continue;
+              tried.add(norm);
+              option = await query(term, accept, actuator);
+              if (option) break;
             }
-            tried.add(norm);
-            option = await query(term, accept, actuator);
-            if (option) break;
           }
+          if (!option && fallback) {
+            option = await query(fallback, [fallback], actuator);
+          }
+          if (!option) {
+            let offered = initialOffered;
+            if (
+              !offered &&
+              unfiltered.length === 0 &&
+              !input.matches('[aria-autocomplete="list"], [aria-autocomplete="both"]')
+            ) {
+              const after = offeredOptions(input);
+              if (after.length > 0 && after.length <= MAX_STATIC_OPTIONS) {
+                offered = after;
+              }
+            }
+            await dismiss(actuator);
+            return {
+              ok: false,
+              offered,
+              reason: `Searching "${search.query}" offered none of ${JSON.stringify(search.accept)}${search.fallbackOptionLabel ? ` and no "${search.fallbackOptionLabel}"` : ""}`,
+            };
+          }
+          await commit(option, value, actuator);
+          return OK;
         }
-        if (!option && fallback) {
-          option = await query(fallback, [fallback], actuator);
+        const labels = labelsFor(field, value);
+        if (!labels) {
+          return cannot(`The field has no options for a ${value.kind} answer`);
         }
-        if (!option) {
-          const offered = offeredOptions(input);
-          await dismiss(actuator);
-          return {
-            ok: false,
-            offered,
-            reason: `Searching "${search.query}" offered none of ${JSON.stringify(search.accept)}${search.fallbackOptionLabel ? ` and no "${search.fallbackOptionLabel}"` : ""}`,
-          };
+        for (const label of labels) {
+          const wanted = normalizeLabel(label);
+          if (shows(wanted)) {
+            continue;
+          }
+          await open(actuator);
+          let option = pickByLabel(optionsOf(input), optionText, wanted);
+          if (!option) {
+            // A long list may only render what matches the typed text. The option is still clicked.
+            option = await query(label, [wanted], actuator);
+          }
+          if (!option) {
+            await dismiss(actuator);
+            return cannot(`The list offers no option "${label}"`);
+          }
+          await commit(option, value, actuator);
         }
-        await commit(option, value, actuator);
         return OK;
+      } finally {
+        unwatchPopup(input);
       }
-      const labels = labelsFor(field, value);
-      if (!labels) {
-        return cannot(`The field has no options for a ${value.kind} answer`);
-      }
-      for (const label of labels) {
-        const wanted = normalizeLabel(label);
-        if (shows(wanted)) {
-          continue;
-        }
-        await open(actuator);
-        let option = pickByLabel(optionsOf(input), optionText, wanted);
-        if (!option) {
-          // A long list may only render what matches the typed text. The option is still clicked.
-          option = await query(label, [wanted], actuator);
-        }
-        if (!option) {
-          await dismiss(actuator);
-          return cannot(`The list offers no option "${label}"`);
-        }
-        await commit(option, value, actuator);
-      }
-      return OK;
     },
   };
 }
@@ -804,9 +830,35 @@ export async function listOptions(
   const button = widget.kind === "combobox" ? widget.input : widget.button;
   const placeholder = widget.kind === "list_button" ? widget.layout.placeholder : undefined;
   const probe = widget.kind === "combobox" ? { ...timing, timeoutMs: timing.quietMs } : timing;
-  if (isOpen(button)) return offeredOptions(button, placeholder);
+  if (isOpen(button)) {
+    if (isLoading(button)) {
+      await waitUntil(() => !isLoading(button), timing);
+    }
+    return offeredOptions(button, placeholder);
+  }
   try {
-    await openList(button, actuator, probe);
+    if (widget.kind === "combobox") {
+      watchPopup(button);
+      await actuator.click(button);
+      await waitUntil(
+        () => isOpen(button) || optionsOf(button).length > 0 || isLoading(button),
+        probe,
+      );
+      if (isOpen(button) && optionsOf(button).length === 0 && !isLoading(button)) {
+        await waitUntil(
+          () => optionsOf(button).length > 0 || isLoading(button) || !isOpen(button),
+          probe,
+        );
+      }
+      if (isLoading(button)) {
+        await waitUntil(() => !isLoading(button), timing);
+        if (isOpen(button) && optionsOf(button).length === 0) {
+          await waitUntil(() => optionsOf(button).length > 0 || !isOpen(button), probe);
+        }
+      }
+    } else {
+      await openList(button, actuator, timing);
+    }
     return offeredOptions(button, placeholder);
   } finally {
     if (isOpen(button)) {

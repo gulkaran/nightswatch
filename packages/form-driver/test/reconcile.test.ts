@@ -201,4 +201,119 @@ describe("reconcile against the schema Prepare stored from the ATS API", () => {
       cl: { key: "cl", gap: true },
     });
   });
+
+  it("never aliases scoped timeline keys onto Step 1 or other section/index fields", () => {
+    const doc = new JSDOM(
+      `<div class="beautiful-timeline">
+        <div class="beautiful-timeline__column beautiful-timeline__column--left">
+          <div class="timeline-card">Existing Role</div>
+        </div>
+        <div class="beautiful-timeline__column beautiful-timeline__column--right"></div>
+        <timeline-form-inline>
+          <div class="standard-apply-flow-timeline-form">
+            <div class="timeline-form-content">
+              <form novalidate="">
+                <label for="edu-school">School</label>
+                <input id="edu-school" name="educationalEstablishment" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                <label for="edu-start-m">Start Date Month</label>
+                <input id="edu-start-m" name="startDate" role="combobox" aria-autocomplete="list" aria-haspopup="grid">
+                <label for="edu-city">City</label>
+                <input id="edu-city" name="city" type="text">
+                <button type="submit">Add Education</button>
+              </form>
+            </div>
+          </div>
+        </timeline-form-inline>
+      </div>`,
+      {
+        url: "https://hcyc.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/104129/apply/section/3",
+      },
+    ).window.document;
+
+    const form = extract(doc, GENERIC_BOARD_LAYOUT);
+    if (!form) throw new Error("Expected education subform");
+
+    const stored: FormField[] = [
+      {
+        key: "city",
+        label: "City",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "profile:location",
+        label: "Location",
+        kind: "text",
+        required: false,
+        source: "profile",
+        options: null,
+      },
+      {
+        key: "timelineExperience-0--startDate",
+        label: "Start Date Month",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: "timelineEducation-1--startDate",
+        label: "Start Date Month",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+    ];
+
+    const result = reconcile(stored, form.fields, { aliases: true });
+    const cityEntry = result.fields.find((entry) => entry.page.field.label === "City");
+    const startEntry = result.fields.find((entry) => entry.page.field.label === "Start Date Month");
+
+    expect(cityEntry?.page.field.key).toBe("timelineEducation-0--city");
+    expect(cityEntry?.field.key).toBe("timelineEducation-0--city");
+    expect(cityEntry?.gap).toBe(true);
+
+    expect(startEntry?.page.field.key).toBe("timelineEducation-0--startDate");
+    expect(startEntry?.field.key).toBe("timelineEducation-0--startDate");
+    expect(startEntry?.gap).toBe(true);
+
+    const directCityInput = doc.querySelector<HTMLInputElement>("#edu-city");
+    const directStartInput = doc.querySelector<HTMLInputElement>("#edu-start-m");
+    if (!directCityInput || !directStartInput) throw new Error("Missing inputs");
+    const directResult = reconcile(
+      stored,
+      [
+        {
+          field: {
+            key: "timelineEducation-0--city",
+            label: "City",
+            kind: "text",
+            required: false,
+            source: "page",
+            options: null,
+          },
+          widget: { kind: "text", input: directCityInput },
+        },
+        {
+          field: {
+            key: "timelineEducation-0--startDate",
+            label: "Start Date Month",
+            kind: "single_choice",
+            required: true,
+            source: "page",
+            options: { mode: "search" },
+          },
+          widget: { kind: "combobox", input: directStartInput },
+        },
+      ],
+      { aliases: true },
+    );
+    expect(directResult.fields.map((entry) => [entry.field.key, entry.gap])).toEqual([
+      ["timelineEducation-0--city", true],
+      ["timelineEducation-0--startDate", true],
+    ]);
+  });
 });

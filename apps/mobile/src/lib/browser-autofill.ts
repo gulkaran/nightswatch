@@ -273,26 +273,53 @@ export async function runBestEffortMobileAutofill(options: {
         toDraft.push({ ...field, source: "page" });
       }
     }
-    if (toDraft.length === 0) break;
+    if (toDraft.length > 0) {
+      const partial = summarizeMobileFillReports(reports);
+      onProgress?.({
+        phase: "drafting",
+        filledCount: partial.filledCount,
+        totalCount: partial.totalCount,
+        pendingDraftCount: toDraft.length,
+      });
 
-    const partial = summarizeMobileFillReports(reports);
-    onProgress?.({
-      phase: "drafting",
-      filledCount: partial.filledCount,
-      totalCount: partial.totalCount,
-      pendingDraftCount: toDraft.length,
+      try {
+        const drafted = await client.draftBrowserFields(applicationId, toDraft);
+        for (const entry of drafted.fields) {
+          storedByKey.set(entry.field.key, entry);
+        }
+        reports = await runFillPass();
+      } catch {
+        break;
+      }
+      pendingAiKeys = [];
+    }
+
+    if (context.application.status === "submitted") break;
+    const nextFields = await probeFieldsToResolve(runner, context.source, toPlanned());
+    const newlyAppeared = nextFields.filter((field) => {
+      const previous = pageFieldsByKey.get(field.key);
+      return !previous || previous.kind !== field.kind;
     });
-
+    if (newlyAppeared.length === 0) break;
+    for (const field of newlyAppeared) {
+      pageFieldsByKey.set(field.key, field);
+    }
     try {
-      const drafted = await client.draftBrowserFields(applicationId, toDraft);
-      for (const entry of drafted.fields) {
+      const resolved = await client.resolveBrowserProfile(applicationId, newlyAppeared);
+      for (const entry of resolved.fields) {
         storedByKey.set(entry.field.key, entry);
       }
-      reports = await runFillPass();
+      pendingAiKeys = resolved.pendingAiKeys;
+      const anyReady = resolved.fields.some((entry) => entry.answer.status === "ready");
+      if (anyReady) {
+        reports = await runFillPass();
+      }
+      if (pendingAiKeys.length === 0 && !anyReady) {
+        break;
+      }
     } catch {
       break;
     }
-    pendingAiKeys = [];
   }
 
   const finalProbe = await probeFrames(runner, context.source);
