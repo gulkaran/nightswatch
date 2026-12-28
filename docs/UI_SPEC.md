@@ -199,9 +199,14 @@ Read-only status follows `isApplicationReadOnly(status)` in `packages/shared/src
 
 ## Interview Prep
 
-Interview Prep uses the main canvas with clickable breadcrumbs (`Nightswatch / Interview Prep / <Track> / <Page>`) and TipTap v3 rich Markdown editing.
+Interview Prep uses the main canvas with clickable breadcrumbs (`nightswatch / <Track> / <Page>`) and TipTap v3 rich Markdown editing.
 
 - `/prep/dsa` and `/prep/system-design` use a hybrid layout: a compact URL-synced filter bar (search, pattern, company, and difficulty on DSA) sits above the root document. When filters are active, the page switches to a compact list of matching child pages; clearing filters returns to the root document with inline `/page` rows.
-- `/prep/$pageId` renders a page icon beside the inline editable title (read-only green, amber, or red difficulty icon on DSA; selectable Notion-style emoji picker on System Design), a single-line subheader (icon with blue pattern chips, icon with hover-to-expand company logos, and the external LeetCode or NeetCode link on DSA), and the autosaving TipTap editor with live Markdown shortcuts and slash commands (`/page`, `/problem`, `/solution`, `/diagram`, `/callout`).
+- `/prep/$pageId` renders a page icon beside the inline editable title, a tag row under it, and the autosaving TipTap editor with live Markdown shortcuts and slash commands (`/page`, `/problem`, `/solution`, `/diagram`, `/callout`).
+  - A DSA page shows its difficulty as a fixed 🟢, 🟡, or 🔴. A System Design page has a selectable Notion-style emoji. Rows, headers, and breadcrumbs show the same icon.
+  - On DSA, a button at the right of the title opens the problem and carries the LeetCode or NeetCode logo.
+  - The tag row is read-only: blue pattern chips, then the company logo stack. It has no labels, icons, or edit controls, and it disappears when a page has no tags.
+  - Pages written by hand have **Edit tags** in the top bar, which opens a popover for patterns and companies. Imported problems bring their own tags and have no tag editing.
+- Company logos on prep pages and rows are overlapping circles that fan out while pointed at or focused, each naming its company in a tooltip. The layout reserves the fanned width, so opening the stack moves nothing around it. Logos past the limit collapse into a `+N` circle.
 - Embedded `/diagram` blocks render a lightweight themed SVG preview inline and load the Excalidraw whiteboard with a visible 13-component system design stencil toolbar on Edit or Fullscreen.
 - Interview Prep omits voice recording and audio controls.

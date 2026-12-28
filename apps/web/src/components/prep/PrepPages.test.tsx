@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { existsSync } from "node:fs";
+import { parseProblemSite } from "@/components/brand/ProblemSiteIcon";
 import { applyPrepPatch } from "@/lib/prep-api";
 import { byName, click, makeMissionControl, mountApp } from "@/test/mission-control";
 import type {
@@ -22,6 +23,7 @@ import { Plugin } from "@tiptap/pm/state";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PrepCompanyStack } from "./PrepCompanyStack";
 import { parseEmoji } from "./PrepPageIcon";
 import { filterSlashItems } from "./PrepSlashMenu";
 import { ProblemHtml } from "./ProblemHtml";
@@ -287,7 +289,7 @@ describe("track index", () => {
     const row = editor.querySelector("a[href='/prep/two-sum']");
     expect(row?.textContent).toMatch(/Two Sum.*Hash Map/);
     expect(row?.textContent).not.toMatch(/Easy|Solved|Google/);
-    expect(row?.querySelector("[role='img'][aria-label='Easy']")).toBeTruthy();
+    expect(row?.querySelector("[role='img'][aria-label='Easy']")?.textContent).toBe("🟢");
     expect(row?.querySelector("[role='img'][aria-label='Google']")).toBeTruthy();
     expect(app.main().querySelector("[aria-label='Filter by status']")).toBeNull();
 
@@ -428,61 +430,79 @@ describe("diagrams", () => {
 });
 
 describe("page details", () => {
-  it("adds and removes tags, and saves each change", async () => {
-    const { app, server } = await open("/prep/two-sum");
-    expect(app.main().querySelector("[aria-label='Page details'] input")).toBeNull();
-    await click(byName(app.main(), "button", "Add pattern"));
-    const add = byName(app.main(), "input", "New pattern");
-    await type(add, "Two Pointers, hash map");
-    await press(add, "Enter");
+  it("edits a handwritten page's tags from the top bar, and saves each change", async () => {
+    const { app, server } = await open("/prep/url-shortener");
+    const details = () => app.main().querySelector("[aria-label='Page details']") as HTMLElement;
+    const dialog = () => app.main().querySelector("[role='dialog']") as HTMLElement;
+    const field = (label: string) =>
+      byName(dialog(), "label", label).parentElement?.querySelector("input") as HTMLInputElement;
+    expect(details().querySelector("button, input")).toBeNull();
+
+    await click(byName(app.main(), "button", "Edit tags"));
+    await type(field("Patterns"), "Hashing, caching");
+    await press(field("Patterns"), "Enter");
     await until(() =>
-      expect(server.patches.at(-1)?.body).toEqual({ patterns: ["Hash Map", "Two Pointers"] }),
+      expect(server.patches.at(-1)?.body).toEqual({ patterns: ["Caching", "Hashing"] }),
     );
-    await press(add, "Escape");
-    expect(app.main().querySelector("[aria-label='New pattern']")).toBeNull();
-    expect(document.activeElement).toBe(byName(app.main(), "button", "Add pattern"));
-    await click(byName(app.main(), "button", "Remove Google"));
+    expect(details().textContent).toContain("Hashing");
+    await click(byName(dialog(), "button", "Remove Google"));
     await until(() => expect(server.patches.at(-1)?.body).toEqual({ companies: [] }));
-    const details = app.main().querySelector("[aria-label='Page details']");
-    expect(details?.textContent).toContain("Two Pointers");
-    expect(details?.textContent).not.toContain("Google");
+    expect(details().querySelector("[aria-label='Google']")).toBeNull();
+
+    // Text still in a field is kept when a press outside closes the popover.
+    await act(async () => field("Companies").focus());
+    await type(field("Companies"), "Stripe");
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(dialog()).toBeNull();
+    await until(() => expect(server.patches.at(-1)?.body).toEqual({ companies: ["Stripe"] }));
   });
 
-  it("keeps patterns, companies, and the problem link on one line", async () => {
+  it("shows an imported problem's tags without any way to edit them", async () => {
     const { app } = await open("/prep/two-sum");
     const details = app.main().querySelector("[aria-label='Page details']") as HTMLElement;
-    const pattern = byName(details, "span", "Hash Map");
-    expect(pattern.className).toContain("text-info-foreground");
-    expect(details.querySelector("[role='combobox'], input")).toBeNull();
+    expect(byName(details, "span", "Hash Map").className).toContain("text-info-foreground");
+    expect(details.querySelector("button, input, svg.lucide")).toBeNull();
     expect(details.textContent).not.toMatch(/Solved|Easy|#1|Patterns|Companies/);
+    expect(app.main().querySelector("[aria-label='Edit tags']")).toBeNull();
+  });
 
-    const links = Array.from(document.querySelectorAll("a"));
+  it("links to the problem with the logo of the site it is on", async () => {
+    const { app } = await open("/prep/two-sum");
+    const links = Array.from(app.main().querySelectorAll("a"));
     const problemLinks = links.filter((link) => link.textContent === "LeetCode");
     expect(problemLinks).toHaveLength(1);
-    expect(details.contains(problemLinks[0] as Node)).toBe(true);
+    expect(problemLinks[0]?.getAttribute("href")).toBe("https://leetcode.com/problems/two-sum/");
+    expect(problemLinks[0]?.querySelector("svg path[fill='#FFA116']")).toBeTruthy();
+
+    expect(parseProblemSite("https://neetcode.io/problems/lru")?.site).toBe("neetcode");
+    expect(parseProblemSite("https://www.leetcode.com/problems/lru")?.site).toBe("leetcode");
+    expect(parseProblemSite("https://notleetcode.com/")).toBeNull();
   });
 
-  it("shows a company name only while its logo is pointed at", async () => {
-    const { app } = await open("/prep/two-sum");
-    const details = app.main().querySelector("[aria-label='Page details']") as HTMLElement;
-    const chip = byName(details, "button", "Remove Google").closest("[data-expanded]");
-    const over = (target: Element, relatedTarget: Element | null) =>
-      act(async () => {
-        relatedTarget?.dispatchEvent(
-          new MouseEvent("mouseout", { bubbles: true, relatedTarget: target }),
-        );
-        if (!relatedTarget) {
-          target.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        }
-      });
-    expect(chip?.getAttribute("data-expanded")).toBe("false");
-    await over(chip as Element, null);
-    expect(chip?.getAttribute("data-expanded")).toBe("true");
-    // Pointing at the gap beside a chip that wrapped must not close it, or it would flicker.
-    await over(details, chip);
-    expect(chip?.getAttribute("data-expanded")).toBe("true");
-    await over(document.body, details);
-    expect(chip?.getAttribute("data-expanded")).toBe("false");
+  it("stacks company logos and names each one", () => {
+    const companies = ["Google", "Meta", "Stripe", "Uber", "Netflix", "Notion"];
+    const html = renderToStaticMarkup(<PrepCompanyStack companies={companies} size="sm" />);
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    const logos = Array.from(host.querySelectorAll<HTMLElement>("[role='img']"));
+    expect(logos.map((logo) => logo.getAttribute("aria-label"))).toEqual([
+      "Google",
+      "Meta",
+      "Stripe",
+      "Uber",
+      "2 more: Netflix, Notion",
+    ]);
+    // Folded over its neighbors by a transform alone, so fanning out cannot move the layout.
+    expect(logos.map((logo) => logo.style.getPropertyValue("--shift"))).toEqual([
+      "0px",
+      "-9px",
+      "-18px",
+      "-27px",
+      "-36px",
+    ]);
+    expect(renderToStaticMarkup(<PrepCompanyStack companies={[]} />)).toBe("");
   });
 
   it("lets a System Design page pick, type, and remove its icon", async () => {
@@ -517,6 +537,7 @@ describe("page details", () => {
     const title = byName(app.main(), "input", "Page title");
     const icon = title.parentElement?.querySelector("[role='img']");
     expect(icon?.getAttribute("aria-label")).toBe("Easy");
+    expect(icon?.textContent).toBe("🟢");
     expect(icon?.closest("button")).toBeNull();
     expect(app.main().querySelector("[aria-label='Change page icon']")).toBeNull();
   });

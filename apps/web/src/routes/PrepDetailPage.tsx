@@ -3,9 +3,10 @@ import {
   PrepMarkdownEditor,
   type PrepMarkdownEditorHandle,
 } from "@/components/prep/PrepMarkdownEditor";
-import { PrepMetadataBar } from "@/components/prep/PrepMetadataBar";
+import { PrepMetadataBar, PrepProblemLink } from "@/components/prep/PrepMetadataBar";
 import { PrepIconPicker, PrepPageIcon } from "@/components/prep/PrepPageIcon";
 import { PrepSaveStatus } from "@/components/prep/PrepSaveStatus";
+import { PrepTagEditor, hasEditableTags } from "@/components/prep/PrepTagEditor";
 import { UnlinkedPages } from "@/components/prep/UnlinkedPages";
 import { PREP_TRACK_META, UNTITLED_PAGE } from "@/components/prep/prep-meta";
 import { type PrepPageSaver, usePrepPageSaver } from "@/components/prep/usePrepPageSaver";
@@ -57,7 +58,7 @@ function TitleInput({
         event.preventDefault();
         onDone();
       }}
-      className="w-full bg-transparent text-[28px] font-semibold leading-tight tracking-tight text-foreground outline-none placeholder:text-placeholder"
+      className="min-w-0 flex-1 bg-transparent text-[28px] font-semibold leading-tight tracking-tight text-foreground outline-none placeholder:text-placeholder"
     />
   );
 }
@@ -132,29 +133,34 @@ function PrepPageView({ detail: saved }: { detail: PrepPageDetail }) {
       actions={
         <>
           <PrepSaveStatus saver={saver} />
+          {hasEditableTags(page) ? <PrepTagEditor page={page} saver={saver} /> : null}
           <DeletePageButton detail={detail} saver={saver} />
         </>
       }
     >
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            {page.track === "system_design" ? (
-              <PrepIconPicker
-                page={page}
-                onPick={(icon) => saver.save({ icon }, { immediate: true })}
-              />
-            ) : (
-              <PrepPageIcon page={page} size="lg" />
-            )}
+      <div className="space-y-5">
+        <header className="space-y-2.5">
+          <div className="flex items-center gap-1.5">
+            {/* Hangs the icon's box so the emoji itself lines up with the tags and text below. */}
+            <span className="-ml-1 flex size-8 shrink-0 items-center justify-center">
+              {page.track === "system_design" ? (
+                <PrepIconPicker
+                  page={page}
+                  onPick={(icon) => saver.save({ icon }, { immediate: true })}
+                />
+              ) : (
+                <PrepPageIcon page={page} size="lg" />
+              )}
+            </span>
             <TitleInput
               title={page.title}
               saver={saver}
               onDone={() => editorRef.current?.focus()}
             />
+            <PrepProblemLink detail={detail} />
           </div>
-          <PrepMetadataBar detail={detail} saver={saver} />
-        </div>
+          <PrepMetadataBar page={page} />
+        </header>
         <PrepMarkdownEditor ref={editorRef} detail={saved} saver={saver} />
         <UnlinkedPages detail={saved} />
       </div>

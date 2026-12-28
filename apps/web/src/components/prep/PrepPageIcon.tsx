@@ -3,20 +3,21 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import type { PrepDifficulty, PrepPageSummary } from "@nightswatch/shared";
 import { FileText, Network } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
+import { PrepPopover } from "./PrepPopover";
 import { PREP_DIFFICULTY_META } from "./prep-meta";
 
 type IconSize = "sm" | "lg";
 
-const DIFFICULTY_TONES: Record<PrepDifficulty, string> = {
-  easy: "text-success",
-  medium: "text-warning",
-  hard: "text-error",
+const DIFFICULTY_EMOJI: Record<PrepDifficulty, string> = {
+  easy: "🟢",
+  medium: "🟡",
+  hard: "🔴",
 };
 
-const SIZES: Record<IconSize, { box: string; dot: string; emoji: string }> = {
-  sm: { box: "size-4 rounded-[5px]", dot: "size-1.5", emoji: "text-sm" },
-  lg: { box: "size-7 rounded-lg", dot: "size-3", emoji: "text-2xl" },
+const SIZES: Record<IconSize, { box: string; emoji: string }> = {
+  sm: { box: "size-4", emoji: "text-sm" },
+  lg: { box: "size-6", emoji: "translate-y-px text-[22px]" },
 };
 
 /** A DSA page shows its difficulty. A System Design page shows the emoji picked for it. */
@@ -24,30 +25,23 @@ export function PrepPageIcon({
   page,
   size = "sm",
 }: { page: Pick<PrepPageSummary, "track" | "icon" | "difficulty">; size?: IconSize }) {
-  const { box, dot, emoji } = SIZES[size];
+  const { box, emoji } = SIZES[size];
+  const emojiClass = cn(
+    "inline-flex shrink-0 select-none items-center justify-center leading-none",
+    box,
+    emoji,
+  );
   if (page.track === "dsa" && page.difficulty) {
     const { label } = PREP_DIFFICULTY_META[page.difficulty];
     return (
-      <span
-        role="img"
-        aria-label={label}
-        title={label}
-        className={cn(
-          "inline-flex shrink-0 items-center justify-center border border-current/40 bg-current/15",
-          box,
-          DIFFICULTY_TONES[page.difficulty],
-        )}
-      >
-        <span className={cn("rounded-full bg-current", dot)} />
+      <span role="img" aria-label={label} title={label} className={emojiClass}>
+        {DIFFICULTY_EMOJI[page.difficulty]}
       </span>
     );
   }
   if (page.track === "system_design" && page.icon) {
     return (
-      <span
-        aria-hidden="true"
-        className={cn("inline-flex shrink-0 items-center justify-center leading-none", box, emoji)}
-      >
+      <span aria-hidden="true" className={emojiClass}>
         {page.icon}
       </span>
     );
@@ -101,111 +95,78 @@ export function PrepIconPicker({
   page,
   onPick,
 }: { page: PrepPageSummary; onPick: (icon: string | null) => void }) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const custom = parseEmoji(draft);
-
-  useEffect(() => {
-    if (!open) return;
-    const closeOutside = (event: MouseEvent) => {
-      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
-        setOpen(false);
+  return (
+    <PrepPopover
+      label="Page icon"
+      trigger={
+        <Button variant="ghost" size="icon" aria-label="Change page icon" title="Change page icon">
+          <PrepPageIcon page={page} size="lg" />
+        </Button>
       }
-    };
-    document.addEventListener("mousedown", closeOutside);
-    return () => document.removeEventListener("mousedown", closeOutside);
-  }, [open]);
+    >
+      {(close) => (
+        <IconChoices
+          current={page.icon}
+          onPick={(icon) => {
+            if (icon !== page.icon) onPick(icon);
+            close();
+          }}
+        />
+      )}
+    </PrepPopover>
+  );
+}
 
-  const close = () => {
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
-  const pick = (icon: string | null) => {
-    if (icon !== page.icon) onPick(icon);
-    close();
-  };
+function IconChoices({
+  current,
+  onPick,
+}: { current: string | null; onPick: (icon: string | null) => void }) {
+  const [draft, setDraft] = useState("");
+  const custom = parseEmoji(draft);
   const submitCustom = (event: FormEvent) => {
     event.preventDefault();
-    if (custom) pick(custom);
+    if (custom) onPick(custom);
   };
 
   return (
-    <div
-      ref={containerRef}
-      className="relative shrink-0"
-      onKeyDown={(event) => {
-        if (!open || event.key !== "Escape") return;
-        event.stopPropagation();
-        close();
-      }}
-      onBlur={(event) => {
-        const next = event.relatedTarget;
-        if (next && !event.currentTarget.contains(next)) setOpen(false);
-      }}
-    >
-      <Button
-        ref={triggerRef}
-        variant="ghost"
-        size="icon"
-        aria-label="Change page icon"
-        title="Change page icon"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => {
-          setDraft("");
-          setOpen(!open);
-        }}
-      >
-        <PrepPageIcon page={page} size="lg" />
-      </Button>
-      {open ? (
-        // biome-ignore lint/a11y/useSemanticElements: a dialog element would need its browser styles undone.
-        <div
-          role="dialog"
-          aria-label="Page icon"
-          className="absolute top-full left-0 z-30 mt-1 w-max rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-md"
-        >
-          <div className="grid grid-cols-8 gap-0.5 text-base">
-            {SYSTEM_DESIGN_ICONS.map(([emoji, label]) => (
-              <Button
-                key={emoji}
-                variant={emoji === page.icon ? "secondary" : "ghost"}
-                size="icon-sm"
-                aria-label={label}
-                aria-pressed={emoji === page.icon}
-                title={label}
-                onClick={() => pick(emoji)}
-              >
-                <span className="text-base leading-none">{emoji}</span>
-              </Button>
-            ))}
-          </div>
-          <form
-            onSubmit={submitCustom}
-            className="mt-2 flex items-center gap-1 border-t border-border pt-2"
+    <div className="p-2">
+      <div className="grid grid-cols-8 gap-0.5 text-base">
+        {SYSTEM_DESIGN_ICONS.map(([emoji, label]) => (
+          <Button
+            key={emoji}
+            variant={emoji === current ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label={label}
+            aria-pressed={emoji === current}
+            title={label}
+            onClick={() => onPick(emoji)}
           >
-            <Input
-              variant="subtle"
-              size="sm"
-              className="w-24"
-              aria-label="Custom emoji"
-              placeholder="Any emoji"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            <Button type="submit" size="sm" variant="secondary" disabled={!custom}>
-              Use
-            </Button>
-            <span className="ml-auto">
-              <Button size="sm" variant="ghost" disabled={!page.icon} onClick={() => pick(null)}>
-                Remove
-              </Button>
-            </span>
-          </form>
-        </div>
-      ) : null}
+            <span className="text-base leading-none">{emoji}</span>
+          </Button>
+        ))}
+      </div>
+      <form
+        onSubmit={submitCustom}
+        className="mt-2 flex items-center gap-1 border-t border-border pt-2"
+      >
+        <Input
+          variant="subtle"
+          size="sm"
+          className="w-24"
+          aria-label="Custom emoji"
+          placeholder="Any emoji"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <Button type="submit" size="sm" variant="secondary" disabled={!custom}>
+          Use
+        </Button>
+        <span className="ml-auto">
+          <Button size="sm" variant="ghost" disabled={!current} onClick={() => onPick(null)}>
+            Remove
+          </Button>
+        </span>
+      </form>
     </div>
   );
 }

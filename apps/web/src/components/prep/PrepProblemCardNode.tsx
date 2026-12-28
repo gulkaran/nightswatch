@@ -1,3 +1,4 @@
+import { ProblemSiteIcon, parseProblemSite } from "@/components/brand/ProblemSiteIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
@@ -11,7 +12,7 @@ import {
 import { useMutation } from "@tanstack/react-query";
 import { type NodeViewProps, NodeViewWrapper } from "@tiptap/react";
 import { ChevronDown, CirclePlay, ExternalLink } from "lucide-react";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { ProblemHtml } from "./ProblemHtml";
 import { SELECTED_BLOCK_CLASS, safeWebUrl } from "./prep-meta";
 
@@ -90,19 +91,15 @@ function ProblemLookup({ onFound }: { onFound: (attrs: ProblemAttrs) => void }) 
   );
 }
 
-function ExternalIconLink({
-  href,
-  label,
-  icon: Icon,
-}: { href: string; label: string; icon: typeof ExternalLink }) {
+function ExternalIconLink({ href, label, icon }: { href: string; label: string; icon: ReactNode }) {
   return (
     <a
       href={href}
       target="_blank"
       rel="noreferrer"
-      className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground outline-none [&_svg]:size-3.5 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <Icon className="size-3.5" aria-hidden="true" />
+      {icon}
       {label}
     </a>
   );
@@ -112,6 +109,7 @@ export function PrepProblemCardNode({ node, selected, updateAttributes }: NodeVi
   const title = String(node.attrs.title ?? "");
   const problemHtml = String(node.attrs.problemHtml ?? "");
   const url = safeWebUrl(node.attrs.url);
+  const problemSite = url ? parseProblemSite(url) : null;
   const videoUrl = safeWebUrl(node.attrs.videoUrl);
   const collapsed = node.attrs.collapsed === true;
   const contentId = useId();
@@ -142,9 +140,25 @@ export function PrepProblemCardNode({ node, selected, updateAttributes }: NodeVi
             </span>
             <span className="ml-auto flex items-center gap-0.5">
               {videoUrl ? (
-                <ExternalIconLink href={videoUrl} label="Video" icon={CirclePlay} />
+                <ExternalIconLink
+                  href={videoUrl}
+                  label="Video"
+                  icon={<CirclePlay aria-hidden="true" />}
+                />
               ) : null}
-              {url ? <ExternalIconLink href={url} label="Open" icon={ExternalLink} /> : null}
+              {url ? (
+                <ExternalIconLink
+                  href={url}
+                  label="Open"
+                  icon={
+                    problemSite ? (
+                      <ProblemSiteIcon site={problemSite.site} />
+                    ) : (
+                      <ExternalLink aria-hidden="true" />
+                    )
+                  }
+                />
+              ) : null}
             </span>
           </div>
           <div

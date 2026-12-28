@@ -1,31 +1,15 @@
-import { CompanyAvatar } from "@/components/brand/CompanyAvatar";
 import { Badge } from "@/components/ui/badge";
 import type { PrepDifficulty, PrepPageSummary } from "@nightswatch/shared";
 import { formatRelativeTime } from "@nightswatch/shared";
+import { PrepCompanyStack } from "./PrepCompanyStack";
 import { PrepPageIcon } from "./PrepPageIcon";
 import { PREP_DIFFICULTY_META } from "./prep-meta";
 
 const MAX_PATTERNS = 2;
-const MAX_COMPANIES = 4;
 
 export function DifficultyBadge({ difficulty }: { difficulty: PrepDifficulty }) {
   const { label, badge } = PREP_DIFFICULTY_META[difficulty];
   return <Badge variant={badge}>{label}</Badge>;
-}
-
-/** A company logo alone, named in its tooltip. */
-function CompanyLogo({ company }: { company: string }) {
-  return (
-    <span role="img" aria-label={company} title={company} className="flex shrink-0">
-      <CompanyAvatar company={company} />
-    </span>
-  );
-}
-
-function Overflow({ count }: { count: number }) {
-  return count > 0 ? (
-    <span className="text-2xs text-muted-foreground tabular-nums">+{count}</span>
-  ) : null;
 }
 
 /** The shared contents of a page row: icon, title, and tags. The caller owns the link. */
@@ -33,6 +17,7 @@ export function PrepPageRowContent({
   page,
   showUpdated = false,
 }: { page: PrepPageSummary; showUpdated?: boolean }) {
+  const hiddenPatterns = page.patterns.slice(MAX_PATTERNS);
   return (
     <>
       <PrepPageIcon page={page} />
@@ -51,13 +36,17 @@ export function PrepPageRowContent({
               {pattern}
             </Badge>
           ))}
-          <Overflow count={page.patterns.length - MAX_PATTERNS} />
+          {hiddenPatterns.length > 0 ? (
+            <span
+              title={hiddenPatterns.join(", ")}
+              className="text-2xs text-muted-foreground tabular-nums"
+            >
+              +{hiddenPatterns.length}
+            </span>
+          ) : null}
         </span>
-        <span className="hidden items-center gap-1 lg:flex">
-          {page.companies.slice(0, MAX_COMPANIES).map((company) => (
-            <CompanyLogo key={company} company={company} />
-          ))}
-          <Overflow count={page.companies.length - MAX_COMPANIES} />
+        <span className="hidden lg:flex">
+          <PrepCompanyStack companies={page.companies} size="sm" align="end" />
         </span>
         {showUpdated ? (
           <time

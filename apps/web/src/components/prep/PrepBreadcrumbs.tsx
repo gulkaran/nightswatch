@@ -30,11 +30,7 @@ export function PrepBreadcrumbs({
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
       <Link to="/" className={cn(LINK_CLASS, "flex shrink-0 items-center gap-1.5")}>
         <NightswatchLogo className="size-4" />
-        <span className="hidden sm:inline">Nightswatch</span>
-      </Link>
-      <Separator />
-      <Link to="/prep/dsa" className={cn(LINK_CLASS, "shrink-0")}>
-        Interview Prep
+        <span className="hidden sm:inline">nightswatch</span>
       </Link>
       <Separator />
       <Link
