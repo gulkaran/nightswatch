@@ -11,6 +11,15 @@ import type {
   ReviseFieldResponse,
   SourceId,
 } from "@nightswatch/shared";
+import type { PrepCaptureDraft } from "./prep-tracker.js";
+
+export type { PrepCaptureDraft };
+
+export interface PendingPrepCapture {
+  draft: PrepCaptureDraft;
+  capturedAt: number;
+  trigger: "accepted" | "manual";
+}
 
 /** Marks the file input the debugger should hand the resume to, when a page ignores the DOM's. */
 export const ATTACH_MARKER = "data-nightswatch-attach";
@@ -94,7 +103,10 @@ export type PanelRequest =
   | { kind: "tab.submit"; tabId: number; applicationId: string; confirmationUrl: string }
   | { kind: "tab.unsubmit"; tabId: number; applicationId: string }
   | { kind: "tab.read"; tabId: number; job: FrameJob }
-  | { kind: "tab.fill"; tabId: number; job: FrameJob; files: WireFiles };
+  | { kind: "tab.fill"; tabId: number; job: FrameJob; files: WireFiles }
+  | { kind: "tab.prep_pending"; tabId: number }
+  | { kind: "tab.prep_clear"; tabId: number }
+  | { kind: "tab.panel_close"; tabId: number };
 
 export interface PanelResponses {
   "tab.urls": TabUrls;
@@ -103,6 +115,9 @@ export interface PanelResponses {
   "tab.unsubmit": null;
   "tab.read": TabForms;
   "tab.fill": TabForms & { uploadFailed: boolean; draftError?: string };
+  "tab.prep_pending": PendingPrepCapture | null;
+  "tab.prep_clear": null;
+  "tab.panel_close": null;
 }
 
 /** Requests the service worker sends one frame's content script. */
@@ -110,7 +125,8 @@ export type FrameRequest =
   | { kind: "frame.confirmation"; source: SourceId }
   | { kind: "frame.read"; job: FrameJob }
   | { kind: "frame.fill"; job: FrameJob; files: WireFiles }
-  | { kind: "frame.fill_drafts"; applicationId: string; files: WireFiles };
+  | { kind: "frame.fill_drafts"; applicationId: string; files: WireFiles }
+  | { kind: "frame.prep_read" };
 
 /** A frame's reply. `report` is null when the frame doesn't render the board's form. */
 export interface FrameReply {
@@ -130,6 +146,7 @@ export interface FrameResponses {
   "frame.read": FrameReply;
   "frame.fill": FillReply;
   "frame.fill_drafts": FillReply;
+  "frame.prep_read": PrepCaptureDraft | null;
 }
 
 /** What a content script tells the extension on its own. */
@@ -152,7 +169,8 @@ export type FrameEvent =
       fieldKey: string;
       edit: ReviseFieldRequest;
     }
-  | { kind: "frame.draft"; applicationId: string; fields: FormField[] };
+  | { kind: "frame.draft"; applicationId: string; fields: FormField[] }
+  | { kind: "frame.prep_accepted"; draft: PrepCaptureDraft };
 
 export interface FrameEventResponses {
   "frame.tab": number;
@@ -167,13 +185,15 @@ export interface FrameEventResponses {
   "frame.field_chat": FieldChatResponse;
   "frame.revise_field": ReviseFieldResponse;
   "frame.draft": DraftedAnswer[];
+  "frame.prep_accepted": null;
 }
 
 /** What the service worker tells the panel. */
 export type WorkerEvent =
   | { kind: "tab.drafting"; tabId: number; applicationId: string; count: number; tab: TabForms }
   | { kind: "tab.changed"; tabId: number }
-  | { kind: "tab.submitted"; tabId: number };
+  | { kind: "tab.submitted"; tabId: number }
+  | { kind: "tab.prep_ready"; tabId: number; pending: PendingPrepCapture };
 
 /** A reply across extension messaging, which can't carry a thrown error. */
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };

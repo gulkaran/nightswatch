@@ -3,6 +3,7 @@ import {
   type ModelPickerValue,
 } from "@/components/settings/ModelPickerPopover";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,7 +19,7 @@ import type { EvalStage, EvalTargetOption } from "@nightswatch/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { EvalDialog, StageOrb } from "./EvalPrimitives";
+import { StageOrb } from "./EvalPrimitives";
 import { RunsTable } from "./RunsTable";
 import { EVAL_STAGES, EVAL_STAGE_META } from "./eval-meta";
 import { useModelChoices } from "./use-model-choices";
@@ -91,7 +92,7 @@ export function NewDatasetDialog({
   });
 
   return (
-    <EvalDialog label="New dataset" title="New dataset" onClose={onClose}>
+    <Dialog label="New dataset" title="New dataset" onClose={onClose}>
       <form
         className="space-y-4 p-5"
         onSubmit={(event) => {
@@ -184,7 +185,7 @@ export function NewDatasetDialog({
           </Button>
         </div>
       </form>
-    </EvalDialog>
+    </Dialog>
   );
 }
 
@@ -274,7 +275,7 @@ export function DatasetDetailDialog({
   });
   const dataset = query.data?.dataset;
   return (
-    <EvalDialog
+    <Dialog
       label="Dataset"
       size="lg"
       onClose={onClose}
@@ -348,6 +349,6 @@ export function DatasetDetailDialog({
           <Skeleton className="h-40" />
         </div>
       )}
-    </EvalDialog>
+    </Dialog>
   );
 }

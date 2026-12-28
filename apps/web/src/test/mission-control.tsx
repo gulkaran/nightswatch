@@ -114,7 +114,11 @@ export function makeMissionControl(
   };
 }
 
-export async function mountApp(path: string, missionControl = makeMissionControl()) {
+export async function mountApp(
+  path: string,
+  missionControl = makeMissionControl(),
+  fetchImpl: typeof fetch = () => new Promise(() => {}),
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", () => {});
   vi.stubGlobal("matchMedia", () => ({
@@ -122,7 +126,7 @@ export async function mountApp(path: string, missionControl = makeMissionControl
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
-  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  vi.stubGlobal("fetch", fetchImpl);
 
   const app = createRouter({
     routeTree: router.routeTree,

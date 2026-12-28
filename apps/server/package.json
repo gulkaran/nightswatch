@@ -2,7 +2,7 @@
   "name": "@nightswatch/server",
   "version": "0.1.0",
   "private": true,
-  "files": ["dist", "drizzle", "assets/raven.png", "boards-snapshot.json"],
+  "files": ["dist", "drizzle", "assets/raven.png", "boards-snapshot.json", "neetcode-catalog.json"],
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -23,6 +23,7 @@
     "submit:dry-run": "tsx src/cli/submit.ts",
     "experience:audit": "tsx src/cli/experience-audit.ts",
     "skills:import": "tsx src/skills/import-freehire.ts",
+    "prep:import-catalog": "tsx src/prep/import-neetcode.ts",
     "eval": "tsx src/cli/eval.ts"
   },
   "dependencies": {

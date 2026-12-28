@@ -1,6 +1,7 @@
 import { ResumeScorePill } from "@/components/ResumeScorePill";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchEvalRun, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -10,7 +11,7 @@ import type { EvalRunCaseDetail, EvalRunStatus, EvalRunSummary } from "@nightswa
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { useState } from "react";
-import { EvalDialog, GradePill, MetricBar, ModelLabel } from "./EvalPrimitives";
+import { GradePill, MetricBar, ModelLabel } from "./EvalPrimitives";
 import { formatDuration, formatScore, formatStarted, formatUsd } from "./eval-meta";
 
 const STATUS_BADGE: Record<
@@ -227,7 +228,7 @@ export function RunDetailDialog({ runId, onClose }: { runId: string; onClose: ()
   });
   const run = query.data?.run;
   return (
-    <EvalDialog
+    <Dialog
       label="Run detail"
       size="lg"
       onClose={onClose}
@@ -288,6 +289,6 @@ export function RunDetailDialog({ runId, onClose }: { runId: string; onClose: ()
           <Skeleton className="h-40" />
         </div>
       )}
-    </EvalDialog>
+    </Dialog>
   );
 }

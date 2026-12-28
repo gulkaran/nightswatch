@@ -230,6 +230,7 @@ import { mountBrowserApi } from "./browser-forms.js";
 import { mountEvalsApi } from "./evals.js";
 import { directEngineUrl, mountExtensionApi } from "./extension.js";
 import { type JsonParseResult, readJsonBody } from "./json-body.js";
+import { mountPrepApi } from "./prep.js";
 import { tailoredResumePdfResponse } from "./resume-pdf.js";
 import {
   type RevealFile,
@@ -616,7 +617,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       authenticateMobile: (token) => authenticateMobileDevice(db, token),
     }),
   );
-  mountExtensionApi(app, { db, config, prepareDeps, fetchImpl: deps.fetchImpl });
+  mountExtensionApi(app, { db, config, prepareDeps, eventBus, fetchImpl: deps.fetchImpl });
   mountBrowserApi(app, { db, config, prepareDeps });
   mountEvalsApi(app, {
     db,
@@ -627,6 +628,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     tectonicBin: deps.tectonicBin,
     validateFinalTex: deps.validateFinalTex,
   });
+  mountPrepApi(app, { db, eventBus, fetchImpl: deps.fetchImpl });
 
   app.post("/api/auth/login", (c) => handleAuthLogin(c, config.auth));
 

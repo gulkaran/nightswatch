@@ -8,6 +8,7 @@ import {
   queryAllDeep,
   submissionConfirmed,
 } from "@nightswatch/form-driver";
+import { parsePrepProblemUrl } from "@nightswatch/shared";
 import { syncOverlays } from "./lib/field-overlay.js";
 import {
   fillFrame,
@@ -30,6 +31,11 @@ import {
   respond,
   tellExtension,
 } from "./lib/messages.js";
+import {
+  type PrepTrackerHandle,
+  createPrepTracker,
+  extractPrepDraftFromDocument,
+} from "./lib/prep-tracker.js";
 import { isSubmitIntent } from "./lib/submission.js";
 import { visibleWalk } from "./lib/walk.js";
 
@@ -279,6 +285,9 @@ async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Pro
 }
 
 async function handle(request: FrameRequest): Promise<FrameResponses[FrameRequest["kind"]]> {
+  if (request.kind === "frame.prep_read") {
+    return extractPrepDraftFromDocument(document, location.href);
+  }
   if (request.kind === "frame.confirmation") {
     return { url: document.URL, marker: watchConfirmation(request.source) };
   }
@@ -315,3 +324,32 @@ chrome.runtime.onMessage.addListener(
     return respond(handle(request), sendResponse);
   },
 );
+
+// Silent LeetCode/NeetCode submission tracker (top frame only; never mutates page DOM).
+let prepTracker: PrepTrackerHandle | null = null;
+let prepProblemKey: string | null = null;
+
+function syncPrepTracker(): void {
+  if (window !== window.top) return;
+  const parsed = parsePrepProblemUrl(location.href);
+  const nextKey = parsed ? `${parsed.source}:${parsed.slug}` : null;
+  if (nextKey === prepProblemKey) {
+    prepTracker?.syncUrl();
+    return;
+  }
+  prepTracker?.destroy();
+  prepTracker = null;
+  prepProblemKey = nextKey;
+  if (!parsed) return;
+  prepTracker = createPrepTracker(document, window, (draft) => {
+    void tellExtension({ kind: "frame.prep_accepted", draft }).catch(() => {});
+  });
+}
+
+if (window === window.top) {
+  const nav = (window as Window & { navigation?: EventTarget }).navigation;
+  nav?.addEventListener("currententrychange", syncPrepTracker);
+  window.addEventListener("popstate", syncPrepTracker);
+  window.addEventListener("hashchange", syncPrepTracker);
+  syncPrepTracker();
+}

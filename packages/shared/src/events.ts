@@ -6,6 +6,7 @@ import {
   OnboardingAgentRunSchema,
   TailorTraceSnapshotSchema,
 } from "./domain.js";
+import { PrepTrackSchema } from "./prep.js";
 
 export const SseConnectedEventSchema = z.object({
   type: z.literal("connected"),
@@ -87,6 +88,14 @@ export const SseEvalUpdatedEventSchema = z.object({
 });
 export type SseEvalUpdatedEvent = z.infer<typeof SseEvalUpdatedEventSchema>;
 
+export const SsePrepUpdatedEventSchema = z.object({
+  type: z.literal("prep.updated"),
+  pageId: z.string().min(1),
+  track: PrepTrackSchema,
+  updatedAt: z.string().datetime({ offset: true }),
+});
+export type SsePrepUpdatedEvent = z.infer<typeof SsePrepUpdatedEventSchema>;
+
 export const SseEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("gmail.updated") }),
   z.object({ type: z.literal("linq.updated") }),
@@ -100,5 +109,6 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseResumeChatProgressEventSchema,
   SseOnboardingAgentUpdatedEventSchema,
   SseEvalUpdatedEventSchema,
+  SsePrepUpdatedEventSchema,
 ]);
 export type SseEvent = z.infer<typeof SseEventSchema>;

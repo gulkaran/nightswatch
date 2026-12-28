@@ -2,6 +2,7 @@ import { AppShell } from "@/components/AppShell";
 import { parseEvaluationsSearch } from "@/components/evals/eval-meta";
 import { SETTINGS_PAGE_PATHS, type SettingsPageId } from "@/components/settings/settingsPages";
 import { isDateKey } from "@/lib/date-key";
+import { parsePrepFilters } from "@/lib/prep-filters";
 import { MissionControlPage } from "@/routes/MissionControlPage";
 import {
   createRootRoute,
@@ -11,6 +12,9 @@ import {
 } from "@tanstack/react-router";
 import { Suspense, lazy } from "react";
 
+const LazyPrepTrackPage = lazy(() =>
+  import("@/routes/PrepTrackPage").then((mod) => ({ default: mod.PrepTrackPage })),
+);
 const LazySettingsSectionPage = lazy(() =>
   import("@/routes/SettingsSectionPage").then((mod) => ({ default: mod.SettingsSectionPage })),
 );
@@ -82,6 +86,34 @@ const settingsRoutes = [
   settingsRoute("connections"),
 ] as const;
 
+const prepDsaRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/prep/dsa",
+  validateSearch: parsePrepFilters,
+  component: () => (
+    <Suspense fallback={null}>
+      <LazyPrepTrackPage track="dsa" />
+    </Suspense>
+  ),
+});
+
+const prepSystemDesignRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/prep/system-design",
+  validateSearch: parsePrepFilters,
+  component: () => (
+    <Suspense fallback={null}>
+      <LazyPrepTrackPage track="system_design" />
+    </Suspense>
+  ),
+});
+
+const prepPageRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/prep/$pageId",
+  component: lazyRouteComponent(() => import("@/routes/PrepDetailPage"), "PrepDetailPage"),
+});
+
 const applicationRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/apps/$id",
@@ -112,6 +144,9 @@ const routeTree = rootRoute.addChildren([
   evaluationsRoute,
   gmailRoute,
   submittedRoute,
+  prepDsaRoute,
+  prepSystemDesignRoute,
+  prepPageRoute,
   ...settingsRoutes,
   applicationRoute.addChildren([
     applicationPostingRoute,

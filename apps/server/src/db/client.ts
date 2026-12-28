@@ -7,6 +7,7 @@ import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { z } from "zod";
 import { ensureStarterBoards } from "../boards/repo.js";
 import { backfillExperienceRequirements } from "../pipeline/refilter.js";
+import { ensurePrepRootPages } from "../prep/repo.js";
 import { optimizePostingFtsIfFragmented, tagPendingPostings } from "../skills/match.js";
 import { compressDescription } from "./posting-storage.js";
 import { schema } from "./schema.js";
@@ -93,6 +94,7 @@ export function openDatabase(dbPath: string, options: OpenDatabaseOptions = {}):
   if (options.seedStarterBoards ?? true) {
     ensureStarterBoards(db);
   }
+  ensurePrepRootPages(db);
   // Before tagging, so postings the backfill newly skips are not tagged for nothing.
   backfillExperienceRequirements(db);
   tagPendingPostings(db);

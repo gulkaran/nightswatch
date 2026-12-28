@@ -2,6 +2,12 @@ import {
   type ApplicationField,
   DraftPageFieldsResponseSchema,
   type ExtensionApplication,
+  type ExtensionPrepCaptureRequest,
+  type ExtensionPrepCaptureResponse,
+  ExtensionPrepCaptureResponseSchema,
+  type ExtensionPrepLookupRequest,
+  type ExtensionPrepLookupResponse,
+  ExtensionPrepLookupResponseSchema,
   type ExtensionProfileSnapshot,
   ExtensionProfileSnapshotSchema,
   type ExtensionStatusResponse,
@@ -256,6 +262,32 @@ export async function unsubmitApplication(
     UnsubmitExtensionApplicationResponseSchema,
   );
   return reply.application;
+}
+
+export function lookupPrepProblem(
+  connection: Connection,
+  body: ExtensionPrepLookupRequest,
+): Promise<ExtensionPrepLookupResponse> {
+  return json(
+    call(connection.engineUrl, "/api/extension/prep/lookup", {
+      token: connection.token,
+      body,
+    }),
+    ExtensionPrepLookupResponseSchema,
+  );
+}
+
+export function capturePrepProblem(
+  connection: Connection,
+  body: ExtensionPrepCaptureRequest,
+): Promise<ExtensionPrepCaptureResponse> {
+  return json(
+    call(connection.engineUrl, "/api/extension/prep/capture", {
+      token: connection.token,
+      body,
+    }),
+    ExtensionPrepCaptureResponseSchema,
+  );
 }
 
 export async function companyLogo(connection: Connection, path: string): Promise<string> {

@@ -1,4 +1,8 @@
 import {
+  ExtensionPrepCaptureRequestSchema,
+  ExtensionPrepCaptureResponseSchema,
+  ExtensionPrepLookupRequestSchema,
+  ExtensionPrepLookupResponseSchema,
   ExtensionStatusResponseSchema,
   MatchTabRequestSchema,
   PairExtensionRequestSchema,
@@ -7,12 +11,18 @@ import {
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { ServerConfig } from "../config.js";
 import type { AppDatabase } from "../db/client.js";
+import type { EventBus } from "../events/bus.js";
 import { loadExtensionProfileSnapshot, matchTab } from "../extension/match.js";
 import {
   authenticateExtension,
   pairExtension,
   pairedExtensionForToken,
 } from "../extension/pairing.js";
+import {
+  PrepValidationError,
+  captureExtensionPrepProblem,
+  lookupExtensionPrepProblem,
+} from "../prep/index.js";
 import type { PrepareDependencies } from "../prepare/run.js";
 import { EXTENSION_API_PREFIX } from "./auth.js";
 import { mountApplicationFormRoutes, parseJsonBody } from "./browser-forms.js";
@@ -25,6 +35,7 @@ export interface ExtensionApiDependencies {
   db: AppDatabase;
   config: ServerConfig;
   prepareDeps: PrepareDependencies;
+  eventBus: EventBus;
   fetchImpl?: typeof fetch;
 }
 
@@ -154,5 +165,41 @@ export function mountExtensionApi(app: Hono, deps: ExtensionApiDependencies): vo
       tailoredResumePdfResponse(db, config.dataDir, c.req.param("id")) ??
       c.json({ error: "Tailored resume PDF not found" }, 404)
     );
+  });
+
+  app.post(`${EXTENSION_API_PREFIX}prep/lookup`, async (c) => {
+    const body = await parseJsonBody(c, ExtensionPrepLookupRequestSchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    return c.json(
+      ExtensionPrepLookupResponseSchema.parse(lookupExtensionPrepProblem(db, body.data)),
+      200,
+    );
+  });
+
+  app.post(`${EXTENSION_API_PREFIX}prep/capture`, async (c) => {
+    const body = await parseJsonBody(c, ExtensionPrepCaptureRequestSchema);
+    if (!body.ok) {
+      return body.response;
+    }
+    try {
+      const result = await captureExtensionPrepProblem(db, body.data, deps.fetchImpl);
+      deps.eventBus.publish({
+        type: "prep.updated",
+        pageId: result.response.pageId,
+        track: result.track,
+        updatedAt: result.updatedAt,
+      });
+      return c.json(
+        ExtensionPrepCaptureResponseSchema.parse(result.response),
+        result.response.created ? 201 : 200,
+      );
+    } catch (error) {
+      if (error instanceof PrepValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
   });
 }

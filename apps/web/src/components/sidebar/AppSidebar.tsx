@@ -1,11 +1,14 @@
+import { PREP_TRACK_META } from "@/components/prep/prep-meta";
 import { SETTINGS_PAGE_GROUPS } from "@/components/settings/settingsPages";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { fetchMissionControl, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { attentionSnapshot } from "@/lib/desktop";
+import { fetchPrepPage, prepQueryKeys } from "@/lib/prep-api";
+import type { PrepTrack } from "@nightswatch/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { LayoutGrid, Mail, Send } from "lucide-react";
+import { Code2, LayoutGrid, Mail, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SidebarDock } from "./SidebarDock";
 import { SidebarHeader } from "./SidebarHeader";
@@ -14,9 +17,27 @@ import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { NeedsActionGroup, PlanHeadroomCard } from "./SidebarWidgets";
 
 const COLLAPSED_WIDTH = 56;
+const PREP_TRACKS: readonly PrepTrack[] = ["dsa", "system_design"];
+
+/** The track of the open Interview Prep page. A page inside a track reads it from its own query. */
+function useActivePrepTrack(pathname: string): PrepTrack | null {
+  const track = PREP_TRACKS.find((id) => PREP_TRACK_META[id].path === pathname) ?? null;
+  const pageId =
+    track === null && pathname.startsWith("/prep/")
+      ? decodeURIComponent(pathname.split("/")[2] ?? "")
+      : "";
+  const pageQuery = useQuery({
+    queryKey: prepQueryKeys.page(pageId),
+    queryFn: () => fetchPrepPage(pageId),
+    // The page itself does the fetching.
+    enabled: false,
+  });
+  return track ?? (pageId ? (pageQuery.data?.page.track ?? null) : null);
+}
 
 export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const prepTrack = useActivePrepTrack(pathname);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     if (pathname === "/" || pathname.startsWith("/apps/")) return;
@@ -116,6 +137,22 @@ export function AppSidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           </div>
 
           <div className={cn("flex flex-col gap-1", collapsed && "items-center gap-0.5")}>
+            <SidebarNavGroup
+              label="Interview Prep"
+              icon={Code2}
+              collapsed={collapsed}
+              active={prepTrack !== null}
+              firstPage={PREP_TRACK_META.dsa.path}
+            >
+              {PREP_TRACKS.map((track) => (
+                <SidebarNavSubItem
+                  key={track}
+                  to={PREP_TRACK_META[track].path}
+                  label={PREP_TRACK_META[track].label}
+                  active={prepTrack === track}
+                />
+              ))}
+            </SidebarNavGroup>
             {SETTINGS_PAGE_GROUPS.map((group) => (
               <SidebarNavGroup
                 key={group.id}

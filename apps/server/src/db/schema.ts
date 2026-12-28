@@ -3,10 +3,15 @@ import type {
   CliProvider,
   GmailCategory,
   NotificationKind,
+  PrepDifficulty,
+  PrepProblemSource,
+  PrepStatus,
+  PrepTrack,
   RoutableStage,
 } from "@nightswatch/shared";
 import { sql } from "drizzle-orm";
 import {
+  type AnySQLiteColumn,
   blob,
   check,
   index,
@@ -806,7 +811,77 @@ export const evalComparisonEntries = sqliteTable(
   (table) => [index("idx_eval_comparison_entries_comp_pos").on(table.comparisonId, table.position)],
 );
 
+export const prepPages = sqliteTable(
+  "prep_pages",
+  {
+    id: text("id").primaryKey(),
+    parentId: text("parent_id").references((): AnySQLiteColumn => prepPages.id, {
+      onDelete: "cascade",
+    }),
+    track: text("track").$type<PrepTrack>().notNull(),
+    isRoot: integer("is_root", { mode: "boolean" }).notNull().default(false),
+    title: text("title").notNull(),
+    icon: text("icon"),
+    docJson: text("doc_json").notNull(),
+    searchText: text("search_text").notNull().default(""),
+    status: text("status").$type<PrepStatus>(),
+    patternsJson: text("patterns_json").notNull().default("[]"),
+    companiesJson: text("companies_json").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_prep_pages_parent").on(table.parentId, table.updatedAt),
+    index("idx_prep_pages_track_updated").on(table.track, table.isRoot, table.updatedAt),
+  ],
+);
+
+export const prepDsaMeta = sqliteTable(
+  "prep_dsa_meta",
+  {
+    pageId: text("page_id")
+      .primaryKey()
+      .references(() => prepPages.id, { onDelete: "cascade" }),
+    source: text("source").$type<PrepProblemSource>().notNull(),
+    externalSlug: text("external_slug"),
+    leetcodeNumber: integer("leetcode_number"),
+    difficulty: text("difficulty").$type<PrepDifficulty>(),
+    url: text("url"),
+    listsJson: text("lists_json").notNull().default("[]"),
+    timeComplexity: text("time_complexity"),
+    spaceComplexity: text("space_complexity"),
+    language: text("language"),
+    problemHtml: text("problem_html"),
+    solutionCode: text("solution_code"),
+    videoUrl: text("video_url"),
+  },
+  (table) => [
+    uniqueIndex("idx_prep_dsa_meta_slug")
+      .on(table.externalSlug)
+      .where(sql`${table.externalSlug} IS NOT NULL`),
+  ],
+);
+
+export const prepDiagrams = sqliteTable(
+  "prep_diagrams",
+  {
+    id: text("id").primaryKey(),
+    pageId: text("page_id")
+      .notNull()
+      .references(() => prepPages.id, { onDelete: "cascade" }),
+    title: text("title").notNull().default("System Diagram"),
+    sceneJson: text("scene_json").notNull(),
+    svgPreview: text("svg_preview"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("idx_prep_diagrams_page").on(table.pageId, table.updatedAt)],
+);
+
 export const schema = {
+  prepPages,
+  prepDsaMeta,
+  prepDiagrams,
   evalDatasets,
   evalDatasetCases,
   evalRuns,

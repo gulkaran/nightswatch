@@ -1,5 +1,8 @@
 import {
   type ExtensionApplication,
+  type ExtensionPrepCaptureResponse,
+  type ExtensionPrepLookupResponse,
+  type ExtensionPrepSource,
   type ExtensionProfile,
   type ExtensionProfileSnapshot,
   type FillReport,
@@ -27,8 +30,10 @@ import { h } from "./lib/dom.js";
 import {
   type Connection,
   EngineError,
+  capturePrepProblem,
   companyLogo,
   fetchProfile,
+  lookupPrepProblem,
   matchTab,
   preparePosting,
   resumePdf,
@@ -37,6 +42,7 @@ import { frameJob } from "./lib/job.js";
 import {
   type FrameEvent,
   type FrameJob,
+  type PendingPrepCapture,
   type TabForms,
   type WireFile,
   type WireFiles,
@@ -46,6 +52,18 @@ import {
   errorText,
   tellExtension,
 } from "./lib/messages.js";
+import {
+  type AutoClose,
+  type PrepFormDraft,
+  applyPrepLookup,
+  createAutoClose,
+  createPrepFormDraft,
+  focusPrepNotes,
+  keepPrepPlace,
+  prepCaptureRequest,
+  renderPrepCaptureView,
+  renderPrepSavedView,
+} from "./lib/prep-panel-view.js";
 import { metadataIcon, renderProfileTab, tabIcon } from "./lib/profile-view.js";
 import { missingFields, resumeAttached } from "./lib/reports.js";
 
@@ -85,6 +103,23 @@ interface SubmittedView {
   error?: string;
 }
 
+interface PrepCaptureView {
+  kind: "prep_capture";
+  pending: PendingPrepCapture;
+  lookup: ExtensionPrepLookupResponse | null;
+  lookupError?: string;
+  saving: boolean;
+  saveError?: string;
+  /** Identifies this capture: every update of the view keeps the same object. */
+  draft: PrepFormDraft;
+}
+
+interface PrepSavedView {
+  kind: "prep_saved";
+  result: ExtensionPrepCaptureResponse;
+  source: ExtensionPrepSource;
+}
+
 type View =
   | { kind: "loading" }
   | SubmittedView
@@ -99,7 +134,9 @@ type View =
       error?: string;
     }
   | { kind: "error"; text: string }
-  | PreparedView;
+  | PreparedView
+  | PrepCaptureView
+  | PrepSavedView;
 
 type PanelTab = "autofill" | "profile";
 
@@ -133,6 +170,9 @@ let resumeCache: {
   thumbnail: HTMLCanvasElement;
 } | null = null;
 let preparePoll: ReturnType<typeof setTimeout> | null = null;
+/** Unsaved captures by problem, so notes outlive a lost connection or a detour to another page. */
+const prepCaptures = new Map<string, PrepCaptureView>();
+let prepAutoClose: AutoClose | null = null;
 
 function setView(next: View): void {
   if (
@@ -141,6 +181,10 @@ function setView(next: View): void {
   ) {
     URL.revokeObjectURL(resumeCache.url);
     resumeCache = null;
+  }
+  if (next.kind !== "prep_saved") {
+    prepAutoClose?.cancel();
+    prepAutoClose = null;
   }
   view = next;
   retainLogos();
@@ -315,6 +359,8 @@ async function refreshConnection(): Promise<void> {
 
 /** Matches the tab to a posting, keeping the panel's state when it is the same application. */
 async function rematch(): Promise<void> {
+  // The confirmation closes the panel by itself.
+  if (view.kind === "prep_saved") return;
   const request = ++matchGeneration;
   if (preparePoll) {
     clearTimeout(preparePoll);
@@ -329,6 +375,12 @@ async function rematch(): Promise<void> {
   }
   if (!/^https?:/.test(urls.tabUrl)) {
     setView({ kind: "not_web" });
+    return;
+  }
+  const pending = await askWorker({ kind: "tab.prep_pending", tabId }).catch(() => null);
+  if (request !== matchGeneration) return;
+  if (pending) {
+    enterPrepCapture(pending);
     return;
   }
   let result: Awaited<ReturnType<typeof matchTab>>;
@@ -535,6 +587,101 @@ async function markAsNotSubmitted(current: SubmittedView): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Interview prep
+// ---------------------------------------------------------------------------------------------
+
+function prepProblemKey({ draft }: PendingPrepCapture): string {
+  return `${draft.source}:${draft.slug}`;
+}
+
+/** Updates a capture's view, and its place on screen unless the panel has moved on. */
+function patchPrep(draft: PrepFormDraft, update: Partial<PrepCaptureView>): void {
+  for (const [key, capture] of prepCaptures) {
+    if (capture.draft !== draft) continue;
+    const next = { ...capture, ...update };
+    prepCaptures.set(key, next);
+    if (view.kind === "prep_capture" && view.draft === draft) setView(next);
+  }
+}
+
+function enterPrepCapture(pending: PendingPrepCapture): void {
+  matchGeneration++;
+  retryMatch = false;
+  if (preparePoll) {
+    clearTimeout(preparePoll);
+    preparePoll = null;
+  }
+  const key = prepProblemKey(pending);
+  const known = prepCaptures.get(key);
+  // Reading the page again must not replace the solution that passed.
+  const keepPassed = known?.pending.trigger === "accepted" && pending.trigger === "manual";
+  const next: PrepCaptureView = known
+    ? { ...known, pending: keepPassed ? known.pending : pending }
+    : {
+        kind: "prep_capture",
+        pending,
+        lookup: null,
+        saving: false,
+        draft: createPrepFormDraft(pending),
+      };
+  prepCaptures.set(key, next);
+  setView(next);
+  if (!next.lookup) void loadPrepLookup(next);
+}
+
+async function loadPrepLookup({ pending, draft }: PrepCaptureView): Promise<void> {
+  const { source, slug, url, title, difficulty } = pending.draft;
+  try {
+    const lookup = await lookupPrepProblem(connection(), {
+      source,
+      slug,
+      url,
+      title,
+      difficulty: difficulty ?? undefined,
+    });
+    // A second pass can start a second lookup: only the first one pre-fills the draft.
+    if (prepCaptures.get(prepProblemKey(pending))?.lookup) return;
+    applyPrepLookup(draft, lookup);
+    patchPrep(draft, { lookup, lookupError: undefined });
+  } catch (error) {
+    patchPrep(draft, { lookupError: errorText(error) });
+  }
+}
+
+async function savePrep(): Promise<void> {
+  if (view.kind !== "prep_capture" || view.saving) return;
+  const { draft, pending } = view;
+  const payload = prepCaptureRequest(view);
+  patchPrep(draft, { saving: true, saveError: undefined });
+  try {
+    const result = await capturePrepProblem(connection(), payload);
+    prepCaptures.delete(prepProblemKey(pending));
+    if (view.kind !== "prep_capture" || view.draft !== draft) return;
+    matchGeneration++;
+    prepAutoClose = createAutoClose(() => void closePrepPanel());
+    setView({ kind: "prep_saved", result, source: payload.source });
+    await clearPendingPrep();
+  } catch (error) {
+    patchPrep(draft, { saving: false, saveError: errorText(error) });
+  }
+}
+
+async function clearPendingPrep(): Promise<void> {
+  await askWorker({ kind: "tab.prep_clear", tabId }).catch(() => {});
+}
+
+async function closePrepPanel(): Promise<void> {
+  prepAutoClose?.cancel();
+  await askWorker({ kind: "tab.panel_close", tabId }).catch(() => {});
+}
+
+async function dismissPrep(): Promise<void> {
+  if (view.kind === "prep_capture") prepCaptures.delete(prepProblemKey(view.pending));
+  await clearPendingPrep();
+  await closePrepPanel();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------------------------
 
@@ -570,6 +717,21 @@ function paragraph(text: string, className = "text"): HTMLElement {
   return h("p", { class: className }, text);
 }
 
+function inPrep(): boolean {
+  return view.kind === "prep_capture" || view.kind === "prep_saved";
+}
+
+function renderPrepSaved(current: PrepSavedView, autoClose: AutoClose): HTMLElement {
+  return renderPrepSavedView(current, {
+    autoClose,
+    onOpen: () => {
+      openInApp(current.result.pagePath);
+      void closePrepPanel();
+    },
+    onDone: () => void closePrepPanel(),
+  });
+}
+
 function header(): HTMLElement {
   return h(
     "header",
@@ -579,6 +741,7 @@ function header(): HTMLElement {
       { class: "bar__brand" },
       h("img", { src: "nightswatch-crow.png", alt: "", width: 22, height: 22 }),
       "nightswatch",
+      inPrep() && h("span", { class: "prep-badge" }, "Interview Prep"),
     ),
     h(
       "button",
@@ -586,7 +749,7 @@ function header(): HTMLElement {
         class: "close",
         type: "button",
         "aria-label": "Close Nightswatch",
-        onclick: () => void sendToPage("panel.close"),
+        onclick: () => void (inPrep() ? dismissPrep() : sendToPage("panel.close")),
       },
       "×",
     ),
@@ -886,7 +1049,9 @@ function renderTabs(): HTMLElement {
 }
 
 function showTabs(): boolean {
-  return view.kind !== "loading" && view.kind !== "connection" && view.kind !== "closed";
+  return (
+    view.kind !== "loading" && view.kind !== "connection" && view.kind !== "closed" && !inPrep()
+  );
 }
 
 function renderProfileBody(): HTMLElement {
@@ -908,6 +1073,9 @@ function renderProfileBody(): HTMLElement {
     onRetry: () => void ensureProfileSnapshot(true),
   });
 }
+
+/** The capture now on screen, whose caret and scroll a re-render keeps. */
+let renderedPrep: PrepFormDraft | null = null;
 
 function render(): void {
   const tabsVisible = showTabs();
@@ -945,14 +1113,27 @@ function render(): void {
         return renderSubmitted(view);
       case "prepared":
         return renderPrepared(view);
+      case "prep_capture":
+        return renderPrepCaptureView(view, {
+          onSave: () => void savePrep(),
+          onSkip: () => void dismissPrep(),
+          onOpenExisting: (pageId) => openInApp(`/prep/dsa/${encodeURIComponent(pageId)}`),
+        });
+      case "prep_saved":
+        return prepAutoClose && renderPrepSaved(view, prepAutoClose);
       default: {
         const _exhaustive: never = view;
         return _exhaustive;
       }
     }
   })();
+  const draft = view.kind === "prep_capture" ? view.draft : null;
+  const restorePlace = draft && draft === renderedPrep ? keepPrepPlace(main) : null;
   chromeBar.replaceChildren(header(), ...(tabsVisible ? [renderTabs()] : []));
-  main.replaceChildren(reconnecting, body);
+  main.replaceChildren(reconnecting, ...(body ? [body] : []));
+  if (restorePlace) restorePlace();
+  else if (draft) focusPrepNotes(main);
+  renderedPrep = draft;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -981,6 +1162,9 @@ async function mount() {
       void readForms();
     } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
       void rematch();
+    } else if (message.kind === "tab.prep_ready" && message.tabId === tabId) {
+      // Unpaired or offline, the capture waits in the service worker for the next match.
+      if (view.kind !== "connection" && pairedConnection(stored)) enterPrepCapture(message.pending);
     } else if (message.kind === "frame.revised" && sender.tab?.id === tabId) {
       const current = prepared();
       if (current?.application.id === message.applicationId) {
