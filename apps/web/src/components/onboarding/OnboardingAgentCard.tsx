@@ -2,6 +2,11 @@ import { ResumePdfPreview } from "@/components/ResumePdfPreview";
 import { ThinkingGridIcon } from "@/components/ThinkingGridIcon";
 import { PROVIDER_LABELS } from "@/components/brand/ProviderIcon";
 import { AgentMascot } from "@/components/onboarding/AgentMascot";
+import {
+  AgentRunSteps,
+  agentProgressLabel,
+  useAgentElapsedMs,
+} from "@/components/onboarding/AgentRunSteps";
 import { SourceChipIcon } from "@/components/onboarding/SourceChipIcon";
 import { STEP_CARD_CLASS } from "@/components/onboarding/step-card";
 import { Button } from "@/components/ui/button";
@@ -10,7 +15,7 @@ import { cn } from "@/lib/cn";
 import { formatAgentElapsed } from "@/lib/format-elapsed";
 import type { OnboardingAgentRun, OnboardingAgentSource } from "@nightswatch/shared";
 import { AlertCircle, Check, ChevronDown, RotateCcw } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 const INITIAL_VISIBLE_SOURCES = 4;
 
@@ -82,32 +87,6 @@ function SourceChip({ source }: { source: OnboardingAgentSource }) {
   );
 }
 
-function useElapsedMs(run: OnboardingAgentRun, isWorking: boolean): number {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!isWorking) {
-      return;
-    }
-    setNowMs(Date.now());
-    const interval = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(interval);
-  }, [isWorking]);
-
-  const started = Date.parse(run.startedAt);
-  return isWorking && !Number.isNaN(started)
-    ? Math.max(run.durationMs, nowMs - started)
-    : run.durationMs;
-}
-
-function progressLabel(run: OnboardingAgentRun): string | null {
-  if (run.status === "succeeded") return run.doneLabel;
-  if (run.status === "failed") return "Needs retry";
-  if (run.totalSteps && run.stepNumber > 0) {
-    return `Step ${Math.min(run.stepNumber, run.totalSteps)} of ${run.totalSteps}`;
-  }
-  return run.currentStepLabel;
-}
-
 function AgentRunDetails({
   run,
   isRetrying,
@@ -166,53 +145,10 @@ function AgentRunDetails({
         </div>
       ) : null}
 
-      {run.steps.map((step, index) => {
-        const isLastStep = index === run.steps.length - 1;
-        const hasTerminalRow = run.status === "succeeded" || run.status === "failed";
-        const showConnector = !isLastStep || hasTerminalRow;
-
-        return (
-          <div key={step.id} className="thinking-step-enter flex items-stretch gap-3">
-            <div className="flex w-5 shrink-0 flex-col items-center">
-              <div className="flex h-5 w-5 items-center justify-center">
-                {step.status === "running" ? (
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-[2px] bg-info shadow-[0_0_8px_var(--info)] animate-pulse"
-                  />
-                ) : step.status === "failed" ? (
-                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-error" />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60"
-                  />
-                )}
-              </div>
-              {showConnector ? (
-                <span className="my-0.5 w-px flex-1 bg-border" aria-hidden="true" />
-              ) : null}
-            </div>
-            <div className="min-w-0 flex-1 pb-2.5">
-              <div
-                className={cn(
-                  "text-[13px] leading-5",
-                  step.status === "running"
-                    ? "thinking-shimmer font-medium"
-                    : step.status === "failed"
-                      ? "text-error-foreground"
-                      : "text-muted-foreground",
-                )}
-              >
-                {step.label}
-              </div>
-              {step.detail && step.status === "failed" ? (
-                <p className="mt-0.5 text-xs text-error-foreground/85">{step.detail}</p>
-              ) : null}
-            </div>
-          </div>
-        );
-      })}
+      <AgentRunSteps
+        run={run}
+        connectToNextRow={run.status === "succeeded" || run.status === "failed"}
+      />
 
       {run.status === "succeeded" ? (
         <div className="thinking-step-enter flex items-center justify-between gap-3">
@@ -296,7 +232,7 @@ export function OnboardingAgentCard({
   ...retry
 }: OnboardingAgentCardProps) {
   const isWorking = run.status === "queued" || run.status === "running";
-  const elapsedLabel = formatAgentElapsed(useElapsedMs(run, isWorking));
+  const elapsedLabel = formatAgentElapsed(useAgentElapsedMs(run, isWorking));
   const modelText =
     run.modelLabel || run.model || (run.provider ? PROVIDER_LABELS[run.provider] : "Agent");
   const elapsedPrefix = isWorking
@@ -328,7 +264,7 @@ export function OnboardingAgentCard({
               {run.title}
             </div>
             <div className="truncate text-xs text-muted-foreground">
-              {[modelText, progressLabel(run)].filter(Boolean).join(" · ")}
+              {[modelText, agentProgressLabel(run)].filter(Boolean).join(" · ")}
             </div>
           </div>
         </div>

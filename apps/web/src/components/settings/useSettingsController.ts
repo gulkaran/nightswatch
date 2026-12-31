@@ -6,7 +6,9 @@ import {
   fetchSettings,
   logoutProvider,
   queryKeys,
+  replaceBaseResume,
   resetStagePrompt,
+  startOnboardingAgents,
   updateAppSettings,
   updateDaemonState,
   updateProfileSettings,
@@ -19,9 +21,11 @@ import { applyGlassOpacity, applyThemePreference } from "@/lib/appearance";
 import type {
   CliProvider,
   DaemonState,
+  OnboardingAgentRun,
   ProvidersHealthResponse,
   RoutableStage,
   SettingsResponse,
+  StartOnboardingAgentsRequest,
   ThinkingLevel,
   UpdateAppSettingsRequest,
   UpdateProfileSettingsInput,
@@ -31,6 +35,24 @@ import { useEffect, useRef, useState } from "react";
 import { createProfileDraft } from "./ProfileDiscoveryPages";
 import type { PromptChange } from "./ProvidersSettingsPage";
 import { useAutosave } from "./useAutosave";
+
+function newerConversionRun(
+  current: OnboardingAgentRun | null | undefined,
+  incoming: OnboardingAgentRun | null,
+): OnboardingAgentRun | null {
+  if (!incoming) {
+    return current ?? null;
+  }
+  if (
+    current &&
+    current.id === incoming.id &&
+    (current.updatedAt > incoming.updatedAt ||
+      (incoming.status === "queued" && current.status !== "queued"))
+  ) {
+    return current;
+  }
+  return incoming;
+}
 
 export function applySettingsPatch(
   settings: SettingsResponse["settings"],
@@ -234,6 +256,45 @@ export function useSettingsController(active: boolean) {
     },
   });
 
+  const replaceBaseResumeMutation = useMutation({
+    mutationFn: (file: File) => replaceBaseResume(file),
+    onSuccess: (response) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        const conversion = newerConversionRun(prev.resumeConversion, response.conversion);
+        return {
+          ...prev,
+          baseResume: response.doc,
+          baseResumePdfAvailable:
+            conversion?.status === "succeeded" ? conversion.pdfAvailable : false,
+          resumeConversion: conversion,
+        };
+      });
+      flashSaved("Converting resume...");
+    },
+    onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
+  });
+
+  const retryResumeConversionMutation = useMutation({
+    mutationFn: (
+      target:
+        | Pick<StartOnboardingAgentsRequest, "provider" | "model" | "thinkingLevel">
+        | undefined,
+    ) => startOnboardingAgents({ kinds: ["resume_conversion"], force: true, ...target }),
+    onSuccess: (latest) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev
+          ? {
+              ...prev,
+              resumeConversion: newerConversionRun(prev.resumeConversion, latest.conversion),
+            }
+          : prev,
+      );
+    },
+  });
+
   const uploadDocMutation = useMutation({
     mutationFn: (file: File) => uploadSupportingDoc(file),
     onSuccess: () => {
@@ -383,6 +444,8 @@ export function useSettingsController(active: boolean) {
     editSettings,
     modelRouteMutation,
     promptMutation,
+    replaceBaseResumeMutation,
+    retryResumeConversionMutation,
     uploadDocMutation,
     deleteDocMutation,
     createStoryMutation,

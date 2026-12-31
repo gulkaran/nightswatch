@@ -50,6 +50,7 @@ export interface StartOnboardingAgentsOptions {
 
 export interface OnboardingAgentsManager {
   getState(): OnboardingAgentsState;
+  isRunning(kind: OnboardingAgentKind): boolean;
   start(options?: StartOnboardingAgentsOptions): {
     state: OnboardingAgentsState;
     promises: Partial<Record<OnboardingAgentKind, Promise<OnboardingAgentRun>>>;
@@ -153,6 +154,10 @@ export function createOnboardingAgentsManager(
   return {
     getState(): OnboardingAgentsState {
       return getOnboardingAgentsState(deps.db);
+    },
+
+    isRunning(kind: OnboardingAgentKind): boolean {
+      return inFlight.has(kind);
     },
 
     start(options: StartOnboardingAgentsOptions = {}) {

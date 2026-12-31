@@ -27,6 +27,7 @@ import {
   HealthResponseSchema,
   IngestJobUrlRequestSchema,
   IngestJobUrlResponseSchema,
+  type KnowledgeDoc,
   KnowledgeDocResponseSchema,
   LinqPairingCodeResponseSchema,
   LinqSendTestResponseSchema,
@@ -49,6 +50,7 @@ import {
   PreparePostingResponseSchema,
   ProviderStatusResponseSchema,
   ProvidersHealthResponseSchema,
+  ReplaceBaseResumeResponseSchema,
   RestorePostingsRequestSchema,
   RestorePostingsResponseSchema,
   ResumeChatRequestSchema,
@@ -69,6 +71,7 @@ import {
   TailorResumeResponseSchema,
   TailorTraceResponseSchema,
   TestGmailConnectionResponseSchema,
+  ThinkingLevelSchema,
   UpdateAppSettingsRequestSchema,
   UpdateBoardRequestSchema,
   UpdateDaemonStateRequestSchema,
@@ -209,6 +212,7 @@ import {
   deleteKnowledgeStory,
   getAppSettings,
   getCustomStagePrompt,
+  getStageModelRoute,
   listStageModelRoutes,
   listStagePrompts,
   patchAppSettings,
@@ -696,6 +700,26 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     content: z.string().trim().min(1),
   });
 
+  const resolveCurrentBaseResume = (): KnowledgeDoc | null => {
+    const resumeSource = getOnboardingResumeSource(db);
+    return resumeSource && resumeSource.convertedPdfPath === null
+      ? onboardingResumeSourceAsDoc(db)
+      : (getBaseResumeDoc(db) ?? onboardingResumeSourceAsDoc(db));
+  };
+
+  const resolveBaseResumePdfPath = (): string | null => {
+    const source = getOnboardingResumeSource(db);
+    if (source && !source.convertedPdfPath) {
+      return null;
+    }
+    const candidatePath = source?.convertedPdfPath
+      ? path.isAbsolute(source.convertedPdfPath)
+        ? source.convertedPdfPath
+        : path.resolve(config.dataDir, source.convertedPdfPath)
+      : path.resolve(config.dataDir, "resumes", "base-resume.pdf");
+    return fs.existsSync(candidatePath) ? candidatePath : null;
+  };
+
   app.get("/api/onboarding", async (c) => {
     const runtime = getRuntimeState(db);
     const preferences = getProviderPreferences(db);
@@ -705,11 +729,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       preferences,
     });
     const profile = getCandidateProfile(db);
-    const resumeSource = getOnboardingResumeSource(db);
-    const baseResume =
-      resumeSource && resumeSource.convertedPdfPath === null
-        ? onboardingResumeSourceAsDoc(db)
-        : (getBaseResumeDoc(db) ?? onboardingResumeSourceAsDoc(db));
+    const baseResume = resolveCurrentBaseResume();
     const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
     const agents = onboardingAgents.getState();
     return c.json(
@@ -852,17 +872,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
   });
 
   app.get("/api/onboarding/resume.pdf", (c) => {
-    const source = getOnboardingResumeSource(db);
-    if (source && !source.convertedPdfPath) {
-      return c.json({ error: "Converted base resume PDF not found" }, 404);
-    }
-    const candidatePath = source?.convertedPdfPath
-      ? path.isAbsolute(source.convertedPdfPath)
-        ? source.convertedPdfPath
-        : path.resolve(config.dataDir, source.convertedPdfPath)
-      : path.resolve(config.dataDir, "resumes", "base-resume.pdf");
-
-    if (!fs.existsSync(candidatePath)) {
+    const candidatePath = resolveBaseResumePdfPath();
+    if (!candidatePath) {
       return c.json({ error: "Converted base resume PDF not found" }, 404);
     }
 
@@ -1691,11 +1702,9 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     const runtime = getRuntimeState(db);
     const settings = getAppSettings(db);
     const profile = getCandidateProfile(db);
-    const resumeSource = getOnboardingResumeSource(db);
-    const baseResume =
-      resumeSource && resumeSource.convertedPdfPath === null
-        ? onboardingResumeSourceAsDoc(db)
-        : (getBaseResumeDoc(db) ?? onboardingResumeSourceAsDoc(db));
+    const baseResume = resolveCurrentBaseResume();
+    const baseResumePdfAvailable = resolveBaseResumePdfPath() !== null;
+    const resumeConversion = onboardingAgents.getState().conversion;
     const supportingDocs = listKnowledgeDocs(db, "uploaded_doc");
     const stories = listKnowledgeDocs(db, "story");
     const modelRoutes = listStageModelRoutes(db);
@@ -1707,6 +1716,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
         daemonState: runtime.daemonState,
         profile,
         baseResume,
+        baseResumePdfAvailable,
+        resumeConversion,
         supportingDocs,
         stories,
         modelRoutes,
@@ -1715,6 +1726,115 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
       }),
       200,
     );
+  });
+
+  app.post("/api/settings/base-resume", async (c) => {
+    const contentType = c.req.header("content-type") ?? "";
+    if (!contentType.includes("multipart/form-data")) {
+      return c.json({ error: "Expected a multipart PDF upload" }, 400);
+    }
+
+    const formData = await c.req.formData();
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
+      return c.json({ error: "Expected a PDF file upload in the 'file' field" }, 400);
+    }
+    if (path.extname(file.name).toLowerCase() !== ".pdf") {
+      return c.json({ error: "Upload a PDF file for your base resume." }, 400);
+    }
+    if (onboardingAgents.isRunning("resume_conversion")) {
+      return c.json({ error: "Resume conversion is already in progress." }, 409);
+    }
+
+    const rawProvider = formData.get("provider");
+    const rawModel = formData.get("model");
+    const rawThinkingLevel = formData.get("thinkingLevel");
+    const explicitProvider =
+      typeof rawProvider === "string" && rawProvider.trim().length > 0
+        ? CliProviderSchema.safeParse(rawProvider.trim())
+        : null;
+    if (explicitProvider && !explicitProvider.success) {
+      return c.json({ error: "Invalid provider override" }, 400);
+    }
+    const explicitThinkingLevel =
+      typeof rawThinkingLevel === "string" && rawThinkingLevel.trim().length > 0
+        ? ThinkingLevelSchema.safeParse(rawThinkingLevel.trim())
+        : null;
+    if (explicitThinkingLevel && !explicitThinkingLevel.success) {
+      return c.json({ error: "Invalid thinkingLevel override" }, 400);
+    }
+
+    try {
+      const extracted = await processUploadedDocument({
+        file,
+        dataDir: config.dataDir,
+        subdir: "resumes",
+      });
+      const resumeHash = hashResumeContent(extracted.content);
+      saveOnboardingResumeSource(db, {
+        title: extracted.title,
+        rawText: extracted.content,
+        links: extracted.links,
+        storedPath: extracted.storedPath,
+        resumeHash,
+      });
+
+      let target: {
+        provider?: z.infer<typeof CliProviderSchema>;
+        model?: string;
+        thinkingLevel?: z.infer<typeof ThinkingLevelSchema>;
+      } = {};
+      if (explicitProvider?.success) {
+        target = {
+          provider: explicitProvider.data,
+          model:
+            typeof rawModel === "string" && rawModel.trim().length > 0
+              ? rawModel.trim()
+              : undefined,
+          thinkingLevel: explicitThinkingLevel?.success ? explicitThinkingLevel.data : undefined,
+        };
+      } else {
+        const route = getStageModelRoute(db, "onboarding_conversion");
+        const providers = await getCachedProviders(false);
+        const routeReady = providers.some(
+          (item) =>
+            item.provider === route.provider &&
+            item.enabled &&
+            item.installed &&
+            item.authenticated,
+        );
+        if (routeReady) {
+          target = {
+            provider: route.provider,
+            model: route.model,
+            thinkingLevel: route.thinkingLevel,
+          };
+        }
+      }
+
+      const { state } = onboardingAgents.start({
+        kinds: ["resume_conversion"],
+        force: true,
+        ...target,
+      });
+      const doc = onboardingResumeSourceAsDoc(db);
+      if (!doc || !state.conversion) {
+        return c.json({ error: "Failed to start base resume conversion" }, 500);
+      }
+
+      return c.json(
+        ReplaceBaseResumeResponseSchema.parse({
+          doc,
+          conversion: state.conversion,
+        }),
+        202,
+      );
+    } catch (error) {
+      if (error instanceof UploadValidationError) {
+        return c.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
   });
 
   app.patch("/api/settings", async (c) => {

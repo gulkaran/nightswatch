@@ -28,6 +28,30 @@ try {
     fs.writeFileSync(path.join(out, `${step}.yml`), await page.locator("body").ariaSnapshot());
     await page.screenshot({ path: path.join(out, `${step}.png`), fullPage: true });
   };
+  const buildMinimalPdf = (label) => {
+    const escaped = label.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+    const stream = `BT /F1 14 Tf 1 0 0 1 72 720 Tm (${escaped}) Tj ET\n`;
+    const objs = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
+      `<< /Length ${Buffer.byteLength(stream, "utf8")} >>\nstream\n${stream}endstream`,
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets = [0];
+    for (let i = 0; i < objs.length; i += 1) {
+      offsets.push(Buffer.byteLength(pdf, "utf8"));
+      pdf += `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
+    }
+    const xref = Buffer.byteLength(pdf, "utf8");
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i < offsets.length; i += 1) {
+      pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return Buffer.from(pdf, "utf8");
+  };
   await page.goto(baseUrl + (action === "canvas" ? `/apps/${encodeURIComponent(name)}` : "/"));
   await button("Settings").waitFor();
   if (action === "canvas") {
@@ -129,6 +153,121 @@ try {
       restored.prompt !== original.prompt
     )
       throw new Error("Raven prompt did not reset");
+  } else if (action === "base-resume") {
+    if (scenario !== "manual-review") throw new Error("base-resume requires manual-review");
+    const settingsBefore = await (await page.request.get(`${baseUrl}/api/settings`)).json();
+    fs.writeFileSync(
+      path.join(out, "settings-before.json"),
+      JSON.stringify(settingsBefore, null, 2),
+    );
+    if (!settingsBefore.baseResume?.title?.endsWith(".pdf")) {
+      throw new Error(`Expected .pdf baseResume title, got ${settingsBefore.baseResume?.title}`);
+    }
+    if (!settingsBefore.baseResumePdfAvailable) {
+      throw new Error("Expected seeded base resume PDF to be available");
+    }
+    await role("link", "Profile").click();
+    await page.waitForURL(`${baseUrl}/candidate/profile`);
+    const headings = page.locator("main h2");
+    await headings.first().waitFor();
+    const headingTexts = await headings.allInnerTexts();
+    if (headingTexts[0] !== "Base resume" || headingTexts[1] !== "Contact & links") {
+      throw new Error(
+        `Expected Base resume above Contact & links, got: ${headingTexts.join(", ")}`,
+      );
+    }
+    const docsList = page.getByRole("list", { name: "Documents and stories" });
+    if ((await docsList.textContent())?.includes("Base resume")) {
+      throw new Error("Base resume chip still appears in Documents & stories");
+    }
+    const toggle = page.getByRole("button", {
+      name: new RegExp(settingsBefore.baseResume.title.replace(".", "\\.")),
+    });
+    await toggle.waitFor();
+    if ((await toggle.getAttribute("aria-expanded")) !== "false") {
+      throw new Error("Base resume preview should start collapsed");
+    }
+    await capture("collapsed");
+    await toggle.click();
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+      throw new Error("Base resume preview did not expand");
+    }
+    const previewImg = page.getByRole("img", { name: "Base resume page 1" });
+    await previewImg.waitFor();
+    await page.waitForFunction(
+      () => {
+        const img = document.querySelector('img[alt="Base resume page 1"]');
+        return img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+      },
+      undefined,
+      { timeout: 10000 },
+    );
+    await capture("expanded");
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.waitForTimeout(150);
+    await capture("expanded-dark");
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await toggle.click();
+    if ((await toggle.getAttribute("aria-expanded")) !== "false") {
+      throw new Error("Base resume preview did not collapse");
+    }
+    const fileInput = page.locator('input[aria-label="Upload base resume PDF"]');
+    let uploadRequests = 0;
+    page.on("request", (req) => {
+      if (req.url() === `${baseUrl}/api/settings/base-resume` && req.method() === "POST") {
+        uploadRequests += 1;
+      }
+    });
+    await fileInput.setInputFiles({
+      name: "Not_A_Pdf.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("plain text"),
+    });
+    await page.getByRole("alert").waitFor();
+    if (uploadRequests !== 0) {
+      throw new Error("Non-PDF file unexpectedly posted to /api/settings/base-resume");
+    }
+    const uploadResponsePromise = page.waitForResponse(
+      (r) => r.url() === `${baseUrl}/api/settings/base-resume` && r.request().method() === "POST",
+    );
+    await fileInput.setInputFiles({
+      name: "Alex_Rivera_2026.pdf",
+      mimeType: "application/pdf",
+      buffer: buildMinimalPdf("Alex Rivera - Staff Frontend Engineer 2026"),
+    });
+    const uploadResponse = await uploadResponsePromise;
+    const uploadBody = await uploadResponse.json();
+    fs.writeFileSync(
+      path.join(out, "upload.json"),
+      JSON.stringify({ status: uploadResponse.status(), body: uploadBody }, null, 2),
+    );
+    if (uploadResponse.status() !== 202) {
+      throw new Error(
+        `Expected 202 from /api/settings/base-resume, got ${uploadResponse.status()}`,
+      );
+    }
+    await page.getByRole("button", { name: /Alex_Rivera_2026\.pdf/ }).waitFor();
+    await page.waitForFunction(
+      () => {
+        const text = document.body.innerText;
+        return (
+          text.includes("Retry") ||
+          text.includes("Converted to LaTeX") ||
+          text.includes("Working for")
+        );
+      },
+      undefined,
+      { timeout: 10000 },
+    );
+    await page.waitForTimeout(800);
+    await capture("after-upload");
+    const settingsAfter = await (await page.request.get(`${baseUrl}/api/settings`)).json();
+    fs.writeFileSync(path.join(out, "settings-after.json"), JSON.stringify(settingsAfter, null, 2));
+    if (settingsAfter.baseResume?.title !== "Alex_Rivera_2026.pdf") {
+      throw new Error(
+        `Expected persisted Alex_Rivera_2026.pdf, got ${settingsAfter.baseResume?.title}`,
+      );
+    }
   } else if (action === "autosave") {
     if (scenario !== "manual-review") throw new Error("Autosave requires manual-review");
     const profile = () => role("link", "Profile").click();
@@ -266,7 +405,7 @@ try {
     if (action === "dismiss") await button("Undo").waitFor();
   } else
     throw new Error(
-      "Expected canvas, answers, settings, autosave, sections, findings, filters, prepare, dismiss or submit",
+      "Expected canvas, answers, settings, base-resume, autosave, sections, findings, filters, prepare, dismiss or submit",
     );
   await capture("after");
 } finally {

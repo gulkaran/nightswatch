@@ -484,9 +484,9 @@ function createBaseKnowledgeDocs(): KnowledgeDoc[] {
     KnowledgeDocSchema.parse({
       id: "doc-base-resume",
       kind: "base_resume",
-      title: "Alex Rivera — Base Engineering Resume",
+      title: "Alex_Rivera_Resume.pdf",
       content: JSON.stringify(SEED_BASE_RESUME_DOC, null, 2),
-      sourceUrl: null,
+      sourceUrl: "resumes/base-resume.pdf",
       updatedAt: "2026-04-14T12:00:00.000Z",
     }),
     KnowledgeDocSchema.parse({
