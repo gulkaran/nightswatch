@@ -70,6 +70,7 @@ function makeDetail(options: {
     tailoredResume: null,
     resumeScore: null,
     resumeChatTurns: [],
+    answersChatTurns: [],
     fields: [],
     prepare: {
       applicationId: "app-mfp-1",
