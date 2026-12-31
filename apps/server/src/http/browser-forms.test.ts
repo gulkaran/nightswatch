@@ -483,6 +483,49 @@ describe("in-app browser form API", () => {
       expect(responseEntry?.answer).toEqual(initialAnswers.get(apiField.key));
       expect(persistedEntry?.answer).toEqual(initialAnswers.get(apiField.key));
     }
+
+    writeFieldAnswers(
+      db,
+      applicationId,
+      new Map([
+        [
+          "question_35781725003",
+          { status: "ready", origin: "user", value: { kind: "choice", optionIds: ["0"] } },
+        ],
+      ]),
+      now,
+    );
+    const firstApiField = apiFields[0];
+    if (!firstApiField) {
+      throw new Error("Expected at least one API field");
+    }
+    const probedStaticDomField: FormField = {
+      key: "question_35781725003",
+      label: firstApiField.label,
+      kind: "single_choice",
+      required: true,
+      source: "page",
+      options: {
+        mode: "static",
+        options: [
+          { id: "Yes", label: "Yes" },
+          { id: "No", label: "No" },
+        ],
+      },
+    };
+    const res2 = await app.request(`/api/applications/${applicationId}/browser/resolve-profile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: [probedStaticDomField] }),
+    });
+    expect(res2.status).toBe(200);
+    const resolved2 = ResolveProfileResponseSchema.parse(await res2.json());
+    expect(resolved2.fields[0]?.field.options).toEqual(apiFields[0]?.options);
+    expect(resolved2.fields[0]?.answer).toEqual({
+      status: "ready",
+      origin: "user",
+      value: { kind: "choice", optionIds: ["0"] },
+    });
   });
 
   it("upgrades a page search field to static options and resolves it from profile", async () => {

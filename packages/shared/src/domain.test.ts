@@ -519,6 +519,13 @@ describe("SseEventSchema", () => {
         track: "dsa",
         updatedAt: NOW,
       },
+      {
+        type: "answers_chat.progress",
+        applicationId: "app-1",
+        phase: "editing",
+        provider: "claude",
+        model: "claude-sonnet-4-6",
+      },
     ];
 
     const coveredTypes = new Set(events.map((event) => event.type));

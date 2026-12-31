@@ -47,9 +47,9 @@ import {
 import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const POSTING_DESCRIPTION_CHARS = 12_000;
-const PROSE_POSTING_OVERVIEW_CHARS = 12_000;
-const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
-const MAX_DRAFT_EVIDENCE_CARDS = 6;
+export const PROSE_POSTING_OVERVIEW_CHARS = 12_000;
+export const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
+export const MAX_DRAFT_EVIDENCE_CARDS = 6;
 const RESERVED_PERSONAL_EVIDENCE_CARDS = 2;
 const MAX_EVIDENCE_FACTS_PER_CARD = 3;
 
@@ -325,7 +325,7 @@ function describeFieldForPrompt(entry: ApplicationField, toDraft: boolean): stri
   return lines.join("\n");
 }
 
-function describeProfile(profile: CandidateProfile): string {
+export function describeProfile(profile: CandidateProfile): string {
   const education = profile.education
     .map((entry) =>
       [
@@ -355,7 +355,7 @@ function describeProfile(profile: CandidateProfile): string {
   ].join("\n");
 }
 
-function formatEvidenceCard(card: EvidenceCard): string {
+export function formatEvidenceCard(card: EvidenceCard): string {
   const lines = [`### ${card.title} (${card.kind})`];
   if (card.skills.length > 0) {
     lines.push(`Skills: ${card.skills.join(", ")}`);
@@ -369,7 +369,7 @@ function formatEvidenceCard(card: EvidenceCard): string {
   return lines.join("\n");
 }
 
-function parseKeywordSpans(keywordSpansJson: string): {
+export function parseKeywordSpans(keywordSpansJson: string): {
   extractedKeywords: string[];
   hardKeywords: string[];
 } {
@@ -389,7 +389,7 @@ function parseKeywordSpans(keywordSpansJson: string): {
   }
 }
 
-function loadApplicationResume(
+export function loadApplicationResume(
   db: AppDatabase,
   applicationId: string,
 ): { doc: ResumeDocument | null; plainText: string } {
@@ -532,9 +532,16 @@ function countriesFromAnsweredField(field: FormField, value: AnswerValue | null)
   return [];
 }
 
+const GREENHOUSE_EMPLOYMENT_KEY =
+  /^(?:company-name|title|start-date-month|start-date-year|end-date-month|end-date-year|current-role)-(\d+)$/;
+const GREENHOUSE_EDUCATION_KEY =
+  /^(?:school|degree|discipline|start-date-month|start-date-year|end-date-month|end-date-year)--(\d+)$/;
+
 function experienceIndexForKey(key: string, seen: Map<string, number>): number | undefined {
   const explicit = /^timelineExperience-(\d+)--/i.exec(key);
   if (explicit?.[1]) return Number(explicit[1]);
+  const greenhouse = GREENHOUSE_EMPLOYMENT_KEY.exec(key);
+  if (greenhouse?.[1]) return Number(greenhouse[1]);
   const workday = /^(workExperience-\d+)--/i.exec(key);
   if (!workday?.[1]) return undefined;
   const prefix = workday[1].toLowerCase();
@@ -548,6 +555,8 @@ function experienceIndexForKey(key: string, seen: Map<string, number>): number |
 function educationIndexForKey(key: string, workdaySeen: Map<string, number>): number | undefined {
   const explicit = /^timelineEducation-(\d+)--/i.exec(key);
   if (explicit?.[1]) return Number(explicit[1]);
+  const greenhouse = GREENHOUSE_EDUCATION_KEY.exec(key);
+  if (greenhouse?.[1]) return Number(greenhouse[1]);
   const workday = /^(education-\d+)--/i.exec(key);
   if (!workday?.[1]) return undefined;
   const prefix = workday[1].toLowerCase();
@@ -596,8 +605,15 @@ function sectionKindForField(
   key: string,
   batchSectionKind: "experience" | "education" | undefined,
 ): "experience" | "education" | undefined {
-  if (/^(?:workExperience|timelineExperience)-\d+--/i.test(key)) return "experience";
-  if (/^(?:education|timelineEducation)-\d+--/i.test(key)) return "education";
+  if (
+    /^(?:workExperience|timelineExperience)-\d+--/i.test(key) ||
+    GREENHOUSE_EMPLOYMENT_KEY.test(key)
+  ) {
+    return "experience";
+  }
+  if (/^(?:education|timelineEducation)-\d+--/i.test(key) || GREENHOUSE_EDUCATION_KEY.test(key)) {
+    return "education";
+  }
   return batchSectionKind;
 }
 

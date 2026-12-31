@@ -2,6 +2,7 @@ import {
   DEFAULT_TIMING,
   adapterFor,
   detectVerificationCode,
+  expandRepeatingSections,
   extract,
   isLoginForm,
   layoutForSource,
@@ -39,7 +40,7 @@ import {
 import { isSubmitIntent } from "./lib/submission.js";
 import { visibleWalk } from "./lib/walk.js";
 
-const CONTROLS = 'input, select, textarea, [role="combobox"]';
+const CONTROLS = 'input, select, textarea, [role="combobox"], iframe';
 /** Mutations arrive in bursts while a step renders; count controls once the burst settles. */
 const RECOUNT_DELAY_MS = 250;
 
@@ -178,7 +179,13 @@ function updateOverlays() {
 async function fillPass(job: FrameJob, files: WireFiles, drafting: boolean): Promise<FillReply> {
   const { applicationId } = job;
   const previous = new Map(pending);
-  if (!drafting) await expandLinkRows(document, layoutFor(job), job.linkCount ?? 0);
+  if (!drafting) {
+    await expandLinkRows(document, layoutFor(job), job.linkCount ?? 0);
+    await expandRepeatingSections(document, layoutFor(job), {
+      employment: job.employmentCount,
+      education: job.educationCount,
+    });
+  }
   if (drafting) {
     const fields = job.fields
       .filter(({ field }) => previous.has(field.key))
@@ -344,6 +351,13 @@ function syncPrepTracker(): void {
   prepTracker = createPrepTracker(document, window, (draft) => {
     void tellExtension({ kind: "frame.prep_accepted", draft }).catch(() => {});
   });
+}
+
+if (window !== window.top) {
+  watch();
+  if (countControls() > 0) {
+    announce({ kind: "frame.controls_changed" });
+  }
 }
 
 if (window === window.top) {

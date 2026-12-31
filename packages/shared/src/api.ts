@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AnswerChatTurnSchema,
   AppSettingsSchema,
   ApplicationFacts,
   ApplicationStatusSchema,
@@ -129,6 +130,8 @@ export const ApplicationDetailSchema = z.object({
   resumeScore: ResumeScoreComparisonSchema.nullable().default(null),
   /** Resume Composer turns on the tailored resume, oldest first. A full re-tailor clears them. */
   resumeChatTurns: z.array(ResumeChatTurnSchema),
+  /** Answers Composer turns on the application answers, oldest first. */
+  answersChatTurns: z.array(AnswerChatTurnSchema).default([]),
   /** The application form's fields with their answers, in form order. */
   fields: z.array(ApplicationFieldSchema),
   prepare: PrepareJobSchema.nullable(),
@@ -424,6 +427,28 @@ export const ResumeChatConflictCodeSchema = z.enum([
   "stale",
 ]);
 export type ResumeChatConflictCode = z.infer<typeof ResumeChatConflictCodeSchema>;
+
+export const AnswersChatRequestSchema = z.object({
+  instruction: z.string().trim().min(1).max(RESUME_CHAT_INSTRUCTION_MAX_CHARS),
+  /** The `application.updatedAt` the client is looking at. A mismatch is a 409 `stale`. */
+  expectedUpdatedAt: z.string(),
+  targetFieldKey: z.string().trim().min(1).optional(),
+  attachments: z.array(ResumeChatAttachmentSchema).max(RESUME_CHAT_MAX_ATTACHMENTS).default([]),
+  provider: CliProviderSchema.optional(),
+  model: z.string().min(1).optional(),
+  thinkingLevel: ThinkingLevelSchema.optional(),
+});
+export type AnswersChatRequest = z.infer<typeof AnswersChatRequestSchema>;
+
+export const AnswersChatResponseSchema = z.object({
+  turn: AnswerChatTurnSchema,
+  fields: z.array(ApplicationFieldSchema),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+export type AnswersChatResponse = z.infer<typeof AnswersChatResponseSchema>;
+
+export const AnswersChatConflictCodeSchema = z.enum(["no_fields", "stale"]);
+export type AnswersChatConflictCode = z.infer<typeof AnswersChatConflictCodeSchema>;
 
 export const TailorTraceResponseSchema = z.object({
   trace: TailorTraceSnapshotSchema.nullable(),

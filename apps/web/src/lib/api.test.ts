@@ -370,6 +370,7 @@ describe("API boundary validation", () => {
       tailoredResume: null,
       resumeScore: null,
       resumeChatTurns: [],
+      answersChatTurns: [],
       fields: [],
       prepare: {
         applicationId: "app/1",

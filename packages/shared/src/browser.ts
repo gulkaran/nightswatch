@@ -67,6 +67,8 @@ export const BrowserApplicationContextSchema = z.object({
   profile: ExtensionProfileSchema.nullable(),
   resumeFileName: z.string().min(1).nullable(),
   resumeUrl: z.string().min(1).nullable(),
+  employmentCount: z.number().int().nonnegative().optional(),
+  educationCount: z.number().int().nonnegative().optional(),
 });
 export type BrowserApplicationContext = z.infer<typeof BrowserApplicationContextSchema>;
 

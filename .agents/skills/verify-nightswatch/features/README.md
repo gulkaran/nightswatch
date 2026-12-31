@@ -42,7 +42,9 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Embedded desktop browser](./embedded-browser.md) covers `/api/applications/<id>/browser/*`, the Electron `WebContentsView` inside Answers, cross-frame Form Driver autofill, snapshot modal occlusion, **Mark submitted**, and `scripts/desktop-browser-live.mjs`.
 - [iOS app](./ios.md) covers ad-hoc Simulator builds, Keychain pairing, Discover and Undo persistence, automatic and assisted board guards, the experimental `Beta` `WKWebView` in-app browser (`scripts/ios-browser-live.mjs`), native tabs, appearance switching, and device revocation with `scripts/ios-live.mjs`.
 - [Linq, Raven and notifications](./linq.md) covers iMessage setup, contact download, private pairing, assistant routing and prompts, preferences and Gmail alert history.
-- [Gmail recruiting feed](./gmail.md) covers selective IMAP sync, linked emails, stage updates, review and dismissal with a local mailbox.
+- [Gmail recruiting feed](./gmail.md) covers selective IMAP sync, automatic stage updates, category filtering, linked emails, editing, hiding, and unhiding with a local mailbox.
+- [Interview Prep](./interview-prep.md) covers `/prep/dsa`, `/prep/system-design`, `/prep/<pageId>`, `/api/prep/*` page and diagram CRUD, FTS5 search, catalog lookup, and `prep.updated` SSE updates.
+- [Evaluations](./evaluations.md) covers `/agents/evaluations`, `/api/evals/dashboard`, dataset CRUD, evaluation runs, Blind Arena comparisons, leaderboard, and `eval.updated` SSE updates.
 - [Mission Control](./mission-control.md) covers daemon pause and resume, live SSE updates, sidebar navigation, and onboarding state.
 - [Experience limit](./experience-limit.md) covers profile and onboarding defaults, the Job Discovery slider, the filter trace and re-evaluation in Findings.
 - [Dismiss and Dismiss company](./dismiss.md) covers `POST /api/postings/<id>/dismiss`, `POST /api/companies/dismiss`, `POST /api/postings/restore`, the `postings.dismissal_changed` SSE event, HTTP `409` for submitted applications, individual **Recent Findings** dismiss buttons, the undo toast, and the **Dismissed** canvas badge.

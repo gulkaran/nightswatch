@@ -13,7 +13,9 @@ import {
   type RoleFilterState,
   extractRoleFacets,
   filterRoles,
+  formatSubmittedStatusesSearch,
   hasAnyActiveFilter,
+  parseSubmittedStatusesSearch,
   sortRoles,
   toFilterableApplication,
 } from "@/lib/findings-filter";
@@ -25,21 +27,27 @@ import { type ReactNode, useMemo, useState } from "react";
 
 function useSubmittedFilter() {
   const navigate = useNavigate();
-  const { date: urlDate } = useSearch({ from: "/submitted" });
+  const { date: urlDate, status: urlStatus } = useSearch({ from: "/submitted" });
   const submittedDate = urlDate ?? null;
-  const [rest, setRest] = useState<Omit<RoleFilterState, "date">>(EMPTY_SUBMITTED_FILTER);
+  const urlStatuses = useMemo(() => parseSubmittedStatusesSearch(urlStatus) ?? [], [urlStatus]);
+  const [rest, setRest] =
+    useState<Omit<RoleFilterState, "date" | "statuses">>(EMPTY_SUBMITTED_FILTER);
 
   const filter = useMemo<RoleFilterState>(
-    () => ({ ...rest, date: { mode: "calendar", submittedDate } }),
-    [rest, submittedDate],
+    () => ({ ...rest, statuses: urlStatuses, date: { mode: "calendar", submittedDate } }),
+    [rest, urlStatuses, submittedDate],
   );
   const setFilter = (next: RoleFilterState) => {
     setRest(next);
     const nextDate = next.date.mode === "calendar" ? next.date.submittedDate : null;
-    if (nextDate !== submittedDate) {
+    const nextStatus = formatSubmittedStatusesSearch(next.statuses);
+    if (nextDate !== submittedDate || nextStatus !== urlStatus) {
       void navigate({
         to: "/submitted",
-        search: nextDate ? { date: nextDate } : {},
+        search: {
+          ...(nextDate ? { date: nextDate } : {}),
+          ...(nextStatus ? { status: nextStatus } : {}),
+        },
         replace: true,
       });
     }

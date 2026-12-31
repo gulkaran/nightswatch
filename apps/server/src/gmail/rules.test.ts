@@ -238,6 +238,65 @@ describe("recruiting mail", () => {
     });
   });
 
+  it("classifies multi-word interview invitations and confirmed interview schedules like January", () => {
+    const january: Candidate = {
+      id: "app-january",
+      company: "January",
+      domain: "january.com",
+      title: "Software Engineer",
+      url: "https://jobs.ashbyhq.com/january/bcd14f2d-c954-48ef-9df8-411a4b794e9f",
+      submittedAt: "2026-12-22T08:31:56.782Z",
+    };
+
+    const receiptMail = [
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=ashbyhq.com",
+      "From: January Hiring Team <no-reply@ashbyhq.com>",
+      "Subject: We've Received Your Application | January",
+      "",
+      "Hello Gulkaran, Lucky us! Your application to January has been received. We're currently reviewing applications for this role. If the team believes you're a great fit, we'll reach out.",
+    ].join("\r\n");
+    expect(analyze(new Date("2026-12-22T08:32:01Z"), receiptMail, [january], null)).toMatchObject({
+      category: "confirmation",
+      applicationId: "app-january",
+    });
+
+    const nextStepsInvite = [
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=january.com",
+      "From: Christina Sartuche <christina.sartuche@january.com>",
+      "Subject: Next Steps at January - Software Engineer",
+      "",
+      "Hi Gulkaran, Thank you for your interest in the Software Engineer role at January! We would like to invite you for an initial 30-minute Zoom interview with me. Please use this direct booking link to schedule time for us to chat.",
+    ].join("\r\n");
+    expect(shouldFetch(nextStepsInvite, [january], false)).toBe(true);
+    expect(
+      analyze(new Date("2026-12-30T20:42:03Z"), nextStepsInvite, [january], null),
+    ).toMatchObject({
+      category: "interview",
+      applicationId: "app-january",
+    });
+
+    const confirmedSchedule = [
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=january.com",
+      "From: Kelley Lantigua <kelley@january.com>",
+      "Subject: Confirmed: Interview(s) with January | Software Engineer",
+      "",
+      "Hi Gulkaran, Thank you so much for sharing your availability! We're happy to confirm your interview schedule. Below you'll find all the details, including your interviewer and Zoom information. Monday, January 11, 2027 - 3:00 PM - 3:30 PM",
+    ].join("\r\n");
+    expect(shouldFetch(confirmedSchedule, [january], false)).toBe(true);
+    expect(
+      analyze(new Date("2026-12-31T06:27:50Z"), confirmedSchedule, [january], null),
+    ).toMatchObject({
+      category: "interview",
+      applicationId: "app-january",
+    });
+
+    const conditionalReceipt = email(
+      "Thank you for applying. If the team believes you are a fit, we will invite you for an initial 30-minute Zoom interview.",
+      "Acme - Backend Engineer",
+    );
+    expect(analyze(receivedAt, conditionalReceipt, roles, null)?.category).toBe("unknown");
+  });
+
   it("keeps verification codes and unrelated mail out of the feed", () => {
     expect(
       analyze(receivedAt, email("Your verification code is 234567"), roles, role.id),

@@ -13,7 +13,7 @@ export interface Candidate {
 const ats =
   /(?:^|\.)(?:greenhouse-mail\.io|greenhouse\.io|ashbyhq\.com|lever\.co|workablemail\.com|workable\.com|myworkday\.com|myworkdayjobs\.com|icims\.com|smartrecruiters\.com|jobvite\.com|rippling\.com|gem\.com|oraclecloud\.com|dover\.com|breezy\.hr|pinpointhq\.com|avature\.net|bamboohr\.com|eightfold\.ai|applytojob\.com|taleo\.net|successfactors\.com|recruitee\.com|personio\.de|personio\.com|teamtailor\.com|ycombinator\.com)$/i;
 const recruitingTools =
-  /(?:^|\.)(?:hackerrank\.com|codesignal\.com|codility\.com|karat\.com|goodtime\.io|calendly\.com)$/i;
+  /(?:^|\.)(?:hackerrank\.com|codesignal\.com|codility\.com|karat\.com|goodtime\.io|calendly\.com|modernloop\.io|prelude\.co)$/i;
 const receipt =
   /^(?:thank(?:s| you) for (?:applying|submitting your application|your application|your interest)|your application (?:has been )?(?:received|submitted)|application (?:received|confirmation))\b/i;
 const recruiting =
@@ -59,7 +59,7 @@ const patterns: [GmailCategory, RegExp][] = [
   ],
   [
     "interview",
-    /\b(?:please schedule|(?:would like|['’]d like|want) to schedule|invite you (?:to|for)) (?:an?|your|the) (?:first |technical |phone |video |onsite )?(?:interview|phone screen)\b|\binterview (?:invitation|confirmed)\b/i,
+    /\b(?:(?:please (?:schedule|book)|(?:would like|['’]d like|want|excited|love|pleased) to (?:invite you (?:to|for)|schedule|set up|move forward with)|invite you (?:to|for)) (?:an?|your|the) (?:[\w'-]+\s+){0,5}?(?:interview|phone screen|technical screen|intro(?:ductory)? (?:call|chat)|recruiter (?:call|screen|chat)|hiring manager (?:call|chat|screen))|(?:direct )?(?:booking|scheduling) link\b[^.!?]{0,80}\b(?:schedule|book|interview|chat|call|meet)|confirmed\s*[:\-–—]?\s*(?:[\w'-]+\s+){0,2}?interview(?:\(s\)|s)?|interview(?:\(s\)|s)?\s+(?:is\s+|has been\s+)?(?:invitation|confirmed|scheduled)|confirm(?:ing|ed)?\s+(?:your|our|the)\s+(?:[\w'-]+\s+){0,3}?interview(?:\(s\)|s)?(?:\s+schedule)?|your\s+(?:[\w'-]+\s+){0,3}?interview(?:\(s\)|s)?(?:\s+schedule)?\s+(?:is|has been)\s+(?:confirmed|scheduled))\b/i,
   ],
   [
     "offer",
@@ -67,17 +67,17 @@ const patterns: [GmailCategory, RegExp][] = [
   ],
 ];
 
-function classify(text: string): GmailCategory {
+export function classifyEmailText(text: string): GmailCategory {
   const matches = patterns.filter(([, pattern]) => pattern.test(text));
   if (matches.length > 1) return "unknown";
   if (matches[0]) {
     const [category] = matches[0];
     if (
       category !== "rejection" &&
-      (/\b(?:cancel(?:led|ed|lation)|withdrawn|rescinded|if (?:you (?:are|were) )?(?:selected|shortlisted))\b/i.test(
+      (/\b(?:cancel(?:led|ed|lation)|withdrawn|rescinded|if (?:you (?:are|were) )?(?:selected|shortlisted)|if (?:the team|our team|we) (?:believes?|decides?|thinks?|determines?|finds?|moves?|would like)|if (?:there is a fit|your (?:skills|experience|background|qualifications) (?:align|match)))\b/i.test(
         text,
       ) ||
-        /\b(?:not|cannot|unable to|won['’]t)\b[^.!?]{0,60}(?:interview|assessment|challenge|test|offer)\b/i.test(
+        /\b(?:not|cannot|unable to|won['’]t)\b[^.!?]{0,60}(?:interview|assessment|challenge|test|offer|phone screen|technical screen)\b/i.test(
           text,
         ))
     ) {
@@ -128,7 +128,9 @@ export function analyze(
   ) {
     return null;
   }
-  const category = classify(/^(?:re|fw|fwd):/i.test(subject) ? body.replace(/\s+/g, " ") : content);
+  const category = classifyEmailText(
+    /^(?:re|fw|fwd):/i.test(subject) ? body.replace(/\s+/g, " ") : content,
+  );
   const domain = senderDomain(from);
   const candidates = applications.filter((app) =>
     canMatchSubmission(app.submittedAt, receivedAt, category),

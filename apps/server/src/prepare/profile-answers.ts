@@ -8,6 +8,7 @@ import {
   type FieldAnswer,
   type FieldOption,
   type FormField,
+  type KnownCity,
   PHONE_CALLING_CODES,
   type ResumeDocument,
   UNRESOLVED_ANSWER,
@@ -15,9 +16,11 @@ import {
   bestMatchingOption,
   countriesInLocation,
   isAmbiguousGeorgiaSubdivision,
+  knownCitiesInText,
   knownCityFor,
   locationQueries,
   normalizeLabel,
+  parseLocationParts,
   parsePhoneFlexible,
   parseResumeDateRange,
   profileLinks,
@@ -534,6 +537,37 @@ function citizenshipAnswer(
   return yesNoAnswer(field, matches) ?? UNRESOLVED;
 }
 
+const OPEN_ENDED_AUTH_PATTERN =
+  /\b(?:if yes|if so|if applicable|please explain|explain|describe|specify|elaborate|details?|what (?:type|kind|visa|status)|which visa|current (?:visa|immigration) status)\b/;
+
+function descriptiveAuthorizationChoice(
+  field: FormField,
+  authorized: boolean | null,
+  needsSponsorship: boolean | null,
+): ProfilePlan | null {
+  if (!staticOptions(field)) return null;
+  if (needsSponsorship === true) {
+    const option = pickOption(
+      field,
+      (optionLabel) =>
+        /\b(?:requir\w*|need\w*)\b.*\bsponsor/.test(optionLabel) &&
+        !/\b(?:without|do not|don t|not require|no)\b.*\bsponsor/.test(optionLabel),
+    );
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : null;
+  }
+  if (authorized === true && needsSponsorship === false) {
+    const option = pickOption(
+      field,
+      (optionLabel) =>
+        /\b(?:authori[sz]ed|eligible|permitted) to work\b/.test(optionLabel) &&
+        !/\b(?:requir\w*|need\w*)\b.*\bsponsor/.test(optionLabel) &&
+        !/\b(?:not authori[sz]ed|not eligible|unknown)\b/.test(optionLabel),
+    );
+    return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : null;
+  }
+  return null;
+}
+
 /** Work authorization and sponsorship questions, the sensitive pair the profile owns. */
 function authorizationAnswer(
   field: FormField,
@@ -582,7 +616,26 @@ function authorizationAnswer(
       }
     }
   }
-  return (yes === null ? null : yesNoAnswer(field, yes)) ?? UNRESOLVED;
+  if (yes !== null) {
+    const direct = yesNoAnswer(field, yes);
+    if (direct) return direct;
+    if (
+      (field.kind === "text" || field.kind === "textarea") &&
+      /\b(?:do|will|are|would|can|have) you\b/.test(label) &&
+      !OPEN_ENDED_AUTH_PATTERN.test(label)
+    ) {
+      return fromProfile({ kind: "text", text: yes ? "Yes" : "No" });
+    }
+  }
+  if (staticOptions(field)) {
+    const descriptive = descriptiveAuthorizationChoice(
+      field,
+      authorizedFor(label, profile, posting),
+      sponsorshipNeed("now or in the future", profile),
+    );
+    if (descriptive) return descriptive;
+  }
+  return UNRESOLVED;
 }
 
 type EeoDimension = "hispanic_latino" | "ethnicity" | "gender" | "veteran" | "disability" | "lgbtq";
@@ -793,6 +846,11 @@ function eeoAnswer(field: FormField, profile: CandidateProfile): ProfilePlan {
 
 type ResidenceQuestion =
   | {
+      kind: "in_cities";
+      cities: readonly KnownCity[];
+      allowsRelocation: true;
+    }
+  | {
       kind: "in_countries";
       countries: readonly Country[];
       explicitInLabel: boolean;
@@ -804,6 +862,14 @@ type ResidenceQuestion =
 
 function classifyResidenceQuestion(label: string, posting?: PostingContext): ResidenceQuestion {
   const allowsRelocation = /\brelocat\w*\b/.test(label);
+  const explicitCities = allowsRelocation ? knownCitiesInText(label) : [];
+  if (explicitCities.length > 0) {
+    return {
+      kind: "in_cities",
+      cities: explicitCities,
+      allowsRelocation: true,
+    };
+  }
   const explicitCountries = countriesInLabel(label);
   if (explicitCountries.length > 0) {
     return {
@@ -920,6 +986,21 @@ function relocationResidenceAnswer(
   return option ? fromProfile({ kind: "choice", optionIds: [option.id] }) : UNRESOLVED;
 }
 
+function profileMatchesCity(profile: CandidateProfile, city: KnownCity): boolean {
+  const candidates = uniqueStrings([
+    profile.address?.city,
+    ...parseLocationParts(profile.location).map((part) => part.city),
+  ]);
+  const target = normalizeLabel(city.city);
+  return candidates.some((candidate) => {
+    const known = knownCityFor(candidate);
+    if (known) {
+      return normalizeLabel(known.city) === target && known.country === city.country;
+    }
+    return normalizeLabel(candidate) === target;
+  });
+}
+
 function residenceAnswer(
   field: FormField,
   label: string,
@@ -930,6 +1011,24 @@ function residenceAnswer(
   const question = classifyResidenceQuestion(label, posting);
 
   switch (question.kind) {
+    case "in_cities": {
+      if (/\boutside\b/.test(label)) {
+        return UNRESOLVED;
+      }
+      const inListed = question.cities.some((city) => profileMatchesCity(profile, city));
+      if (!inListed) {
+        const targetCountries = question.cities
+          .map((city) => COUNTRIES.find((country) => country.region === city.country))
+          .filter((country): country is Country => country !== undefined);
+        if (
+          targetCountries.length > 0 &&
+          targetCountries.every((country) => isUnauthorizedIn(profile, country))
+        ) {
+          return UNRESOLVED;
+        }
+      }
+      return relocationResidenceAnswer(field, inListed, profile);
+    }
     case "in_countries": {
       if (region === null || /\boutside\b/.test(label)) {
         return UNRESOLVED;
@@ -2089,5 +2188,18 @@ export function planProfileAnswer(
       return plan;
     }
   }
-  return isSensitiveField(field) ? UNRESOLVED : DRAFT;
+  if (isSensitiveField(field)) {
+    return UNRESOLVED;
+  }
+  const soleOptions = staticOptions(field);
+  if (
+    field.required &&
+    soleOptions &&
+    soleOptions.length === 1 &&
+    soleOptions[0] &&
+    !mentions(field, EXCLUDED_CONSENT)
+  ) {
+    return fromProfile({ kind: "choice", optionIds: [soleOptions[0].id] });
+  }
+  return DRAFT;
 }

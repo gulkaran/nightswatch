@@ -104,6 +104,7 @@ export function queryKeysForSseEvent(event: SseEvent): readonly (readonly unknow
     case "connected":
     case "heartbeat":
     case "resume_chat.progress":
+    case "answers_chat.progress":
     case "onboarding.agent_updated":
     case "eval.updated":
     case "prep.updated":

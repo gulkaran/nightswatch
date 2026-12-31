@@ -2820,4 +2820,181 @@ describe("Oracle Recruiting Cloud deterministic profile rules", () => {
       answer: { status: "ready", origin: "profile", value: null },
     });
   });
+
+  it("resolves required single-option dropdowns without AI, descriptive work authorization, and Bland sponsorship/relocation", () => {
+    const profile = profileWith({
+      location: "Toronto, ON",
+      workAuthorization: "yes",
+      authorizedCountries: ["United States", "Canada"],
+      unauthorizedCountries: [],
+      sponsorshipNow: "no",
+      sponsorshipLater: "no",
+      willingToRelocate: "yes",
+    });
+
+    const singleOptionAck = staticChoiceField(
+      "question_39695496002",
+      "Please enter your relevant employment and military service above using the + Add Another Employment link.",
+      [["262147788002", "Thank you"]],
+    );
+    expect(planProfileAnswer(singleOptionAck, profile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["262147788002"] },
+      },
+    });
+
+    const singleOptionPrivacy = staticChoiceField(
+      "question_39695501002",
+      "Please review the linked document:",
+      [
+        [
+          "262147792002",
+          "I acknowledge that I have read and understood the terms of the Lyft Candidate Privacy Notice.",
+        ],
+      ],
+    );
+    expect(planProfileAnswer(singleOptionPrivacy, profile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["262147792002"] },
+      },
+    });
+
+    const optionalSingleOption = staticChoiceField(
+      "optional_single",
+      "Optional note",
+      [["1", "Yes"]],
+      false,
+    );
+    expect(planProfileAnswer(optionalSingleOption, profile)).toEqual({ kind: "draft" });
+
+    const lyftWorkAuth = staticChoiceField("question_39695500002", "Work Authorization", [
+      [
+        "262147789002",
+        "I am authorized to work for any employer in the country in which this position is based.",
+      ],
+      [
+        "262182541002",
+        "I require/will require Lyft's sponsorship to obtain work authorization in the country in which this position is based (e.g. H-1B, TN, EU blue card, etc.)",
+      ],
+      [
+        "262147791002",
+        "My status to work in the country in which this position is based is unknown.",
+      ],
+    ]);
+    expect(planProfileAnswer(lyftWorkAuth, profile, { location: "New York, NY" })).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["262147789002"] },
+      },
+    });
+    expect(
+      planProfileAnswer(lyftWorkAuth, profileWith({ ...profile, sponsorshipLater: "yes" }), {
+        location: "New York, NY",
+      }),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["262182541002"] },
+      },
+    });
+
+    const blandSponsorshipText: FormField = {
+      key: "cb23c526-2d56-430e-aba1-4bf2e7ce7542",
+      label: "Will you need sponsorship to work in the US, now or in the future?",
+      kind: "text",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(blandSponsorshipText, profile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "text", text: "No" } },
+    });
+
+    const explainVisaText: FormField = {
+      key: "explain_visa",
+      label: "If yes, please explain what type of visa sponsorship you will need.",
+      kind: "text",
+      required: false,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(explainVisaText, profile)).toEqual({
+      kind: "decided",
+      answer: { status: "unresolved", value: null, origin: null },
+    });
+
+    const blandRelocationBool: FormField = {
+      key: "38f03518-f347-4c3d-a7c9-aefa7d1e5053",
+      label:
+        "Are you located in San Francisco or able to relocate? We require 5 days a week in person.",
+      kind: "boolean",
+      required: true,
+      source: "page",
+      options: null,
+    };
+    expect(planProfileAnswer(blandRelocationBool, profile)).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: true } },
+    });
+    expect(
+      planProfileAnswer(blandRelocationBool, profileWith({ ...profile, willingToRelocate: "no" })),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: false } },
+    });
+    expect(
+      planProfileAnswer(
+        blandRelocationBool,
+        profileWith({ ...profile, location: "San Francisco, CA", willingToRelocate: "no" }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: { status: "ready", origin: "profile", value: { kind: "boolean", value: true } },
+    });
+
+    const lyftRelocationChoice = staticChoiceField(
+      "question_39695506002",
+      "This position is based in the United States. Do you currently reside in commutable proximity to a Lyft Office located in New York City, or are you open to relocating?",
+      [
+        ["262147808002", "I am willing to relocate before starting employment."],
+        ["262147809002", "I am not willing to relocate before starting employment."],
+        [
+          "262147810002",
+          "I already reside near a Lyft office and I am able to work at a Lyft On-site Office.",
+        ],
+      ],
+    );
+    expect(planProfileAnswer(lyftRelocationChoice, profile)).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["262147808002"] },
+      },
+    });
+    expect(
+      planProfileAnswer(
+        lyftRelocationChoice,
+        profileWith({ ...profile, location: "San Francisco, CA" }),
+      ),
+    ).toEqual({
+      kind: "decided",
+      answer: {
+        status: "ready",
+        origin: "profile",
+        value: { kind: "choice", optionIds: ["262147808002"] },
+      },
+    });
+  });
 });

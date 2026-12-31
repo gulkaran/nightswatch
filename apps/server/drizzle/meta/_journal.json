@@ -330,6 +330,13 @@
       "when": 1740000046000,
       "tag": "0046_interview_prep",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1740000047000,
+      "tag": "0047_answers_chat_turns",
+      "breakpoints": true
     }
   ]
 }

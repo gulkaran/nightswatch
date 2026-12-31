@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import {
+  AnswersChatRequestSchema,
+  AnswersChatResponseSchema,
   ApplicationBucketSchema,
   ApplicationFieldSchema,
   ApplicationStatusSchema,
@@ -162,6 +164,11 @@ import {
 import { refilterActiveOpenPostings, startBaselinedRefilter } from "../pipeline/refilter.js";
 import { type PollScheduler, createPollScheduler } from "../pipeline/scheduler.js";
 import { dismissCompany, dismissPosting, restorePostings } from "../postings/dismissal.js";
+import {
+  AnswersChatConflictError,
+  AnswersChatFieldError,
+  runAnswersChatTurn,
+} from "../prepare/answers-chat.js";
 import {
   claimNextPrepareJob,
   finishPrepareJob,
@@ -1395,6 +1402,61 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     } catch (error) {
       if (error instanceof ResumeChatConflictError) {
         return c.json({ error: error.message, code: error.code }, 409);
+      }
+      return resumeRunErrorResponse(c, error);
+    }
+  });
+
+  app.post("/api/applications/:id/answers/chat", async (c) => {
+    const applicationId = c.req.param("id");
+    const detail = getApplicationDetail(db, applicationId);
+    if (!detail) {
+      return c.json({ error: "Application not found" }, 404);
+    }
+    if (detail.readOnly) {
+      return c.json(
+        {
+          error: `Application in status "${detail.application.status}" is read-only`,
+          status: detail.application.status,
+        },
+        409,
+      );
+    }
+
+    const bodyResult = await readJsonBody(c);
+    if (!bodyResult.ok) {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = AnswersChatRequestSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid answers chat request payload", issues: parsed.error.issues },
+        400,
+      );
+    }
+
+    try {
+      const target = resolveStageTarget(db, "draft_answers", parsed.data);
+      const result = await runAnswersChatTurn({
+        db,
+        eventBus,
+        applicationId,
+        instruction: parsed.data.instruction,
+        targetFieldKey: parsed.data.targetFieldKey,
+        attachments: parsed.data.attachments,
+        expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+        provider: target.provider,
+        model: target.model,
+        thinkingLevel: target.thinkingLevel,
+        structuredRunner: deps.structuredRunner,
+      });
+      return c.json(AnswersChatResponseSchema.parse(result), 200);
+    } catch (error) {
+      if (error instanceof AnswersChatConflictError) {
+        return c.json({ error: error.message, code: error.code }, 409);
+      }
+      if (error instanceof AnswersChatFieldError) {
+        return c.json({ error: error.message }, error.status);
       }
       return resumeRunErrorResponse(c, error);
     }

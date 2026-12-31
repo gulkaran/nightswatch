@@ -127,6 +127,7 @@ it("filters by status and search from the shared toolbar", async () => {
   await click(byName(document.body, '[role="menuitem"]', "Status"));
   await click(byName(document.body, '[role="menuitemcheckbox"]', /^Interviewing/));
   expect(rows()).toEqual(["Role B"]);
+  expect(app.location().search).toEqual({ status: "interviewing" });
 
   const search = app
     .main()
@@ -140,4 +141,25 @@ it("filters by status and search from the shared toolbar", async () => {
   });
   expect(rows()).toEqual([]);
   expect(header()).toContain("0 / 3");
+});
+
+it("renders active and rejected status pills beside match scores and syncs ?status= from the URL", async () => {
+  app = await mountApp("/submitted", missionControl);
+  const items = Array.from(app.main().querySelectorAll("ul > li"));
+  expect(items[0]?.textContent).not.toContain("Submitted");
+  expect(items[1]?.textContent).toContain("Interviewing");
+  expect(items[2]?.textContent).toContain("Rejected");
+  await app.unmount();
+
+  app = await mountApp("/submitted?status=active", missionControl);
+  expect(rows()).toEqual(["Role B"]);
+  expect(header()).toContain("1 / 3");
+
+  await click(button("Remove Status filter"));
+  expect(app.location().search).toEqual({});
+  expect(rows()).toHaveLength(3);
+  await app.unmount();
+
+  app = await mountApp("/submitted?status=bogus", missionControl);
+  expect(rows()).toHaveLength(3);
 });

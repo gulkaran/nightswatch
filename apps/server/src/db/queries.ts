@@ -56,6 +56,7 @@ import {
 import { locateProgrammaticSkillSpans } from "../skills/tagger.js";
 import { latestSubmitRun } from "../submit/runs.js";
 import { getDailyProviderUsageSeries, getProviderUsageMetrics } from "../usage/report.js";
+import { listAnswersChatTurns } from "./answers-chat-repo.js";
 import type { AppDatabase } from "./client.js";
 import { listApplicationFields } from "./fields-repo.js";
 import { getBaseResumeDoc } from "./knowledge-repo.js";
@@ -851,13 +852,19 @@ export function getApplicationDetail(
     chatCounts[section] += 1;
   }
 
+  const answersChatTurns = listAnswersChatTurns(db, applicationId);
+  const resumeChatTurns = listResumeChatTurns(db, applicationId);
+  chatCounts.resume += resumeChatTurns.length;
+  chatCounts.answers += answersChatTurns.length;
+
   return {
     application: summary,
     readOnly: isApplicationReadOnly(summary.status),
     jobPosting,
     tailoredResume,
     resumeScore,
-    resumeChatTurns: listResumeChatTurns(db, applicationId),
+    resumeChatTurns,
+    answersChatTurns,
     fields: listApplicationFields(db, applicationId),
     prepare,
     submitRun,
