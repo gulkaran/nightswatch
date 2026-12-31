@@ -15,6 +15,7 @@ import {
   type MissionControlUsage,
   type MissionControlUsageDay,
 } from "@nightswatch/shared";
+import { useNavigate } from "@tanstack/react-router";
 import { Gauge, MailOpen } from "lucide-react";
 import { type PointerEvent, useId, useMemo, useState } from "react";
 import {
@@ -32,15 +33,38 @@ const RING_TICKS = 28;
 
 type FunnelStage = "offer" | "interviewing" | "screening" | "rejected" | "awaiting";
 
-const FUNNEL_STAGES: readonly { key: FunnelStage; label: string; tone: string }[] = [
-  { key: "offer", label: "Offer", tone: "text-success" },
-  { key: "interviewing", label: "Interview", tone: "text-primary" },
-  { key: "screening", label: "Screening", tone: "text-cyan-600 dark:text-cyan-400" },
-  { key: "rejected", label: "Rejected", tone: "text-error" },
-  { key: "awaiting", label: "Awaiting", tone: "text-foreground/20" },
+const FUNNEL_STAGES: readonly {
+  key: FunnelStage;
+  label: string;
+  tone: string;
+  statusQuery: string;
+}[] = [
+  { key: "offer", label: "Offer", tone: "text-success", statusQuery: "offer" },
+  {
+    key: "interviewing",
+    label: "Interview",
+    tone: "text-primary",
+    statusQuery: "interviewing,post_interview",
+  },
+  {
+    key: "screening",
+    label: "Screening",
+    tone: "text-cyan-600 dark:text-cyan-400",
+    statusQuery: "screening",
+  },
+  { key: "rejected", label: "Rejected", tone: "text-error", statusQuery: "rejected,withdrawn" },
+  { key: "awaiting", label: "Awaiting", tone: "text-foreground/20", statusQuery: "submitted" },
 ];
 
-function FunnelRing({ funnel, active }: { funnel: MissionControlFunnel; active: number }) {
+function FunnelRing({
+  funnel,
+  active,
+  onSelectStatus,
+}: {
+  funnel: MissionControlFunnel;
+  active: number;
+  onSelectStatus: (status: string) => void;
+}) {
   const [hovered, setHovered] = useState<FunnelStage | null>(null);
   const hoveredStage = FUNNEL_STAGES.find(({ key }) => key === hovered);
   const shares = apportion(
@@ -70,11 +94,23 @@ function FunnelRing({ funnel, active }: { funnel: MissionControlFunnel; active: 
               className={cn(
                 "motion-safe:transition-opacity motion-safe:duration-150",
                 stage?.tone ?? "text-foreground/10",
+                stage && "cursor-pointer",
                 stage && stage.key !== "awaiting" && "dark:drop-shadow-[0_0_3px_currentColor]",
                 stage && hovered && stage.key !== hovered && "opacity-25",
               )}
               onPointerEnter={() => setHovered(stage?.key ?? null)}
               onPointerLeave={() => setHovered(null)}
+              onClick={stage ? () => onSelectStatus(stage.statusQuery) : undefined}
+              onKeyDown={
+                stage
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onSelectStatus(stage.statusQuery);
+                      }
+                    }
+                  : undefined
+              }
             >
               <line {...line} stroke="currentColor" strokeWidth={4.4} strokeLinecap="round" />
               <line {...line} stroke="transparent" strokeWidth={10} />
@@ -82,14 +118,30 @@ function FunnelRing({ funnel, active }: { funnel: MissionControlFunnel; active: 
           );
         })}
       </svg>
-      <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-        <span className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-foreground">
-          {number.format(hoveredStage ? funnel[hoveredStage.key] : active)}
-        </span>
-        <span className="mt-1 text-3xs font-medium uppercase tracking-wide text-muted-foreground">
-          {hoveredStage?.label ?? "Active"}
-        </span>
-      </div>
+      {active > 0 ? (
+        <button
+          type="button"
+          aria-label={`View ${countOf(active, "active application")}`}
+          onClick={() => onSelectStatus("active")}
+          className="absolute inset-[22%] grid cursor-pointer place-content-center rounded-full text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-foreground">
+            {number.format(hoveredStage ? funnel[hoveredStage.key] : active)}
+          </span>
+          <span className="mt-1 text-3xs font-medium uppercase tracking-wide text-muted-foreground">
+            {hoveredStage?.label ?? "Active"}
+          </span>
+        </button>
+      ) : (
+        <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+          <span className="text-[2rem] font-semibold leading-none tracking-tight tabular-nums text-foreground">
+            {number.format(hoveredStage ? funnel[hoveredStage.key] : active)}
+          </span>
+          <span className="mt-1 text-3xs font-medium uppercase tracking-wide text-muted-foreground">
+            {hoveredStage?.label ?? "Active"}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -99,6 +151,7 @@ export function ResponsesCard({
 }: {
   funnel: MissionControlFunnel;
 }) {
+  const navigate = useNavigate();
   const active = funnel.screening + funnel.interviewing + funnel.offer;
   const heardBack = active + funnel.rejected;
   const rate = funnel.submitted > 0 ? Math.round((heardBack / funnel.submitted) * 100) : 0;
@@ -107,17 +160,20 @@ export function ResponsesCard({
   ).join(", ");
 
   return (
-    <StatCard aria-label="Responses" className="@container">
+    <StatCard aria-label="Responses" className="@container gap-2">
       <StatCardLink
         to={funnel.gmailConnected ? "/gmail" : "/submitted"}
         aria-label={`Responses: ${rate}% response rate, ${heardBack} of ${countOf(funnel.submitted, "application")} heard back. ${stageCounts}. ${funnel.gmailConnected ? "Open Gmail" : "View submitted applications"}`}
-        className="flex-1 gap-2"
       >
         <StatCardHeader icon={MailOpen} title="Responses" caption="Funnel" />
-        <div className="flex flex-1 items-center justify-center">
-          <FunnelRing funnel={funnel} active={active} />
-        </div>
       </StatCardLink>
+      <div className="flex flex-1 items-center justify-center">
+        <FunnelRing
+          funnel={funnel}
+          active={active}
+          onSelectStatus={(status) => void navigate({ to: "/submitted", search: { status } })}
+        />
+      </div>
     </StatCard>
   );
 }

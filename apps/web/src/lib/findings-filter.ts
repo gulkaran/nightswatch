@@ -142,7 +142,50 @@ export const SCORE_FILTER_OPTIONS: readonly {
 
 const WORK_MODE_ORDER: readonly WorkMode[] = ["Remote", "Hybrid", "On-site"];
 
-const SUBMITTED_STATUSES = ApplicationStatusSchema.options.filter(isApplicationReadOnly);
+export const SUBMITTED_STATUSES = ApplicationStatusSchema.options.filter(isApplicationReadOnly);
+
+export const ACTIVE_SUBMITTED_STATUSES: readonly ApplicationStatus[] = [
+  "screening",
+  "interviewing",
+  "post_interview",
+  "offer",
+];
+
+const SUBMITTED_STATUS_SET = new Set<string>(SUBMITTED_STATUSES);
+
+export function parseSubmittedStatusesSearch(raw: unknown): ApplicationStatus[] | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  if (trimmed === "active") return [...ACTIVE_SUBMITTED_STATUSES];
+  const seen = new Set<ApplicationStatus>();
+  for (const part of trimmed.split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token === "active") {
+      for (const status of ACTIVE_SUBMITTED_STATUSES) seen.add(status);
+      continue;
+    }
+    if (!SUBMITTED_STATUS_SET.has(token)) return undefined;
+    seen.add(token as ApplicationStatus);
+  }
+  if (seen.size === 0) return undefined;
+  return SUBMITTED_STATUSES.filter((status) => seen.has(status));
+}
+
+export function formatSubmittedStatusesSearch(
+  statuses: readonly ApplicationStatus[],
+): string | undefined {
+  const unique = SUBMITTED_STATUSES.filter((status) => statuses.includes(status));
+  if (unique.length === 0) return undefined;
+  if (
+    unique.length === ACTIVE_SUBMITTED_STATUSES.length &&
+    ACTIVE_SUBMITTED_STATUSES.every((status) => unique.includes(status))
+  ) {
+    return "active";
+  }
+  return unique.join(",");
+}
 
 export function normalizeWorkMode(remotePolicy: string, location = ""): WorkMode | null {
   const lower = remotePolicy.trim().toLowerCase();

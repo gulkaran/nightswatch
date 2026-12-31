@@ -14,7 +14,7 @@ import type { EventBus } from "../events/bus.js";
 import { gmailAlert } from "../notifications/format.js";
 import { enqueue } from "../notifications/service.js";
 import { getAppSettings } from "../settings/index.js";
-import { type analyze, canMatchSubmission } from "./rules.js";
+import { type analyze, canMatchSubmission, classifyEmailText } from "./rules.js";
 
 export function accountKey(db: AppDatabase) {
   const { email, imapHost, imapPort } = getAppSettings(db).connections.gmail;
@@ -270,4 +270,62 @@ export function ingest(db: AppDatabase, bus: EventBus, account: string, incoming
         .run();
     }
   });
+}
+
+const PROGRESSIVE_CATEGORIES = new Set(["assessment", "interview", "offer", "rejection"]);
+
+/**
+ * Re-evaluates previously stored automatic confirmations and unresolved review messages against
+ * current classification rules without touching manual user review decisions.
+ */
+export function reclassifyStoredMessages(db: AppDatabase, bus: EventBus, account: string): number {
+  const appsById = new Map(candidates(db).map((app) => [app.id, app]));
+  const { latest } = history(db, account);
+  const upgrades: {
+    messageId: string;
+    applicationId: string;
+    category: "assessment" | "interview" | "offer" | "rejection";
+    priorStatus: ApplicationStatus;
+  }[] = [];
+
+  for (const { message, event } of latest.values()) {
+    const eligible =
+      (event.decision === "automatic" && event.category === "confirmation") ||
+      (event.decision === "review" && event.category === "unknown");
+    if (!eligible || !event.applicationId) continue;
+    const app = appsById.get(event.applicationId);
+    if (!app) continue;
+    const text = /^(?:re|fw|fwd):/i.test(message.subject)
+      ? message.snippet
+      : `${message.subject} ${message.snippet}`;
+    const nextCategory = classifyEmailText(text);
+    if (!PROGRESSIVE_CATEGORIES.has(nextCategory) || nextCategory === event.category) continue;
+    if (!canMatchSubmission(app.submittedAt, new Date(message.receivedAt), nextCategory)) continue;
+    upgrades.push({
+      messageId: message.id,
+      applicationId: app.id,
+      category: nextCategory as "assessment" | "interview" | "offer" | "rejection",
+      priorStatus: app.status,
+    });
+  }
+
+  if (upgrades.length === 0) return 0;
+
+  const now = new Date().toISOString();
+  record(db, bus, (tx) => {
+    for (const upgrade of upgrades) {
+      tx.insert(gmailEvents)
+        .values({
+          messageId: upgrade.messageId,
+          applicationId: upgrade.applicationId,
+          category: upgrade.category,
+          decision: "automatic",
+          priorStatus: upgrade.priorStatus,
+          createdAt: now,
+        })
+        .run();
+    }
+  });
+  bus.publish({ type: "gmail.updated" });
+  return upgrades.length;
 }

@@ -67,7 +67,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 - At `/agents/usage`, highlight the active metric and stack the selected metric by provider. On hover, focus or tap, show the date, totals and each provider’s logo and value in a tooltip. Match provider colors across both charts. Stack the stage table above plan balances on narrow screens.
 - `/submitted` lists every submitted application, most recently submitted first. Each row links to its application.
   - It shares the search, **Filters**, chips, and **Sort by** controls with Recent Findings and adds a **Status** filter. Sort by date submitted or score.
-  - **Date** picks one calendar day in the time zone from **Settings > General**, through **Today**, **Yesterday**, or a month grid that dots days with submissions. The day lives in the URL as `?date=YYYY-MM-DD`, and an invalid date is ignored. Leaving the page resets the other filters.
+  - **Date** picks one calendar day in the time zone from **Settings > General**, through **Today**, **Yesterday**, or a month grid that dots days with submissions. The day and status filter live in the URL as `?date=YYYY-MM-DD` and `?status=...` (including `active`), and invalid values are ignored. Leaving the page resets the other filters.
   - While filtered, the heading badge reads `filtered / total`. When nothing matches, show **Clear filters**.
 
 ### Needs Your Input reasons

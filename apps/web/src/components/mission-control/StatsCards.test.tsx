@@ -112,6 +112,29 @@ describe("ResponsesCard", () => {
     expect(ring?.textContent).toBe("1Rejected");
     await hover(ticks[0] as SVGGElement);
     expect(ring?.textContent).toBe("1Offer");
+
+    await click(byName(responses, "button", "View 3 active applications"));
+    expect((app as App).location()).toEqual({ path: "/submitted", search: { status: "active" } });
+  });
+
+  it("opens Submitted filtered to the clicked funnel stage", async () => {
+    const { location } = await openMissionControl({
+      funnel: {
+        submitted: 52,
+        awaiting: 48,
+        screening: 1,
+        interviewing: 1,
+        offer: 1,
+        rejected: 1,
+        gmailConnected: true,
+      },
+    });
+    const responses = card("Responses");
+    await click(responses.querySelector('[data-stage="interviewing"]') as SVGGElement);
+    expect(location()).toEqual({
+      path: "/submitted",
+      search: { status: "interviewing,post_interview" },
+    });
   });
 
   it("opens Gmail when it is connected", async () => {
