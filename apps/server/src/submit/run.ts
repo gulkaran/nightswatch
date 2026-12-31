@@ -11,13 +11,14 @@ import {
   type SubmitTrigger,
   SubmitTriggerSchema,
   resumeFileName,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { parseJobUrl } from "../ats/url-parser.js";
 import type { SubmitUrlRewrite } from "../config.js";
 import { adoptPageSchema, listApplicationFields } from "../db/fields-repo.js";
-import { getCandidateProfile } from "../db/knowledge-repo.js";
-import { applications, boards, jobPostings } from "../db/schema.js";
+import { getBaseResumeDoc, getCandidateProfile } from "../db/knowledge-repo.js";
+import { applications, boards, jobPostings, tailoredResumes } from "../db/schema.js";
 import { pollGmailVerificationCode } from "../gmail/service.js";
 import { recordTraceStep, startTraceStep } from "../pipeline/trace.js";
 import {
@@ -227,6 +228,27 @@ async function adoptPageFields(
   }
 }
 
+function repeatingCountsFor(prepare: PrepareDependencies, applicationId: string) {
+  const tailored = prepare.db
+    .select({ resumeJson: tailoredResumes.resumeJson })
+    .from(tailoredResumes)
+    .where(eq(tailoredResumes.applicationId, applicationId))
+    .get();
+  const resumeDoc =
+    (tailored?.resumeJson ? tryParseResumeDocumentJson(tailored.resumeJson) : null) ??
+    (() => {
+      const base = getBaseResumeDoc(prepare.db);
+      return base ? tryParseResumeDocumentJson(base.content) : null;
+    })();
+  const profile = getCandidateProfile(prepare.db);
+  return {
+    employment: resumeDoc
+      ? resumeDoc.experience.reduce((sum, exp) => sum + exp.roles.length, 0)
+      : 0,
+    education: Math.max(profile?.education?.length ?? 0, resumeDoc?.education.length ?? 0),
+  };
+}
+
 function allRenderedVerified(report: FillReport): boolean {
   return report.fields.every((entry) => entry.status === "verified" || entry.status === "missing");
 }
@@ -366,9 +388,11 @@ export async function attemptSubmit(
       await adoptPageFields(prepare, applicationId, shown.fields);
     }
     const plan = plannedFields(prepare, applicationId);
+    const repeatingCounts = repeatingCountsFor(prepare, applicationId);
     const report = await page.fill(
       plan,
       input.dryRun ? async () => [] : serverDrafter(prepare, applicationId),
+      repeatingCounts,
     );
     if (!report) {
       return result({

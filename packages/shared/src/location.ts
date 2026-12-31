@@ -184,7 +184,7 @@ export const COUNTRIES: readonly Country[] = [
   { region: "ID", displayName: "Indonesia", names: ["indonesia"], demonyms: ["indonesian"] },
 ];
 
-interface KnownCity {
+export interface KnownCity {
   city: string;
   subdivision?: string;
   country: string;
@@ -326,6 +326,32 @@ export function countryByRegion(region: string): Country | null {
 
 export function knownCityFor(value: string): KnownCity | null {
   return knownCitiesByAlias.get(normalizeLabel(value)) ?? null;
+}
+
+const UNAMBIGUOUS_SHORT_CITY_ALIASES = new Set(["sf", "dc"]);
+
+/** Distinct known cities mentioned inside free-form question text (such as "located in San Francisco"). */
+export function knownCitiesInText(raw: string): KnownCity[] {
+  const padded = ` ${normalizeLabel(raw)} `;
+  if (padded.trim().length === 0) return [];
+  const seen = new Set<string>();
+  const out: KnownCity[] = [];
+  for (const entry of KNOWN_CITIES_LIST) {
+    const matched = entry.aliases.some((alias) => {
+      if (alias.length < 3 && !UNAMBIGUOUS_SHORT_CITY_ALIASES.has(alias)) return false;
+      return padded.includes(` ${alias} `);
+    });
+    if (!matched) continue;
+    const key = `${entry.city}|${entry.country}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      city: entry.city,
+      subdivision: entry.subdivision,
+      country: entry.country,
+    });
+  }
+  return out;
 }
 
 const countryCodes = new Map(

@@ -66,10 +66,10 @@ function mergePageField(existing: FormField, incoming: FormField): FormField {
     (incoming.kind === "single_choice" || incoming.kind === "multi_choice") &&
     existing.kind === incoming.kind
   ) {
-    const options =
-      existing.options.mode === "static" && incoming.options.mode === "search"
-        ? existing.options
-        : incoming.options;
+    const keepExistingStatic =
+      existing.options.mode === "static" &&
+      (existing.source === "api" || incoming.options.mode === "search");
+    const options = keepExistingStatic ? existing.options : incoming.options;
     return { ...incoming, ...base, options };
   }
   return { ...incoming, ...base };

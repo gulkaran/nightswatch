@@ -14,14 +14,15 @@ import {
   UnsubmitExtensionApplicationResponseSchema,
   isApplicationReadOnly,
   resumeFileName,
+  tryParseResumeDocumentJson,
 } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
 import type { ServerConfig } from "../config.js";
 import type { AppDatabase } from "../db/client.js";
-import { getCandidateProfile } from "../db/knowledge-repo.js";
-import { applications, jobPostings } from "../db/schema.js";
+import { getBaseResumeDoc, getCandidateProfile } from "../db/knowledge-repo.js";
+import { applications, jobPostings, tailoredResumes } from "../db/schema.js";
 import { fieldChat, reviseField } from "../extension/field-chat.js";
 import { loadExtensionApplication } from "../extension/match.js";
 import { DraftProfileMissingError } from "../prepare/draft-answers.js";
@@ -218,6 +219,24 @@ export function mountBrowserApi(app: Hono, deps: BrowserFormApiDependencies): vo
     }
     const profile = getCandidateProfile(db);
     const hasResume = tailoredResumePdfFile(db, config.dataDir, applicationId) !== null;
+    const tailored = db
+      .select({ resumeJson: tailoredResumes.resumeJson })
+      .from(tailoredResumes)
+      .where(eq(tailoredResumes.applicationId, applicationId))
+      .get();
+    const resumeDoc =
+      (tailored?.resumeJson ? tryParseResumeDocumentJson(tailored.resumeJson) : null) ??
+      (() => {
+        const base = getBaseResumeDoc(db);
+        return base ? tryParseResumeDocumentJson(base.content) : null;
+      })();
+    const employmentCount = resumeDoc
+      ? resumeDoc.experience.reduce((sum, exp) => sum + exp.roles.length, 0)
+      : 0;
+    const educationCount = Math.max(
+      profile?.education?.length ?? 0,
+      resumeDoc?.education.length ?? 0,
+    );
     return c.json(
       BrowserApplicationContextSchema.parse({
         application,
@@ -228,6 +247,8 @@ export function mountBrowserApi(app: Hono, deps: BrowserFormApiDependencies): vo
         profile: profile ? ExtensionProfileSchema.parse(profile) : null,
         resumeFileName: hasResume ? resumeFileName(profile?.fullName) : null,
         resumeUrl: hasResume ? applicationResumePath(applicationId) : null,
+        employmentCount,
+        educationCount,
       }),
       200,
     );

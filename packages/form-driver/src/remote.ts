@@ -10,6 +10,7 @@ import {
 } from "./boards.js";
 import { extract } from "./extract.js";
 import { type DraftGaps, type PlannedField, fill } from "./fill.js";
+import { type RepeatingSectionCounts, expandRepeatingSections } from "./repeating.js";
 
 /**
  * Entry points for a driver outside the page, such as the Submit Runner. Each takes and returns
@@ -52,11 +53,16 @@ export function probeForm(source: SourceId): FormProbe {
 export type RemoteFiles = Partial<Record<AnswerAsset, { name: string; type: string }>>;
 
 /** Fills the board's form until stable, acting through the bridge and drafting through the page. */
-export function fillThroughBridge(input: {
+export async function fillThroughBridge(input: {
   source: SourceId;
   fields: PlannedField[];
   files: RemoteFiles;
+  repeatingCounts?: RepeatingSectionCounts;
 }): Promise<FillReport | null> {
+  const layout = layoutFor(input.source);
+  if (input.repeatingCounts) {
+    await expandRepeatingSections(document, layout, input.repeatingCounts);
+  }
   const files: Partial<Record<AnswerAsset, FileRef>> = {};
   for (const [asset, file] of Object.entries(input.files) as [
     AnswerAsset,
@@ -66,7 +72,7 @@ export function fillThroughBridge(input: {
   }
   return fill({
     doc: document,
-    layout: layoutFor(input.source),
+    layout,
     fields: input.fields,
     actuator: bridgeActuator(pageGlobal<ActuatorBridge>(BRIDGE_GLOBAL)),
     files,

@@ -15,6 +15,7 @@ import {
   type PlannedField,
   check,
   domActuator,
+  expandRepeatingSections,
   extract,
   fill,
   isConfirmed,
@@ -949,5 +950,41 @@ describe("isConfirmed", () => {
       ),
     ).toBe(true);
     expect(at("https://job-boards.greenhouse.io/discord/jobs/8942144002")).toBe(false);
+  });
+
+  it("expands Greenhouse repeating employment rows up to the target count and is idempotent", async () => {
+    const dom = new JSDOM(
+      `<!doctype html><form id="application-form">
+        <div class="employment--container">
+          <div class="employment-form">
+            <label for="company-name-0">Company name</label><input id="company-name-0" type="text" />
+          </div>
+          <button class="add-another-button" type="button">Add another</button>
+        </div>
+      </form>`,
+      { url: "https://job-boards.greenhouse.io/embed/job_app?for=lyft&token=9003112002" },
+    );
+    const doc = dom.window.document;
+    const container = doc.querySelector(".employment--container");
+    const button = container?.querySelector<HTMLButtonElement>("button.add-another-button");
+    if (!container || !button) {
+      throw new Error("Expected employment container and add-another button");
+    }
+    let nextIdx = 1;
+    button.addEventListener("click", () => {
+      const card = doc.createElement("div");
+      card.className = "employment-form";
+      card.innerHTML = `<label for="company-name-${nextIdx}">Company name</label><input id="company-name-${nextIdx}" type="text" />`;
+      nextIdx += 1;
+      container.insertBefore(card, button);
+    });
+
+    const added = await expandRepeatingSections(doc, layout("greenhouse"), { employment: 3 });
+    expect(added).toBe(2);
+    expect(doc.querySelectorAll('input[id^="company-name-"]')).toHaveLength(3);
+
+    const secondPass = await expandRepeatingSections(doc, layout("greenhouse"), { employment: 3 });
+    expect(secondPass).toBe(0);
+    expect(doc.querySelectorAll('input[id^="company-name-"]')).toHaveLength(3);
   });
 });

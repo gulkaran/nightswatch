@@ -55,6 +55,15 @@ const PROBE_FRAME_BODY = `
   });
 `;
 
+const EXPAND_REPEATING_BODY = `
+  const args = JSON.parse(payload);
+  const d = globalThis.NightswatchFormDriver;
+  if (!d || typeof d.expandRepeatingSections !== "function") return JSON.stringify(0);
+  const layout = d.layoutForSource(args.source);
+  const added = await d.expandRepeatingSections(document, layout, args.counts);
+  return JSON.stringify(added);
+`;
+
 const PROBE_FIELDS_BODY = `
   const args = JSON.parse(payload);
   const d = globalThis.NightswatchFormDriver;
@@ -223,6 +232,20 @@ export async function runBestEffortMobileAutofill(options: {
 
   const storedByKey = new Map(context.application.fields.map((entry) => [entry.field.key, entry]));
   const toPlanned = () => [...storedByKey.values()].map(({ field, answer }) => ({ field, answer }));
+
+  const repeatingCounts = {
+    employment: context.employmentCount ?? 0,
+    education: context.educationCount ?? 0,
+  };
+  if (repeatingCounts.employment > 1 || repeatingCounts.education > 1) {
+    await runner
+      .runInFrames(
+        EXPAND_REPEATING_BODY,
+        JSON.stringify({ source: context.source, counts: repeatingCounts }),
+        includeCrossOrigin,
+      )
+      .catch(() => {});
+  }
 
   const pageFieldsByKey = new Map<string, FormField>();
   let pendingAiKeys: string[] = [];

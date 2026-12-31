@@ -222,29 +222,30 @@ const MONTH_OPTIONS: FieldOption[] = [
  * fields are stored optional; the page marks them required while it renders them.
  */
 function greenhouseEmploymentFields(required: boolean): FormField[] {
-  const text = (label: string, isRequired: boolean) =>
-    hashedField({ label, kind: "text", required: isRequired, source: "api", options: null });
-  const month = (label: string, isRequired: boolean) =>
-    hashedField({
+  const text = (key: string, label: string, isRequired: boolean) =>
+    plainField({ key, label, kind: "text", required: isRequired, source: "api" });
+  const month = (key: string, label: string, isRequired: boolean) =>
+    choiceField({
+      key,
       label,
       kind: "single_choice",
       required: isRequired,
       source: "api",
-      options: { mode: "static", options: MONTH_OPTIONS },
+      options: MONTH_OPTIONS,
     });
   return [
-    text("Company name", required),
-    text("Title", required),
-    month("Start date month", required),
-    text("Start date year", required),
-    month("End date month", false),
-    text("End date year", false),
-    hashedField({
+    text("company-name-0", "Company name", required),
+    text("title-0", "Title", required),
+    month("start-date-month-0", "Start date month", required),
+    text("start-date-year-0", "Start date year", required),
+    month("end-date-month-0", "End date month", false),
+    text("end-date-year-0", "End date year", false),
+    plainField({
+      key: "current-role-0",
       label: "Current role",
       kind: "boolean",
       required: false,
       source: "api",
-      options: null,
     }),
   ];
 }
@@ -266,32 +267,32 @@ async function greenhouseEducationFields(
     ),
   );
   const listField = (
+    key: string,
     label: string,
     items: z.infer<typeof GreenhouseEducationListSchema>["items"],
   ) =>
     items.length > 0
-      ? hashedField({
+      ? choiceField({
+          key,
           label,
           kind: "single_choice",
           required,
           source: "api",
-          options: {
-            mode: "static",
-            options: items.map((item) => ({ id: item.id, label: item.text })),
-          },
+          options: items.map((item) => ({ id: item.id, label: item.text })),
         })
-      : hashedField({ label, kind: "text", required, source: "api", options: null });
+      : plainField({ key, label, kind: "text", required, source: "api" });
   return [
     // Greenhouse's school list is a typeahead over thousands of schools.
-    hashedField({
+    {
+      key: "school--0",
       label: "School",
       kind: "single_choice",
       required,
       source: "api",
       options: { mode: "search" },
-    }),
-    listField("Degree", degrees?.items ?? []),
-    listField("Discipline", disciplines?.items ?? []),
+    },
+    listField("degree--0", "Degree", degrees?.items ?? []),
+    listField("discipline--0", "Discipline", disciplines?.items ?? []),
   ];
 }
 

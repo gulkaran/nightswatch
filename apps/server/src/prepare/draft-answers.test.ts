@@ -1690,4 +1690,168 @@ describe("draft and humanize pipeline", () => {
       "never cite evidence card source URLs or filenames inline",
     );
   });
+
+  it("resolves all Greenhouse repeating employment cards (0..2) from resume roles without AI", () => {
+    const handle = openTestDatabase();
+    handles.push(handle);
+    seedTestScenario(handle.db, handle.sqlite, "active-autopilot");
+
+    const resume: ResumeDocument = {
+      header: {
+        name: "Alex Rivera",
+        phone: "415-555-0142",
+        email: "alex@example.com",
+        linkedin: "https://linkedin.com/in/alexrivera",
+        github: "https://github.com/alexrivera",
+        website: "https://alexrivera.dev/",
+      },
+      experience: [
+        {
+          id: "exp-1",
+          company: "Shopify",
+          location: "Toronto, ON",
+          roles: [
+            {
+              id: "r1",
+              title: "Software Engineer II",
+              dates: "Sept 2025 – Nov 2026",
+              bullets: [{ id: "b1", text: "Built Go services." }],
+            },
+            {
+              id: "r2",
+              title: "Software Engineering Intern",
+              dates: "May 2025 – Sept 2025",
+              bullets: [{ id: "b2", text: "Improved release CLI." }],
+            },
+          ],
+        },
+        {
+          id: "exp-2",
+          company: "Scotiabank",
+          location: "Toronto, ON",
+          roles: [
+            {
+              id: "r3",
+              title: "Software Developer Intern",
+              dates: "Jan 2024 – Apr 2024",
+              bullets: [{ id: "b3", text: "Built C# dashboard." }],
+            },
+          ],
+        },
+      ],
+      education: [],
+      projects: [],
+      skills: [],
+    };
+    handle.db.delete(tailoredResumes).where(eq(tailoredResumes.applicationId, APP_ID)).run();
+    handle.db
+      .update(knowledgeDocs)
+      .set({ content: JSON.stringify(resume) })
+      .where(eq(knowledgeDocs.kind, "base_resume"))
+      .run();
+
+    const makeCard = (idx: number): FormField[] => [
+      {
+        key: `company-name-${idx}`,
+        label: "Company name",
+        kind: "text",
+        required: true,
+        source: "page",
+        options: null,
+      },
+      {
+        key: `title-${idx}`,
+        label: "Title",
+        kind: "text",
+        required: true,
+        source: "page",
+        options: null,
+      },
+      {
+        key: `start-date-month-${idx}`,
+        label: "Start date month",
+        kind: "single_choice",
+        required: true,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: `start-date-year-${idx}`,
+        label: "Start date year",
+        kind: "text",
+        required: true,
+        source: "page",
+        options: null,
+      },
+      {
+        key: `end-date-month-${idx}`,
+        label: "End date month",
+        kind: "single_choice",
+        required: false,
+        source: "page",
+        options: { mode: "search" },
+      },
+      {
+        key: `end-date-year-${idx}`,
+        label: "End date year",
+        kind: "text",
+        required: false,
+        source: "page",
+        options: null,
+      },
+      {
+        key: `current-role-${idx}`,
+        label: "Current role",
+        kind: "boolean",
+        required: false,
+        source: "page",
+        options: null,
+      },
+    ];
+    const fields = [...makeCard(0), ...makeCard(1), ...makeCard(2)];
+    upsertFormFields(handle.db, APP_ID, fields, { replace: true, now: new Date().toISOString() });
+
+    const { toDraft } = resolveProfileAnswers({ db: handle.db, applicationId: APP_ID });
+    expect(toDraft).toEqual([]);
+
+    const saved = new Map(
+      listApplicationFields(handle.db, APP_ID).map((entry) => [
+        entry.field.key,
+        entry.answer.value,
+      ]),
+    );
+    expect(saved.get("company-name-0")).toEqual({ kind: "text", text: "Shopify" });
+    expect(saved.get("title-0")).toEqual({ kind: "text", text: "Software Engineer II" });
+    expect(saved.get("start-date-month-0")).toEqual({
+      kind: "search_choice",
+      query: "September",
+      accept: ["September"],
+    });
+    expect(saved.get("company-name-1")).toEqual({ kind: "text", text: "Shopify" });
+    expect(saved.get("title-1")).toEqual({ kind: "text", text: "Software Engineering Intern" });
+    expect(saved.get("start-date-month-1")).toEqual({
+      kind: "search_choice",
+      query: "May",
+      accept: ["May"],
+    });
+    expect(saved.get("end-date-month-1")).toEqual({
+      kind: "search_choice",
+      query: "September",
+      accept: ["September"],
+    });
+    expect(saved.get("company-name-2")).toEqual({ kind: "text", text: "Scotiabank" });
+    expect(saved.get("title-2")).toEqual({ kind: "text", text: "Software Developer Intern" });
+    expect(saved.get("start-date-month-2")).toEqual({
+      kind: "search_choice",
+      query: "January",
+      accept: ["January"],
+    });
+    expect(saved.get("start-date-year-2")).toEqual({ kind: "text", text: "2024" });
+    expect(saved.get("end-date-month-2")).toEqual({
+      kind: "search_choice",
+      query: "April",
+      accept: ["April"],
+    });
+    expect(saved.get("end-date-year-2")).toEqual({ kind: "text", text: "2024" });
+  });
 });

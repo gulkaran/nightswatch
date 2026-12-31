@@ -6,6 +6,7 @@ import type {
   PageBlocker,
   PlannedField,
   RemoteFiles,
+  RepeatingSectionCounts,
   VerificationCodePrompt,
 } from "@nightswatch/form-driver";
 import { BOARD_LAYOUTS, BRIDGE_GLOBAL, DRAFT_GLOBAL } from "@nightswatch/form-driver";
@@ -34,7 +35,11 @@ export interface SubmitPage {
   /** Waits for the board's form, or for something that blocks it. */
   waitForForm(timeoutMs: number): Promise<FormWait>;
   /** Fills until stable; fields the page shows that the plan lacks go to `draft`. */
-  fill(fields: PlannedField[], draft: DraftGaps): Promise<FillReport | null>;
+  fill(
+    fields: PlannedField[],
+    draft: DraftGaps,
+    repeatingCounts?: RepeatingSectionCounts,
+  ): Promise<FillReport | null>;
   detectBlocker(): Promise<PageBlocker | null>;
   /** Clicks the board's submit button with trusted input. */
   clickSubmit(): Promise<void>;
@@ -304,7 +309,7 @@ export async function createPlaywrightSubmitPage(
       });
       return found ?? { kind: "absent" };
     },
-    async fill(fields, drafter) {
+    async fill(fields, drafter, repeatingCounts) {
       const target = formFrame ?? page.mainFrame();
       if (target.isDetached()) {
         return null;
@@ -320,7 +325,12 @@ export async function createPlaywrightSubmitPage(
             }
             return driver.fillThroughBridge(args);
           },
-          { source, fields, files: remoteFiles },
+          {
+            source,
+            fields,
+            files: remoteFiles,
+            ...(repeatingCounts ? { repeatingCounts } : {}),
+          },
         );
       } finally {
         activeFillFrame = null;
