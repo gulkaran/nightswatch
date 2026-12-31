@@ -314,9 +314,18 @@ describe("resolveDetailAction", () => {
     expect(resolve({ source: "workday" }).kind).toBe("open_posting");
   });
 
-  it("offers nothing on read-only or dismissed applications", () => {
+  it("offers nothing on read-only, dismissed, or closed applications", () => {
     expect(resolve({ status: "submitted" }, { readOnly: true }).kind).toBe("none");
     expect(resolve({ dismissedAt: NOW }).kind).toBe("none");
+    expect(
+      resolve(
+        { status: "working" },
+        {
+          prepare: prepareJob("failed"),
+          jobPosting: { closure: { closedAt: NOW, reason: "unseen" } },
+        },
+      ).kind,
+    ).toBe("none");
   });
 });
 

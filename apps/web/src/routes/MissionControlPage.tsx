@@ -29,7 +29,7 @@ const CARD_CLASS = "sm:col-span-1 xl:col-span-3";
 
 type DismissTarget =
   | { kind: "posting"; finding: Finding }
-  | { kind: "application"; item: ApplicationSummary };
+  | { kind: "application"; bucket: "needsInput" | "working"; item: ApplicationSummary };
 
 /** The last dismissal, held so its toast can restore exactly the postings it hid. */
 interface UndoableDismissal {
@@ -128,11 +128,11 @@ export function MissionControlPage() {
             );
             return { ...prev, findings: nextFindings };
           }
-          const { item } = dismissal.target;
-          if (prev.needsInput.some((existing) => existing.id === item.id)) {
+          const { bucket, item } = dismissal.target;
+          if (prev[bucket].some((existing) => existing.id === item.id)) {
             return prev;
           }
-          return { ...prev, needsInput: [item, ...prev.needsInput] };
+          return { ...prev, [bucket]: [item, ...prev[bucket]] };
         });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
@@ -156,6 +156,7 @@ export function MissionControlPage() {
               ...prev,
               findings: prev.findings.filter((finding) => !hidden.has(finding.postingId)),
               needsInput: prev.needsInput.filter((item) => !hidden.has(item.jobPostingId)),
+              working: prev.working.filter((item) => !hidden.has(item.jobPostingId)),
             }
           : prev,
       );
@@ -279,9 +280,19 @@ export function MissionControlPage() {
       <ApplicationSection
         kind="needsInput"
         items={data.needsInput}
-        onDismiss={(item) => dismissMutation.mutate({ kind: "application", item })}
+        onDismiss={(item) =>
+          dismissMutation.mutate({ kind: "application", bucket: "needsInput", item })
+        }
       />
-      {data.working.length > 0 ? <ApplicationSection kind="working" items={data.working} /> : null}
+      {data.working.length > 0 ? (
+        <ApplicationSection
+          kind="working"
+          items={data.working}
+          onDismiss={(item) =>
+            dismissMutation.mutate({ kind: "application", bucket: "working", item })
+          }
+        />
+      ) : null}
       <RecentFindingsSection
         findings={data.findings}
         onOpen={(postingId) => openFindingMutation.mutate(postingId)}

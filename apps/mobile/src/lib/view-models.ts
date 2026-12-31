@@ -222,9 +222,11 @@ export type DetailAction =
   | { kind: "open_posting" };
 
 export function resolveDetailAction(
-  detail: Pick<ApplicationDetail, "application" | "readOnly" | "prepare" | "submitRun">,
+  detail: Pick<ApplicationDetail, "application" | "readOnly" | "prepare" | "submitRun"> & {
+    jobPosting?: Pick<ApplicationDetail["jobPosting"], "closure">;
+  },
 ): DetailAction {
-  const { application, readOnly, prepare, submitRun } = detail;
+  const { application, readOnly, prepare, submitRun, jobPosting } = detail;
   if (readOnly || application.dismissedAt !== null) {
     return { kind: "none" };
   }
@@ -242,7 +244,7 @@ export function resolveDetailAction(
     const next = nextApplicationAction(application);
     return { kind: next ?? "answer_fields" };
   }
-  if (prepare === null || prepare.status === "failed") {
+  if ((prepare === null || prepare.status === "failed") && (jobPosting?.closure ?? null) === null) {
     return { kind: "prepare", retry: prepare !== null };
   }
   return { kind: "none" };
