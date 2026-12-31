@@ -532,9 +532,16 @@ function countriesFromAnsweredField(field: FormField, value: AnswerValue | null)
   return [];
 }
 
+const GREENHOUSE_EMPLOYMENT_KEY =
+  /^(?:company-name|title|start-date-month|start-date-year|end-date-month|end-date-year|current-role)-(\d+)$/;
+const GREENHOUSE_EDUCATION_KEY =
+  /^(?:school|degree|discipline|start-date-month|start-date-year|end-date-month|end-date-year)--(\d+)$/;
+
 function experienceIndexForKey(key: string, seen: Map<string, number>): number | undefined {
   const explicit = /^timelineExperience-(\d+)--/i.exec(key);
   if (explicit?.[1]) return Number(explicit[1]);
+  const greenhouse = GREENHOUSE_EMPLOYMENT_KEY.exec(key);
+  if (greenhouse?.[1]) return Number(greenhouse[1]);
   const workday = /^(workExperience-\d+)--/i.exec(key);
   if (!workday?.[1]) return undefined;
   const prefix = workday[1].toLowerCase();
@@ -548,6 +555,8 @@ function experienceIndexForKey(key: string, seen: Map<string, number>): number |
 function educationIndexForKey(key: string, workdaySeen: Map<string, number>): number | undefined {
   const explicit = /^timelineEducation-(\d+)--/i.exec(key);
   if (explicit?.[1]) return Number(explicit[1]);
+  const greenhouse = GREENHOUSE_EDUCATION_KEY.exec(key);
+  if (greenhouse?.[1]) return Number(greenhouse[1]);
   const workday = /^(education-\d+)--/i.exec(key);
   if (!workday?.[1]) return undefined;
   const prefix = workday[1].toLowerCase();
@@ -596,8 +605,15 @@ function sectionKindForField(
   key: string,
   batchSectionKind: "experience" | "education" | undefined,
 ): "experience" | "education" | undefined {
-  if (/^(?:workExperience|timelineExperience)-\d+--/i.test(key)) return "experience";
-  if (/^(?:education|timelineEducation)-\d+--/i.test(key)) return "education";
+  if (
+    /^(?:workExperience|timelineExperience)-\d+--/i.test(key) ||
+    GREENHOUSE_EMPLOYMENT_KEY.test(key)
+  ) {
+    return "experience";
+  }
+  if (/^(?:education|timelineEducation)-\d+--/i.test(key) || GREENHOUSE_EDUCATION_KEY.test(key)) {
+    return "education";
+  }
   return batchSectionKind;
 }
 

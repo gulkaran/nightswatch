@@ -69,3 +69,4 @@ export {
 } from "./remote.js";
 export { heldFile, fileInput } from "./uploads.js";
 export { queryAllDeep, closestDeep, parentDeep } from "./dom.js";
+export { type RepeatingSectionCounts, expandRepeatingSections } from "./repeating.js";

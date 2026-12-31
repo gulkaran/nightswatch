@@ -536,9 +536,18 @@ function navigation({
   frameId,
   url,
   transitionType,
-}: { tabId: number; frameId: number; url: string; transitionType?: string }) {
+  completed = false,
+}: {
+  tabId: number;
+  frameId: number;
+  url: string;
+  transitionType?: string;
+  completed?: boolean;
+}) {
   if (frameId === 0) {
     void clearStalePrepCapture(tabId, url).catch(() => {});
+  } else if (completed && /^https?:/.test(url)) {
+    announceChange(tabId);
   }
   const leftTab =
     frameId === 0 &&
@@ -551,7 +560,9 @@ function navigation({
 }
 chrome.webNavigation.onCommitted.addListener(navigation);
 chrome.webNavigation.onHistoryStateUpdated.addListener(navigation);
-chrome.webNavigation.onCompleted.addListener(navigation);
+chrome.webNavigation.onCompleted.addListener((details) =>
+  navigation({ ...details, completed: true }),
+);
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (!name.startsWith("submit:")) return;
   const tabId = Number(name.slice(7));

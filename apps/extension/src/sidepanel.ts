@@ -256,7 +256,7 @@ function openInApp(path: string): void {
 }
 
 function jobOf(current: PreparedView): FrameJob {
-  return frameJob(current.application, current.posting.source, current.profile);
+  return frameJob(current.application, current.posting.source, current.profile, current.resume);
 }
 
 async function drawPreview(bytes: Uint8Array<ArrayBuffer>, canvas: HTMLCanvasElement) {
@@ -1159,7 +1159,11 @@ async function mount() {
           busy: { ...current.busy, drafting: message.count },
         });
     } else if (message.kind === "tab.changed" && message.tabId === tabId) {
-      void readForms();
+      if (view.kind === "unknown") {
+        void rematch();
+      } else {
+        void readForms();
+      }
     } else if (message.kind === "tab.submitted" && message.tabId === tabId) {
       void rematch();
     } else if (message.kind === "tab.prep_ready" && message.tabId === tabId) {

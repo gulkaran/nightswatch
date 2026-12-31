@@ -135,8 +135,9 @@ describe("captureFormSchema", () => {
       options: expect.arrayContaining([{ id: "4331007002", label: "Bachelor's Degree" }]),
     });
     expect(optionIds(discipline as FormField)).toHaveLength(72);
-    // Hashed keys are stable across captures.
-    expect(school?.key).toMatch(/^f_[0-9a-f]{16}$/);
+    expect(school?.key).toBe("school--0");
+    expect(degree?.key).toBe("degree--0");
+    expect(discipline?.key).toBe("discipline--0");
     expect(requested).toHaveLength(3);
   });
 

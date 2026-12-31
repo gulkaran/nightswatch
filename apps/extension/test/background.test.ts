@@ -44,6 +44,7 @@ const submitted = vi.fn();
 const broadcast = vi.fn();
 const committed = vi.fn();
 const historyUpdated = vi.fn();
+const completed = vi.fn();
 const alarm = vi.fn();
 let session: Record<string, unknown>;
 let local: Record<string, unknown>;
@@ -91,7 +92,7 @@ beforeEach(async () => {
     webNavigation: {
       onCommitted: { addListener: committed },
       onHistoryStateUpdated: { addListener: historyUpdated },
-      onCompleted: unused,
+      onCompleted: { addListener: completed },
     },
     alarms: { create: vi.fn(), clear: vi.fn(), onAlarm: { addListener: alarm } },
     action: { onClicked: unused },
@@ -405,4 +406,20 @@ it("unsubmits a submitted application, forgets remembered URLs, and lets bind cl
   });
   expect(session["tab:17"]).toMatchObject({ phase: "matched" });
   expect(local.submitted).toEqual({});
+});
+
+it("announces tab.changed when an embedded subframe finishes loading", async () => {
+  const onCompleted = completed.mock.calls.at(-1)?.[0] as
+    | ((details: { tabId: number; frameId: number; url: string }) => void)
+    | undefined;
+  expect(onCompleted).toBeTypeOf("function");
+
+  broadcast.mockClear();
+  onCompleted?.({
+    tabId: 17,
+    frameId: 7,
+    url: "https://job-boards.greenhouse.io/embed/job_app?for=lyft&token=9003112002",
+  });
+  await vi.advanceTimersByTimeAsync(350);
+  expect(broadcast).toHaveBeenCalledWith({ kind: "tab.changed", tabId: 17 });
 });

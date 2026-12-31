@@ -693,6 +693,25 @@ export class DesktopBrowserManager {
       const toPlanned = () =>
         [...storedByKey.values()].map(({ field, answer }) => ({ field, answer }));
 
+      const repeatingCounts = {
+        employment: context.employmentCount ?? 0,
+        education: context.educationCount ?? 0,
+      };
+      if (repeatingCounts.employment > 1 || repeatingCounts.education > 1) {
+        for (const frame of this.eligibleFrames(managed, context.source)) {
+          await runInFrame(
+            frame,
+            `(async () => {
+              const d = globalThis.NightswatchFormDriver;
+              const layout = d.layoutForSource(${JSON.stringify(context.source)});
+              if (typeof d.expandRepeatingSections === "function") {
+                await d.expandRepeatingSections(document, layout, ${JSON.stringify(repeatingCounts)});
+              }
+            })()`,
+          );
+        }
+      }
+
       let pendingAiKeys: string[] = [];
       const pageFieldsByKey = new Map<string, FormField>();
       if (context.application.status !== "submitted") {
