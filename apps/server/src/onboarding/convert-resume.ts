@@ -72,6 +72,15 @@ function makeRunId(): string {
   return `conv-${crypto.randomUUID().slice(0, 12)}`;
 }
 
+export function toPdfResumeTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length === 0) {
+    return "base-resume.pdf";
+  }
+  const stem = trimmed.replace(/\.[^./\\]+$/, "");
+  return `${stem.length > 0 ? stem : trimmed}.pdf`;
+}
+
 async function readLastPassingConversionSnapshot(runDir: string): Promise<{
   doc: ResumeDocument;
   tex: string;
@@ -267,8 +276,7 @@ export async function runOnboardingResumeConversion(
   publish({});
 
   if (!selected) {
-    const errMsg =
-      "Connect and sign in to Claude, Codex, or Antigravity in Step 1 to run resume conversion.";
+    const errMsg = "Connect and sign in to Claude, Codex, or Antigravity to run resume conversion.";
     return publish({
       status: "failed",
       error: errMsg,
@@ -431,7 +439,7 @@ export async function runOnboardingResumeConversion(
     const relativePdfPath = path.relative(resolvedDataDir, persistedPdfPath);
 
     saveBaseResumeDoc(input.db, {
-      title: `${resumeSource.title.replace(/\.[^.]+$/, "")}.json`,
+      title: toPdfResumeTitle(resumeSource.title),
       content: JSON.stringify(winningDoc, null, 2),
       sourceUrl: relativePdfPath,
     });

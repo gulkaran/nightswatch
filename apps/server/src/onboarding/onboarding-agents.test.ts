@@ -5,6 +5,8 @@ import path from "node:path";
 import {
   OnboardingAgentsResponseSchema,
   OnboardingStateResponseSchema,
+  ReplaceBaseResumeResponseSchema,
+  SettingsResponseSchema,
   type SseEvent,
 } from "@nightswatch/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -200,6 +202,7 @@ describe("Onboarding resume conversion & profile research agents", () => {
       expect(run.doneLabel).toContain("97% fill");
 
       const baseResume = getBaseResumeDoc(handle.db);
+      expect(baseResume?.title).toBe("Jordan_Lee_Resume.pdf");
       expect(baseResume?.content).toContain('"Jordan Lee"');
       expect(fs.existsSync(path.join(dataDir, "resumes", "base-resume.pdf"))).toBe(true);
       expect(events.some((e) => e.type === "onboarding.agent_updated")).toBe(true);
@@ -1070,6 +1073,176 @@ describe("Onboarding resume conversion & profile research agents", () => {
       });
       expect(seenResearchPrompt).toBe(customResearchPrompt);
     } finally {
+      handle.close();
+    }
+  });
+
+  it("replaces base resume via POST /api/settings/base-resume, rejects non-PDF and concurrent uploads, and saves a .pdf title", async () => {
+    const dataDir = createTempDir();
+    const handle = openTestDatabase();
+    const eventBus = new EventBus();
+    const events: SseEvent[] = [];
+    eventBus.subscribe((event) => events.push(event));
+
+    const deferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+    const conversionStarted = deferred();
+    const finishGate = deferred();
+
+    const convertedPdf = buildTestPdf([[{ text: "Alex Rivera 2026", x: 72, y: 720 }]]);
+    const uploadedPdf = buildTestPdf([[{ text: "Alex Rivera Updated Resume", x: 72, y: 720 }]]);
+
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "manual-review");
+      const app = createApp({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        config: {
+          host: "127.0.0.1",
+          port: 3000,
+          dataDir,
+          dbPath: ":memory:",
+          checkpointsDir: path.join(dataDir, "checkpoints"),
+          auth: { mode: "local" },
+          webDistDir: "/tmp/nonexistent",
+          extensionId: null,
+          submitUrlRewrites: [],
+        },
+        eventBus,
+        tectonicBin: "/usr/bin/true",
+        providerWhichImpl: () => null,
+        agenticRunner: {
+          async runAgentic(req) {
+            conversionStarted.resolve();
+            await finishGate.promise;
+            await writeFile(
+              path.join(req.runDir, "resume.json"),
+              JSON.stringify({
+                header: { name: "Alex Rivera", phone: "555-010-2000", email: "alex@example.com" },
+                experience: [],
+                projects: [],
+                education: [],
+                skills: [],
+              }),
+              "utf8",
+            );
+            await writeFile(path.join(req.runDir, "resume.pdf"), convertedPdf);
+            return {
+              provider: req.provider,
+              model: req.model ?? "claude-sonnet-4-6",
+              finalText: "Converted.",
+              toolTrace: [],
+              rawStdout: "",
+              rawStderr: "",
+              durationMs: 120,
+              exitCode: 0,
+            };
+          },
+        },
+        validateFinalTex: async () => ({
+          metrics: {
+            ok: true,
+            pageCount: 1,
+            fillPct: 96.5,
+            remainingHeightPt: 18,
+            remainingLines: 1,
+            overflowLines: 0,
+            overfullBoxes: [],
+            marginIssues: [],
+            overlappingText: false,
+            errors: [],
+            hint: "PASS",
+          },
+          attempt: {
+            attempt: 1,
+            ok: true,
+            durationMs: 40,
+            pageCount: 1,
+            fillPct: 96.5,
+            errors: [],
+            timestamp: new Date().toISOString(),
+          },
+        }),
+      });
+
+      const nonPdfForm = new FormData();
+      nonPdfForm.append(
+        "file",
+        new File(["plain text resume"], "Alex_Rivera_Resume.txt", { type: "text/plain" }),
+      );
+      const nonPdfRes = await app.request("/api/settings/base-resume", {
+        method: "POST",
+        body: nonPdfForm,
+      });
+      expect(nonPdfRes.status).toBe(400);
+
+      const uploadForm = new FormData();
+      uploadForm.append(
+        "file",
+        new File([new Uint8Array(uploadedPdf)], "Alex_Rivera_2026.pdf", {
+          type: "application/pdf",
+        }),
+      );
+      const uploadRes = await app.request("/api/settings/base-resume", {
+        method: "POST",
+        body: uploadForm,
+      });
+      expect(uploadRes.status).toBe(202);
+      const uploadBody = ReplaceBaseResumeResponseSchema.parse(await uploadRes.json());
+      expect(uploadBody.doc.title).toBe("Alex_Rivera_2026.pdf");
+      expect(uploadBody.conversion.kind).toBe("resume_conversion");
+
+      await conversionStarted.promise;
+
+      const duringSettings = SettingsResponseSchema.parse(
+        await (await app.request("/api/settings")).json(),
+      );
+      expect(duringSettings.baseResume?.title).toBe("Alex_Rivera_2026.pdf");
+      expect(duringSettings.baseResumePdfAvailable).toBe(false);
+      expect(duringSettings.resumeConversion?.status).toBe("running");
+
+      const conflictForm = new FormData();
+      conflictForm.append(
+        "file",
+        new File([new Uint8Array(uploadedPdf)], "Another_Resume.pdf", {
+          type: "application/pdf",
+        }),
+      );
+      const conflictRes = await app.request("/api/settings/base-resume", {
+        method: "POST",
+        body: conflictForm,
+      });
+      expect(conflictRes.status).toBe(409);
+
+      finishGate.resolve();
+
+      let finalSettings = duringSettings;
+      for (let i = 0; i < 40; i += 1) {
+        finalSettings = SettingsResponseSchema.parse(
+          await (await app.request("/api/settings")).json(),
+        );
+        if (finalSettings.resumeConversion?.status === "succeeded") {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      expect(finalSettings.resumeConversion?.status).toBe("succeeded");
+      expect(finalSettings.baseResume?.title).toBe("Alex_Rivera_2026.pdf");
+      expect(finalSettings.baseResumePdfAvailable).toBe(true);
+      expect(getBaseResumeDoc(handle.db)?.title).toBe("Alex_Rivera_2026.pdf");
+      expect(events.some((e) => e.type === "onboarding.agent_updated")).toBe(true);
+
+      const pdfRes = await app.request("/api/onboarding/resume.pdf");
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get("content-type")).toBe("application/pdf");
+    } finally {
+      finishGate.resolve();
       handle.close();
     }
   });

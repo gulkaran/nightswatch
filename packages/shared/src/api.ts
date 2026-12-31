@@ -27,6 +27,7 @@ import {
   NotificationKindSchema,
   NotificationPreferencesSchema,
   OnboardingAgentKindSchema,
+  OnboardingAgentRunSchema,
   OnboardingAgentsStateSchema,
   PipelineStageSchema,
   PrepareJobSchema,
@@ -587,6 +588,12 @@ export const KnowledgeDocResponseSchema = z.object({
 });
 export type KnowledgeDocResponse = z.infer<typeof KnowledgeDocResponseSchema>;
 
+export const ReplaceBaseResumeResponseSchema = z.object({
+  doc: KnowledgeDocSchema,
+  conversion: OnboardingAgentRunSchema,
+});
+export type ReplaceBaseResumeResponse = z.infer<typeof ReplaceBaseResumeResponseSchema>;
+
 export const DeleteKnowledgeDocResponseSchema = z.object({
   deleted: z.boolean(),
   id: z.string().min(1),
@@ -652,6 +659,8 @@ export const SettingsResponseSchema = ConnectionSecretsResponseSchema.extend({
   daemonState: DaemonStateSchema,
   profile: CandidateProfileSchema.nullable(),
   baseResume: KnowledgeDocSchema.nullable(),
+  baseResumePdfAvailable: z.boolean().default(false),
+  resumeConversion: OnboardingAgentRunSchema.nullable().default(null),
   supportingDocs: z.array(KnowledgeDocSchema).default([]),
   stories: z.array(KnowledgeDocSchema).default([]),
   modelRoutes: z.array(StageModelRouteSchema).default([]),

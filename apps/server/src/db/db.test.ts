@@ -719,6 +719,16 @@ describe("SQLite checkpoints", () => {
           "INSERT INTO applications (id, job_posting_id, status, created_at, updated_at) VALUES ('app-keep', 'j-app-skip', 'filtered', ?, ?)",
         )
         .run(now, now);
+      legacySqlite
+        .prepare(
+          "INSERT INTO knowledge_docs (id, kind, title, content, source_url, updated_at) VALUES ('doc-legacy-base', 'base_resume', 'Alex_Rivera.json', '{}', 'resumes/base-resume.pdf', ?)",
+        )
+        .run(now);
+      legacySqlite
+        .prepare(
+          "INSERT INTO knowledge_docs (id, kind, title, content, source_url, updated_at) VALUES ('doc-legacy-upload', 'uploaded_doc', 'notes.json', '{}', NULL, ?)",
+        )
+        .run(now);
     } finally {
       legacySqlite.close();
     }
@@ -746,6 +756,20 @@ describe("SQLite checkpoints", () => {
       expect(getPostingDescription(upgraded.db, "j-app-skip")).toBe(
         "App-backed skipped description kept.",
       );
+      expect(
+        upgraded.db
+          .select()
+          .from(knowledgeDocs)
+          .where(eq(knowledgeDocs.id, "doc-legacy-base"))
+          .get()?.title,
+      ).toBe("Alex_Rivera.pdf");
+      expect(
+        upgraded.db
+          .select()
+          .from(knowledgeDocs)
+          .where(eq(knowledgeDocs.id, "doc-legacy-upload"))
+          .get()?.title,
+      ).toBe("notes.json");
     } finally {
       upgraded.close();
     }
