@@ -74,6 +74,10 @@ describe("board cooldown backoff", () => {
         cooldownMsFor({ kind: "rate_limited", error: "429", retryAfterMs: null }, f),
       ),
     ).toEqual([15 * MINUTE, 30 * MINUTE, HOUR]);
+    // Zero Retry-After must not produce an immediate 0ms retry storm.
+    expect(
+      [1, 2].map((f) => cooldownMsFor({ kind: "rate_limited", error: "429", retryAfterMs: 0 }, f)),
+    ).toEqual([15 * MINUTE, 30 * MINUTE]);
   });
 
   it("counts a gone streak from its first 404 and resets it on any other result", () => {
@@ -162,6 +166,11 @@ describe("board cooldown backoff", () => {
       lastFailureKind: "transient",
       goneFailures: 0,
       goneSince: null,
+      etag: null,
+      lastModified: null,
+      lastReconciledAt: null,
+      pollRing: 1,
+      pinned: false,
     };
     const expectedKeys = Object.keys(BoardHealthSchema.shape).sort();
 
@@ -173,5 +182,14 @@ describe("board cooldown backoff", () => {
 
     const succeeded = applyPollResult(board, { kind: "succeeded", listedCount: 5 }, NOW);
     expect(Object.keys(succeeded).sort()).toEqual(expectedKeys);
+
+    // Partial delta polls preserve the full reconciled count while refreshing timestamps.
+    const partial = applyPollResult(
+      board,
+      { kind: "succeeded", listedCount: 20, partial: true },
+      NOW,
+    );
+    expect(partial.lastPostingCount).toBe(42);
+    expect(partial.lastYieldAt).toBe(NOW.toISOString());
   });
 });

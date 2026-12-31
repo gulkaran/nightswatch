@@ -159,3 +159,27 @@ it("rejects malformed Breezy HR hosts and tokens before requests", async () => {
     expect(adapter.parseUrl(new URL(url))).toBeNull();
   expect(web.requests).toEqual([]);
 });
+
+it("honors HTTP 304 Not Modified on Breezy HR feeds", async () => {
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const etag = new Headers(init?.headers).get("if-none-match");
+    if (etag === '"breezy-1"') {
+      return new Response(null, { status: 304, headers: { ETag: '"breezy-1"' } });
+    }
+    return new Response(JSON.stringify([first]), {
+      status: 200,
+      headers: { "Content-Type": "application/json", ETag: '"breezy-1"' },
+    });
+  };
+  const firstPoll = await adapter.pollBoard(board, {
+    fetchImpl,
+    seenExternalIds: new Set([first.id]),
+  });
+  expect(firstPoll.etag).toBe('"breezy-1"');
+  const secondPoll = await adapter.pollBoard(board, {
+    fetchImpl,
+    seenExternalIds: new Set([first.id]),
+    conditional: { etag: firstPoll.etag },
+  });
+  expect(secondPoll.notModified).toBe(true);
+});

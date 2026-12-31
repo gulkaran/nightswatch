@@ -88,7 +88,7 @@ describe("Phase 1A pipeline orchestrator", () => {
       useOnlyBoards(handle.db, [STRIPE_BOARD]);
 
       const firstPollFetch = createMockFetch({
-        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": {
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs": {
           jobs: [
             {
               id: 1001,
@@ -124,7 +124,7 @@ describe("Phase 1A pipeline orchestrator", () => {
 
       updateAppSettings(handle.db, { autoPrepare: true });
       const secondPollFetch = createMockFetch({
-        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": {
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs": {
           jobs: [
             {
               id: 1001,
@@ -337,7 +337,7 @@ describe("Phase 1A pipeline orchestrator", () => {
   });
 });
 
-const STRIPE_LISTING_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true";
+const STRIPE_LISTING_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs";
 const LINEAR_LISTING_URL =
   "https://api.ashbyhq.com/posting-api/job-board/linear?includeCompensation=true";
 
@@ -428,27 +428,27 @@ describe("board catalog polling", () => {
     }
   });
 
-  it("polls a company board only once its source interval has passed", async () => {
+  it("polls a source with a minimum pollIntervalMs floor only once that interval has passed", async () => {
     const handle = openTestDatabase();
     try {
       seedTestScenario(handle.db, handle.sqlite, "onboarded");
       useOnlyBoards(handle.db, [
         STRIPE_BOARD,
-        { source: "ibm", boardToken: "ibm", company: "IBM", companyLogoUrl: null },
+        { source: "tesla", boardToken: "tesla", company: "Tesla", companyLogoUrl: null },
       ]);
       const { fetchImpl } = createCountingFetch({
         [STRIPE_LISTING_URL]: { jobs: [stripeJob(1)] },
       });
       const poll = () => runBoardPoll({ db: handle.db, sqlite: handle.sqlite, fetchImpl });
-      const polledAt = (hoursAgo: number) =>
+      const polledAtMinutes = (minutesAgo: number) =>
         handle.db
           .update(boards)
-          .set({ lastPolledAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() })
+          .set({ lastPolledAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() })
           .run();
-      polledAt(1);
+      polledAtMinutes(10);
       expect((await poll()).boardsPolled).toBe(1);
 
-      polledAt(3);
+      polledAtMinutes(45);
       expect((await poll()).boardsPolled).toBe(2);
     } finally {
       handle.close();
@@ -1088,7 +1088,7 @@ describe("board catalog polling", () => {
         sqlite: handle.sqlite,
         fetchImpl: createMockFetch({
           [STRIPE_LISTING_URL]: { jobs: [stripeJob(101)] },
-          "https://boards-api.greenhouse.io/v1/boards/linear/jobs?content=true": {
+          "https://boards-api.greenhouse.io/v1/boards/linear/jobs": {
             jobs: [
               { ...stripeJob(202), absolute_url: "https://boards.greenhouse.io/linear/jobs/202" },
             ],

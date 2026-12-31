@@ -1,21 +1,27 @@
 import { type SourceId, SourceIdSchema } from "@nightswatch/shared";
-import { isPollDue } from "../ats/index.js";
-import { listActiveBoardPollTimes } from "../boards/repo.js";
+import { type DomainRateLimiter, defaultRateLimiter } from "../ats/rate-limit.js";
+import { listActiveBoardPollMeta } from "../boards/repo.js";
+import { isBoardDue } from "../boards/rings.js";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getRuntimeState } from "../db/queries.js";
 import type { EventBus } from "../events/bus.js";
 import { getAppSettings } from "../settings/index.js";
 import { type PollRunResult, runBoardPoll, runCatalogMaintenance } from "./orchestrator.js";
+import { acquirePollerLock, releasePollerLock } from "./poller-lock.js";
 
-const DEFAULT_CHECK_INTERVAL_MS = 30_000;
+const DEFAULT_CHECK_INTERVAL_MS = 5_000;
 
 export interface PollSchedulerDependencies {
   db: AppDatabase;
   sqlite: SqliteDatabase;
   eventBus?: EventBus;
   fetchImpl?: typeof fetch;
+  /** Optional data directory for single-poller advisory PID lockfile enforcement. */
+  dataDir?: string;
+  /** Optional AIMD rate limiter + circuit breaker override for tests. */
+  rateLimiter?: DomainRateLimiter;
   onPollComplete?: (result: PollRunResult) => void;
-  /** How often the scheduler checks for due sources. Defaults to 30_000 ms. */
+  /** How often the scheduler checks for due sources. Defaults to 5_000 ms. */
   checkIntervalMs?: number;
   /** Optional clock override for tests. */
   now?: () => Date;
@@ -41,6 +47,8 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
   const checkIntervalMs = deps.checkIntervalMs ?? DEFAULT_CHECK_INTERVAL_MS;
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? defaultLog;
+  const rateLimiter =
+    deps.rateLimiter ?? (deps.fetchImpl === undefined ? defaultRateLimiter : undefined);
 
   const runningSources = new Set<SourceId>();
   const activePromises = new Set<Promise<unknown>>();
@@ -48,6 +56,7 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
   let abortController = new AbortController();
   let started = false;
   let stopping = false;
+  let holdsLock = false;
 
   const maybeRunMaintenance = (): { closedCount: number; deletedCount: number } => {
     if (runningSources.size > 0 || stopping || abortController.signal.aborted) {
@@ -66,17 +75,21 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
       return;
     }
 
-    const minIntervalMs = getAppSettings(deps.db).pollingIntervalMinutes * 60_000;
+    const baseIntervalMinutes = getAppSettings(deps.db).pollingIntervalMinutes;
     const currentNow = now();
-    const activeBoards = listActiveBoardPollTimes(deps.db, currentNow);
+    const activeBoards = listActiveBoardPollMeta(deps.db, currentNow);
     const signal = abortController.signal;
 
     for (const source of SourceIdSchema.options) {
       if (runningSources.has(source)) {
         continue;
       }
+      if (rateLimiter && !rateLimiter.canAdmitSource(source)) {
+        continue;
+      }
       const hasDueBoard = activeBoards.some(
-        (board) => board.source === source && isPollDue(board, currentNow, minIntervalMs),
+        (board) =>
+          board.source === source && isBoardDue(board, currentNow, { baseIntervalMinutes }),
       );
       if (!hasDueBoard) {
         continue;
@@ -89,7 +102,9 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
         eventBus: deps.eventBus,
         fetchImpl: deps.fetchImpl,
         sources: [source],
-        minIntervalMs,
+        adaptive: true,
+        baseIntervalMinutes,
+        rateLimiter,
         signal,
         skipMaintenance: true,
       })
@@ -126,6 +141,18 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
     if (started) {
       return;
     }
+    if (deps.dataDir) {
+      const lock = acquirePollerLock(deps.dataDir);
+      if (!lock.acquired) {
+        log("error", {
+          event: "poll.lock_held",
+          lockPath: lock.lockPath,
+          ownerPid: lock.ownerPid,
+        });
+        return;
+      }
+      holdsLock = true;
+    }
     stopping = false;
     if (abortController.signal.aborted) {
       abortController = new AbortController();
@@ -149,8 +176,8 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
     }
 
     const currentNow = now();
-    const dueBoards = listActiveBoardPollTimes(deps.db, currentNow).filter((board) =>
-      isPollDue(board, currentNow, 0),
+    const dueBoards = listActiveBoardPollMeta(deps.db, currentNow).filter((board) =>
+      isBoardDue(board, currentNow, { force: true }),
     );
     const dueSources = [...new Set(dueBoards.map((board) => board.source))];
     const availableDueSources = dueSources.filter((source) => !runningSources.has(source));
@@ -172,6 +199,7 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
         fetchImpl: overrideFetchImpl ?? deps.fetchImpl,
         sources: [],
         minIntervalMs: 0,
+        rateLimiter,
         signal: started ? abortController.signal : undefined,
         skipMaintenance: runningSources.size > 0,
       });
@@ -192,6 +220,7 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
         fetchImpl: overrideFetchImpl ?? deps.fetchImpl,
         sources: [source],
         minIntervalMs: 0,
+        rateLimiter,
         signal,
         skipMaintenance: true,
       }).finally(() => {
@@ -237,6 +266,10 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
     }
     abortController.abort();
     await Promise.allSettled([...activePromises]);
+    if (holdsLock && deps.dataDir) {
+      releasePollerLock(deps.dataDir);
+      holdsLock = false;
+    }
   };
 
   return {

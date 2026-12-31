@@ -38,10 +38,54 @@ export function mapTenants<T>(map: (adapter: TenantAdapter) => T) {
   ) as Record<keyof typeof TENANTS, T>;
 }
 
+export function scopeTenantId(boardToken: string, id: string): string {
+  return `${boardToken.toLowerCase()}:${id}`;
+}
+
+export function scopeTenantContext<
+  T extends {
+    seenExternalIds: { has(id: string): boolean };
+    shouldHydrate?: (stub: import("../client.js").ListingFilterStub) => boolean;
+  },
+>(boardToken: string, context: T): T {
+  const qualify = (id: string) => scopeTenantId(boardToken, id);
+  const { shouldHydrate } = context;
+  return {
+    ...context,
+    seenExternalIds: { has: (id: string) => context.seenExternalIds.has(qualify(id)) },
+    shouldHydrate: shouldHydrate
+      ? (stub) =>
+          shouldHydrate(
+            stub.externalId !== undefined
+              ? { ...stub, externalId: qualify(stub.externalId) }
+              : stub,
+          )
+      : undefined,
+  };
+}
+
+export function scopeTenantOutcome(
+  boardToken: string,
+  outcome: import("../client.js").BoardPollOutcome,
+): import("../client.js").BoardPollOutcome {
+  const qualify = (id: string) => scopeTenantId(boardToken, id);
+  return {
+    ...outcome,
+    postings: outcome.postings.map((posting) => ({
+      ...posting,
+      externalId: qualify(posting.externalId),
+    })),
+    seenExternalIds: outcome.seenExternalIds.map(qualify),
+    seenPublishedAt: new Map(
+      [...outcome.seenPublishedAt].map(([id, publishedAt]) => [qualify(id), publishedAt]),
+    ),
+    unreadableExternalIds: outcome.unreadableExternalIds.map(qualify),
+  };
+}
+
 export function tenantSource(adapter: TenantAdapter): SourceAdapter {
-  const key = (token: string, id: string) => `${token.toLowerCase()}:${id}`;
   function scoped(token: string, posting: NormalizedAtsPosting) {
-    return { ...posting, externalId: key(token, posting.externalId) };
+    return { ...posting, externalId: scopeTenantId(token, posting.externalId) };
   }
   return {
     ...adapter,
@@ -49,20 +93,8 @@ export function tenantSource(adapter: TenantAdapter): SourceAdapter {
       return scoped(params.boardToken, await adapter.fetchPosting(params, options));
     },
     async pollBoard(board, context) {
-      const qualify = (id: string) => key(board.boardToken, id);
-      const outcome = await adapter.pollBoard(board, {
-        ...context,
-        seenExternalIds: { has: (id) => context.seenExternalIds.has(qualify(id)) },
-      });
-      return {
-        postings: outcome.postings.map((posting) => scoped(board.boardToken, posting)),
-        seenExternalIds: outcome.seenExternalIds.map(qualify),
-        seenPublishedAt: new Map(
-          [...outcome.seenPublishedAt].map(([id, publishedAt]) => [qualify(id), publishedAt]),
-        ),
-        unreadableExternalIds: outcome.unreadableExternalIds.map(qualify),
-        completedCleanly: outcome.completedCleanly,
-      };
+      const outcome = await adapter.pollBoard(board, scopeTenantContext(board.boardToken, context));
+      return scopeTenantOutcome(board.boardToken, outcome);
     },
   };
 }

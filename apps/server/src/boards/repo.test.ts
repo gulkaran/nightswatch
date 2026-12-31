@@ -85,6 +85,11 @@ describe("recordBoardPoll", () => {
         lastFailureKind: "transient",
         goneFailures: 0,
         goneSince: null,
+        etag: null,
+        lastModified: null,
+        lastReconciledAt: null,
+        pollRing: 1,
+        pinned: false,
       });
 
       const updates = executedSql.filter((statement) => /^\s*update\b/i.test(statement));

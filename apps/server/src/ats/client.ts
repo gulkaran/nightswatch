@@ -1,12 +1,46 @@
-import { setTimeout as delay } from "node:timers/promises";
 import type { BoardTarget, NormalizedAtsPosting, SourceId } from "@nightswatch/shared";
 import type { z } from "zod";
+import type { DomainRateLimiter } from "./rate-limit.js";
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 export type NormalizedRemotePolicy = "Remote" | "Hybrid" | "Onsite" | "Unknown";
+
+export type PollMode = "delta" | "reconcile";
+
+export interface ConditionalCacheHeaders {
+  readonly etag?: string | null;
+  readonly lastModified?: string | null;
+}
+
+export interface ListingFilterStub {
+  readonly externalId?: string;
+  readonly title: string;
+  readonly location: string;
+  readonly remotePolicy: string;
+  readonly salaryRange: string | null;
+}
 
 export interface AtsFetchOptions {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  rateLimiter?: DomainRateLimiter;
+  rateLimitDomain?: string;
 }
 
 /** Keep each listing or detail request within its own deadline and the board's deadline. */
@@ -17,6 +51,8 @@ export function withRequestTimeout(
   const timeout = AbortSignal.timeout(ms);
   return {
     fetchImpl: options?.fetchImpl,
+    rateLimiter: options?.rateLimiter,
+    rateLimitDomain: options?.rateLimitDomain,
     signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
   };
 }
@@ -32,6 +68,15 @@ export interface FetchPostingParams {
 export interface PollBoardContext extends AtsFetchOptions {
   /** Stored external IDs with a readable body. Adapters skip detail requests for these. */
   readonly seenExternalIds: Pick<ReadonlySet<string>, "has">;
+  /** `delta` polls fetch only newest pages/304s without proving full-catalog closure coverage. */
+  readonly mode?: PollMode;
+  /** Stored HTTP validators for `If-None-Match` / `If-Modified-Since`. */
+  readonly conditional?: ConditionalCacheHeaders;
+  /**
+   * Optional Stage-A metadata filter predicate. When it returns `false` for a listed job,
+   * hydrating adapters skip the per-job detail HTTP fetch and emit a lightweight skipped row.
+   */
+  readonly shouldHydrate?: (stub: ListingFilterStub) => boolean;
 }
 
 export interface BoardPollOutcome {
@@ -45,11 +90,21 @@ export interface BoardPollOutcome {
   readonly unreadableExternalIds: string[];
   /** False when the listing aborted part way, so absence from it proves nothing. */
   readonly completedCleanly: boolean;
+  /** True when the endpoint answered HTTP 304 Not Modified. */
+  readonly notModified?: boolean;
+  /** Updated HTTP validators returned by the listing response. */
+  readonly etag?: string | null;
+  readonly lastModified?: string | null;
+  /**
+   * Explicit coverage proof override. Partial newest-first delta polls set `false` so unwalked
+   * pages never trigger `missing_since` closures.
+   */
+  readonly provesCoverage?: boolean;
 }
 
 /**
- * Company career sites serve catalogs of thousands of postings, and Amazon or Google cost
- * over 100 MB per full listing, so they are polled far less often than ATS boards.
+ * Full-catalog reconciliation interval for paginated sources (companies, Workday, Oracle,
+ * SmartRecruiters, Workable). Delta discovery runs far more frequently via adaptive rings.
  */
 export const COMPANY_POLL_INTERVAL_MS = 2 * 60 * 60_000;
 
@@ -59,8 +114,10 @@ export interface SourceAdapter {
   readonly maxConcurrentBoards: number;
   /** How long one board's poll may run before it is aborted and counted as failed. */
   readonly boardTimeoutMs: number;
-  /** Least time between two polls of one board. Zero polls the board on every cycle. */
+  /** Least time between two polls of one board. Zero lets the scheduler's adaptive ring decide. */
   readonly pollIntervalMs: number;
+  /** True when `mode: "delta"` only inspects newest pages and needs periodic full reconciliation. */
+  readonly supportsDeltaPoll?: boolean;
   pollBoard(board: BoardTarget, context: PollBoardContext): Promise<BoardPollOutcome>;
   fetchPosting(
     params: FetchPostingParams,
@@ -282,6 +339,7 @@ export function isEnterpriseThrottle(source: SourceId, status: number | null) {
     (status === 403 || status === 429) &&
     (source === "workday" ||
       source === "oracle" ||
+      source === "uber" ||
       source === "tesla" ||
       source === "bloomberg" ||
       source === "ea" ||
@@ -289,16 +347,45 @@ export function isEnterpriseThrottle(source: SourceId, status: number | null) {
   );
 }
 
-export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
+export type ConditionalAtsResponse =
+  | {
+      readonly notModified: true;
+      readonly etag: string | null;
+      readonly lastModified: string | null;
+    }
+  | {
+      readonly notModified: false;
+      readonly response: Response;
+      readonly etag: string | null;
+      readonly lastModified: string | null;
+    };
+
+export async function fetchAtsConditional(
+  params: AtsRequest & { conditional?: ConditionalCacheHeaders },
+): Promise<ConditionalAtsResponse> {
+  const condHeaders: Record<string, string> = {};
+  if (params.conditional?.etag) {
+    condHeaders["If-None-Match"] = params.conditional.etag;
+  }
+  if (params.conditional?.lastModified) {
+    condHeaders["If-Modified-Since"] = params.conditional.lastModified;
+  }
   const fetchImpl = params.options?.fetchImpl ?? fetch;
   const signal = params.options?.signal;
+  const rateLimiter = params.options?.rateLimiter;
+  const domain = params.options?.rateLimitDomain ?? params.source;
+
   for (let attempt = 0; ; attempt++) {
+    if (rateLimiter) {
+      await rateLimiter.acquire(domain, signal);
+    }
     let response: Response;
     try {
       response = await fetchImpl(params.url, {
         method: params.body === undefined ? "GET" : "POST",
         headers: {
           ...(params.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...condHeaders,
           ...params.headers,
         },
         body: params.body === undefined ? undefined : JSON.stringify(params.body),
@@ -309,11 +396,30 @@ export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
       throw new AtsRequestError(params.source, params.url, null, detail);
     }
 
-    if (response.ok) {
-      return response;
+    if (response.status === 304) {
+      await response.body?.cancel();
+      rateLimiter?.recordSuccess(domain, params.source);
+      return {
+        notModified: true,
+        etag: response.headers.get("etag") ?? params.conditional?.etag ?? null,
+        lastModified:
+          response.headers.get("last-modified") ?? params.conditional?.lastModified ?? null,
+      };
     }
+
+    if (response.ok) {
+      rateLimiter?.recordSuccess(domain, params.source);
+      return {
+        notModified: false,
+        response,
+        etag: response.headers.get("etag"),
+        lastModified: response.headers.get("last-modified"),
+      };
+    }
+
     await response.body?.cancel();
     const status = response.status;
+    rateLimiter?.recordReachable(params.source);
     if ((status === 404 || status === 410) && params.notFoundContext) {
       throw new AtsJobNotFoundError(
         params.source,
@@ -322,11 +428,17 @@ export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
       );
     }
     const retryAfter = parseRetryAfterMs(response.headers.get("retry-after"));
-    const wait = retryAfter ?? 1000 * 2 ** attempt;
+    if (
+      status === 429 ||
+      (status === 403 && response.headers.get("cf-mitigated") === "challenge")
+    ) {
+      rateLimiter?.recordThrottle(domain, retryAfter);
+    }
+    const wait = retryAfter !== null && retryAfter > 0 ? retryAfter : 1000 * 2 ** attempt;
     // Tesla's 403 switches the adapter to the daily public feed immediately.
     const retry = !(params.source === "tesla" && status === 403);
     if (retry && isEnterpriseThrottle(params.source, status) && attempt < 2 && wait <= 30_000) {
-      await delay(wait, undefined, { signal });
+      await sleep(wait, signal);
       continue;
     }
     throw new AtsRequestError(
@@ -339,6 +451,14 @@ export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
   }
 }
 
+export async function fetchAtsResponse(params: AtsRequest): Promise<Response> {
+  const result = await fetchAtsConditional(params);
+  if (result.notModified) {
+    throw new AtsRequestError(params.source, params.url, 304, "Unexpected 304 Not Modified");
+  }
+  return result.response;
+}
+
 export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(
   params: AtsRequest & { schema: TSchema },
 ): Promise<z.infer<TSchema>> {
@@ -346,22 +466,67 @@ export async function fetchAtsJson<TSchema extends z.ZodTypeAny>(
     ...params,
     headers: { Accept: "application/json", ...params.headers },
   });
+  return parseAtsJsonResponse(params.source, params.url, response, params.schema);
+}
+
+export async function fetchAtsConditionalJson<TSchema extends z.ZodTypeAny>(
+  params: AtsRequest & { schema: TSchema; conditional?: ConditionalCacheHeaders },
+): Promise<
+  | {
+      readonly notModified: true;
+      readonly etag: string | null;
+      readonly lastModified: string | null;
+    }
+  | {
+      readonly notModified: false;
+      readonly data: z.infer<TSchema>;
+      readonly etag: string | null;
+      readonly lastModified: string | null;
+    }
+> {
+  const result = await fetchAtsConditional({
+    ...params,
+    headers: { Accept: "application/json", ...params.headers },
+  });
+  if (result.notModified) {
+    return result;
+  }
+  const data = await parseAtsJsonResponse(
+    params.source,
+    params.url,
+    result.response,
+    params.schema,
+  );
+  return {
+    notModified: false,
+    data,
+    etag: result.etag,
+    lastModified: result.lastModified,
+  };
+}
+
+async function parseAtsJsonResponse<TSchema extends z.ZodTypeAny>(
+  source: SourceId,
+  url: string,
+  response: Response,
+  schema: TSchema,
+): Promise<z.infer<TSchema>> {
   let rawJson: unknown;
   try {
     rawJson = await response.json();
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Invalid JSON response";
-    throw new AtsRequestError(params.source, params.url, response.status, detail);
+    throw new AtsRequestError(source, url, response.status, detail);
   }
 
-  const parsed = params.schema.safeParse(rawJson);
+  const parsed = schema.safeParse(rawJson);
   if (!parsed.success) {
     const firstIssue = parsed.error.issues[0];
     const pathLabel = firstIssue && firstIssue.path.length > 0 ? firstIssue.path.join(".") : "root";
     const issueMessage = firstIssue ? `${pathLabel}: ${firstIssue.message}` : "invalid payload";
     throw new AtsRequestError(
-      params.source,
-      params.url,
+      source,
+      url,
       response.status,
       `Schema validation failed (${issueMessage})`,
     );

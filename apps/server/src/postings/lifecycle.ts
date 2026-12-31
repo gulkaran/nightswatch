@@ -46,6 +46,9 @@ export type BoardSafetyNetReason = Extract<
  * listing is left to the `feed_empty` safety net, since one empty answer proves little.
  */
 export function pollProvesCoverage(outcome: BoardPollOutcome): boolean {
+  if (outcome.notModified || outcome.provesCoverage === false) {
+    return false;
+  }
   const unreadable = outcome.unreadableExternalIds.length;
   const listed = outcome.postings.length + outcome.seenExternalIds.length + unreadable;
   return outcome.completedCleanly && listed > 0 && unreadable <= listed * MAX_UNREADABLE_SHARE;

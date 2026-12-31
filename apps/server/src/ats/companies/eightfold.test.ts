@@ -64,7 +64,7 @@ describe("Eightfold job URLs", () => {
 });
 
 describe("Microsoft PCSX", () => {
-  it("checks both countries separately, shares one session, and fetches each new job once", async () => {
+  it("bootstraps a session cookie on /careers, checks both countries, and fetches each new job once", async () => {
     const requests: string[] = [];
     const cookies: (string | null)[] = [];
     const result = await microsoftAdapter.pollBoard(microsoft, {
@@ -72,33 +72,38 @@ describe("Microsoft PCSX", () => {
       fetchImpl: async (input, init) => {
         const url = new URL(String(input));
         cookies.push(new Headers(init?.headers).get("cookie"));
+        if (url.pathname === "/careers") {
+          requests.push("careers");
+          return new Response("<html></html>", {
+            status: 200,
+            headers: { "Set-Cookie": "session=one; Secure; HttpOnly; Path=/" },
+          });
+        }
         if (url.pathname === "/api/pcsx/search") {
           const country = url.searchParams.get("location");
           const offset = url.searchParams.get("start");
           requests.push(`${country}:${offset}`);
           const ids = country === "Canada" ? [msId] : offset === "0" ? [7, msId] : [8];
-          return Response.json(
-            {
-              status: 200,
-              data: {
-                count: country === "Canada" ? 1 : 3,
-                positions: ids.map((id) => ({ id, postedTs: 1797632832 })),
-              },
+          return Response.json({
+            status: 200,
+            data: {
+              count: country === "Canada" ? 1 : 3,
+              positions: ids.map((id) => ({ id, postedTs: 1797632832 })),
             },
-            { headers: { "Set-Cookie": "session=one; Secure; HttpOnly; Path=/" } },
-          );
+          });
         }
         requests.push(url.href);
         return Response.json({ status: 200, data: msDetail });
       },
     });
     expect(requests).toEqual([
+      "careers",
       "United States:0",
       "United States:2",
       "Canada:0",
       `${msOrigin}/api/pcsx/position_details?position_id=${msId}&domain=microsoft.com`,
     ]);
-    expect(cookies).toEqual([null, "session=one", "session=one", "session=one"]);
+    expect(cookies).toEqual([null, "session=one", "session=one", "session=one", "session=one"]);
     expect(result.completedCleanly).toBe(true);
     expect(result.seenExternalIds).toEqual(["7", "8"]);
     expect(result.seenPublishedAt.get("7")).toBe("2026-12-18T22:27:12.000Z");
@@ -113,6 +118,54 @@ describe("Microsoft PCSX", () => {
         url: `${msOrigin}/careers/job/${msId}`,
       },
     ]);
+  });
+
+  it("stops after page 1 in delta mode and skips Stage-A rejected Microsoft details", async () => {
+    const requests: string[] = [];
+    const result = await microsoftAdapter.pollBoard(microsoft, {
+      mode: "delta",
+      seenExternalIds: new Set(["7"]),
+      shouldHydrate: (stub) => stub.title.includes("Engineer"),
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/careers") {
+          return new Response("", {
+            status: 200,
+            headers: { "Set-Cookie": "session=two; Path=/" },
+          });
+        }
+        requests.push(`${url.searchParams.get("location")}:${url.searchParams.get("start")}`);
+        return Response.json({
+          status: 200,
+          data: {
+            count: 500,
+            positions:
+              url.searchParams.get("location") === "Canada"
+                ? [{ id: 7, name: "Software Engineer", locations: ["Canada, Ontario, Toronto"] }]
+                : [
+                    { id: 7, name: "Software Engineer", locations: ["United States, WA, Redmond"] },
+                    {
+                      id: 99,
+                      name: "Partner Success Manager",
+                      locations: ["United States, Multiple Locations, Multiple Locations"],
+                    },
+                  ],
+          },
+        });
+      },
+    });
+    // US page 1 had 1 unseen (99) so fetched page 2; Canada page 1 had 0 unseen so stopped on page 1.
+    // Position 99 was rejected by Stage-A metadata and never triggered position_details.
+    expect(result.provesCoverage).toBe(false);
+    expect(result.postings).toMatchObject([
+      {
+        externalId: "99",
+        title: "Partner Success Manager",
+        location: "United States",
+        description: "",
+      },
+    ]);
+    expect(requests.some((r) => r.includes("position_details"))).toBe(false);
   });
 
   it("uses the remote schedule and keeps Canadian salary in CAD", async () => {

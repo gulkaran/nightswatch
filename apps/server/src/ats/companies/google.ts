@@ -10,16 +10,15 @@ import {
   AtsJobNotFoundError,
   AtsRequestError,
   type BoardPollOutcome,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type PollBoardContext,
   type SourceAdapter,
+  fetchAtsResponse,
   formatCurrencyRange,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
   outcomeFromListing,
-  parseRetryAfterMs,
 } from "../client.js";
 import { htmlToPlainText } from "../html.js";
 
@@ -31,6 +30,7 @@ const GOOGLE_LOCATIONS = ["United States", "Canada"];
  * poll walks two orders and keeps their union.
  */
 const GOOGLE_SORTS = ["relevance", "date"];
+const MAX_DELTA_PAGES = 5;
 
 /** A `[null, "<html>"]` pair. */
 const GoogleHtmlSchema = z
@@ -89,30 +89,8 @@ type GoogleJob = z.infer<typeof GoogleJobSchema>;
 const GOOGLE_PAY_PATTERN = /\$([\d,]+)\s*-\s*\$([\d,]+)\s*\(([A-Z]{3})\)/;
 
 async function fetchGoogleHtml(url: string, options: AtsFetchOptions | undefined): Promise<string> {
-  const fetchImpl = options?.fetchImpl ?? fetch;
-  try {
-    const response = await fetchImpl(url, { signal: options?.signal });
-    if (!response.ok) {
-      throw new AtsRequestError(
-        "google",
-        url,
-        response.status,
-        response.statusText || "Unexpected non-OK response",
-        parseRetryAfterMs(response.headers.get("retry-after")),
-      );
-    }
-    return await response.text();
-  } catch (error) {
-    if (error instanceof AtsRequestError) {
-      throw error;
-    }
-    throw new AtsRequestError(
-      "google",
-      url,
-      null,
-      error instanceof Error ? error.message : String(error),
-    );
-  }
+  const response = await fetchAtsResponse({ source: "google", url, options });
+  return await response.text();
 }
 
 /**
@@ -206,6 +184,34 @@ export async function pollGoogleBoard(
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
   const listed = new Map<string, NormalizedAtsPosting>();
+  if (context.mode === "delta") {
+    for (let page = 1; page <= MAX_DELTA_PAGES; page += 1) {
+      const url = resultsPageUrl("date", page);
+      const [jobs, , total, pageSize] = parseCallbackData(
+        await fetchGoogleHtml(url, context),
+        "ds:1",
+        GoogleResultsSchema,
+        url,
+      );
+      let pageUnseen = 0;
+      for (const job of jobs ?? []) {
+        if (!context.seenExternalIds.has(job.id)) {
+          pageUnseen += 1;
+        }
+        if (!listed.has(job.id)) {
+          listed.set(job.id, normalizeGoogleJob(job, board));
+        }
+      }
+      if (!jobs || jobs.length === 0 || pageUnseen === 0 || page * pageSize >= total) {
+        break;
+      }
+    }
+    return {
+      ...outcomeFromListing([...listed.values()], context.seenExternalIds),
+      provesCoverage: false,
+    };
+  }
+
   for (const sort of GOOGLE_SORTS) {
     for (let page = 1; ; page += 1) {
       const url = resultsPageUrl(sort, page);
@@ -253,7 +259,8 @@ export const googleAdapter: SourceAdapter = {
   source: "google",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   pollBoard: pollGoogleBoard,
   fetchPosting: fetchGooglePosting,
 };

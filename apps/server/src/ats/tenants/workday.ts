@@ -60,7 +60,9 @@ const RawListing = z.object({
     .string()
     .nullish()
     .transform((value) => (value ? jobPath(value) : null)),
+  title: z.string().nullish(),
   locationsText: z.string().nullish(),
+  postedOn: z.string().nullish(),
 });
 const Page = z.object({
   total: z.number().int().nonnegative(),
@@ -89,9 +91,15 @@ const Detail = z.object({
   }),
 });
 type Applied = Record<string, string[]>;
-type Listing = { externalPath: string; locationsText?: string | null };
+type Listing = {
+  externalPath: string;
+  title?: string | null;
+  locationsText?: string | null;
+  postedOn?: string | null;
+};
 
 const MAX_DRIFT_SHARE = 0.05;
+const MAX_DELTA_PAGES = 5;
 
 function hasSubstantialCoverage(found: number, reportedTotal: number): boolean {
   if (found >= reportedTotal) return true;
@@ -156,7 +164,9 @@ async function listSlice(
       if (job.externalPath !== null) {
         paths.set(job.externalPath, {
           externalPath: job.externalPath,
+          title: job.title,
           locationsText: job.locationsText,
+          postedOn: job.postedOn,
         });
       }
     }
@@ -187,7 +197,9 @@ async function listSlice(
         }
         paths.set(job.externalPath, {
           externalPath: job.externalPath,
+          title: job.title,
           locationsText: job.locationsText,
+          postedOn: job.postedOn,
         });
       }
       skippedStubs += pageStubs;
@@ -242,11 +254,68 @@ async function fetchPosting(
   };
 }
 
+async function listDelta(
+  base: string,
+  options: AtsFetchOptions,
+  seenExternalIds: Pick<ReadonlySet<string>, "has">,
+): Promise<{ paths: Map<string, Listing>; provesCoverage: boolean }> {
+  const first = await listPage(base, options, {}, 0);
+  const paths = new Map<string, Listing>();
+  let page = first;
+  let offset = 0;
+  let skippedStubs = 0;
+  let pagesFetched = 0;
+  let stoppedEarly = false;
+
+  while (true) {
+    pagesFetched += 1;
+    if (!page.jobPostings.length) {
+      break;
+    }
+    let pageUnseen = 0;
+    let added = 0;
+    for (const job of page.jobPostings) {
+      if (job.externalPath === null) {
+        skippedStubs += 1;
+        continue;
+      }
+      if (!seenExternalIds.has(job.externalPath)) {
+        pageUnseen += 1;
+      }
+      if (!paths.has(job.externalPath)) {
+        added += 1;
+      }
+      paths.set(job.externalPath, {
+        externalPath: job.externalPath,
+        title: job.title,
+        locationsText: job.locationsText,
+        postedOn: job.postedOn,
+      });
+    }
+    offset += page.jobPostings.length;
+    if (offset >= first.total || offset >= CAP || added === 0) {
+      break;
+    }
+    if (pageUnseen === 0 || pagesFetched >= MAX_DELTA_PAGES) {
+      stoppedEarly = true;
+      break;
+    }
+    page = await listPage(base, options, {}, offset);
+  }
+
+  const provesCoverage =
+    !stoppedEarly &&
+    first.total < CAP &&
+    (first.total === 0 || hasSubstantialCoverage(paths.size + skippedStubs, first.total));
+  return { paths, provesCoverage };
+}
+
 export const workdayAdapter: TenantAdapter = {
   source: "workday",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: 60 * 60_000,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   crawlPatterns: [{ kind: "subdomain", domain: "myworkdayjobs.com" }],
   parseUrl(url) {
     if (!HOST.test(url.host)) return null;
@@ -284,19 +353,44 @@ export const workdayAdapter: TenantAdapter = {
     };
   },
   async pollBoard(board, context) {
-    const { base } = boardApi(board.boardToken);
+    const { tenant, base } = boardApi(board.boardToken);
     const controller = new AbortController();
     const signal = context.signal
       ? AbortSignal.any([context.signal, controller.signal])
       : controller.signal;
-    const paths = await listSlice(base, { ...context, signal }, {}).finally(() =>
-      controller.abort(),
-    );
+    const isDelta = context.mode === "delta";
+    const { paths, provesCoverage } = await (isDelta
+      ? listDelta(base, { ...context, signal }, context.seenExternalIds)
+      : listSlice(base, { ...context, signal }, {}).then((listed) => ({
+          paths: listed,
+          provesCoverage: true,
+        }))
+    ).finally(() => controller.abort());
     return hydrateListing({
       listed: Array.from(paths, ([externalId, job]) => ({ externalId, job })),
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 3,
+      provesCoverage,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: ({ externalId, job }) => {
+        const title = job.title?.trim();
+        if (!title) return null;
+        const location = job.locationsText?.trim() ?? "";
+        return {
+          source: "workday" as const,
+          externalId,
+          title,
+          description: "",
+          url: `https://${board.boardToken}${externalId}`,
+          company: board.company || humanizeBoardToken(tenant),
+          companyLogoUrl: board.companyLogoUrl ?? null,
+          location,
+          remotePolicy: normalizeRemotePolicy(location),
+          salaryRange: null,
+          publishedAt: null,
+        };
+      },
       fetchDetail: ({ externalId, job }) => fetchPosting({ ...board, externalId }, context, job),
     });
   },

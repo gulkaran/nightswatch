@@ -11,7 +11,6 @@ import {
   AtsJobNotFoundError,
   AtsRequestError,
   type BoardPollOutcome,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type PollBoardContext,
@@ -71,10 +70,15 @@ function externalIdFromPath(pathname: string): string | null {
   return META_JOB_PATH.exec(pathname)?.[1] ?? null;
 }
 
-async function fetchMetaPage(url: string, options: AtsFetchOptions): Promise<Response> {
+async function fetchMetaPage(
+  url: string,
+  options: AtsFetchOptions,
+  headers?: Record<string, string>,
+): Promise<Response> {
   const timeout = AbortSignal.timeout(PAGE_TIMEOUT_MS);
   try {
     return await (options.fetchImpl ?? impitFetch)(url, {
+      headers,
       signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     });
   } catch (error) {
@@ -195,10 +199,35 @@ async function pollMetaBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
-  const response = await fetchMetaPage(META_SITEMAP_URL, context);
+  const condHeaders: Record<string, string> = {};
+  if (context.conditional?.etag) condHeaders["If-None-Match"] = context.conditional.etag;
+  if (context.conditional?.lastModified) {
+    condHeaders["If-Modified-Since"] = context.conditional.lastModified;
+  }
+  const response = await fetchMetaPage(
+    META_SITEMAP_URL,
+    context,
+    Object.keys(condHeaders).length > 0 ? condHeaders : undefined,
+  );
+  if (response.status === 304) {
+    await response.body?.cancel();
+    return {
+      postings: [],
+      seenExternalIds: [],
+      seenPublishedAt: new Map(),
+      unreadableExternalIds: [],
+      completedCleanly: true,
+      notModified: true,
+      etag: response.headers.get("etag") ?? context.conditional?.etag ?? null,
+      lastModified:
+        response.headers.get("last-modified") ?? context.conditional?.lastModified ?? null,
+    };
+  }
   if (!response.ok) {
     throw requestFailed(META_SITEMAP_URL, response);
   }
+  const etag = response.headers.get("etag");
+  const lastModified = response.headers.get("last-modified");
   let entries: ReturnType<typeof parseSitemap>;
   try {
     entries = parseSitemap(await readBody(META_SITEMAP_URL, response));
@@ -219,6 +248,8 @@ async function pollMetaBoard(
     seenExternalIds: context.seenExternalIds,
     concurrency: DETAIL_CONCURRENCY,
     signal: context.signal,
+    etag,
+    lastModified,
     fetchDetail: (ref) => fetchMetaJob(ref.externalId, context, board),
   });
 }
@@ -227,7 +258,7 @@ export const metaAdapter: SourceAdapter = {
   source: "meta",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
   pollBoard: pollMetaBoard,
   fetchPosting: (params: FetchPostingParams, options: AtsFetchOptions = {}) =>
     fetchMetaJob(params.externalId, options, params),

@@ -5,6 +5,7 @@ import {
   type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
+  type ConditionalCacheHeaders,
   type FetchPostingParams,
   fetchAtsResponse,
   humanizeBoardToken,
@@ -14,7 +15,7 @@ import {
 import { htmlToPlainText } from "../html.js";
 import { hydrateListing } from "../hydrate.js";
 import type { TenantAdapter } from "./contract.js";
-import { fetchFullListing } from "./full-listing.js";
+import { fetchFullListingConditional } from "./full-listing.js";
 
 const token = z
   .string()
@@ -58,10 +59,14 @@ const Posting = z.object({
 });
 
 // postings.json is an unpaginated feed. One numeric job may have several public posting UUIDs.
-async function list(boardToken: string, options?: AtsFetchOptions) {
+async function listConditional(
+  boardToken: string,
+  options?: AtsFetchOptions,
+  conditional?: ConditionalCacheHeaders,
+) {
   const name = token.parse(boardToken);
   const url = `https://${name}.pinpointhq.com/postings.json`;
-  const jobs = await fetchFullListing(
+  const result = await fetchFullListingConditional(
     "pinpoint",
     url,
     z
@@ -69,9 +74,13 @@ async function list(boardToken: string, options?: AtsFetchOptions) {
       .strict()
       .transform(({ data }) => data),
     options,
+    conditional,
   );
+  if (result.notModified) {
+    return result;
+  }
   const ids = new Set<string>();
-  return jobs.map((posting) => {
+  const listed = result.items.map((posting) => {
     const target = new URL(posting.url);
     const parsed = parseUrl(target);
     if (
@@ -88,6 +97,25 @@ async function list(boardToken: string, options?: AtsFetchOptions) {
       place?.name?.trim() || [place?.city, place?.province].filter(Boolean).join(", ");
     return { posting, externalId, location, url: target.origin + target.pathname };
   });
+  return {
+    notModified: false as const,
+    listed,
+    etag: result.etag,
+    lastModified: result.lastModified,
+  };
+}
+
+async function list(boardToken: string, options?: AtsFetchOptions) {
+  const result = await listConditional(boardToken, options);
+  if (result.notModified) {
+    throw new AtsRequestError(
+      "pinpoint",
+      `https://${token.parse(boardToken)}.pinpointhq.com/postings.json`,
+      304,
+      "Unexpected 304 Not Modified",
+    );
+  }
+  return result.listed;
 }
 
 // RSS supplies the employer name and job dates, but cannot enumerate individual postings.
@@ -144,7 +172,7 @@ export const pinpointAdapter: TenantAdapter = {
   source: "pinpoint",
   crawlPatterns: [{ kind: "subdomain", domain: "pinpointhq.com" }],
   parseUrl,
-  maxConcurrentBoards: 2,
+  maxConcurrentBoards: 4,
   boardTimeoutMs: 60_000,
   pollIntervalMs: 0,
   async resolveCompany(boardToken, options) {
@@ -166,14 +194,28 @@ export const pinpointAdapter: TenantAdapter = {
     };
   },
   async pollBoard(board, context) {
-    const listed = await list(board.boardToken, context);
-    const fresh = listed.some((row) => !context.seenExternalIds.has(row.externalId));
+    const result = await listConditional(board.boardToken, context, context.conditional);
+    if (result.notModified) {
+      return {
+        postings: [],
+        seenExternalIds: [],
+        seenPublishedAt: new Map(),
+        unreadableExternalIds: [],
+        completedCleanly: true,
+        notModified: true,
+        etag: result.etag,
+        lastModified: result.lastModified,
+      };
+    }
+    const fresh = result.listed.some((row) => !context.seenExternalIds.has(row.externalId));
     const info = fresh ? await metadata(board.boardToken, context) : null;
     return hydrateListing({
-      listed,
+      listed: result.listed,
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 1,
+      etag: result.etag,
+      lastModified: result.lastModified,
       fetchDetail: async (row) => normalize(row, board, info),
     });
   },

@@ -15,7 +15,12 @@ export type BoardFailure =
   | { readonly kind: "gone"; readonly error: string };
 
 export type BoardPollResult =
-  | { readonly kind: "succeeded"; readonly listedCount: number }
+  | {
+      readonly kind: "succeeded";
+      readonly listedCount: number;
+      readonly notModified?: boolean;
+      readonly partial?: boolean;
+    }
   | { readonly kind: "failed"; readonly failure: BoardFailure };
 
 /**
@@ -45,9 +50,15 @@ export function cooldownMsFor(failure: BoardFailure, consecutiveFailures: number
       return consecutiveFailures < TRANSIENT_THRESHOLD
         ? null
         : doublingMs(consecutiveFailures - TRANSIENT_THRESHOLD);
-    case "rate_limited":
-      // Back off at once. The provider's own Retry-After wins when present.
-      return Math.min(COOLDOWN_MAX_MS, failure.retryAfterMs ?? doublingMs(consecutiveFailures - 1));
+    case "rate_limited": {
+      // Back off at once. A zero/non-positive Retry-After (as Workable's WAF emits) must fall
+      // back to exponential backoff so the scheduler never spins in an immediate retry loop.
+      const effectiveDelay =
+        failure.retryAfterMs !== null && failure.retryAfterMs > 0
+          ? failure.retryAfterMs
+          : doublingMs(consecutiveFailures - 1);
+      return Math.min(COOLDOWN_MAX_MS, effectiveDelay);
+    }
     case "gone":
       // A missing board rarely comes back soon. Retry daily so a restored board self-heals.
       return COOLDOWN_MAX_MS;
@@ -62,13 +73,20 @@ export function applyPollResult(
   const nowIso = now.toISOString();
 
   if (result.kind === "succeeded") {
+    const unchanged = result.notModified === true;
+    const preserveCount =
+      unchanged || (result.partial === true && health.lastPostingCount !== null);
     return {
       consecutiveFailures: 0,
       cooldownUntil: null,
       lastPolledAt: nowIso,
       lastSuccessAt: nowIso,
-      lastYieldAt: result.listedCount > 0 ? nowIso : health.lastYieldAt,
-      lastPostingCount: result.listedCount,
+      lastYieldAt: unchanged
+        ? health.lastYieldAt
+        : result.listedCount > 0
+          ? nowIso
+          : health.lastYieldAt,
+      lastPostingCount: preserveCount ? health.lastPostingCount : result.listedCount,
       lastError: null,
       lastFailureKind: null,
       goneFailures: 0,

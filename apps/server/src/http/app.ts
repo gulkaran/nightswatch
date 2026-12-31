@@ -503,6 +503,7 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     sqlite,
     eventBus,
     fetchImpl: deps.fetchImpl,
+    dataDir: deps.startScheduler ? deps.config.dataDir : undefined,
     onPollComplete: () => prepareQueue.kick(),
     checkIntervalMs: deps.schedulerCheckIntervalMs,
   });

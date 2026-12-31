@@ -10,11 +10,11 @@ import {
   AtsJobNotFoundError,
   AtsRequestError,
   type BoardPollOutcome,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type PollBoardContext,
   type SourceAdapter,
+  fetchAtsConditionalJson,
   fetchAtsJson,
   formatCurrencyRange,
   normalizeIsoTimestamp,
@@ -31,6 +31,7 @@ const AMAZON_PAGE_SIZE = 100;
 const AMAZON_MAX_RESULTS = 10_000;
 /** Postings whose primary location is in the US or Canada. */
 const AMAZON_COUNTRY_CODES = ["USA", "CAN"];
+const MAX_DELTA_PAGES = 3;
 
 const AmazonLocationSchema = z.object({
   normalizedLocation: z.string().nullish(),
@@ -154,14 +155,100 @@ function normalizeAmazonJob(
   });
 }
 
+async function pollAmazonDelta(
+  board: BoardTarget,
+  context: PollBoardContext,
+): Promise<BoardPollOutcome> {
+  const countryFilter = AMAZON_COUNTRY_CODES.map((code) => ["normalized_country_code[]", code]);
+  const listed = new Map<string, NormalizedAtsPosting>();
+  let firstEtag: string | null = null;
+  let firstLastModified: string | null = null;
+  let pagesFetched = 0;
+  let stoppedEarly = false;
+  let hits = 0;
+
+  for (let offset = 0; ; offset += AMAZON_PAGE_SIZE) {
+    pagesFetched += 1;
+    const query = [
+      ["result_limit", String(AMAZON_PAGE_SIZE)],
+      ["offset", String(offset)],
+      ["sort", "recent"],
+      ...countryFilter,
+    ];
+    const url = `${AMAZON_SEARCH_URL}?${new URLSearchParams(query)}`;
+    let page: AmazonSearchResponse;
+    if (offset === 0) {
+      const result = await fetchAtsConditionalJson({
+        source: "amazon",
+        url,
+        schema: AmazonSearchResponseSchema,
+        options: context,
+        conditional: context.conditional,
+      });
+      if (result.notModified) {
+        return {
+          postings: [],
+          seenExternalIds: [],
+          seenPublishedAt: new Map(),
+          unreadableExternalIds: [],
+          completedCleanly: true,
+          notModified: true,
+          etag: result.etag,
+          lastModified: result.lastModified,
+        };
+      }
+      if (result.data.error) {
+        throw new AtsRequestError("amazon", url, 200, result.data.error);
+      }
+      firstEtag = result.etag;
+      firstLastModified = result.lastModified;
+      page = result.data;
+    } else {
+      page = await searchAmazon(query, context);
+    }
+
+    hits = page.hits;
+    const jobs = page.jobs ?? [];
+    let pageUnseen = 0;
+    for (const job of jobs) {
+      if (!context.seenExternalIds.has(job.id_icims)) {
+        pageUnseen += 1;
+      }
+      if (!listed.has(job.id_icims)) {
+        listed.set(job.id_icims, normalizeAmazonJob(job, board));
+      }
+    }
+    const end = Math.min(page.hits, AMAZON_MAX_RESULTS);
+    if (jobs.length === 0 || offset + AMAZON_PAGE_SIZE >= end) {
+      break;
+    }
+    if (pageUnseen === 0 || pagesFetched >= MAX_DELTA_PAGES) {
+      stoppedEarly = true;
+      break;
+    }
+  }
+
+  return {
+    ...outcomeFromListing([...listed.values()], context.seenExternalIds),
+    completedCleanly: true,
+    provesCoverage: !stoppedEarly && hits < AMAZON_MAX_RESULTS,
+    etag: firstEtag,
+    lastModified: firstLastModified,
+  };
+}
+
 /**
- * search.json serves at most 10,000 results per query and the US alone lists more, so the
- * poll partitions the North America catalog by job category, each well under the cap.
+ * search.json serves at most 10,000 results per query and the US alone lists more, so full
+ * reconciliation partitions the North America catalog by job category. Delta polls fetch only
+ * the newest unpartitioned pages (with HTTP 304 support).
  */
 export async function pollAmazonBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
+  if (context.mode === "delta") {
+    return pollAmazonDelta(board, context);
+  }
   const countryFilter = AMAZON_COUNTRY_CODES.map((code) => ["normalized_country_code[]", code]);
   const facetQuery = [["result_limit", "1"], ["facets[]", "category"], ...countryFilter];
   const categoryFacet = (await searchAmazon(facetQuery, context)).facets?.category_facet;
@@ -226,7 +313,8 @@ export const amazonAdapter: SourceAdapter = {
   source: "amazon",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   pollBoard: pollAmazonBoard,
   fetchPosting: fetchAmazonPosting,
 };

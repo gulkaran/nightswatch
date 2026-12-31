@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isNorthAmericaPosting } from "../../boards/north-america.js";
 import { AtsRequestError } from "../client.js";
 import { createFakeWeb, json } from "../harvest/test-web.js";
-import { gemAdapter } from "./gem.js";
+import { GEM_BATCH_SIZE, gemAdapter, pollGemBoardsBatch } from "./gem.js";
 import { ripplingAdapter } from "./rippling.js";
 import { smartrecruitersAdapter } from "./smartrecruiters.js";
 import { resolveWorkableShortUrl, workableAdapter } from "./workable.js";
@@ -29,58 +29,100 @@ it.each([
 );
 
 describe("Workable", () => {
-  it("groups repeated shortcodes and reads the inline description with one widget request", async () => {
-    const widget = "https://apply.workable.com/api/v1/widget/accounts/Acme?details=true";
+  const v3 = "https://apply.workable.com/api/v3/accounts/Acme/jobs";
+  const v2 = "https://apply.workable.com/api/v2/accounts/Acme/jobs/ABC";
+
+  it("paginates v3 listings, hydrates via v2 detail, and skips seen/rejected postings", async () => {
     const entry = {
       shortcode: "ABC",
       title: "Data Engineer",
-      description: "<p>Clean &amp; join</p>",
-      telecommuting: true,
-      published_on: "2026-09-05",
+      remote: true,
+      workplace: "remote",
+      published: "2026-09-05T00:00:00.000Z",
+      locations: [
+        { city: "Paris", country: "France", countryCode: "FR" },
+        { city: "Toronto", country: "Canada", countryCode: "CA" },
+      ],
     };
-    const web = createFakeWeb({
-      routes: {
-        [widget]: () =>
-          json({
-            name: "Acme Inc.",
-            jobs: [
-              { ...entry, city: "Paris", country: "France" },
-              { ...entry, locations: [{ city: "Toronto", country: "Canada", countryCode: "CA" }] },
-            ],
-          }),
-      },
-    });
-    const opts = { fetchImpl: web.fetch };
+    const detailBody = {
+      ...entry,
+      description: "<p>Clean &amp; join</p>",
+      requirements: "<p>SQL &amp; TypeScript</p>",
+    };
+    const requests: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      requests.push(url);
+      if (url === v3) {
+        expect(init?.method).toBe("POST");
+        const body = JSON.parse(String(init?.body));
+        if (!body.token) {
+          return json({ total: 2, nextPage: "page2", results: [entry] });
+        }
+        return json({
+          total: 2,
+          nextPage: null,
+          results: [{ ...entry, shortcode: "DEF", title: "Sales Associate" }],
+        });
+      }
+      if (url === v2) return json(detailBody);
+      if (url === "https://apply.workable.com/api/v2/accounts/Acme/jobs/DEF") {
+        return json({
+          ...entry,
+          shortcode: "DEF",
+          title: "Sales Associate",
+          description: "<p>Sell</p>",
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+    const opts = { fetchImpl };
     const target = { ...board, source: workableAdapter.source };
     const outcome = await workableAdapter.pollBoard(target, {
       ...opts,
       seenExternalIds: new Set(),
+      shouldHydrate: (stub) => stub.title.includes("Engineer"),
     });
-    expect(web.requests).toEqual([widget]);
-    expect(outcome.postings).toMatchObject([
-      {
-        externalId: "ABC",
-        description: "Clean & join",
-        location: "Paris, France; Toronto, Canada",
-        url: "https://apply.workable.com/Acme/j/ABC/",
-        remotePolicy: "Remote",
-        publishedAt: "2026-09-05T00:00:00.000Z",
-      },
-    ]);
-    expect(
-      (await workableAdapter.pollBoard(target, { ...opts, seenExternalIds: new Set(["ABC"]) }))
-        .seenExternalIds,
-    ).toEqual(["ABC"]);
+    // Sales Associate was rejected by Stage-A metadata and never fetched via v2.
+    expect(requests).toEqual([v3, v3, v2]);
+    expect(outcome.provesCoverage).toBe(true);
+    const hydrated = outcome.postings.find((p) => p.externalId === "ABC");
+    const skipped = outcome.postings.find((p) => p.externalId === "DEF");
+    expect(hydrated).toMatchObject({
+      externalId: "ABC",
+      description: "Clean & join\n\nSQL & TypeScript",
+      location: "Paris, France; Toronto, Canada",
+      url: "https://apply.workable.com/Acme/j/ABC/",
+      remotePolicy: "Remote",
+      publishedAt: "2026-09-05T00:00:00.000Z",
+    });
+    expect(skipped).toMatchObject({
+      externalId: "DEF",
+      title: "Sales Associate",
+      description: "",
+    });
+
+    requests.length = 0;
+    const delta = await workableAdapter.pollBoard(target, {
+      ...opts,
+      mode: "delta",
+      seenExternalIds: new Set(["ABC"]),
+    });
+    // Delta stopped after page 1 had zero unseen shortcodes and marked coverage false.
+    expect(requests).toEqual([v3]);
+    expect(delta.seenExternalIds).toEqual(["ABC"]);
+    expect(delta.provesCoverage).toBe(false);
+
     const probe = await workableAdapter.probeListing("Acme", opts);
-    expect(probe.listedCompany).toBe("Acme Inc.");
+    expect(probe.listedCompany).toBeNull();
     expect(probe.postings.map(isNorthAmericaPosting)).toEqual([false, true]);
     const params = { boardToken: "Acme", externalId: "ABC" };
     expect(
       workableAdapter.parseUrl(new URL("https://apply.workable.com/Acme/j/ABC/apply/?from=site")),
     ).toEqual(params);
     expect(await workableAdapter.fetchPosting(params, opts)).toMatchObject({
-      ...outcome.postings[0],
-      company: "Acme Inc.",
+      ...hydrated,
+      company: "Acme",
     });
   });
 
@@ -237,6 +279,32 @@ describe("Gem", () => {
     });
     expect(result.unreadableExternalIds).toEqual([gemJob.extId]);
   });
+
+  it("batches multiple Gem boards in one GraphQL POST while omitting errored aliases for fallback", async () => {
+    expect(GEM_BATCH_SIZE).toBeGreaterThanOrEqual(10);
+    const boardA = { ...target, boardToken: "Alpha" };
+    const boardB = { ...target, boardToken: "Broken" };
+    const requests: string[] = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const payload = JSON.parse(String(init?.body));
+      requests.push(payload.operationName);
+      return json({
+        data: {
+          b0: { jobPostings: [gemJob] },
+          b1: null,
+        },
+        errors: [{ path: ["b1"], message: "Board not found" }],
+      });
+    };
+    const outcomes = await pollGemBoardsBatch(
+      [boardA, boardB],
+      () => ({ fetchImpl, seenExternalIds: new Set([gemJob.extId]) }),
+      { fetchImpl },
+    );
+    expect(requests).toEqual(["BatchJobBoardList"]);
+    expect(outcomes.get(boardA)?.seenExternalIds).toEqual([gemJob.extId]);
+    expect(outcomes.has(boardB)).toBe(false);
+  });
 });
 
 describe("SmartRecruiters", () => {
@@ -384,5 +452,22 @@ describe("SmartRecruiters", () => {
         json(input === first ? { totalFound: 1, content: [{ ...job, id: "101" }] } : {}),
     });
     expect(result.unreadableExternalIds).toEqual(["101"]);
+  });
+
+  it("stops after page 1 in delta mode when all jobs on page 1 are already seen", async () => {
+    const requests: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      requests.push(String(input));
+      return json(page);
+    };
+    const seenExternalIds = new Set(page.content.map((entry) => entry.id));
+    const outcome = await smartrecruitersAdapter.pollBoard(target, {
+      fetchImpl,
+      seenExternalIds,
+      mode: "delta",
+    });
+    expect(requests).toEqual([first]);
+    expect(outcome.provesCoverage).toBe(false);
+    expect(outcome.seenExternalIds).toHaveLength(100);
   });
 });

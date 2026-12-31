@@ -395,10 +395,17 @@ describe("htmlToPlainText", () => {
 describe("ATS adapters and client registry", () => {
   it("polls and normalizes a Greenhouse board", async () => {
     const requestedUrls: string[] = [];
+    const lightStripeListing = {
+      jobs: GREENHOUSE_STRIPE_BOARD_PAYLOAD.jobs.map(({ content: _c, ...rest }) => rest),
+    };
     const fetchImpl = createMockFetch(
       {
-        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": () =>
-          jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD),
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs": () =>
+          jsonResponse(lightStripeListing),
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/6123456?content=true": () =>
+          jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD.jobs[0]),
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/6123999?content=true": () =>
+          jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD.jobs[1]),
       },
       requestedUrls,
     );
@@ -413,7 +420,9 @@ describe("ATS adapters and client registry", () => {
     const postings = await pollBoard(entry, { fetchImpl });
 
     expect(requestedUrls).toEqual([
-      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true",
+      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs",
+      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/6123456?content=true",
+      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/6123999?content=true",
     ]);
     expect(postings).toHaveLength(2);
 
@@ -598,7 +607,7 @@ describe("ATS adapters and client registry", () => {
     const requestedUrls: string[] = [];
     const fetchImpl = createMockFetch(
       {
-        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": () =>
+        "https://boards-api.greenhouse.io/v1/boards/stripe/jobs": () =>
           jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD),
       },
       requestedUrls,
@@ -617,15 +626,104 @@ describe("ATS adapters and client registry", () => {
     expect(outcome.completedCleanly).toBe(true);
   });
 
+  it("skips Greenhouse detail fetches for Stage-A metadata rejects and honors HTTP 304 on Greenhouse and Ashby", async () => {
+    const requestedUrls: string[] = [];
+    const receivedHeaders: Record<string, string | null>[] = [];
+    const lightListing = {
+      jobs: GREENHOUSE_STRIPE_BOARD_PAYLOAD.jobs.map(({ content: _c, ...rest }) => rest),
+    };
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(url);
+      const headers = new Headers(init?.headers);
+      receivedHeaders.push({
+        ifNoneMatch: headers.get("if-none-match"),
+      });
+      if (url === "https://boards-api.greenhouse.io/v1/boards/stripe/jobs") {
+        if (headers.get("if-none-match") === '"gh-v1"') {
+          return new Response(null, { status: 304, headers: { ETag: '"gh-v1"' } });
+        }
+        return new Response(JSON.stringify(lightListing), {
+          status: 200,
+          headers: { "Content-Type": "application/json", ETag: '"gh-v1"' },
+        });
+      }
+      if (url === "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/6123456?content=true") {
+        return jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD.jobs[0]);
+      }
+      if (url === "https://api.ashbyhq.com/posting-api/job-board/linear?includeCompensation=true") {
+        if (headers.get("if-none-match") === '"ashby-v1"') {
+          return new Response(null, { status: 304, headers: { ETag: '"ashby-v1"' } });
+        }
+        return new Response(JSON.stringify(ASHBY_LINEAR_BOARD_PAYLOAD), {
+          status: 200,
+          headers: { "Content-Type": "application/json", ETag: '"ashby-v1"' },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+
+    const ghBoard: BoardTarget = {
+      source: "greenhouse",
+      boardToken: "stripe",
+      company: "Stripe",
+      companyLogoUrl: null,
+    };
+    const firstGh = await SOURCE_ADAPTERS.greenhouse.pollBoard(ghBoard, {
+      fetchImpl,
+      seenExternalIds: new Set(),
+      shouldHydrate: (stub) => stub.title.includes("Engineer"),
+    });
+    expect(firstGh.etag).toBe('"gh-v1"');
+    expect(firstGh.postings).toHaveLength(2);
+    expect(firstGh.postings.find((p) => p.externalId === "6123456")?.description).toContain(
+      "payments",
+    );
+    expect(firstGh.postings.find((p) => p.externalId === "6123999")?.description).toBe("");
+    // Product Designer never triggered a detail fetch.
+    expect(requestedUrls).toEqual([
+      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs",
+      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs/6123456?content=true",
+    ]);
+
+    const secondGh = await SOURCE_ADAPTERS.greenhouse.pollBoard(ghBoard, {
+      fetchImpl,
+      seenExternalIds: new Set(["6123456", "6123999"]),
+      conditional: { etag: firstGh.etag },
+    });
+    expect(secondGh.notModified).toBe(true);
+    expect(secondGh.etag).toBe('"gh-v1"');
+
+    const ashbyBoard: BoardTarget = {
+      source: "ashby",
+      boardToken: "linear",
+      company: "Linear",
+      companyLogoUrl: null,
+    };
+    const firstAshby = await SOURCE_ADAPTERS.ashby.pollBoard(ashbyBoard, {
+      fetchImpl,
+      seenExternalIds: new Set(),
+    });
+    expect(firstAshby.etag).toBe('"ashby-v1"');
+    const secondAshby = await SOURCE_ADAPTERS.ashby.pollBoard(ashbyBoard, {
+      fetchImpl,
+      seenExternalIds: new Set(["a1b2c3d4-e5f6-7890-abcd-ef1234567890"]),
+      conditional: { etag: firstAshby.etag },
+    });
+    expect(secondAshby.notModified).toBe(true);
+    expect(receivedHeaders.some((h) => h.ifNoneMatch === '"ashby-v1"')).toBe(true);
+  });
+
   it("isolates per-board failures in pollBoards", async () => {
     const fetchImpl = createMockFetch({
-      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true": () =>
+      "https://boards-api.greenhouse.io/v1/boards/stripe/jobs": () =>
         jsonResponse(GREENHOUSE_STRIPE_BOARD_PAYLOAD),
       "https://api.ashbyhq.com/posting-api/job-board/linear?includeCompensation=true": () =>
         new Response("Upstream unavailable", { status: 503, statusText: "Service Unavailable" }),
       "https://api.lever.co/v0/postings/palantir?mode=json": () =>
         jsonResponse(LEVER_PLAID_BOARD_PAYLOAD),
-      "https://boards-api.greenhouse.io/v1/boards/broken-network/jobs?content=true": () => {
+      "https://boards-api.greenhouse.io/v1/boards/broken-network/jobs": () => {
         throw new TypeError("fetch failed: ECONNRESET");
       },
     });

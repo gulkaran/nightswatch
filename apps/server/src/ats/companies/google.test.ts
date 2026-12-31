@@ -213,4 +213,17 @@ describe("google adapter", () => {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
   });
+
+  it("polls only sort_by=date page 1 in delta mode when all jobs are seen", async () => {
+    const requested: URL[] = [];
+    const outcome = await googleAdapter.pollBoard(BOARD, {
+      mode: "delta",
+      fetchImpl: googleFetch(LISTING_ROUTES, requested),
+      seenExternalIds: new Set(["127551845663941318", "79193640647172806", "94905151780725446"]),
+    });
+    expect(
+      requested.map((url) => `${url.searchParams.get("sort_by")}@${url.searchParams.get("page")}`),
+    ).toEqual(["date@1"]);
+    expect(outcome.provesCoverage).toBe(false);
+  });
 });

@@ -5,7 +5,6 @@ import { isNorthAmericaPosting } from "../../boards/north-america.js";
 import {
   type AtsFetchOptions,
   AtsRequestError,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type SourceAdapter,
@@ -170,7 +169,7 @@ export const teslaAdapter: SourceAdapter = {
   source: "tesla",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 30 * 60_000,
   fetchPosting: (params, options) => detailReader(options)(params),
   async pollBoard(board, context) {
     let state: z.infer<typeof State>;

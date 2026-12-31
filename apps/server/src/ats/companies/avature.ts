@@ -5,9 +5,9 @@ import { isNorthAmericaPosting } from "../../boards/north-america.js";
 import {
   type AtsFetchOptions,
   AtsRequestError,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
+  type PollBoardContext,
   type SourceAdapter,
   fetchAtsResponse,
   normalizeRemotePolicy,
@@ -33,19 +33,35 @@ function jobUrl(source: Source): CompanyJobUrl {
 export const bloombergJobUrl = jobUrl("bloomberg");
 export const eaJobUrl = jobUrl("ea");
 
+const MAX_DELTA_PAGES = 3;
+
 async function readPage(
   source: Source,
   url: string,
   options?: AtsFetchOptions,
   notFoundContext?: FetchPostingParams,
 ) {
-  const response = await fetchAtsResponse({
-    source,
-    url,
-    notFoundContext,
-    options: withRequestTimeout(options, 20_000),
-  });
-  return parse(await response.text());
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await fetchAtsResponse({
+        source,
+        url,
+        notFoundContext,
+        options: withRequestTimeout(options, 20_000),
+      });
+      return parse(await response.text());
+    } catch (error) {
+      if (
+        attempt < 1 &&
+        error instanceof AtsRequestError &&
+        error.statusCode === null &&
+        options?.signal?.aborted !== true
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 function detailLink(source: Source, node: HTMLElement | null) {
@@ -63,13 +79,18 @@ function detailLink(source: Source, node: HTMLElement | null) {
 
 // Avature caps page size per portal. Follow the reported range, and account for
 // every row worldwide before using absence from a US/Canada poll to close jobs.
-async function listJobs(source: Source, options: AtsFetchOptions) {
+async function listJobs(source: Source, context: PollBoardContext) {
+  const isDelta = context.mode === "delta";
   const ids = new Set<string>();
-  const listed: { externalId: string; listingLocation: string }[] = [];
+  const listed: { externalId: string; url: string; title: string; listingLocation: string }[] = [];
   let total: number | undefined;
+  let pagesFetched = 0;
+  let stoppedEarly = false;
+
   do {
+    pagesFetched += 1;
     const url = `${PORTALS[source]}/SearchJobs/?jobOffset=${ids.size}`;
-    const page = await readPage(source, url, options);
+    const page = await readPage(source, url, context);
     const legend = page.querySelector(".list-controls__text__legend")?.text ?? "";
     const range = /(\d+)\s*-\s*(\d+)\s+of\s+(\d+)\s+results?/i.exec(legend.replaceAll(",", ""));
     const rows = page.querySelectorAll("article.article--result");
@@ -84,8 +105,10 @@ async function listJobs(source: Source, options: AtsFetchOptions) {
     ) {
       throw new AtsRequestError(source, url, 200, "Incomplete or inconsistent Avature results");
     }
+    let pageUnseenNa = 0;
     for (const row of rows) {
-      const ref = detailLink(source, row.querySelector(".article__header__text__title a"));
+      const titleNode = row.querySelector(".article__header__text__title a");
+      const ref = detailLink(source, titleNode);
       const locations = row
         .querySelectorAll(".list-item-location, .list-item-jobPostingLocation")
         .map((node) => node.text.trim())
@@ -95,14 +118,28 @@ async function listJobs(source: Source, options: AtsFetchOptions) {
       }
       ids.add(ref.externalId);
       if (isNorthAmericaPosting({ locations, countryCode: null, remote: false })) {
-        listed.push({ externalId: ref.externalId, listingLocation: locations.join("; ") });
+        if (!context.seenExternalIds.has(ref.externalId)) {
+          pageUnseenNa += 1;
+        }
+        listed.push({
+          externalId: ref.externalId,
+          url: ref.url,
+          title: decodeHtmlEntities(titleNode?.text ?? "")
+            .replace(/\s+/g, " ")
+            .trim(),
+          listingLocation: locations.join("; "),
+        });
       }
     }
+    if (isDelta && ids.size < total && (pageUnseenNa === 0 || pagesFetched >= MAX_DELTA_PAGES)) {
+      stoppedEarly = true;
+      break;
+    }
   } while (ids.size < total);
-  if (!listed.length) {
+  if (!stoppedEarly && !listed.length) {
     throw new AtsRequestError(source, PORTALS[source], 200, "No US or Canadian Avature results");
   }
-  return listed;
+  return { listed, provesCoverage: !stoppedEarly };
 }
 
 const VALUE = ".article__content__view__field__value";
@@ -192,14 +229,34 @@ function avatureAdapter(source: Source): SourceAdapter {
     source,
     maxConcurrentBoards: 1,
     boardTimeoutMs: 10 * 60_000,
-    pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+    pollIntervalMs: 0,
+    supportsDeltaPoll: true,
     fetchPosting: (params, options) => fetchJob(source, params, options),
     async pollBoard(board, context) {
+      const { listed, provesCoverage } = await listJobs(source, context);
       return hydrateListing({
-        listed: await listJobs(source, context),
+        listed,
         seenExternalIds: context.seenExternalIds,
         signal: context.signal,
         concurrency: 3,
+        provesCoverage,
+        shouldHydrate: context.shouldHydrate,
+        skippedPosting: (ref) => {
+          if (!ref.title) return null;
+          return NormalizedAtsPostingSchema.parse({
+            source,
+            externalId: ref.externalId,
+            company: board.company?.trim() || SOURCE_REGISTRY[source].label,
+            companyLogoUrl: board.companyLogoUrl ?? null,
+            title: ref.title,
+            location: ref.listingLocation,
+            remotePolicy: normalizeRemotePolicy(ref.listingLocation, ref.title),
+            salaryRange: null,
+            url: ref.url,
+            description: "",
+            publishedAt: null,
+          });
+        },
         fetchDetail: ({ externalId, listingLocation }) =>
           fetchJob(source, { ...board, externalId }, context, listingLocation),
       });

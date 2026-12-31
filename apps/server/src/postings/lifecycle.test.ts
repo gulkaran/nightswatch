@@ -18,7 +18,7 @@ const STRIPE_BOARD: BoardTarget = {
   company: "Stripe",
   companyLogoUrl: null,
 };
-const STRIPE_LISTING_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true";
+const STRIPE_LISTING_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs";
 
 function stripeJob(id: number) {
   return {

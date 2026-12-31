@@ -20,9 +20,11 @@ import {
   SubmitOutcomesResponseSchema,
   SubmitVerificationCodeResponseSchema,
 } from "@nightswatch/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
 import type { DatabaseHandle } from "../db/client.js";
+import { jobPostings } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import type { pollGmailVerificationCode } from "../gmail/service.js";
@@ -879,5 +881,36 @@ describe("Submit Runner", () => {
       outcome: "verification_code_timeout",
       detail: "The server stopped while waiting for an emailed security code",
     });
+  });
+
+  it("claims freshly discovered postings ahead of older queued submit runs", () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
+    cleanups.push(() => handle.close());
+
+    handle.db
+      .update(jobPostings)
+      .set({ discoveredAt: "2026-04-01T00:00:00.000Z" })
+      .where(eq(jobPostings.id, WORKABLE.posting))
+      .run();
+    handle.db
+      .update(jobPostings)
+      .set({ discoveredAt: "2026-04-10T12:00:00.000Z" })
+      .where(eq(jobPostings.id, GREENHOUSE.posting))
+      .run();
+
+    const oldRun = enqueueSubmit(handle.db, WORKABLE.app, "user", new Date("2026-04-10T12:00:00Z"));
+    const newRun = enqueueSubmit(
+      handle.db,
+      GREENHOUSE.app,
+      "user",
+      new Date("2026-04-10T12:01:00Z"),
+    );
+    expect(oldRun.kind).toBe("enqueued");
+    expect(newRun.kind).toBe("enqueued");
+    if (oldRun.kind !== "enqueued" || newRun.kind !== "enqueued") return;
+
+    expect(claimNextSubmitRun(handle.db)).toBe(newRun.run.id);
+    expect(claimNextSubmitRun(handle.db)).toBe(oldRun.run.id);
   });
 });

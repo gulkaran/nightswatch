@@ -4,9 +4,10 @@ import {
   type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
+  type ConditionalCacheHeaders,
   type FetchPostingParams,
+  fetchAtsConditional,
   fetchAtsJson,
-  fetchAtsResponse,
   formatCurrencyRange,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
@@ -89,28 +90,63 @@ const Detail = Role.extend({
     .nullish(),
 });
 
+const COMPANY_CACHE_LIMIT = 2_000;
+const companyCache = new WeakMap<typeof fetch, Map<string, z.infer<typeof Company>>>();
+
 async function company(boardToken: string, options?: AtsFetchOptions) {
   const token = slug.parse(boardToken);
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  let cache = companyCache.get(fetchImpl);
+  if (!cache) {
+    cache = new Map();
+    companyCache.set(fetchImpl, cache);
+  }
+  const cached = cache.get(token);
+  if (cached) return cached;
+
   const url = `${api}/careers-page-slug/${token}`;
   const client = await fetchAtsJson({ source: "dover", url, schema: Company, options });
   if (client.slug !== token)
     throw new AtsRequestError("dover", url, 200, "Mismatched company slug");
+  if (cache.size >= COMPANY_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(token, client);
   return client;
 }
 
-async function list(boardToken: string, options: AtsFetchOptions) {
+async function listConditional(
+  boardToken: string,
+  options: AtsFetchOptions,
+  conditional?: ConditionalCacheHeaders,
+) {
   const client = await company(boardToken, options);
   const jobs = new Map<string, z.infer<typeof Summary>>();
   let total: number | undefined;
+  let firstEtag: string | null = null;
+  let firstLastModified: string | null = null;
+  let multiPage = false;
+
   // Compute offsets locally. A provider-supplied next URL must never choose the request host.
   for (;;) {
+    const isFirstPage = jobs.size === 0;
     const url = `${api}/careers-page/${client.id}/jobs?limit=100&offset=${jobs.size}`;
-    const response = await fetchAtsResponse({
+    const result = await fetchAtsConditional({
       source: "dover",
       url,
       options,
+      conditional: isFirstPage ? conditional : undefined,
       headers: { Accept: "application/json" },
     });
+    if (result.notModified) {
+      return result;
+    }
+    const { response } = result;
+    if (isFirstPage) {
+      firstEtag = result.etag;
+      firstLastModified = result.lastModified;
+    }
     if (response.status !== 200 || response.headers.has("content-range")) {
       await response.body?.cancel();
       throw new AtsRequestError("dover", url, response.status, "Partial job listing");
@@ -129,8 +165,24 @@ async function list(boardToken: string, options: AtsFetchOptions) {
     )
       throw new AtsRequestError("dover", url, 200, "Incomplete or inconsistent job listing");
     if (!page.next) break;
+    multiPage = true;
   }
-  return { client, jobs: [...jobs.values()].filter((job) => job.is_published && !job.is_sample) };
+  return {
+    notModified: false as const,
+    client,
+    jobs: [...jobs.values()].filter((job) => job.is_published && !job.is_sample),
+    // Only cache conditional validators when the entire board fits on page 0.
+    etag: multiPage ? null : firstEtag,
+    lastModified: multiPage ? null : firstLastModified,
+  };
+}
+
+async function list(boardToken: string, options: AtsFetchOptions) {
+  const result = await listConditional(boardToken, options);
+  if (result.notModified) {
+    throw new AtsRequestError("dover", api, 304, "Unexpected 304 Not Modified");
+  }
+  return { client: result.client, jobs: result.jobs };
 }
 
 function places(job: z.infer<typeof Role>) {
@@ -200,7 +252,7 @@ export const doverAdapter: TenantAdapter = {
     { kind: "path", host: app },
   ],
   parseUrl,
-  maxConcurrentBoards: 2,
+  maxConcurrentBoards: 4,
   boardTimeoutMs: 5 * 60_000,
   pollIntervalMs: 0,
   async probeListing(boardToken, options) {
@@ -208,13 +260,52 @@ export const doverAdapter: TenantAdapter = {
     return { listedCompany: client.name, postings: jobs.flatMap(places) };
   },
   async pollBoard(board, context) {
-    const { client, jobs } = await list(board.boardToken, context);
+    const result = await listConditional(board.boardToken, context, context.conditional);
+    if (result.notModified) {
+      return {
+        postings: [],
+        seenExternalIds: [],
+        seenPublishedAt: new Map(),
+        unreadableExternalIds: [],
+        completedCleanly: true,
+        notModified: true,
+        etag: result.etag,
+        lastModified: result.lastModified,
+      };
+    }
+    const { client, jobs } = result;
     return hydrateListing({
-      listed: jobs.map((job) => ({ externalId: job.id })),
+      listed: jobs.map((job) => ({ externalId: job.id, job })),
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 2,
-      fetchDetail: (ref) => detail({ ...board, ...ref }, client, context),
+      etag: result.etag,
+      lastModified: result.lastModified,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: ({ externalId, job }) => {
+        const locations = places(job);
+        const location = [...new Set(locations.flatMap((p) => p.locations).filter(Boolean))].join(
+          "; ",
+        );
+        return NormalizedAtsPostingSchema.parse({
+          source: "dover",
+          externalId,
+          company: board.company || client.name,
+          companyLogoUrl: board.companyLogoUrl ?? client.logo ?? null,
+          title: job.title,
+          url: `https://${host}/${client.slug}/${externalId}`,
+          location,
+          remotePolicy: normalizeRemotePolicy(
+            job.workplace_type,
+            location,
+            locations.some((p) => p.remote),
+          ),
+          salaryRange: null,
+          description: "",
+          publishedAt: null,
+        });
+      },
+      fetchDetail: ({ externalId }) => detail({ ...board, externalId }, client, context),
     });
   },
   async fetchPosting(params, options) {

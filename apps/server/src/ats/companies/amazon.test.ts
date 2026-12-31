@@ -238,4 +238,40 @@ describe("amazon adapter", () => {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
   });
+
+  it("uses unpartitioned recent delta polling with HTTP 304 support", async () => {
+    const requested: URL[] = [];
+    const firstPage = fixture("software-development-0.json") as Record<string, unknown>;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      requested.push(url);
+      if (new Headers(init?.headers).get("if-none-match") === '"amz-1"') {
+        return new Response(null, { status: 304, headers: { ETag: '"amz-1"' } });
+      }
+      return new Response(JSON.stringify({ ...firstPage, hits: 5000 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ETag: '"amz-1"' },
+      });
+    };
+
+    const delta1 = await amazonAdapter.pollBoard(BOARD, {
+      fetchImpl,
+      mode: "delta",
+      seenExternalIds: new Set(["10626059", "10623364"]),
+    });
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.searchParams.get("category[]")).toBeNull();
+    expect(requested[0]?.searchParams.get("sort")).toBe("recent");
+    expect(delta1.provesCoverage).toBe(false);
+    expect(delta1.etag).toBe('"amz-1"');
+
+    const delta2 = await amazonAdapter.pollBoard(BOARD, {
+      fetchImpl,
+      mode: "delta",
+      seenExternalIds: new Set(["10626059", "10623364"]),
+      conditional: { etag: delta1.etag },
+    });
+    expect(delta2.notModified).toBe(true);
+    expect(delta2.etag).toBe('"amz-1"');
+  });
 });

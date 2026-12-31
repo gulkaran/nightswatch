@@ -254,4 +254,47 @@ describe("ibm adapter", () => {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
   });
+
+  it("uses lightweight dcdate desc delta queries and batch-hydrates only Stage-A passing IBM jobs", async () => {
+    const bodies: SearchBody[] = [];
+    const fullPage = fixture("search-north-america.json");
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as SearchBody;
+      bodies.push(body);
+      if (!body._source.includes("body")) {
+        return jsonResponse({
+          hits: {
+            total: { value: 1200, relation: "eq" },
+            hits: fullPage.hits.hits.map((h) => {
+              const { body: _b, ...rest } = h._source;
+              return { _source: rest };
+            }),
+          },
+        });
+      }
+      return jsonResponse({
+        hits: {
+          total: { value: 1, relation: "eq" },
+          hits: [fullPage.hits.hits.find((h) => String(h._source.field_text_01) === "139813")],
+        },
+      });
+    };
+
+    const outcome = await SOURCE_ADAPTERS.ibm.pollBoard(BOARD, {
+      fetchImpl,
+      mode: "delta",
+      seenExternalIds: new Set(["145293", "133127"]),
+      shouldHydrate: (stub) => stub.title.includes("Consultant"),
+    });
+    expect(bodies[0]?.sort).toEqual([{ dcdate: "desc" }]);
+    expect(bodies[0]?._source).not.toContain("body");
+    expect(bodies.at(-1)?.post_filter.bool.must[0]).toEqual({
+      terms: { field_text_01: ["139813"] },
+    });
+    expect(outcome.provesCoverage).toBe(false);
+    expect(outcome.postings.find((p) => p.externalId === "139813")?.description).toMatch(
+      /^A career in IBM Consulting/,
+    );
+    expect(outcome.postings.find((p) => p.externalId === "142609")?.description).toBe("");
+  });
 });

@@ -9,7 +9,6 @@ import {
   type AtsFetchOptions,
   AtsRequestError,
   type BoardPollOutcome,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type PollBoardContext,
@@ -18,6 +17,7 @@ import {
   formatCurrencyRange,
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
+  withRequestTimeout,
 } from "../client.js";
 import { hydrateListing } from "../hydrate.js";
 
@@ -34,12 +34,31 @@ const NORTH_AMERICA_LOCATIONS = ["postLocation-USA", "postLocation-CANC"];
 const DETAIL_CONCURRENCY = 12;
 
 /** Bounds one request, so a hung connection fails fast instead of holding the long board poll. */
-const REQUEST_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 25_000;
+const MAX_DELTA_PAGES = 5;
+
+const SearchLocationSchema = z.object({
+  name: z.string().nullish(),
+  city: z.string().nullish(),
+  stateProvince: z.string().nullish(),
+  countryName: z.string().nullish(),
+});
+
+const SearchResultSchema = z.object({
+  positionId: z.string().min(1),
+  postingTitle: z.string().nullish(),
+  transformedPostingTitle: z.string().nullish(),
+  homeOffice: z.boolean().nullish(),
+  postDateInGMT: z.string().nullish(),
+  locations: z.array(SearchLocationSchema).nullish(),
+});
+
+type AppleSearchLocation = z.infer<typeof SearchLocationSchema>;
 
 const SearchResponseSchema = z.object({
   res: z.object({
     // One row per (position, location), so a multi-location position repeats its ID.
-    searchResults: z.array(z.object({ positionId: z.string().min(1) })),
+    searchResults: z.array(SearchResultSchema),
     totalRecords: z.number().int().nonnegative(),
   }),
 });
@@ -110,13 +129,8 @@ const PAY_CURRENCIES: Readonly<Record<string, string>> = {
   Canada: "CAD",
 };
 
-/** `fetchAtsJson` sends a GET; this fetch sends its request as a JSON POST of `body` instead. */
 function requestOptions(options: AtsFetchOptions | undefined): AtsFetchOptions {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  return {
-    signal: options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-    fetchImpl: options?.fetchImpl,
-  };
+  return withRequestTimeout(options, REQUEST_TIMEOUT_MS);
 }
 
 function searchBody(page: number) {
@@ -131,20 +145,76 @@ function searchBody(page: number) {
   };
 }
 
-/** Pages the search, 20 rows a page as the server fixes it, until it has every row. */
-async function listApplePositions(context: PollBoardContext): Promise<{ externalId: string }[]> {
-  const listed: { externalId: string }[] = [];
+interface ListedApplePosition {
+  externalId: string;
+  publishedAt: string | null;
+  postingTitle: string | null;
+  transformedPostingTitle: string | null;
+  homeOffice: boolean | null;
+  locations: AppleSearchLocation[];
+}
+
+async function fetchAppleSearchPage(page: number, context: PollBoardContext) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fetchAtsJson({
+        source: "apple",
+        url: `${API_BASE}/search`,
+        schema: SearchResponseSchema,
+        body: searchBody(page),
+        options: requestOptions(context),
+      });
+    } catch (error) {
+      if (
+        attempt < 2 &&
+        error instanceof AtsRequestError &&
+        error.statusCode === null &&
+        context.signal?.aborted !== true
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+/** Pages the search, 20 rows a page as the server fixes it. In delta mode, stops once a page is all seen. */
+async function listApplePositions(
+  context: PollBoardContext,
+): Promise<{ listed: ListedApplePosition[]; provesCoverage: boolean }> {
+  const isDelta = context.mode === "delta";
+  const byId = new Map<string, ListedApplePosition>();
+  let rowsRead = 0;
+  let stoppedEarly = false;
+
   for (let page = 1; ; page += 1) {
-    const { res } = await fetchAtsJson({
-      source: "apple",
-      url: `${API_BASE}/search`,
-      schema: SearchResponseSchema,
-      body: searchBody(page),
-      options: requestOptions(context),
-    });
-    listed.push(...res.searchResults.map((row) => ({ externalId: row.positionId })));
-    if (res.searchResults.length === 0 || listed.length >= res.totalRecords) {
-      return listed;
+    const { res } = await fetchAppleSearchPage(page, context);
+    rowsRead += res.searchResults.length;
+    let pageUnseen = 0;
+    for (const row of res.searchResults) {
+      if (!context.seenExternalIds.has(row.positionId)) {
+        pageUnseen += 1;
+      }
+      const existing = byId.get(row.positionId);
+      if (existing) {
+        if (row.locations) existing.locations.push(...row.locations);
+      } else {
+        byId.set(row.positionId, {
+          externalId: row.positionId,
+          publishedAt: normalizeIsoTimestamp(row.postDateInGMT),
+          postingTitle: row.postingTitle?.trim() || null,
+          transformedPostingTitle: row.transformedPostingTitle?.trim() || null,
+          homeOffice: row.homeOffice ?? null,
+          locations: [...(row.locations ?? [])],
+        });
+      }
+    }
+    if (res.searchResults.length === 0 || rowsRead >= res.totalRecords) {
+      return { listed: [...byId.values()], provesCoverage: !stoppedEarly };
+    }
+    if (isDelta && (pageUnseen === 0 || page >= MAX_DELTA_PAGES)) {
+      stoppedEarly = true;
+      return { listed: [...byId.values()], provesCoverage: false };
     }
   }
 }
@@ -272,11 +342,38 @@ export async function pollAppleBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
+  const { listed, provesCoverage } = await listApplePositions(context);
   return hydrateListing({
-    listed: await listApplePositions(context),
+    listed,
     seenExternalIds: context.seenExternalIds,
     concurrency: DETAIL_CONCURRENCY,
     signal: context.signal,
+    provesCoverage,
+    shouldHydrate: context.shouldHydrate,
+    skippedPosting: (ref) => {
+      if (!ref.postingTitle) return null;
+      const location = distinctText(
+        ref.locations.map((loc) =>
+          distinctText([loc.name, loc.city, loc.stateProvince, loc.countryName]).join(", "),
+        ),
+      ).join("; ");
+      const path = distinctText([ref.externalId, ref.transformedPostingTitle])
+        .map(encodeURIComponent)
+        .join("/");
+      return NormalizedAtsPostingSchema.parse({
+        source: "apple",
+        externalId: ref.externalId,
+        company: board.company?.trim() || SOURCE_REGISTRY.apple.label,
+        companyLogoUrl: board.companyLogoUrl ?? null,
+        title: ref.postingTitle,
+        location,
+        remotePolicy: normalizeRemotePolicy(ref.homeOffice, location),
+        salaryRange: null,
+        url: `https://jobs.apple.com/${LOCALE}/details/${path}`,
+        description: "",
+        publishedAt: ref.publishedAt,
+      });
+    },
     fetchDetail: (ref) =>
       fetchApplePosting(
         {
@@ -294,7 +391,8 @@ export const appleAdapter: SourceAdapter = {
   source: "apple",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   pollBoard: pollAppleBoard,
   fetchPosting: fetchApplePosting,
 };

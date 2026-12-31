@@ -5,6 +5,7 @@ import {
   type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
+  type ConditionalCacheHeaders,
   type FetchPostingParams,
   fetchAtsResponse,
   normalizeIsoTimestamp,
@@ -13,7 +14,7 @@ import {
 import { htmlToPlainText } from "../html.js";
 import { hydrateListing } from "../hydrate.js";
 import type { TenantAdapter } from "./contract.js";
-import { fetchFullListing } from "./full-listing.js";
+import { fetchFullListingConditional } from "./full-listing.js";
 
 const token =
   /^(?!(?:www|api|app|login|help|support|gallery-cdn|assets-cdn|cdn|static|developers|assets)$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -64,11 +65,7 @@ function places(job: Job) {
   }));
 }
 
-async function list(boardToken: string, options: AtsFetchOptions) {
-  if (!token.test(boardToken)) throw new Error("Invalid Breezy HR board token");
-  const board = boardToken.toLowerCase();
-  const url = `https://${board}.breezy.hr/json`;
-  const jobs = await fetchFullListing("breezyhr", url, z.array(Job), options);
+function normalizeBreezyListing(board: string, url: string, jobs: readonly Job[]) {
   const ids = new Set<string>();
   return jobs.map((job) => {
     const target = new URL(job.url);
@@ -89,6 +86,45 @@ async function list(boardToken: string, options: AtsFetchOptions) {
       job,
     };
   });
+}
+
+async function listConditional(
+  boardToken: string,
+  options: AtsFetchOptions,
+  conditional?: ConditionalCacheHeaders,
+) {
+  if (!token.test(boardToken)) throw new Error("Invalid Breezy HR board token");
+  const board = boardToken.toLowerCase();
+  const url = `https://${board}.breezy.hr/json`;
+  const result = await fetchFullListingConditional(
+    "breezyhr",
+    url,
+    z.array(Job),
+    options,
+    conditional,
+  );
+  if (result.notModified) {
+    return result;
+  }
+  return {
+    notModified: false as const,
+    listed: normalizeBreezyListing(board, url, result.items),
+    etag: result.etag,
+    lastModified: result.lastModified,
+  };
+}
+
+async function list(boardToken: string, options: AtsFetchOptions) {
+  const result = await listConditional(boardToken, options);
+  if (result.notModified) {
+    throw new AtsRequestError(
+      "breezyhr",
+      `https://${boardToken.toLowerCase()}.breezy.hr/json`,
+      304,
+      "Unexpected 304 Not Modified",
+    );
+  }
+  return result.listed;
 }
 
 type Ref = Awaited<ReturnType<typeof list>>[number];
@@ -140,7 +176,7 @@ async function detail(params: FetchPostingParams, ref: Ref, options: AtsFetchOpt
 export const breezyhrAdapter: TenantAdapter = {
   source: "breezyhr",
   crawlPatterns: [{ kind: "subdomain", domain: "breezy.hr" }],
-  maxConcurrentBoards: 2,
+  maxConcurrentBoards: 4,
   boardTimeoutMs: 10 * 60_000,
   pollIntervalMs: 0,
   parseUrl,
@@ -152,11 +188,50 @@ export const breezyhrAdapter: TenantAdapter = {
     };
   },
   async pollBoard(board, context) {
+    const result = await listConditional(board.boardToken, context, context.conditional);
+    if (result.notModified) {
+      return {
+        postings: [],
+        seenExternalIds: [],
+        seenPublishedAt: new Map(),
+        unreadableExternalIds: [],
+        completedCleanly: true,
+        notModified: true,
+        etag: result.etag,
+        lastModified: result.lastModified,
+      };
+    }
     return hydrateListing({
-      listed: await list(board.boardToken, context),
+      listed: result.listed,
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 2,
+      etag: result.etag,
+      lastModified: result.lastModified,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: ({ url, job, externalId, publishedAt }) => {
+        const locations = places(job);
+        const location = [...new Set(locations.flatMap((p) => p.locations).filter(Boolean))].join(
+          "; ",
+        );
+        return NormalizedAtsPostingSchema.parse({
+          source: "breezyhr",
+          url,
+          externalId,
+          publishedAt,
+          description: "",
+          location,
+          company: board.company || job.company.name,
+          companyLogoUrl: board.companyLogoUrl ?? job.company.logo_url ?? null,
+          title: job.name,
+          remotePolicy: normalizeRemotePolicy(
+            locations.some((p) => p.hybrid) ? "Hybrid" : null,
+            location,
+            locations.some((p) => p.remote),
+          ),
+          salaryRange: job.salary || null,
+        });
+      },
       fetchDetail: (ref) => detail({ ...board, externalId: ref.externalId }, ref, context),
     });
   },

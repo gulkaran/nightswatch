@@ -10,6 +10,7 @@ import {
   type FetchPostingParams,
   type PollBoardContext,
   type SourceAdapter,
+  fetchAtsConditionalJson,
   fetchAtsJson,
   formatCurrencyRange,
   humanizeBoardToken,
@@ -169,17 +170,30 @@ export async function pollLeverBoard(
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
   const url = `${LEVER_API_BASE}/${encodeURIComponent(board.boardToken)}?mode=json`;
-  const rawPostings = await fetchAtsJson({
+  const result = await fetchAtsConditionalJson({
     source: "lever",
     url,
     schema: LeverBoardResponseSchema,
     options: context,
+    conditional: context.conditional,
   });
+  if (result.notModified) {
+    return {
+      postings: [],
+      seenExternalIds: [],
+      seenPublishedAt: new Map(),
+      unreadableExternalIds: [],
+      completedCleanly: true,
+      notModified: true,
+      etag: result.etag,
+      lastModified: result.lastModified,
+    };
+  }
 
   const postings: NormalizedAtsPosting[] = [];
   const seenExternalIds: string[] = [];
   const seenPublishedAt = new Map<string, string>();
-  for (const posting of rawPostings) {
+  for (const posting of result.data) {
     if (context.seenExternalIds.has(posting.id)) {
       seenExternalIds.push(posting.id);
       const publishedAt = normalizeIsoTimestamp(posting.createdAt);
@@ -202,6 +216,8 @@ export async function pollLeverBoard(
     seenPublishedAt,
     unreadableExternalIds: [],
     completedCleanly: true,
+    etag: result.etag,
+    lastModified: result.lastModified,
   };
 }
 
@@ -230,7 +246,7 @@ export async function fetchLeverPosting(
 
 export const leverAdapter: SourceAdapter = {
   source: "lever",
-  maxConcurrentBoards: 4,
+  maxConcurrentBoards: 6,
   boardTimeoutMs: 30_000,
   pollIntervalMs: 0,
   pollBoard: pollLeverBoard,

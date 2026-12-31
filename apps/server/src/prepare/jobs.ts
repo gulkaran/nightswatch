@@ -4,7 +4,7 @@ import {
   PrepareJobSchema,
   isApplicationReadOnly,
 } from "@nightswatch/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { AppDatabase } from "../db/client.js";
 import { applications, jobPostings, prepareJobs } from "../db/schema.js";
 
@@ -88,8 +88,8 @@ export function enqueuePrepare(
 }
 
 /**
- * Starts the oldest queued job. Jobs whose posting is dismissed stay queued and resume when
- * the posting is restored.
+ * Starts the queued job for the freshest posting first (breaking ties by oldest `queuedAt`).
+ * Jobs whose posting is dismissed stay queued and resume when the posting is restored.
  */
 export function claimNextPrepareJob(db: AppDatabase, now: Date = new Date()): PrepareJob | null {
   return db.transaction((tx) => {
@@ -99,7 +99,11 @@ export function claimNextPrepareJob(db: AppDatabase, now: Date = new Date()): Pr
       .innerJoin(applications, eq(applications.id, prepareJobs.applicationId))
       .innerJoin(jobPostings, eq(jobPostings.id, applications.jobPostingId))
       .where(and(eq(prepareJobs.status, "queued"), isNull(jobPostings.dismissedAt)))
-      .orderBy(asc(prepareJobs.queuedAt), asc(prepareJobs.applicationId))
+      .orderBy(
+        desc(jobPostings.discoveredAt),
+        asc(prepareJobs.queuedAt),
+        asc(prepareJobs.applicationId),
+      )
       .limit(1)
       .get();
     if (!next) {

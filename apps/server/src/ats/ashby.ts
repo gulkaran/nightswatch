@@ -11,6 +11,7 @@ import {
   type FetchPostingParams,
   type PollBoardContext,
   type SourceAdapter,
+  fetchAtsConditionalJson,
   fetchAtsJson,
   formatCurrencyRange,
   humanizeBoardToken,
@@ -167,11 +168,30 @@ export async function pollAshbyBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
-  const jobs = await fetchAshbyBoardJobs(board.boardToken, context);
+  const url = `${ASHBY_API_BASE}/${encodeURIComponent(board.boardToken)}?includeCompensation=true`;
+  const result = await fetchAtsConditionalJson({
+    source: "ashby",
+    url,
+    schema: AshbyBoardResponseSchema,
+    options: context,
+    conditional: context.conditional,
+  });
+  if (result.notModified) {
+    return {
+      postings: [],
+      seenExternalIds: [],
+      seenPublishedAt: new Map(),
+      unreadableExternalIds: [],
+      completedCleanly: true,
+      notModified: true,
+      etag: result.etag,
+      lastModified: result.lastModified,
+    };
+  }
   const postings: NormalizedAtsPosting[] = [];
   const seenExternalIds: string[] = [];
   const seenPublishedAt = new Map<string, string>();
-  for (const job of jobs) {
+  for (const job of result.data.jobs) {
     if (job.isListed === false) {
       continue;
     }
@@ -197,6 +217,8 @@ export async function pollAshbyBoard(
     seenPublishedAt,
     unreadableExternalIds: [],
     completedCleanly: true,
+    etag: result.etag,
+    lastModified: result.lastModified,
   };
 }
 
@@ -220,7 +242,7 @@ export async function fetchAshbyPosting(
 
 export const ashbyAdapter: SourceAdapter = {
   source: "ashby",
-  maxConcurrentBoards: 4,
+  maxConcurrentBoards: 12,
   boardTimeoutMs: 30_000,
   pollIntervalMs: 0,
   pollBoard: pollAshbyBoard,

@@ -212,3 +212,35 @@ it("treats minor TotalJobsCount drift as complete without hammering facets", asy
   // Should not have queried any facet slices since 117/119 is within index-drift tolerance.
   expect(finders.some((f) => f.includes("selectedCategoriesFacet"))).toBe(false);
 });
+
+it("uses lightweight newest-first delta polling without facets and skips Stage-A rejected details", async () => {
+  const finders: string[] = [];
+  const result = await oracleAdapter.pollBoard(board, {
+    mode: "delta",
+    seenExternalIds: new Set(["41"]),
+    shouldHydrate: (stub) => stub.title.includes("Developer"),
+    fetchImpl: async (input) => {
+      const finder = new URL(String(input)).searchParams.get("finder") ?? "";
+      finders.push(finder);
+      if (finder.includes("offset=0,")) {
+        return response({
+          TotalJobsCount: 500,
+          requisitionList: [
+            { ...role, Id: "41" },
+            { ...role, Id: "43", Title: "Store Manager" },
+          ],
+        });
+      }
+      return response({
+        TotalJobsCount: 500,
+        requisitionList: [{ ...role, Id: "41" }],
+      });
+    },
+  });
+  expect(finders.every((f) => !f.includes("facetsList="))).toBe(true);
+  expect(finders.some((f) => f.startsWith("ById;"))).toBe(false);
+  expect(result.provesCoverage).toBe(false);
+  expect(result.postings).toMatchObject([
+    { externalId: "43", title: "Store Manager", description: "" },
+  ]);
+});
