@@ -35,13 +35,19 @@ function writeSeededBaseResumePdf(db: AppDatabase, dataDir: string): boolean {
     pushLine(headerLinks.join(" | "), 9, 50, 20);
   }
 
+  const truncateWord = (text: string, maxChars: number): string => {
+    if (text.length <= maxChars) return text;
+    const cut = text.lastIndexOf(" ", maxChars);
+    return `${text.slice(0, cut > 40 ? cut : maxChars)}...`;
+  };
+
   pushLine("EXPERIENCE", 11, 50, 16);
   for (const exp of baseDoc.experience) {
     for (const role of exp.roles) {
       pushLine(`${role.title} - ${exp.company} (${exp.location}) | ${role.dates}`, 10, 50, 14);
       for (const bullet of role.bullets) {
         const clean = bullet.text.replace(/\*\*/g, "");
-        pushLine(`- ${clean.slice(0, 96)}`, 9, 60, 13);
+        pushLine(`- ${truncateWord(clean, 86)}`, 9, 60, 13);
       }
       y -= 4;
     }
@@ -54,7 +60,7 @@ function writeSeededBaseResumePdf(db: AppDatabase, dataDir: string): boolean {
       pushLine(`${proj.name} (${proj.stack})`, 10, 50, 14);
       for (const bullet of proj.bullets) {
         const clean = bullet.text.replace(/\*\*/g, "");
-        pushLine(`- ${clean.slice(0, 96)}`, 9, 60, 13);
+        pushLine(`- ${truncateWord(clean, 86)}`, 9, 60, 13);
       }
       y -= 4;
     }
@@ -72,7 +78,7 @@ function writeSeededBaseResumePdf(db: AppDatabase, dataDir: string): boolean {
     y -= 6;
     pushLine("TECHNICAL SKILLS", 11, 50, 16);
     for (const skill of baseDoc.skills) {
-      pushLine(`${skill.category}: ${skill.items.join(", ")}`.slice(0, 102), 9, 50, 13);
+      pushLine(truncateWord(`${skill.category}: ${skill.items.join(", ")}`, 94), 9, 50, 13);
     }
   }
 
