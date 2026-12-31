@@ -10,6 +10,7 @@ import {
   type FetchPostingParams,
   type PollBoardContext,
   type SourceAdapter,
+  fetchAtsConditionalJson,
   fetchAtsJson,
   formatCurrencyRange,
   humanizeBoardToken,
@@ -17,6 +18,7 @@ import {
   normalizeRemotePolicy,
 } from "./client.js";
 import { decodeHtmlEntities, htmlToPlainText } from "./html.js";
+import { hydrateListing } from "./hydrate.js";
 
 const GREENHOUSE_API_BASE = "https://boards-api.greenhouse.io/v1/boards";
 
@@ -154,42 +156,53 @@ export async function pollGreenhouseBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
-  const url = `${GREENHOUSE_API_BASE}/${encodeURIComponent(board.boardToken)}/jobs?content=true`;
-  const payload = await fetchAtsJson({
+  const url = `${GREENHOUSE_API_BASE}/${encodeURIComponent(board.boardToken)}/jobs`;
+  const result = await fetchAtsConditionalJson({
     source: "greenhouse",
     url,
     schema: GreenhouseBoardResponseSchema,
     options: context,
+    conditional: context.conditional,
   });
 
-  const postings: NormalizedAtsPosting[] = [];
-  const seenExternalIds: string[] = [];
-  const seenPublishedAt = new Map<string, string>();
-  for (const job of payload.jobs) {
-    const externalId = String(job.id);
-    if (context.seenExternalIds.has(externalId)) {
-      seenExternalIds.push(externalId);
-      const publishedAt = normalizeIsoTimestamp(job.first_published ?? job.updated_at);
-      if (publishedAt !== null) {
-        seenPublishedAt.set(externalId, publishedAt);
-      }
-      continue;
-    }
-    postings.push(
-      normalizeGreenhouseJob(job, {
-        boardToken: board.boardToken,
-        company: board.company,
-        companyLogoUrl: board.companyLogoUrl,
-      }),
-    );
+  if (result.notModified) {
+    return {
+      postings: [],
+      seenExternalIds: [],
+      seenPublishedAt: new Map(),
+      unreadableExternalIds: [],
+      completedCleanly: true,
+      notModified: true,
+      etag: result.etag,
+      lastModified: result.lastModified,
+    };
   }
-  return {
-    postings,
-    seenExternalIds,
-    seenPublishedAt,
-    unreadableExternalIds: [],
-    completedCleanly: true,
+
+  const boardMeta = {
+    boardToken: board.boardToken,
+    company: board.company,
+    companyLogoUrl: board.companyLogoUrl,
   };
+  return hydrateListing({
+    listed: result.data.jobs.map((job) => ({
+      externalId: String(job.id),
+      publishedAt: normalizeIsoTimestamp(job.first_published ?? job.updated_at),
+      job,
+    })),
+    seenExternalIds: context.seenExternalIds,
+    concurrency: 2,
+    signal: context.signal,
+    etag: result.etag,
+    lastModified: result.lastModified,
+    shouldHydrate: context.shouldHydrate,
+    skippedPosting: ({ job }) => normalizeGreenhouseJob(job, boardMeta),
+    fetchDetail: async ({ externalId, job }) => {
+      if (job.content !== undefined && job.content !== null) {
+        return normalizeGreenhouseJob(job, boardMeta);
+      }
+      return fetchGreenhousePosting({ ...board, externalId }, context);
+    },
+  });
 }
 
 export async function fetchGreenhousePosting(
@@ -218,7 +231,7 @@ export async function fetchGreenhousePosting(
 export const greenhouseAdapter: SourceAdapter = {
   source: "greenhouse",
   maxConcurrentBoards: 4,
-  boardTimeoutMs: 30_000,
+  boardTimeoutMs: 60_000,
   pollIntervalMs: 0,
   pollBoard: pollGreenhouseBoard,
   fetchPosting: fetchGreenhousePosting,

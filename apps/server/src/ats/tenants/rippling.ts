@@ -8,12 +8,17 @@ import {
   normalizeIsoTimestamp,
   normalizeRemotePolicy,
 } from "../client.js";
+import { impitFetch } from "../companies/transport.js";
 import { htmlToPlainText } from "../html.js";
 import { hydrateListing } from "../hydrate.js";
 import type { TenantAdapter } from "./contract.js";
 import { pathBoard } from "./path-board.js";
 
 const host = "ats.rippling.com";
+
+function ripplingOptions(options?: AtsFetchOptions): AtsFetchOptions {
+  return { ...options, fetchImpl: options?.fetchImpl ?? impitFetch };
+}
 
 function jobsUrl(boardToken: string) {
   return `https://${host}/api/v1/board/${encodeURIComponent(boardToken)}/jobs`;
@@ -30,7 +35,7 @@ function list(boardToken: string, options: AtsFetchOptions) {
     source: "rippling",
     url: jobsUrl(boardToken),
     schema: z.array(Job),
-    options,
+    options: ripplingOptions(options),
   });
 }
 
@@ -53,7 +58,7 @@ async function detail(
     url: `${jobsUrl(boardToken)}/${encodeURIComponent(externalId)}`,
     schema: Detail,
     notFoundContext: params,
-    options,
+    options: ripplingOptions(options),
   });
   const places = job.workLocations?.length ? job.workLocations : listed?.locations;
   const location = [...new Set(places)].join("; ");
@@ -75,7 +80,7 @@ async function detail(
 export const ripplingAdapter: TenantAdapter = {
   source: "rippling",
   ...pathBoard([host], /^\/jobs(?:\/([\w-]+)(?:\/apply)?)?\/?$/),
-  maxConcurrentBoards: 2,
+  maxConcurrentBoards: 3,
   boardTimeoutMs: 10 * 60_000,
   pollIntervalMs: 0,
   async probeListing(boardToken, options) {
@@ -105,6 +110,23 @@ export const ripplingAdapter: TenantAdapter = {
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 2,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: (ref) => {
+        const location = [...new Set(ref.locations)].join("; ");
+        return NormalizedAtsPostingSchema.parse({
+          source: "rippling",
+          externalId: ref.externalId,
+          company: board.company || humanizeBoardToken(board.boardToken),
+          companyLogoUrl: board.companyLogoUrl ?? null,
+          title: ref.title,
+          url: `https://${host}/${encodeURIComponent(board.boardToken)}/jobs/${encodeURIComponent(ref.externalId)}`,
+          location,
+          remotePolicy: normalizeRemotePolicy(location),
+          salaryRange: null,
+          description: "",
+          publishedAt: null,
+        });
+      },
       fetchDetail: (ref) => detail({ ...board, externalId: ref.externalId }, context, ref),
     });
   },

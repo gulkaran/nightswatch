@@ -10,14 +10,9 @@ import { runPool } from "./pool.js";
 
 /**
  * Builds a poll outcome for a source whose listing names postings but whose bodies need one
- * detail request each. Seen postings are never fetched. A detail that answers not found is
- * gone, so it is dropped; any other failure leaves the posting unreadable. Refs still queued
- * when `signal` aborts count as unreadable too, since the listing did show them.
- *
- * A ref may carry the publish date its listing row shows. Seen postings report it, so a
- * stored posting without a date gets one without a detail request.
- *
- * `fetchDetail` must return a posting whose `externalId` equals the ref's.
+ * detail request each. Seen postings are never fetched. When `shouldHydrate` is supplied and a
+ * ref can construct a metadata-only posting via `skippedPosting`, refs rejected by Stage-A
+ * metadata rules skip the detail HTTP fetch completely.
  */
 export async function hydrateListing<
   TRef extends { readonly externalId: string; readonly publishedAt?: string | null },
@@ -26,12 +21,18 @@ export async function hydrateListing<
   seenExternalIds: PollBoardContext["seenExternalIds"];
   concurrency: number;
   signal?: AbortSignal;
+  shouldHydrate?: PollBoardContext["shouldHydrate"];
+  skippedPosting?: (ref: TRef) => NormalizedAtsPosting | null;
   fetchDetail: (ref: TRef) => Promise<NormalizedAtsPosting>;
+  provesCoverage?: boolean;
+  etag?: string | null;
+  lastModified?: string | null;
 }): Promise<BoardPollOutcome> {
   const listedIds = new Set<string>();
   const seen: string[] = [];
   const seenPublishedAt = new Map<string, string>();
   const toFetch: TRef[] = [];
+  const postings: NormalizedAtsPosting[] = [];
   for (const ref of params.listed) {
     if (listedIds.has(ref.externalId)) {
       continue;
@@ -42,12 +43,18 @@ export async function hydrateListing<
       if (ref.publishedAt) {
         seenPublishedAt.set(ref.externalId, ref.publishedAt);
       }
-    } else {
-      toFetch.push(ref);
+      continue;
     }
+    if (params.shouldHydrate && params.skippedPosting) {
+      const stub = params.skippedPosting(ref);
+      if (stub !== null && !params.shouldHydrate(stub)) {
+        postings.push(stub);
+        continue;
+      }
+    }
+    toFetch.push(ref);
   }
 
-  const postings: NormalizedAtsPosting[] = [];
   const unreadable: string[] = [];
   let throttled = false;
   await runPool(toFetch, params.concurrency, async (ref) => {
@@ -72,5 +79,8 @@ export async function hydrateListing<
     seenPublishedAt,
     unreadableExternalIds: unreadable,
     completedCleanly: !throttled && params.signal?.aborted !== true,
+    ...(params.provesCoverage !== undefined ? { provesCoverage: params.provesCoverage } : {}),
+    ...(params.etag !== undefined ? { etag: params.etag } : {}),
+    ...(params.lastModified !== undefined ? { lastModified: params.lastModified } : {}),
   };
 }

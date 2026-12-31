@@ -14,7 +14,14 @@ import {
   type ThinkingLevel,
 } from "@nightswatch/shared";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { type BoardPollAttempt, fetchPostingByUrl, isPollDue, pollBoards } from "../ats/index.js";
+import {
+  type BoardPollAttempt,
+  SOURCE_ADAPTERS,
+  fetchPostingByUrl,
+  isPollDue,
+  pollBoards,
+} from "../ats/index.js";
+import type { DomainRateLimiter } from "../ats/rate-limit.js";
 import { type BoardFailure, classifyPollError } from "../boards/health.js";
 import {
   applyBoardSafetyNets,
@@ -29,6 +36,12 @@ import {
   loadUnlinkedSeenExternalIds,
   recordBoardPoll,
 } from "../boards/repo.js";
+import {
+  choosePollMode,
+  deduplicateOracleSubsetSites,
+  isBoardDue,
+  recomputeBoardRings,
+} from "../boards/rings.js";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { getCandidateProfile } from "../db/knowledge-repo.js";
 import {
@@ -64,6 +77,7 @@ import {
   EXPERIENCE_REASON_PREFIX,
   type FilterEvaluation,
   type FilterablePosting,
+  compileListingHydrationPredicate,
   compilePostingFilter,
   evaluatePostingFilter,
 } from "./filter.js";
@@ -602,6 +616,9 @@ export async function runBoardPoll(input: {
   fetchImpl?: typeof fetch;
   sources?: readonly SourceId[];
   minIntervalMs?: number;
+  adaptive?: boolean;
+  baseIntervalMinutes?: number;
+  rateLimiter?: DomainRateLimiter;
   signal?: AbortSignal;
   skipMaintenance?: boolean;
 }): Promise<PollRunResult> {
@@ -609,6 +626,7 @@ export async function runBoardPoll(input: {
   const autoPrepare = getAppSettings(input.db).autoPrepare;
   let cachedProfileUpdatedAt: string | null | undefined = undefined;
   let evaluateFilter = compilePostingFilter(DiscoveryFilterRulesSchema.parse({}));
+  let shouldHydrate = compileListingHydrationPredicate(DiscoveryFilterRulesSchema.parse({}));
   const getCurrentEvaluator = () => {
     const stamp =
       input.db
@@ -622,6 +640,7 @@ export async function runBoardPoll(input: {
       const rules =
         getCandidateProfile(input.db)?.discoveryRules ?? DiscoveryFilterRulesSchema.parse({});
       evaluateFilter = compilePostingFilter(rules);
+      shouldHydrate = compileListingHydrationPredicate(rules);
     }
     return evaluateFilter;
   };
@@ -636,11 +655,17 @@ export async function runBoardPoll(input: {
           input.db,
           startedAt,
           input.sources?.length === 1 ? input.sources[0] : undefined,
-        ).filter(
-          (board) =>
-            (sourceSet === null || sourceSet.has(board.source)) &&
-            isPollDue(board, startedAt, minIntervalMs),
-        );
+        ).filter((board) => {
+          if (sourceSet !== null && !sourceSet.has(board.source)) {
+            return false;
+          }
+          if (input.adaptive) {
+            return isBoardDue(board, startedAt, {
+              baseIntervalMinutes: input.baseIntervalMinutes,
+            });
+          }
+          return isPollDue(board, startedAt, minIntervalMs);
+        });
   const boardsCoolingDown = countCoolingDownBoards(input.db, startedAt);
 
   const sourceStates = new Map<SourceId, SourcePollState>();
@@ -695,6 +720,27 @@ export async function runBoardPoll(input: {
     }
 
     const { outcome } = attempt;
+    if (outcome.notModified) {
+      const checkedAt = new Date();
+      recordBoardPoll(
+        input.db,
+        board,
+        {
+          kind: "succeeded",
+          listedCount: board.lastPostingCount ?? 0,
+          notModified: true,
+        },
+        checkedAt,
+        {
+          ...(outcome.etag !== undefined ? { etag: outcome.etag } : {}),
+          ...(outcome.lastModified !== undefined ? { lastModified: outcome.lastModified } : {}),
+          lastReconciledAt: checkedAt.toISOString(),
+        },
+      );
+      await yieldToEventLoop();
+      return;
+    }
+
     const sourceState = getSourceState(board.source);
     existingCount += outcome.seenExternalIds.length;
     unreadableCount += outcome.unreadableExternalIds.length;
@@ -778,6 +824,7 @@ export async function runBoardPoll(input: {
     }
 
     const listedAt = new Date();
+    const provedCoverage = pollProvesCoverage(outcome);
     const {
       reopenedCount: boardReopenedCount,
       closedCount: boardClosedCount,
@@ -793,7 +840,7 @@ export async function runBoardPoll(input: {
         ...outcome.seenExternalIds,
       ],
       unreadableExternalIds: outcome.unreadableExternalIds,
-      provesCoverage: pollProvesCoverage(outcome),
+      provesCoverage: provedCoverage,
       closedExternalIds: sourceState.closedExternalIds,
       now: listedAt,
     });
@@ -818,13 +865,24 @@ export async function runBoardPoll(input: {
     }
 
     if (outcome.completedCleanly) {
-      recordBoardPoll(input.db, board, {
-        kind: "succeeded",
-        listedCount:
-          outcome.postings.length +
-          outcome.seenExternalIds.length +
-          outcome.unreadableExternalIds.length,
-      });
+      recordBoardPoll(
+        input.db,
+        board,
+        {
+          kind: "succeeded",
+          listedCount:
+            outcome.postings.length +
+            outcome.seenExternalIds.length +
+            outcome.unreadableExternalIds.length,
+          partial: outcome.provesCoverage === false,
+        },
+        listedAt,
+        {
+          ...(outcome.etag !== undefined ? { etag: outcome.etag } : {}),
+          ...(outcome.lastModified !== undefined ? { lastModified: outcome.lastModified } : {}),
+          ...(provedCoverage ? { lastReconciledAt: listedAt.toISOString() } : {}),
+        },
+      );
     } else {
       reportFailure({ kind: "transient", error: "Board listing did not complete" });
     }
@@ -846,6 +904,23 @@ export async function runBoardPoll(input: {
   await pollBoards(dueBoards, {
     fetchImpl: input.fetchImpl,
     signal: input.signal,
+    rateLimiter: input.rateLimiter,
+    modeFor: (board) => choosePollMode(board, SOURCE_ADAPTERS[board.source], startedAt),
+    conditionalFor: (board) =>
+      board.etag || board.lastModified
+        ? { etag: board.etag, lastModified: board.lastModified }
+        : undefined,
+    shouldHydrateFor: (board) => {
+      const closedIds = getSourceState(board.source).closedExternalIds;
+      return (stub) => {
+        // Previously closed postings must hydrate details before reopening proves they are live.
+        if (stub.externalId !== undefined && closedIds.has(stub.externalId)) {
+          return true;
+        }
+        getCurrentEvaluator();
+        return shouldHydrate ? shouldHydrate(stub) : true;
+      };
+    },
     seenExternalIdsFor: (board) => {
       const boardSeen = loadSeenExternalIdsForBoard(input.db, board.id, startedAt);
       const unlinkedSeen = getSourceState(board.source).unlinkedSeenExternalIds;
@@ -899,9 +974,12 @@ export async function runBoardPoll(input: {
   };
 }
 
+const RING_MAINTENANCE_INTERVAL_MS = 30 * 60_000;
+const lastRingMaintenanceByDb = new WeakMap<object, number>();
+
 /**
- * Runs catalog-wide board safety nets and closed-posting retention cleanup. Call only when no
- * board polls are active so safety nets never race with an in-flight poll.
+ * Runs catalog-wide board safety nets, closed-posting retention cleanup, adaptive ring
+ * recomputation, and Oracle duplicate-site cleanup. Call only when no board polls are active.
  */
 export function runCatalogMaintenance(
   db: AppDatabase,
@@ -914,6 +992,15 @@ export function runCatalogMaintenance(
     getAppSettings(db).deleteClosedPostingsAfterDays,
     now,
   );
+
+  const dbKey = (db as unknown as { $client?: object }).$client ?? db;
+  const lastMaint = lastRingMaintenanceByDb.get(dbKey) ?? 0;
+  if (now.getTime() - lastMaint >= RING_MAINTENANCE_INTERVAL_MS) {
+    lastRingMaintenanceByDb.set(dbKey, now.getTime());
+    recomputeBoardRings(db, now);
+    deduplicateOracleSubsetSites(db, now);
+  }
+
   if (closedCount > 0 || deletedCount > 0) {
     eventBus?.publish({
       type: "postings.updated",

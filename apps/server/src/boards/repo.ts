@@ -3,6 +3,7 @@ import {
   type BoardDiscoverySource,
   type BoardHealth,
   type BoardListQuery,
+  type BoardPollRing,
   BoardSchema,
   type BoardSourceCounts,
   type BoardStatus,
@@ -10,7 +11,7 @@ import {
   type SourceId,
   SourceIdSchema,
 } from "@nightswatch/shared";
-import { type SQL, and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { type SQL, and, asc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { AppDatabase, SqliteDatabase } from "../db/client.js";
 import { boards, jobPostings } from "../db/schema.js";
 import {
@@ -21,6 +22,7 @@ import {
   closeBoardPostings,
 } from "../postings/lifecycle.js";
 import { type BoardPollResult, applyPollResult } from "./health.js";
+import { isDefaultRing0Target } from "./rings.js";
 import { getStarterBoards } from "./starter.js";
 
 /** Stored postings with an empty body are re-fetched for this long after discovery. */
@@ -129,7 +131,7 @@ export function findBoard(db: AppDatabase, source: SourceId, boardToken: string)
   return row ? rowToBoard(row) : null;
 }
 
-/** Active boards whose cooldown is absent or expired. */
+/** Active boards whose cooldown is absent or expired, prioritized by ring and oldest poll first. */
 export function listDueBoards(db: AppDatabase, now: Date, source?: SourceId): Board[] {
   const conditions: SQL[] = [
     eq(boards.status, "active"),
@@ -142,9 +144,49 @@ export function listDueBoards(db: AppDatabase, now: Date, source?: SourceId): Bo
     .select()
     .from(boards)
     .where(and(...conditions))
-    .orderBy(boards.source, boards.boardToken)
+    .orderBy(
+      asc(boards.pollRing),
+      sql`${boards.lastPolledAt} ASC NULLS FIRST`,
+      asc(boards.boardToken),
+    )
     .all()
     .map(rowToBoardUnchecked);
+}
+
+/** Per-(source, ring, pinned) oldest poll-time projection for fast adaptive scheduler ticks. */
+export function listActiveBoardPollMeta(
+  db: AppDatabase,
+  now: Date,
+): Array<{
+  source: SourceId;
+  pollRing: BoardPollRing;
+  pinned: boolean;
+  lastPolledAt: string | null;
+}> {
+  const rows = db
+    .select({
+      source: boards.source,
+      pollRing: boards.pollRing,
+      pinned: boards.pinned,
+      lastPolledAt: sql<
+        string | null
+      >`CASE WHEN SUM(${boards.lastPolledAt} IS NULL) > 0 THEN NULL ELSE MIN(${boards.lastPolledAt}) END`,
+    })
+    .from(boards)
+    .where(
+      and(
+        eq(boards.status, "active"),
+        or(isNull(boards.cooldownUntil), lte(boards.cooldownUntil, now.toISOString())),
+      ),
+    )
+    .groupBy(boards.source, boards.pollRing, boards.pinned)
+    .all();
+  return rows.map((row) => ({
+    source: row.source as SourceId,
+    pollRing: row.pollRing as BoardPollRing,
+    pinned: Boolean(row.pinned),
+    lastPolledAt: row.lastPolledAt,
+  }));
 }
 
 /** Per-source oldest poll-time projection for scheduler ticks (at most one row per source). */
@@ -196,6 +238,7 @@ function insertValues(
     companyLogoUrl: target.companyLogoUrl,
     status: "active",
     discoverySource,
+    pollRing: isDefaultRing0Target(target) ? 0 : 1,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -329,15 +372,32 @@ export function applyBoardSafetyNets(db: AppDatabase, now: Date): number {
   return closed;
 }
 
+export interface BoardPollCacheMeta {
+  readonly etag?: string | null;
+  readonly lastModified?: string | null;
+  readonly lastReconciledAt?: string | null;
+}
+
 export function recordBoardPoll(
   db: AppDatabase,
   board: Board,
   result: BoardPollResult,
   now: Date = new Date(),
+  cacheMeta?: BoardPollCacheMeta,
 ): BoardHealth {
   const next = applyPollResult(board, result, now);
+  const cachePatch: Partial<typeof boards.$inferInsert> = {};
+  if (cacheMeta?.etag !== undefined) {
+    cachePatch.etag = cacheMeta.etag;
+  }
+  if (cacheMeta?.lastModified !== undefined) {
+    cachePatch.lastModified = cacheMeta.lastModified;
+  }
+  if (cacheMeta?.lastReconciledAt !== undefined) {
+    cachePatch.lastReconciledAt = cacheMeta.lastReconciledAt;
+  }
   db.update(boards)
-    .set({ ...next, updatedAt: now.toISOString() })
+    .set({ ...next, ...cachePatch, updatedAt: now.toISOString() })
     .where(eq(boards.id, board.id))
     .run();
   return next;

@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config.js";
 import type { DatabaseHandle } from "../db/client.js";
-import { jobPostings, prepareJobs } from "../db/schema.js";
+import { applications, jobPostings, prepareJobs } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
 import { createPairingCode, pairExtension } from "../extension/pairing.js";
@@ -26,6 +26,7 @@ import type {
 } from "../providers/index.js";
 import type { FinalResumeValidator } from "../resume/index.js";
 import { buildTestPdf } from "../resume/test-pdf.js";
+import { claimNextPrepareJob, enqueuePrepare } from "./jobs.js";
 
 const TESTDATA = path.join(path.dirname(fileURLToPath(import.meta.url)), "testdata");
 const ASHBY_FORM_URL = "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting";
@@ -537,5 +538,38 @@ describe("Prepare", () => {
     });
     expect(restoreRes.status).toBe(200);
     expect((await harness.working()).map((item) => item.id)).toContain(applicationId);
+  });
+
+  it("claims freshly discovered postings ahead of older queued Prepare jobs", () => {
+    const handle = openTestDatabase();
+    seedTestScenario(handle.db, handle.sqlite, "ready-to-submit");
+    cleanups.push(() => handle.close());
+
+    const rows = handle.db
+      .select({ appId: applications.id, postingId: applications.jobPostingId })
+      .from(applications)
+      .all();
+    const [older, newer] = rows;
+    if (!older || !newer) {
+      throw new Error("Expected at least two seeded applications");
+    }
+
+    handle.db
+      .update(jobPostings)
+      .set({ discoveredAt: "2026-04-01T00:00:00.000Z" })
+      .where(eq(jobPostings.id, older.postingId))
+      .run();
+    handle.db
+      .update(jobPostings)
+      .set({ discoveredAt: "2026-04-10T12:00:00.000Z" })
+      .where(eq(jobPostings.id, newer.postingId))
+      .run();
+
+    // Enqueue older first, then newer a minute later.
+    enqueuePrepare(handle.db, older.appId, new Date("2026-04-10T12:00:00.000Z"));
+    enqueuePrepare(handle.db, newer.appId, new Date("2026-04-10T12:01:00.000Z"));
+
+    expect(claimNextPrepareJob(handle.db)?.applicationId).toBe(newer.appId);
+    expect(claimNextPrepareJob(handle.db)?.applicationId).toBe(older.appId);
   });
 });

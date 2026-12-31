@@ -12,7 +12,6 @@ import {
   AtsJobNotFoundError,
   AtsRequestError,
   type BoardPollOutcome,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type PollBoardContext,
@@ -31,6 +30,7 @@ const ORACLE_SITE_NUMBER = "UberCareers";
 /** The largest page the requisition search serves; a larger `limit` still answers 200 rows. */
 const LISTING_PAGE_SIZE = 200;
 const DETAIL_CONCURRENCY = 6;
+const MAX_DELTA_PAGES = 3;
 const UBER_BOARD_TOKEN = companyBoardToken("uber");
 
 /** `jobs.uber.com/en/jobs/<id>/`, also served without the locale. */
@@ -40,9 +40,14 @@ const LEGACY_CAREERS_PATH = /^\/[a-z-]+\/[a-z-]+\/careers\/list\/(\d+)\/?$/i;
 
 const ListedRequisitionSchema = z.object({
   Id: z.string().min(1),
+  Title: z.string().nullish(),
   PostedDate: z.string().nullish(),
+  PrimaryLocation: z.string().nullish(),
   PrimaryLocationCountry: z.string().nullish(),
-  secondaryLocations: z.array(z.object({ CountryCode: z.string().nullish() })).nullish(),
+  WorkplaceType: z.string().nullish(),
+  secondaryLocations: z
+    .array(z.object({ CountryCode: z.string().nullish(), Name: z.string().nullish() }))
+    .nullish(),
 });
 
 const RequisitionSearchSchema = z.object({
@@ -89,8 +94,9 @@ function externalIdFromUrl(url: URL): string | null {
   return pattern.exec(url.pathname)?.[1] ?? null;
 }
 
-function listingUrl(offset: number): string {
-  const finder = `findReqs;siteNumber=${ORACLE_SITE_NUMBER},limit=${LISTING_PAGE_SIZE},offset=${offset}`;
+function listingUrl(offset: number, newestFirst = false): string {
+  const sort = newestFirst ? ",sortBy=POSTING_DATES_DESC" : "";
+  const finder = `findReqs;siteNumber=${ORACLE_SITE_NUMBER},limit=${LISTING_PAGE_SIZE},offset=${offset}${sort}`;
   return `${ORACLE_API}/recruitingCEJobRequisitions?${new URLSearchParams({
     onlyData: "true",
     expand: "requisitionList.secondaryLocations",
@@ -193,23 +199,35 @@ async function fetchUberJob(
   return normalizeUberPosting(job, context);
 }
 
-/** Lists the whole catalog, then hydrates the US and Canada requisitions not already stored. */
+/** Lists the catalog (or newest pages in delta mode), then hydrates unseen US/Canada requisitions. */
 async function pollUberBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
+  const isDelta = context.mode === "delta";
   const listed: ListedRequisition[] = [];
+  let pagesFetched = 0;
+  let stoppedEarly = false;
+
   for (let offset = 0; ; offset += LISTING_PAGE_SIZE) {
+    pagesFetched += 1;
     const [page] = (
       await fetchAtsJson({
         source: "uber",
-        url: listingUrl(offset),
+        url: listingUrl(offset, isDelta),
         schema: RequisitionSearchSchema,
         options: context,
       })
     ).items;
     listed.push(...page.requisitionList);
+    const pageUnseenNa = page.requisitionList.filter(
+      (req) => isNorthAmericaRequisition(req) && !context.seenExternalIds.has(req.Id),
+    ).length;
     if (page.requisitionList.length === 0 || offset + LISTING_PAGE_SIZE >= page.TotalJobsCount) {
+      break;
+    }
+    if (isDelta && (pageUnseenNa === 0 || pagesFetched >= MAX_DELTA_PAGES)) {
+      stoppedEarly = true;
       break;
     }
   }
@@ -218,10 +236,37 @@ async function pollUberBoard(
     listed: listed.filter(isNorthAmericaRequisition).map((requisition) => ({
       externalId: requisition.Id,
       publishedAt: normalizeIsoTimestamp(requisition.PostedDate),
+      requisition,
     })),
     seenExternalIds: context.seenExternalIds,
     concurrency: DETAIL_CONCURRENCY,
     signal: context.signal,
+    provesCoverage: !stoppedEarly,
+    shouldHydrate: context.shouldHydrate,
+    skippedPosting: ({ externalId, publishedAt, requisition }) => {
+      const title = requisition.Title?.trim();
+      if (!title) return null;
+      const places = [
+        requisition.PrimaryLocation,
+        ...(requisition.secondaryLocations ?? []).map((place) => place.Name),
+      ]
+        .map((place) => place?.trim() ?? "")
+        .filter((place) => place.length > 0);
+      const location = [...new Set(places)].join("; ");
+      return NormalizedAtsPostingSchema.parse({
+        source: "uber",
+        externalId,
+        company: board.company?.trim() || SOURCE_REGISTRY.uber.label,
+        companyLogoUrl: board.companyLogoUrl ?? null,
+        title,
+        location,
+        remotePolicy: normalizeRemotePolicy(requisition.WorkplaceType, location),
+        salaryRange: null,
+        url: uberPostingUrl(externalId),
+        description: "",
+        publishedAt,
+      });
+    },
     fetchDetail: (ref) => fetchUberJob(ref.externalId, context, board),
   });
 }
@@ -230,7 +275,8 @@ export const uberAdapter: SourceAdapter = {
   source: "uber",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   pollBoard: pollUberBoard,
   fetchPosting: (params: FetchPostingParams, options: AtsFetchOptions = {}) =>
     fetchUberJob(params.externalId, options, params),

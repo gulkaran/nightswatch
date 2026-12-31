@@ -9,7 +9,6 @@ import {
   type AtsFetchOptions,
   AtsJobNotFoundError,
   type BoardPollOutcome,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
   type PollBoardContext,
@@ -32,6 +31,7 @@ const PAGE_SIZE = 100;
 
 /** The API serves no hits from offset 9,990 on, so a longer listing cannot be read whole. */
 const MAX_FROM = 9_990;
+const MAX_DELTA_PAGES = 3;
 
 /** Every posting names exactly one country, so this drops only postings outside the US and Canada. */
 const NORTH_AMERICA_FILTER = { terms: { field_keyword_05: ["United States", "Canada"] } };
@@ -67,6 +67,32 @@ const IbmSourceSchema = z.object({
 });
 
 const SOURCE_FIELDS = Object.keys(IbmSourceSchema.shape);
+
+const IbmLightSourceSchema = IbmSourceSchema.pick({
+  field_text_01: true,
+  title: true,
+  dcdate: true,
+  field_keyword_05: true,
+  field_keyword_17: true,
+  field_keyword_19: true,
+  field_keyword_21: true,
+});
+const LIGHT_SOURCE_FIELDS = Object.keys(IbmLightSourceSchema.shape);
+const IbmLightPostingSchema = IbmLightSourceSchema.transform((source) => ({
+  jobId: String(source.field_text_01),
+  title: source.title,
+  postedOn: source.dcdate ?? null,
+  country: source.field_keyword_05?.trim() ?? "",
+  workMode: source.field_keyword_17 ?? "",
+  cities: source.field_keyword_21 ?? [],
+}));
+type IbmLightPosting = z.infer<typeof IbmLightPostingSchema>;
+const LightSearchResponseSchema = z.object({
+  hits: z.object({
+    total: z.object({ value: z.number().int().nonnegative(), relation: z.string() }),
+    hits: z.array(z.object({ _source: IbmLightPostingSchema })),
+  }),
+});
 
 const IbmPostingSchema = IbmSourceSchema.transform((source) => ({
   jobId: String(source.field_text_01),
@@ -165,7 +191,29 @@ function readableCity(city: string): string {
 }
 
 /** Each city with its country, or the country alone when the posting names no city. */
-function ibmLocation(posting: IbmPosting): string {
+function searchIbmLight(
+  params: { from: number; size: number; filter: object },
+  options: AtsFetchOptions | undefined,
+) {
+  return fetchAtsJson({
+    source: "ibm",
+    url: SEARCH_URL,
+    schema: LightSearchResponseSchema,
+    body: {
+      appId: "careers",
+      scopes: ["careers2"],
+      query: { bool: { must: [] } },
+      post_filter: { bool: { must: [params.filter] } },
+      from: params.from,
+      size: params.size,
+      sort: [{ dcdate: "desc" }],
+      _source: LIGHT_SOURCE_FIELDS,
+    },
+    options,
+  });
+}
+
+function ibmLocation(posting: { country: string; cities: string[] }): string {
   const cities = posting.cities
     .map(readableCity)
     .filter((city) => city !== "" && city.toLowerCase() !== "no city");
@@ -217,10 +265,93 @@ function normalizeIbmPosting(
   });
 }
 
+async function pollIbmDelta(
+  board: BoardTarget,
+  context: PollBoardContext,
+): Promise<BoardPollOutcome> {
+  const seenExternalIds: string[] = [];
+  const seenPublishedAt = new Map<string, string>();
+  const unseen = new Map<string, IbmLightPosting>();
+
+  for (let page = 0; page < MAX_DELTA_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const { hits } = await searchIbmLight(
+      { from, size: PAGE_SIZE, filter: NORTH_AMERICA_FILTER },
+      context,
+    );
+    let pageUnseen = 0;
+    for (const hit of hits.hits) {
+      const item = hit._source;
+      if (context.seenExternalIds.has(item.jobId)) {
+        seenExternalIds.push(item.jobId);
+        const publishedAt = normalizeIsoTimestamp(item.postedOn);
+        if (publishedAt !== null) {
+          seenPublishedAt.set(item.jobId, publishedAt);
+        }
+        continue;
+      }
+      pageUnseen += 1;
+      if (!unseen.has(item.jobId)) {
+        unseen.set(item.jobId, item);
+      }
+    }
+    if (hits.hits.length < PAGE_SIZE || pageUnseen === 0 || from + PAGE_SIZE >= hits.total.value) {
+      break;
+    }
+  }
+
+  const postings: NormalizedAtsPosting[] = [];
+  const toHydrateIds: string[] = [];
+  for (const item of unseen.values()) {
+    const location = ibmLocation(item);
+    const stub = NormalizedAtsPostingSchema.parse({
+      source: "ibm",
+      externalId: item.jobId,
+      company: board.company?.trim() || SOURCE_REGISTRY.ibm.label,
+      companyLogoUrl: board.companyLogoUrl ?? null,
+      title: item.title.replace(/\s+/g, " ").trim(),
+      location,
+      remotePolicy: normalizeRemotePolicy(item.workMode, location),
+      salaryRange: null,
+      url: `https://careers.ibm.com/careers/JobDetail?jobId=${item.jobId}`,
+      description: "",
+      publishedAt: normalizeIsoTimestamp(item.postedOn),
+    });
+    if (context.shouldHydrate && !context.shouldHydrate(stub)) {
+      postings.push(stub);
+    } else {
+      toHydrateIds.push(item.jobId);
+    }
+  }
+
+  for (let i = 0; i < toHydrateIds.length; i += PAGE_SIZE) {
+    const batch = toHydrateIds.slice(i, i + PAGE_SIZE);
+    const { hits } = await searchIbm(
+      { from: 0, size: batch.length, filter: { terms: { field_text_01: batch } } },
+      context,
+    );
+    for (const hit of hits.hits) {
+      postings.push(normalizeIbmPosting(hit._source, board));
+    }
+  }
+
+  return {
+    postings,
+    seenExternalIds: [...new Set(seenExternalIds)],
+    seenPublishedAt,
+    unreadableExternalIds: [],
+    completedCleanly: true,
+    provesCoverage: false,
+  };
+}
+
 export async function pollIbmBoard(
   board: BoardTarget,
   context: PollBoardContext,
 ): Promise<BoardPollOutcome> {
+  if (context.mode === "delta") {
+    return pollIbmDelta(board, context);
+  }
   const { postings, whole } = await listIbmPostings(context);
   const listed = postings.map((posting) => normalizeIbmPosting(posting, board));
   return { ...outcomeFromListing(listed, context.seenExternalIds), completedCleanly: whole };
@@ -245,7 +376,8 @@ export const ibmAdapter: SourceAdapter = {
   source: "ibm",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   pollBoard: pollIbmBoard,
   fetchPosting: fetchIbmPosting,
 };

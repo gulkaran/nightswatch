@@ -4,9 +4,9 @@ import { z } from "zod";
 import {
   type AtsFetchOptions,
   AtsRequestError,
-  COMPANY_POLL_INTERVAL_MS,
   type CompanyJobUrl,
   type FetchPostingParams,
+  type PollBoardContext,
   type SourceAdapter,
   fetchAtsJson,
   fetchAtsResponse,
@@ -39,12 +39,25 @@ export const intuitJobUrl: CompanyJobUrl = {
     /^\/job\/[a-z0-9-]+\/[a-z0-9-]+\/27595\/([1-9]\d*)\/?$/i.exec(url.pathname)?.[1] ?? null,
 };
 
-async function listJobs(options: AtsFetchOptions) {
-  const listed: { externalId: string }[] = [];
+const MAX_DELTA_PAGES = 3;
+
+interface ListedIntuitJob {
+  externalId: string;
+  url: string;
+  title: string;
+  location: string;
+}
+
+async function listJobs(context: PollBoardContext) {
+  const isDelta = context.mode === "delta";
+  const listed: ListedIntuitJob[] = [];
   let complete = true;
+  let stoppedEarly = false;
+
   for (const [location, path] of countries) {
-    const ids = new Set<string>();
+    const byId = new Map<string, ListedIntuitJob>();
     let total: number | undefined;
+    let countryStoppedEarly = false;
     for (let page = 1; ; page++) {
       const query = new URLSearchParams({
         SearchType: "1",
@@ -53,15 +66,16 @@ async function listJobs(options: AtsFetchOptions) {
         Location: location,
         OrganizationIds: "27595",
         SearchResultsModuleName: "Search Results",
-        RecordsPerPage: "1000",
+        RecordsPerPage: isDelta ? "20" : "1000",
         CurrentPage: String(page),
+        ...(isDelta ? { SortCriteria: "1", SortDirection: "1" } : {}),
       });
       const url = `${origin}/search-jobs/results?${query}`;
       const { results } = await fetchAtsJson({
         source: "intuit",
         url,
         schema: SearchResponse,
-        options: withRequestTimeout(options, 30_000),
+        options: withRequestTimeout(context, 30_000),
       });
       const section = parse(results).querySelector("#search-results");
       const count = Number(section?.getAttribute("data-total-job-results"));
@@ -79,25 +93,40 @@ async function listJobs(options: AtsFetchOptions) {
         throw new AtsRequestError("intuit", url, 200, "Unexpected country or pagination metadata");
       }
       total ??= count;
-      const before = ids.size;
+      const before = byId.size;
+      let pageUnseen = 0;
       for (const link of section.querySelectorAll("#search-results-list a.sr-item")) {
         const job = URL.parse(link.getAttribute("href") ?? "", origin);
         const id = job?.origin === origin && intuitJobUrl.externalIdFromUrl(job);
-        if (!id) throw new AtsRequestError("intuit", url, 200, "Invalid posting link");
-        if (ids.has(id)) complete = false;
-        ids.add(id);
+        if (!id || !job) throw new AtsRequestError("intuit", url, 200, "Invalid posting link");
+        if (byId.has(id)) complete = false;
+        if (!context.seenExternalIds.has(id)) pageUnseen += 1;
+        const rawTitle =
+          link.getAttribute("data-title") || link.querySelector("h2")?.text || link.text;
+        const rawLocation = link.querySelector(".job-location")?.text ?? "";
+        byId.set(id, {
+          externalId: id,
+          url: origin + job.pathname,
+          title: decodeHtmlEntities(rawTitle).replace(/\s+/g, " ").trim(),
+          location: decodeHtmlEntities(rawLocation).replace(/\s+/g, " ").trim(),
+        });
       }
-      if (count !== total || before === ids.size) {
+      if (count !== total || before === byId.size) {
         complete = false;
         break;
       }
       if (page === pages) break;
+      if (isDelta && (pageUnseen === 0 || page >= MAX_DELTA_PAGES)) {
+        countryStoppedEarly = true;
+        stoppedEarly = true;
+        break;
+      }
     }
     // Never close stored jobs on the strength of a shortened country listing.
-    if (ids.size !== total || ids.size === 0) complete = false;
-    for (const externalId of ids) listed.push({ externalId });
+    if (!countryStoppedEarly && (byId.size !== total || byId.size === 0)) complete = false;
+    listed.push(...byId.values());
   }
-  return { listed, complete };
+  return { listed, complete, provesCoverage: !stoppedEarly && complete };
 }
 
 // Intuit leaves schema.org baseSalary empty. Read annual ranges only from
@@ -163,15 +192,34 @@ export const intuitAdapter: SourceAdapter = {
   source: "intuit",
   maxConcurrentBoards: 1,
   boardTimeoutMs: 10 * 60_000,
-  pollIntervalMs: COMPANY_POLL_INTERVAL_MS,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   fetchPosting,
   async pollBoard(board, context) {
-    const { listed, complete } = await listJobs(context);
+    const { listed, complete, provesCoverage } = await listJobs(context);
     const result = await hydrateListing({
       listed,
       seenExternalIds: context.seenExternalIds,
       concurrency: 3,
       signal: context.signal,
+      provesCoverage,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: (ref) => {
+        if (!ref.title) return null;
+        return NormalizedAtsPostingSchema.parse({
+          source: "intuit",
+          externalId: ref.externalId,
+          company: board.company?.trim() || SOURCE_REGISTRY.intuit.label,
+          companyLogoUrl: board.companyLogoUrl ?? null,
+          title: ref.title,
+          description: "",
+          url: ref.url,
+          location: ref.location,
+          remotePolicy: normalizeRemotePolicy(ref.title, ref.location),
+          salaryRange: null,
+          publishedAt: null,
+        });
+      },
       fetchDetail: ({ externalId }) => fetchPosting({ ...board, externalId }, context),
     });
     return { ...result, completedCleanly: complete && result.completedCleanly };

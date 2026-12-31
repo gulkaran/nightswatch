@@ -294,4 +294,42 @@ describe("apple adapter", () => {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
   });
+
+  it("stops on page 1 in delta mode and skips Stage-A rejected Apple details", async () => {
+    const requests: SentRequest[] = [];
+    const outcome = await SOURCE_ADAPTERS.apple.pollBoard(BOARD, {
+      mode: "delta",
+      seenExternalIds: new Set(["200662899", "200698818"]),
+      shouldHydrate: (stub) => stub.title.includes("Engineer"),
+      fetchImpl: mockFetch(requests, (request) => {
+        if (request.url === SEARCH_URL) {
+          return jsonResponse({
+            res: {
+              totalRecords: 4000,
+              searchResults: [
+                {
+                  positionId: "200662899",
+                  postingTitle: "Software Engineer",
+                  locations: [
+                    { city: "Cupertino", stateProvince: "CA", countryName: "United States" },
+                  ],
+                },
+                {
+                  positionId: "999001",
+                  postingTitle: "CA - Specialist",
+                  locations: [{ countryName: "Canada" }],
+                },
+              ],
+            },
+          });
+        }
+        return undefined;
+      }),
+    });
+    expect(outcome.provesCoverage).toBe(false);
+    expect(outcome.postings).toMatchObject([
+      { externalId: "999001", title: "CA - Specialist", description: "" },
+    ]);
+    expect(requests.some((r) => r.url.includes("jobDetails"))).toBe(false);
+  });
 });

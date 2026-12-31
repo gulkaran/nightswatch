@@ -10,6 +10,16 @@ function workSite(schedule: string | undefined, option: string | null | undefine
   return schedule || option;
 }
 
+function normalizeMicrosoftLocations(locations: readonly string[]): string[] {
+  return locations.map((place) =>
+    place
+      .split(/,\s*/)
+      .filter((part) => part !== "Multiple Locations")
+      .reverse()
+      .join(", "),
+  );
+}
+
 const Position = EightfoldPosition.extend({
   jobDescription: z.string(),
   postedTs: z.number().nullish(),
@@ -19,13 +29,7 @@ const Position = EightfoldPosition.extend({
   ...job,
   // The feed orders places country first and repeats "Multiple Locations"
   // in the state and city slots of country-wide roles.
-  locations: job.locations.map((place) =>
-    place
-      .split(/,\s*/)
-      .filter((part) => part !== "Multiple Locations")
-      .reverse()
-      .join(", "),
-  ),
+  locations: normalizeMicrosoftLocations(job.locations),
   html: job.jobDescription,
   workSite: workSite(job.efcustomTextWorkSite?.[0], job.workLocationOption),
   publishedAt: job.postedTs ? normalizeIsoTimestamp(job.postedTs * 1000) : null,
@@ -51,6 +55,8 @@ export const { adapter: microsoftAdapter, jobUrl: microsoftJobUrl } = eightfoldS
   source: "microsoft",
   host: "apply.careers.microsoft.com",
   searchPath: "/api/pcsx/search",
+  bootstrapPath: "/careers",
+  normalizeListingLocations: normalizeMicrosoftLocations,
   pageSchema: z
     .object({ status: z.literal(200), data: EightfoldPage })
     .transform(({ data }) => data),

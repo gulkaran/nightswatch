@@ -50,7 +50,7 @@ const WORKDAY_BOARD: BoardTarget = {
   companyLogoUrl: null,
 };
 
-const STRIPE_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true";
+const STRIPE_URL = "https://boards-api.greenhouse.io/v1/boards/stripe/jobs";
 const WORKDAY_URL = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/careers/jobs";
 
 describe("per-source background poll scheduler", () => {

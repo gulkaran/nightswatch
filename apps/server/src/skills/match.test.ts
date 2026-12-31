@@ -96,26 +96,54 @@ describe("scoreFinding", () => {
     expect(match.missingSkills).toEqual([{ slug: "rust", label: "Rust" }]);
   });
 
-  it("keeps full freshness for three days, then halves it every day", () => {
-    const freshness = (publishedAt: string) =>
-      scoreFinding({ ...base, skillTags: [], publishedAt, candidate: candidate([]) }).breakdown
-        .freshness;
-    expect(freshness("2026-12-11T09:00:00.000Z")).toBe(15);
-    expect(freshness("2026-12-08T13:00:00.000Z")).toBe(15);
-    expect(freshness("2026-12-07T12:00:00.000Z")).toBe(7.5);
-    expect(freshness("2026-12-06T12:00:00.000Z")).toBe(3.8);
-    expect(freshness("2026-11-27T12:00:00.000Z")).toBe(0);
+  it("decays freshness along the hourly sniper curve from 0–2h peak to exponential tail", () => {
+    const freshness = (publishedAt: string, discoveredAt = publishedAt) =>
+      scoreFinding({
+        ...base,
+        skillTags: [],
+        publishedAt,
+        discoveredAt,
+        candidate: candidate([]),
+      }).breakdown.freshness;
+    // NOW is 2026-12-11T12:00:00Z
+    expect(freshness("2026-12-11T10:30:00.000Z")).toBe(15); // 1.5h -> 1.00
+    expect(freshness("2026-12-11T06:00:00.000Z")).toBe(12); // 6h -> 0.80
+    expect(freshness("2026-12-10T12:00:00.000Z")).toBe(8.3); // 24h -> 0.55
+    expect(freshness("2026-12-09T12:00:00.000Z")).toBe(3.8); // 48h -> 0.25
+    expect(freshness("2026-12-08T12:00:00.000Z")).toBe(1.5); // 72h -> 0.10
+    expect(freshness("2026-12-07T12:00:00.000Z")).toBe(0.8); // 96h -> 0.05
+    expect(freshness("2026-11-27T12:00:00.000Z")).toBe(0); // 14d -> 0
   });
 
-  it("ages a posting from discovery when the board reports no publish date", () => {
+  it("uses discoveredAt when publishedAt is null or a same-day midnight-UTC date-only stamp", () => {
     const unpublished = scoreFinding({
       ...base,
       skillTags: [],
       publishedAt: null,
-      discoveredAt: "2026-12-07T12:00:00.000Z",
+      discoveredAt: "2026-12-11T06:00:00.000Z",
       candidate: candidate([]),
     });
-    expect(unpublished.breakdown.freshness).toBe(7.5);
+    expect(unpublished.breakdown.freshness).toBe(12);
+
+    // Date-only midnight UTC posted today, discovered 30 minutes ago -> full 15 points!
+    const dateOnlyFresh = scoreFinding({
+      ...base,
+      skillTags: [],
+      publishedAt: "2026-12-11T00:00:00.000Z",
+      discoveredAt: "2026-12-11T11:30:00.000Z",
+      candidate: candidate([]),
+    });
+    expect(dateOnlyFresh.breakdown.freshness).toBe(15);
+
+    // Date-only midnight UTC from 4 days ago still ages honestly at 4 days, not from discovery.
+    const dateOnlyOld = scoreFinding({
+      ...base,
+      skillTags: [],
+      publishedAt: "2026-12-07T00:00:00.000Z",
+      discoveredAt: "2026-12-11T11:30:00.000Z",
+      candidate: candidate([]),
+    });
+    expect(dateOnlyOld.breakdown.freshness).toBeLessThan(1);
   });
 });
 

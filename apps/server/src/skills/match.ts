@@ -27,12 +27,11 @@ import {
 export const MATCH_WEIGHTS = { skills: 40, relevance: 25, title: 20, freshness: 15 } as const;
 /** A posting naming fewer skills than this earns proportionally less skill credit. */
 const FULL_EVIDENCE_SKILLS = 5;
-/** A posting keeps full freshness for its first three days live, then halves every day. */
-const FRESHNESS_GRACE_DAYS = 3;
-const FRESHNESS_HALF_LIFE_DAYS = 1;
 /** Title matches count three times a description match in BM25. `posting_id` is unindexed. */
 const BM25_COLUMN_WEIGHTS = "0.0, 3.0, 1.0";
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const DATE_ONLY_TRUST_WINDOW_MS = 36 * HOUR_MS;
 const CANDIDATE_DOC_KINDS = ["base_resume", "story"] as const;
 
 const STOPWORDS = new Set(
@@ -292,10 +291,48 @@ function companySlug(company: string): string {
 
 const roundPoints = (value: number) => Math.round(value * 10) / 10;
 
-/** 1 through the grace window, then halving every half-life: day 4 earns 0.5, day 5 earns 0.25. */
-export function freshnessShare(ageDays: number): number {
-  const staleDays = Math.max(0, ageDays - FRESHNESS_GRACE_DAYS);
-  return 0.5 ** (staleDays / FRESHNESS_HALF_LIFE_DAYS);
+/**
+ * Computes when a posting actually went live without penalizing date-only ATS timestamps.
+ * Sources that emit midnight-UTC dates (`T00:00:00.000Z`) discovered the same day use
+ * `discoveredAt` so a role posted at 2pm ET and caught at 2:02pm ET keeps 0–2h freshness.
+ */
+export function effectiveLiveAtMs(publishedAt: string | null, discoveredAt: string): number {
+  const discoveredMs = Date.parse(discoveredAt);
+  if (publishedAt === null) {
+    return discoveredMs;
+  }
+  const publishedMs = Date.parse(publishedAt);
+  if (!Number.isFinite(publishedMs)) {
+    return discoveredMs;
+  }
+  const isMidnightUtc = publishedMs % DAY_MS === 0;
+  if (
+    isMidnightUtc &&
+    Number.isFinite(discoveredMs) &&
+    discoveredMs >= publishedMs &&
+    discoveredMs - publishedMs < DATE_ONLY_TRUST_WINDOW_MS
+  ) {
+    return discoveredMs;
+  }
+  return publishedMs;
+}
+
+/**
+ * Hourly sniper freshness curve:
+ * - 0–2h: 1.00 (15.0 pts)
+ * - 2–6h: 1.00 -> 0.80
+ * - 6–24h: 0.80 -> 0.55
+ * - 24–48h: 0.55 -> 0.25
+ * - 48–72h: 0.25 -> 0.10
+ * - >72h: halves every 24h
+ */
+export function freshnessShare(ageHours: number): number {
+  if (ageHours <= 2) return 1;
+  if (ageHours <= 6) return 1 - ((ageHours - 2) / 4) * 0.2;
+  if (ageHours <= 24) return 0.8 - ((ageHours - 6) / 18) * 0.25;
+  if (ageHours <= 48) return 0.55 - ((ageHours - 24) / 24) * 0.3;
+  if (ageHours <= 72) return 0.25 - ((ageHours - 48) / 24) * 0.15;
+  return 0.1 * 0.5 ** ((ageHours - 72) / 24);
 }
 
 /** Scores one finding from 0 to 100 against the candidate. */
@@ -317,8 +354,8 @@ export function scoreFinding(input: {
   const coverage = required.length === 0 ? 0 : matched.length / required.length;
   const evidence = Math.min(1, required.length / FULL_EVIDENCE_SKILLS);
 
-  const liveSinceMs = Date.parse(input.publishedAt ?? input.discoveredAt);
-  const ageDays = Math.max(0, (input.nowMs - liveSinceMs) / DAY_MS);
+  const liveSinceMs = effectiveLiveAtMs(input.publishedAt, input.discoveredAt);
+  const ageHours = Math.max(0, (input.nowMs - liveSinceMs) / HOUR_MS);
 
   const breakdown = {
     skills: roundPoints(MATCH_WEIGHTS.skills * coverage * evidence),
@@ -326,7 +363,7 @@ export function scoreFinding(input: {
     title: roundPoints(
       MATCH_WEIGHTS.title * titleExactness(input.title, input.candidate.targetRoles),
     ),
-    freshness: roundPoints(MATCH_WEIGHTS.freshness * freshnessShare(ageDays)),
+    freshness: roundPoints(MATCH_WEIGHTS.freshness * freshnessShare(ageHours)),
   };
   const total = breakdown.skills + breakdown.relevance + breakdown.title + breakdown.freshness;
   return {

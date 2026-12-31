@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { BoardTarget } from "@nightswatch/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isNorthAmericaPosting } from "../../boards/north-america.js";
 import { AtsJobNotFoundError, AtsRequestError } from "../client.js";
 import { SOURCE_ADAPTERS, fetchPostingByUrl } from "../registry.js";
@@ -20,6 +20,10 @@ const NORTH_AMERICA_IDS = ["303784", "301984", "305639"];
 
 interface Requisition {
   Id: string;
+  Title?: string;
+  PrimaryLocation?: string;
+  PrimaryLocationCountry?: string;
+  secondaryLocations?: Array<{ CountryCode?: string; Name?: string }>;
 }
 interface ListingPage {
   items: [{ TotalJobsCount: number; requisitionList: Requisition[] }];
@@ -152,28 +156,40 @@ describe("uber adapter", () => {
   });
 
   it("drops gone requisitions and keeps throttled, failed, or mismatched ones unreadable", async () => {
-    const ids = ["301984", "404404", "404405", "403403", "429429", "500500", "777777"];
-    const routes: Routes = {
-      [listingUrl(0)]: () =>
-        jsonResponse(
-          listingPage(
-            ids.map((Id) => ({ Id, PrimaryLocationCountry: "US", secondaryLocations: [] })),
-            ids.length,
+    vi.useFakeTimers();
+    try {
+      const ids = ["301984", "404404", "404405", "403403", "429429", "500500", "777777"];
+      const routes: Routes = {
+        [listingUrl(0)]: () =>
+          jsonResponse(
+            listingPage(
+              ids.map((Id) => ({ Id, PrimaryLocationCountry: "US", secondaryLocations: [] })),
+              ids.length,
+            ),
           ),
-        ),
-      [detailUrl("301984")]: () => jsonResponse(fixture("detail-301984.json")),
-      // 404404 is unrouted, so it answers the live empty-items body for a missing ID.
-      [detailUrl("404405")]: () => jsonResponse("Gone", 404),
-      [detailUrl("403403")]: () => jsonResponse("Forbidden", 403),
-      [detailUrl("429429")]: () => jsonResponse("Too Many Requests", 429),
-      [detailUrl("500500")]: () => jsonResponse("Internal Server Error", 500),
-      [detailUrl("777777")]: () => jsonResponse(fixture("detail-305639.json")),
-    };
-    const outcome = await poll(mockFetch(routes));
+        [detailUrl("301984")]: () => jsonResponse(fixture("detail-301984.json")),
+        // 404404 is unrouted, so it answers the live empty-items body for a missing ID.
+        [detailUrl("404405")]: () => jsonResponse("Gone", 404),
+        [detailUrl("403403")]: () => jsonResponse("Forbidden", 403),
+        [detailUrl("429429")]: () => jsonResponse("Too Many Requests", 429),
+        [detailUrl("500500")]: () => jsonResponse("Internal Server Error", 500),
+        [detailUrl("777777")]: () => jsonResponse(fixture("detail-305639.json")),
+      };
+      const pending = poll(mockFetch(routes));
+      await vi.runAllTimersAsync();
+      const outcome = await pending;
 
-    expect(outcome.postings.map((posting) => posting.externalId)).toEqual(["301984"]);
-    expect(outcome.unreadableExternalIds.sort()).toEqual(["403403", "429429", "500500", "777777"]);
-    expect(outcome.completedCleanly).toBe(true);
+      expect(outcome.postings.map((posting) => posting.externalId)).toEqual(["301984"]);
+      expect(outcome.unreadableExternalIds.sort()).toEqual([
+        "403403",
+        "429429",
+        "500500",
+        "777777",
+      ]);
+      expect(outcome.completedCleanly).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails the poll when a listing page cannot be read", async () => {
@@ -250,5 +266,44 @@ describe("uber adapter", () => {
     ]) {
       expect(() => parseJobUrl(url)).toThrow(UnsupportedJobUrlError);
     }
+  });
+
+  it("stops after page 1 in delta mode using POSTING_DATES_DESC and skips Stage-A rejects", async () => {
+    const requested: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      requested.push(url);
+      return jsonResponse(
+        listingPage(
+          [
+            {
+              Id: "301984",
+              PrimaryLocationCountry: "US",
+              secondaryLocations: [],
+            },
+            {
+              Id: "309999",
+              Title: "Operations Associate",
+              PrimaryLocation: "Toronto, ON, Canada",
+              PrimaryLocationCountry: "CA",
+              secondaryLocations: [],
+            } as Requisition,
+          ],
+          900,
+        ),
+      );
+    };
+    const outcome = await SOURCE_ADAPTERS.uber.pollBoard(BOARD, {
+      fetchImpl,
+      mode: "delta",
+      seenExternalIds: new Set(["301984"]),
+      shouldHydrate: (stub) => stub.title.includes("Engineer"),
+    });
+    expect(requested[0]).toContain("POSTING_DATES_DESC");
+    expect(requested.some((u) => u.includes("Details"))).toBe(false);
+    expect(outcome.provesCoverage).toBe(false);
+    expect(outcome.postings).toMatchObject([
+      { externalId: "309999", title: "Operations Associate", description: "" },
+    ]);
   });
 });

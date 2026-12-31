@@ -217,6 +217,7 @@ async function detail(params: FetchPostingParams, options?: AtsFetchOptions, lis
 }
 
 const board = pathBoard(hosts, /^\/(\d+)(?:-[^/]+)?(?:\/apply)?\/?$/);
+const MAX_DELTA_PAGES = 5;
 
 export const smartrecruitersAdapter: TenantAdapter = {
   source: "smartrecruiters",
@@ -224,9 +225,10 @@ export const smartrecruitersAdapter: TenantAdapter = {
   parseUrl(url) {
     return smartRecruitersOneClick(url) ?? board.parseUrl(url);
   },
-  maxConcurrentBoards: 1,
+  maxConcurrentBoards: 4,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: 60 * 60_000,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   async probeListing(boardToken, options) {
     const { content } = await listPage(boardToken, 0, options);
     return {
@@ -240,12 +242,22 @@ export const smartrecruitersAdapter: TenantAdapter = {
   },
   async pollBoard(board, context) {
     const { boardToken } = board;
+    const isDelta = context.mode === "delta";
     const jobs = new Map<string, Job>();
     const first = await listPage(boardToken, 0, context);
     let page = first;
+    let pagesFetched = 0;
+    let stoppedEarly = false;
     for (;;) {
+      pagesFetched += 1;
       const expected = jobs.size + page.content.length;
-      for (const job of page.content) jobs.set(job.id, job);
+      let pageUnseen = 0;
+      for (const job of page.content) {
+        if (!context.seenExternalIds.has(job.id)) {
+          pageUnseen += 1;
+        }
+        jobs.set(job.id, job);
+      }
       if (
         page.totalFound !== first.totalFound ||
         jobs.size !== expected ||
@@ -260,13 +272,43 @@ export const smartrecruitersAdapter: TenantAdapter = {
         );
       }
       if (jobs.size === first.totalFound) break;
+      if (isDelta && (pageUnseen === 0 || pagesFetched >= MAX_DELTA_PAGES)) {
+        stoppedEarly = true;
+        break;
+      }
       page = await listPage(boardToken, jobs.size, context);
     }
     return hydrateListing({
-      listed: [...jobs.values()].map((job) => ({ externalId: job.id, job })),
+      listed: [...jobs.values()].map((job) => ({
+        externalId: job.id,
+        publishedAt: normalizeIsoTimestamp(job.releasedDate),
+        job,
+      })),
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 2,
+      provesCoverage: !stoppedEarly,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: ({ externalId, job }) => {
+        const location = locationLabel(job.location);
+        return NormalizedAtsPostingSchema.parse({
+          source: "smartrecruiters",
+          externalId,
+          company: job.company?.name?.trim() || board.company || humanizeBoardToken(boardToken),
+          companyLogoUrl: board.companyLogoUrl ?? null,
+          title: job.name,
+          url: `https://jobs.smartrecruiters.com/${encodeURIComponent(boardToken)}/${externalId}`,
+          location,
+          remotePolicy: normalizeRemotePolicy(
+            job.location?.hybrid ? "Hybrid" : null,
+            job.location?.remote,
+            location,
+          ),
+          salaryRange: null,
+          description: "",
+          publishedAt: normalizeIsoTimestamp(job.releasedDate),
+        });
+      },
       fetchDetail: (ref) => detail({ ...board, externalId: ref.externalId }, context, ref.job),
     });
   },

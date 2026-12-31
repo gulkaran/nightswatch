@@ -1,5 +1,5 @@
 import type { BoardTarget } from "@nightswatch/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isNorthAmericaPosting } from "../../boards/north-america.js";
 import { AtsRequestError } from "../client.js";
 import { cdxUrlPattern } from "../harvest/commoncrawl.js";
@@ -188,17 +188,27 @@ describe("Workday", () => {
   });
 
   it("retries 403 and 429 responses while bounding persistent throttling", async () => {
-    const statuses = [403, 429, 200, 429, 429, 429];
-    const fetchImpl: typeof fetch = async () => {
-      const status = statuses.shift();
-      return Response.json(
-        { total: 0, jobPostings: [] },
-        { status, headers: { "Retry-After": "0" } },
-      );
-    };
-    await expect(poll(fetchImpl)).resolves.toMatchObject({ completedCleanly: true });
-    await expect(poll(fetchImpl)).rejects.toMatchObject({ statusCode: 429 });
-    expect(statuses).toEqual([]);
+    vi.useFakeTimers();
+    try {
+      const statuses = [403, 429, 200, 429, 429, 429];
+      const fetchImpl: typeof fetch = async () => {
+        const status = statuses.shift();
+        return Response.json(
+          { total: 0, jobPostings: [] },
+          { status, headers: { "Retry-After": "0" } },
+        );
+      };
+      const first = poll(fetchImpl);
+      await vi.runAllTimersAsync();
+      await expect(first).resolves.toMatchObject({ completedCleanly: true });
+      const second = poll(fetchImpl);
+      const rejection = expect(second).rejects.toMatchObject({ statusCode: 429 });
+      await vi.runAllTimersAsync();
+      await rejection;
+      expect(statuses).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails on an incomplete listing or a fourth capped level", async () => {
@@ -331,5 +341,46 @@ describe("Workday", () => {
     expect(chosen).toContain("a");
     expect(chosen).toHaveLength(23);
     expect(result.completedCleanly).toBe(true);
+  });
+
+  it("stops early in delta mode without facet splitting and skips detail fetches for Stage-A rejects", async () => {
+    const calls: string[] = [];
+    const offsets: number[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      calls.push(String(url));
+      if (url === `${base}/jobs`) {
+        const { offset, appliedFacets } = JSON.parse(String(init?.body));
+        expect(appliedFacets).toEqual({});
+        offsets.push(offset);
+        if (offset === 0) {
+          return Response.json({
+            total: 2500,
+            jobPostings: [
+              { externalPath: path(1), title: "Senior Engineer", locationsText: "Toronto, ON" },
+              { externalPath: path(2), title: "Account Executive", locationsText: "Toronto, ON" },
+            ],
+          });
+        }
+        return Response.json({
+          total: 0,
+          jobPostings: [
+            { externalPath: path(1), title: "Senior Engineer", locationsText: "Toronto, ON" },
+          ],
+        });
+      }
+      return Response.json({ jobPostingInfo: info });
+    };
+    const delta = await adapter.pollBoard(board, {
+      fetchImpl,
+      mode: "delta",
+      seenExternalIds: new Set([path(1)]),
+      shouldHydrate: (stub) => stub.title.includes("Engineer"),
+    });
+    expect(offsets).toEqual([0, 2]);
+    expect(delta.provesCoverage).toBe(false);
+    expect(delta.postings).toMatchObject([
+      { externalId: path(2), title: "Account Executive", description: "" },
+    ]);
+    expect(calls.some((u) => u.endsWith(path(2)))).toBe(false);
   });
 });

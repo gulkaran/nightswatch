@@ -155,8 +155,8 @@ function submitRefusal(
 }
 
 /**
- * Starts the oldest queued run. A run whose posting is dismissed stays queued and resumes when
- * the posting is restored.
+ * Starts the queued run for the freshest posting first (breaking ties by oldest `queuedAt`).
+ * A run whose posting is dismissed stays queued and resumes when the posting is restored.
  */
 export function claimNextSubmitRun(db: AppDatabase, now: Date = new Date()): string | null {
   return db.transaction((tx) => {
@@ -166,7 +166,7 @@ export function claimNextSubmitRun(db: AppDatabase, now: Date = new Date()): str
       .innerJoin(applications, eq(applications.id, submitRuns.applicationId))
       .innerJoin(jobPostings, eq(jobPostings.id, applications.jobPostingId))
       .where(and(eq(submitRuns.status, "queued"), isNull(jobPostings.dismissedAt)))
-      .orderBy(asc(submitRuns.queuedAt), asc(submitRuns.id))
+      .orderBy(desc(jobPostings.discoveredAt), asc(submitRuns.queuedAt), asc(submitRuns.id))
       .limit(1)
       .get();
     if (!next) {

@@ -1,9 +1,12 @@
+import { NormalizedAtsPostingSchema } from "@nightswatch/shared";
 import { type HTMLElement, parse } from "node-html-parser";
 import {
   type AtsFetchOptions,
   AtsRequestError,
   type FetchPostingParams,
   fetchAtsResponse,
+  humanizeBoardToken,
+  normalizeRemotePolicy,
 } from "../client.js";
 import { hydrateListing } from "../hydrate.js";
 import type { TenantAdapter } from "./contract.js";
@@ -27,7 +30,10 @@ function linkedBoard(site: LinkedBoard): TenantAdapter {
     if (parseUrl(new URL(url))?.boardToken !== token) throw new Error("Invalid board token");
     const response = await fetchAtsResponse({ source, url, options });
     const root = parse(await response.text());
-    const jobs = new Map<string, { externalId: string; url: string; location: string }>();
+    const jobs = new Map<
+      string,
+      { externalId: string; url: string; title: string; location: string }
+    >();
     for (const link of root.querySelectorAll("a[href]")) {
       const target = URL.parse(link.getAttribute("href") ?? "", url);
       if (!target || target.protocol !== "https:" || target.username || target.password) continue;
@@ -37,6 +43,7 @@ function linkedBoard(site: LinkedBoard): TenantAdapter {
       jobs.set(job.externalId, {
         externalId: job.externalId,
         url: target.origin + target.pathname,
+        title: link.text.replace(/\s+/g, " ").trim(),
         location: site.place(link)?.replace(/\s+/g, " ").trim() ?? "",
       });
     }
@@ -94,6 +101,23 @@ function linkedBoard(site: LinkedBoard): TenantAdapter {
         seenExternalIds: context.seenExternalIds,
         concurrency: 3,
         signal: context.signal,
+        shouldHydrate: context.shouldHydrate,
+        skippedPosting: (ref) => {
+          if (!ref.title) return null;
+          return NormalizedAtsPostingSchema.parse({
+            source,
+            externalId: ref.externalId,
+            company: board.company || humanizeBoardToken(board.boardToken),
+            companyLogoUrl: board.companyLogoUrl ?? null,
+            title: ref.title,
+            url: ref.url,
+            location: ref.location,
+            remotePolicy: normalizeRemotePolicy(ref.location),
+            salaryRange: null,
+            description: "",
+            publishedAt: null,
+          });
+        },
         fetchDetail: (ref) => detail({ ...board, externalId: ref.externalId }, context, ref.url),
       });
     },

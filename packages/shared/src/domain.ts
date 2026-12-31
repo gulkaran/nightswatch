@@ -851,10 +851,23 @@ export const BoardHealthSchema = z.object({
 });
 export type BoardHealth = z.infer<typeof BoardHealthSchema>;
 
+export const BoardPollRingSchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+]);
+export type BoardPollRing = z.infer<typeof BoardPollRingSchema>;
+
 export const BoardSchema = BoardTargetSchema.extend({
   id: z.string().min(1),
   status: BoardStatusSchema,
   discoverySource: BoardDiscoverySourceSchema,
+  etag: z.string().nullable().default(null),
+  lastModified: z.string().nullable().default(null),
+  lastReconciledAt: z.string().datetime({ offset: true }).nullable().default(null),
+  pollRing: BoardPollRingSchema.default(1),
+  pinned: z.boolean().default(false),
   createdAt: z.string().datetime({ offset: true }),
   updatedAt: z.string().datetime({ offset: true }),
 }).merge(BoardHealthSchema);

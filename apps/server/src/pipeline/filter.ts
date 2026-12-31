@@ -561,3 +561,38 @@ export function evaluatePostingFilter(
 ): FilterEvaluation {
   return compilePostingFilter(rules)(posting);
 }
+
+const AMBIGUOUS_LISTING_LOCATION_PATTERN =
+  /^(?:\d+\s+locations?|multiple\s+(?:locations?|cities?)|various(?:\s+locations?)?)$/i;
+
+/**
+ * Stage-A pre-hydration filter for listing stubs before per-job detail HTTP fetches.
+ * Always rejects title and salary mismatches; only rejects on location/remote when the
+ * listing provides a concrete location (not empty or "2 Locations" / "Multiple Cities").
+ */
+export function compileListingHydrationPredicate(
+  rules: DiscoveryFilterRules,
+): ((stub: Omit<FilterablePosting, "requiredExperienceYears">) => boolean) | undefined {
+  const hasMetadataRules =
+    rules.targetRoles.length > 0 ||
+    rules.excludedTitleKeywords.length > 0 ||
+    rules.targetLocations.length > 0 ||
+    rules.allowedRemotePolicies.length > 0 ||
+    rules.minSalaryUsd !== null;
+  if (!hasMetadataRules) {
+    return undefined;
+  }
+  const fullEvaluator = compilePostingFilter(rules);
+  const titleAndSalaryEvaluator = compilePostingFilter({
+    ...rules,
+    targetLocations: [],
+    allowedRemotePolicies: [],
+  });
+  return (stub) => {
+    const trimmedLocation = stub.location.trim();
+    const concreteLocation =
+      trimmedLocation.length > 0 && !AMBIGUOUS_LISTING_LOCATION_PATTERN.test(trimmedLocation);
+    const evaluate = concreteLocation ? fullEvaluator : titleAndSalaryEvaluator;
+    return evaluate({ ...stub, requiredExperienceYears: null }).verdict === "passed";
+  };
+}

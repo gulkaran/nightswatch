@@ -182,3 +182,36 @@ it("rejects a partial HTTP response even if its body reports zero jobs", async (
     AtsRequestError,
   );
 });
+
+it("caches slug lookups and returns notModified on HTTP 304 for single-page Dover boards", async () => {
+  let companyCalls = 0;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === company) {
+      companyCalls += 1;
+      return json(client);
+    }
+    if (url === `${jobs}0`) {
+      if (new Headers(init?.headers).get("if-none-match") === '"dover-1"') {
+        return new Response(null, { status: 304, headers: { ETag: '"dover-1"' } });
+      }
+      return new Response(JSON.stringify({ count: 1, next: null, results: [summary] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ETag: '"dover-1"' },
+      });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  const firstPoll = await adapter.pollBoard(board, {
+    fetchImpl,
+    seenExternalIds: new Set([id]),
+  });
+  expect(firstPoll.etag).toBe('"dover-1"');
+  const secondPoll = await adapter.pollBoard(board, {
+    fetchImpl,
+    seenExternalIds: new Set([id]),
+    conditional: { etag: firstPoll.etag },
+  });
+  expect(secondPoll.notModified).toBe(true);
+  expect(companyCalls).toBe(1);
+});

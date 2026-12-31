@@ -5,6 +5,7 @@ import {
   type AtsFetchOptions,
   AtsJobNotFoundError,
   AtsRequestError,
+  type ConditionalCacheHeaders,
   type FetchPostingParams,
   fetchAtsJson,
   fetchAtsResponse,
@@ -15,7 +16,7 @@ import {
 import { htmlToPlainText } from "../html.js";
 import { hydrateListing } from "../hydrate.js";
 import type { TenantAdapter } from "./contract.js";
-import { fetchFullListing } from "./full-listing.js";
+import { fetchFullListing, fetchFullListingConditional } from "./full-listing.js";
 
 const token =
   /^(?!(?:www|api|app|login|help|support|staticfe|static|developers|cdn|assets)$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -97,6 +98,21 @@ function place(job: z.infer<typeof Opening>) {
     countryCode: country?.length === 2 ? country : null,
     remote: job.locationType === "1" || job.isRemote === true,
   };
+}
+
+async function listConditional(
+  boardToken: string,
+  options: AtsFetchOptions,
+  conditional?: ConditionalCacheHeaders,
+) {
+  const url = `${careers(boardToken)}/list`;
+  return fetchFullListingConditional(
+    "bamboohr",
+    url,
+    Listing.transform(({ result }) => result),
+    options,
+    conditional,
+  );
 }
 
 async function list(boardToken: string, options: AtsFetchOptions) {
@@ -182,13 +198,51 @@ export const bamboohrAdapter: TenantAdapter = {
     return { listedCompany: null, postings: (await list(boardToken, options)).map(place) };
   },
   async pollBoard(board, context) {
-    const jobs = await list(board.boardToken, context);
+    const result = await listConditional(board.boardToken, context, context.conditional);
+    if (result.notModified) {
+      return {
+        postings: [],
+        seenExternalIds: [],
+        seenPublishedAt: new Map(),
+        unreadableExternalIds: [],
+        completedCleanly: true,
+        notModified: true,
+        etag: result.etag,
+        lastModified: result.lastModified,
+      };
+    }
+    const baseUrl = careers(board.boardToken);
     return hydrateListing({
-      listed: jobs.map((job) => ({ externalId: job.id })),
+      listed: result.items.map((job) => ({ externalId: job.id, job })),
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
       concurrency: 2,
-      fetchDetail: (ref) => detail({ ...board, ...ref }, context),
+      etag: result.etag,
+      lastModified: result.lastModified,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: ({ externalId, job }) => {
+        const { locations, remote } = place(job);
+        const location = locations.join(", ");
+        return NormalizedAtsPostingSchema.parse({
+          source: "bamboohr",
+          externalId,
+          url: `${baseUrl}/${externalId}`,
+          description: "",
+          company: board.company || humanizeBoardToken(board.boardToken),
+          companyLogoUrl: board.companyLogoUrl ?? null,
+          title: job.jobOpeningName,
+          location,
+          remotePolicy: normalizeRemotePolicy(
+            job.locationType === "2" ? "Hybrid" : null,
+            remote,
+            location,
+            job.locationType === "0" && !remote ? "Onsite" : null,
+          ),
+          salaryRange: null,
+          publishedAt: null,
+        });
+      },
+      fetchDetail: ({ externalId }) => detail({ ...board, externalId }, context),
     });
   },
   fetchPosting: detail,

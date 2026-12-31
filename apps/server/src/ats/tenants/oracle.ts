@@ -18,6 +18,7 @@ import type { TenantAdapter } from "./contract.js";
 const HOST = /^(?:[a-z0-9-]+\.)+oraclecloud\.com$/i;
 const SITE = /^[\w-]+$/;
 const OFFSET_LIMIT = 10_000;
+const MAX_DELTA_PAGES = 5;
 const text = z.string().nullish();
 const safeText = z.string().nullish().catch(null);
 const id = z
@@ -94,8 +95,15 @@ async function resolveCompany(boardToken: string, options: AtsFetchOptions) {
   }
 }
 
-async function listPage(board: Site, options: AtsFetchOptions, offset: number, filter = "") {
-  const facets = offset === 0 && !filter ? ",facetsList=CATEGORIES%3BTITLES%3BLOCATIONS" : "";
+async function listPage(
+  board: Site,
+  options: AtsFetchOptions,
+  offset: number,
+  filter = "",
+  includeFacets = true,
+) {
+  const facets =
+    includeFacets && offset === 0 && !filter ? ",facetsList=CATEGORIES%3BTITLES%3BLOCATIONS" : "";
   const finder = `findReqs;siteNumber=${board.site}${facets}${filter},limit=100,offset=${offset},sortBy=POSTING_DATES_DESC`;
   const {
     items: [page],
@@ -160,6 +168,54 @@ async function listRequisitions(board: Site, options: AtsFetchOptions) {
     }
   }
   return { jobs, complete: hasSubstantialCoverage(jobs.size, first.TotalJobsCount) };
+}
+
+async function listDeltaRequisitions(
+  board: Site,
+  options: AtsFetchOptions,
+  seenExternalIds: Pick<ReadonlySet<string>, "has">,
+) {
+  const jobs = new Map<string, Requisition>();
+  const first = await listPage(board, options, 0, "", false);
+  let page = first;
+  let offset = 0;
+  let pagesFetched = 0;
+  let stoppedEarly = false;
+
+  for (;;) {
+    pagesFetched += 1;
+    const before = jobs.size;
+    let skipped = 0;
+    let pageUnseen = 0;
+    for (const job of page.requisitionList) {
+      if (!job) {
+        skipped += 1;
+        continue;
+      }
+      if (!seenExternalIds.has(job.Id)) {
+        pageUnseen += 1;
+      }
+      jobs.set(job.Id, job);
+    }
+    offset += page.requisitionList.length;
+    if (
+      (jobs.size === before && skipped === 0) ||
+      offset >= Math.min(OFFSET_LIMIT, first.TotalJobsCount)
+    ) {
+      break;
+    }
+    if (pageUnseen === 0 || pagesFetched >= MAX_DELTA_PAGES) {
+      stoppedEarly = true;
+      break;
+    }
+    page = await listPage(board, options, offset, "", false);
+  }
+
+  const provesCoverage =
+    !stoppedEarly &&
+    first.TotalJobsCount <= OFFSET_LIMIT &&
+    hasSubstantialCoverage(jobs.size, first.TotalJobsCount);
+  return { jobs, complete: true, provesCoverage };
 }
 
 async function fetchDetail(
@@ -230,9 +286,10 @@ async function fetchDetail(
 
 export const oracleAdapter: TenantAdapter = {
   source: "oracle",
-  maxConcurrentBoards: 1,
+  maxConcurrentBoards: 6,
   boardTimeoutMs: 60 * 60_000,
-  pollIntervalMs: 60 * 60_000,
+  pollIntervalMs: 0,
+  supportsDeltaPoll: true,
   crawlPatterns: [{ kind: "subdomain", domain: "oraclecloud.com" }],
   parseUrl(url) {
     if (!HOST.test(url.host)) return null;
@@ -275,7 +332,11 @@ export const oracleAdapter: TenantAdapter = {
     };
   },
   async pollBoard(board, context) {
-    const { jobs, complete } = await listRequisitions(oracleSite(board.boardToken), context);
+    const site = oracleSite(board.boardToken);
+    const isDelta = context.mode === "delta";
+    const { jobs, complete, provesCoverage } = isDelta
+      ? await listDeltaRequisitions(site, context, context.seenExternalIds)
+      : { ...(await listRequisitions(site, context)), provesCoverage: true };
     const result = await hydrateListing({
       listed: [...jobs].map(([externalId, job]) => ({
         externalId,
@@ -284,6 +345,35 @@ export const oracleAdapter: TenantAdapter = {
       seenExternalIds: context.seenExternalIds,
       concurrency: 3,
       signal: context.signal,
+      provesCoverage,
+      shouldHydrate: context.shouldHydrate,
+      skippedPosting: ({ externalId }) => {
+        const job = jobs.get(externalId);
+        const title = job?.Title?.trim();
+        if (!job || !title) return null;
+        const location = [
+          ...new Set(
+            [
+              job.PrimaryLocation,
+              ...(job.secondaryLocations ?? []).map((place) => place.Name),
+            ].filter(Boolean),
+          ),
+        ].join("; ");
+        const code = job.WorkplaceTypeCode?.replace(/^ORA_/, "").replaceAll("_", " ");
+        return NormalizedAtsPostingSchema.parse({
+          source: "oracle",
+          externalId,
+          company: board.company || humanizeBoardToken(site.host.split(".")[0] ?? site.site),
+          companyLogoUrl: board.companyLogoUrl ?? null,
+          title,
+          url: `${site.careers}/job/${encodeURIComponent(externalId)}`,
+          description: "",
+          location,
+          remotePolicy: normalizeRemotePolicy(code, job.WorkplaceType, location),
+          salaryRange: null,
+          publishedAt: normalizeIsoTimestamp(job.PostedDate),
+        });
+      },
       fetchDetail: ({ externalId }) =>
         fetchDetail({ ...board, externalId }, context, jobs.get(externalId)),
     });

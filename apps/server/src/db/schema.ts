@@ -86,12 +86,23 @@ export const boards = sqliteTable(
     lastFailureKind: text("last_failure_kind"),
     goneFailures: integer("gone_failures").notNull().default(0),
     goneSince: text("gone_since"),
+    etag: text("etag"),
+    lastModified: text("last_modified"),
+    lastReconciledAt: text("last_reconciled_at"),
+    pollRing: integer("poll_ring").notNull().default(1),
+    pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     uniqueIndex("idx_boards_source_token").on(table.source, table.boardToken),
     index("idx_boards_status_cooldown").on(table.status, table.cooldownUntil),
+    index("idx_boards_due_order").on(
+      table.status,
+      table.source,
+      table.pollRing,
+      table.lastPolledAt,
+    ),
   ],
 );
 
