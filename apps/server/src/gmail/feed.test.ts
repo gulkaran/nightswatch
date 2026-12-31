@@ -4,7 +4,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { applications, gmailEvents } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { EventBus } from "../events/bus.js";
-import { accountKey, gmailFeed, ingest, reviewMessage } from "./feed.js";
+import { accountKey, gmailFeed, ingest, reclassifyStoredMessages, reviewMessage } from "./feed.js";
 
 const appId = "app-vercel-design-eng";
 function setup() {
@@ -110,4 +110,69 @@ it("links a confirmation up to one minute early without advancing the applicatio
   receive("3", "interview", "2026-04-15T18:54:59Z");
   expect(feed().messages.map((m) => m.applicationId)).toEqual([null, appId, null]);
   expect(status()).toBe("submitted");
+});
+
+it("reclassifies previously stored confirmations and unknown review mail into interviews without overriding user reviews", () => {
+  const { db, bus, status, feed, updates } = setup();
+  const account = accountKey(db);
+
+  ingest(db, bus, account, [
+    {
+      messageId: "1001",
+      threadId: "2001",
+      receivedAt: new Date("2026-12-30T20:42:03Z"),
+      sender: "Christina <christina@vercel.com>",
+      subject: "Next Steps at Vercel - Design Engineer",
+      snippet:
+        "Thank you for your interest! We would like to invite you for an initial 30-minute Zoom interview with me.",
+      applicationId: appId,
+      category: "confirmation",
+    },
+    {
+      messageId: "1002",
+      threadId: "2002",
+      receivedAt: new Date("2026-12-31T06:27:50Z"),
+      sender: "Kelley <kelley@vercel.com>",
+      subject: "Confirmed: Interview(s) with Vercel | Design Engineer",
+      snippet: "We are happy to confirm your interview schedule.",
+      applicationId: appId,
+      category: "unknown",
+    },
+    {
+      messageId: "1003",
+      threadId: "2003",
+      receivedAt: new Date("2026-12-31T06:28:00Z"),
+      sender: "Recruiter <recruiter@vercel.com>",
+      subject: "Confirmed: Interview(s) with Vercel | Design Engineer",
+      snippet: "We are happy to confirm your interview schedule.",
+      applicationId: appId,
+      category: "unknown",
+    },
+  ]);
+
+  const manualMsg = feed().messages.find((m) => m.receivedAt === "2026-12-31T06:28:00.000Z");
+  if (!manualMsg) throw new Error("expected manual message");
+  expect(
+    reviewMessage(db, bus, manualMsg.id, {
+      action: "link",
+      applicationId: appId,
+      category: "confirmation",
+    }),
+  ).toBe(true);
+  expect(status()).toBe("submitted");
+
+  const upgraded = reclassifyStoredMessages(db, bus, account);
+  expect(upgraded).toBe(2);
+  expect(status()).toBe("interviewing");
+  expect(
+    updates.some(
+      (e) =>
+        e.type === "application.updated" &&
+        e.applicationId === appId &&
+        e.status === "interviewing",
+    ),
+  ).toBe(true);
+  expect(feed().messages.find((m) => m.id === manualMsg.id)?.category).toBe("confirmation");
+
+  expect(reclassifyStoredMessages(db, bus, account)).toBe(0);
 });

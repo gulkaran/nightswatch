@@ -5,7 +5,14 @@ import { gmailMessages } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { getAppSettings, updateGmailConnectionStatus } from "../settings/index.js";
 import { getConnectionSecret } from "../settings/secrets.js";
-import { type Incoming, accountKey, candidates, ingest, threadLinks } from "./feed.js";
+import {
+  type Incoming,
+  accountKey,
+  candidates,
+  ingest,
+  reclassifyStoredMessages,
+  threadLinks,
+} from "./feed.js";
 import { ImapClient } from "./imap.js";
 import { analyze, shouldFetch } from "./rules.js";
 import { normalizeGmailAppPassword } from "./service.js";
@@ -103,6 +110,7 @@ async function runSyncAttempt(
     }
 
     if (!params.current()) return "Gmail settings changed during sync.";
+    reclassifyStoredMessages(db, bus, params.account);
     updateGmailConnectionStatus(db, {
       status: "connected",
       lastSyncAt: new Date().toISOString(),
