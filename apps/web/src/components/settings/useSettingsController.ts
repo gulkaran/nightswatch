@@ -2,7 +2,6 @@ import {
   createKnowledgeStory,
   deleteKnowledgeStory,
   deleteSupportingDoc,
-  fetchOnboardingAgents,
   fetchProvidersHealth,
   fetchSettings,
   logoutProvider,
@@ -107,39 +106,6 @@ export function useSettingsController(active: boolean) {
     applyThemePreference(settingsQuery.data.settings.theme);
     applyGlassOpacity(settingsQuery.data.settings.glassOpacity);
   }, [settingsQuery.data]);
-
-  const conversionStatus = settingsQuery.data?.resumeConversion?.status;
-  const isConverting = conversionStatus === "queued" || conversionStatus === "running";
-
-  // Polls in case an SSE frame is missed during reconnection.
-  useEffect(() => {
-    if (!active || !isConverting) {
-      return;
-    }
-    let cancelled = false;
-    const interval = window.setInterval(() => {
-      void fetchOnboardingAgents()
-        .then(({ conversion }) => {
-          if (cancelled) {
-            return;
-          }
-          queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
-            prev ? { ...prev, resumeConversion: conversion } : prev,
-          );
-          if (conversion?.status !== "queued" && conversion?.status !== "running") {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
-            void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
-          }
-        })
-        .catch(() => {
-          // Ignore transient poll errors; SSE remains primary transport.
-        });
-    }, 4_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [active, isConverting, queryClient]);
 
   useEffect(
     () => () => {
@@ -308,7 +274,6 @@ export function useSettingsController(active: boolean) {
       });
       flashSaved("Converting resume...");
     },
-    // A refusal can mean a conversion this page has not heard about is already running.
     onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
   });
 

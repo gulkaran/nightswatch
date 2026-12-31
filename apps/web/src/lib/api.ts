@@ -1353,7 +1353,6 @@ export function uploadOnboardingResume(
   });
 }
 
-/** Replaces the saved base resume and starts converting the new PDF to LaTeX. */
 export function replaceBaseResume(
   file: File,
   fetchImpl?: FetchLike,
@@ -1738,6 +1737,7 @@ export function useNightswatchEvents(): SseConnectionStatus {
     const handleOpen = () => {
       if (reconnecting) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
         void queryClient.invalidateQueries({ queryKey: ["application"] });
         void queryClient.invalidateQueries({ queryKey: ["tailor-trace"] });
       }

@@ -28,14 +28,18 @@ export function agentProgressLabel(run: OnboardingAgentRun): string | null {
   return run.currentStepLabel;
 }
 
-/** The timeline of steps an agent has taken. A finished run's last step connects to the row below. */
-export function AgentRunSteps({ run }: { run: OnboardingAgentRun }) {
+export function AgentRunSteps({
+  run,
+  connectToNextRow = false,
+}: {
+  run: OnboardingAgentRun;
+  connectToNextRow?: boolean;
+}) {
   return (
     <>
       {run.steps.map((step, index) => {
         const isLastStep = index === run.steps.length - 1;
-        const hasTerminalRow = run.status === "succeeded" || run.status === "failed";
-        const showConnector = !isLastStep || hasTerminalRow;
+        const showConnector = !isLastStep || connectToNextRow;
 
         return (
           <div key={step.id} className="thinking-step-enter flex items-stretch gap-3">

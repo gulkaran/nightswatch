@@ -247,7 +247,6 @@ try {
       );
     }
     await page.getByRole("button", { name: /Alex_Rivera_2026\.pdf/ }).waitFor();
-    // Wait briefly for the background conversion run to advance or settle under provider doubles.
     await page.waitForFunction(
       () => {
         const text = document.body.innerText;

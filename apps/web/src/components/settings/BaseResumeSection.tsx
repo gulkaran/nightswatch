@@ -49,18 +49,15 @@ function resolveViewState(
 export interface BaseResumeSectionProps {
   baseResume: KnowledgeDoc | null;
   conversion: OnboardingAgentRun | null;
-  /** The saved route for resume conversion, which seeds the retry model. */
   conversionRoute: ModelPickerValue | null;
   providers: readonly ProviderHealth[];
   isUploading: boolean;
   isRetrying: boolean;
-  /** Why the last upload or retry request was refused. */
   error: string | null;
   onReplaceBaseResume: (file: File) => void;
   onRetryConversion: (target?: ModelPickerValue) => void;
 }
 
-/** The saved base resume: its PDF preview, and live progress while a new upload converts. */
 export function BaseResumeSection({
   baseResume,
   conversion,
@@ -177,6 +174,10 @@ function metaLabel(view: SavedResumeView): string {
   }
 }
 
+function shouldAutoExpand(kind: SavedResumeView["kind"]): boolean {
+  return kind === "converting" || kind === "failed";
+}
+
 function BaseResumeDisclosure({
   view,
   isUploading,
@@ -189,19 +190,16 @@ function BaseResumeDisclosure({
   "isRetrying" | "conversionRoute" | "providers" | "onRetryConversion"
 >) {
   const panelId = useId();
-  const [expanded, setExpanded] = useState(view.kind !== "ready");
-  // Kept mounted after the first open so the panel closes smoothly and reopens at once.
-  const [previewOpened, setPreviewOpened] = useState(expanded);
+  const [expanded, setExpanded] = useState(() => shouldAutoExpand(view.kind));
+  const [hasEverExpanded, setHasEverExpanded] = useState(expanded);
   const [lastKind, setLastKind] = useState(view.kind);
 
-  if (expanded && !previewOpened) {
-    setPreviewOpened(true);
+  if (expanded && !hasEverExpanded) {
+    setHasEverExpanded(true);
   }
-  // New progress or a new failure opens the panel. Success leaves it as it is, so someone
-  // watching the conversion sees the new PDF.
   if (view.kind !== lastKind) {
     setLastKind(view.kind);
-    if (view.kind !== "ready") setExpanded(true);
+    if (shouldAutoExpand(view.kind)) setExpanded(true);
   }
 
   return (
@@ -253,7 +251,7 @@ function BaseResumeDisclosure({
                 onRetryConversion={onRetryConversion}
               />
             ) : null}
-            {view.kind === "ready" && previewOpened ? (
+            {view.kind === "ready" && hasEverExpanded ? (
               <>
                 {view.run?.warning ? (
                   <p className="pb-3 text-xs text-warning-foreground">{view.run.warning}</p>
@@ -262,7 +260,7 @@ function BaseResumeDisclosure({
                   pdfUrl={API_ENDPOINTS.onboardingResumePdf}
                   versionKey={`${view.updatedAt}-${view.run?.updatedAt ?? ""}`}
                   altPrefix="Base resume"
-                  unavailableMessage="Converted base resume PDF is not available yet. Replace it with a PDF to generate a preview."
+                  notFoundMessage="Converted base resume PDF is not available yet. Replace it with a PDF to generate a preview."
                 />
               </>
             ) : null}
@@ -298,7 +296,7 @@ function FailedConversion({
 
   return (
     <>
-      <AgentRunSteps run={run} />
+      <AgentRunSteps run={run} connectToNextRow />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span className="flex h-5 w-5 shrink-0 items-center justify-center">

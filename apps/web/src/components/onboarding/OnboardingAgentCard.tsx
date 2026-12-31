@@ -145,7 +145,10 @@ function AgentRunDetails({
         </div>
       ) : null}
 
-      <AgentRunSteps run={run} />
+      <AgentRunSteps
+        run={run}
+        connectToNextRow={run.status === "succeeded" || run.status === "failed"}
+      />
 
       {run.status === "succeeded" ? (
         <div className="thinking-step-enter flex items-center justify-between gap-3">
