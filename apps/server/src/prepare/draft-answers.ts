@@ -47,9 +47,9 @@ import {
 import { isSensitiveField, planProfileAnswer } from "./profile-answers.js";
 
 const POSTING_DESCRIPTION_CHARS = 12_000;
-const PROSE_POSTING_OVERVIEW_CHARS = 12_000;
-const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
-const MAX_DRAFT_EVIDENCE_CARDS = 6;
+export const PROSE_POSTING_OVERVIEW_CHARS = 12_000;
+export const DEFAULT_DRAFT_TIMEOUT_MS = 240_000;
+export const MAX_DRAFT_EVIDENCE_CARDS = 6;
 const RESERVED_PERSONAL_EVIDENCE_CARDS = 2;
 const MAX_EVIDENCE_FACTS_PER_CARD = 3;
 
@@ -325,7 +325,7 @@ function describeFieldForPrompt(entry: ApplicationField, toDraft: boolean): stri
   return lines.join("\n");
 }
 
-function describeProfile(profile: CandidateProfile): string {
+export function describeProfile(profile: CandidateProfile): string {
   const education = profile.education
     .map((entry) =>
       [
@@ -355,7 +355,7 @@ function describeProfile(profile: CandidateProfile): string {
   ].join("\n");
 }
 
-function formatEvidenceCard(card: EvidenceCard): string {
+export function formatEvidenceCard(card: EvidenceCard): string {
   const lines = [`### ${card.title} (${card.kind})`];
   if (card.skills.length > 0) {
     lines.push(`Skills: ${card.skills.join(", ")}`);
@@ -369,7 +369,7 @@ function formatEvidenceCard(card: EvidenceCard): string {
   return lines.join("\n");
 }
 
-function parseKeywordSpans(keywordSpansJson: string): {
+export function parseKeywordSpans(keywordSpansJson: string): {
   extractedKeywords: string[];
   hardKeywords: string[];
 } {
@@ -389,7 +389,7 @@ function parseKeywordSpans(keywordSpansJson: string): {
   }
 }
 
-function loadApplicationResume(
+export function loadApplicationResume(
   db: AppDatabase,
   applicationId: string,
 ): { doc: ResumeDocument | null; plainText: string } {

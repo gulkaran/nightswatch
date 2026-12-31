@@ -266,6 +266,26 @@ export const resumeChatTurns = sqliteTable(
   (table) => [index("resume_chat_turns_application").on(table.applicationId, table.createdAt)],
 );
 
+/** One committed Answers Composer turn. */
+export const answersChatTurns = sqliteTable(
+  "answers_chat_turns",
+  {
+    id: text("id").primaryKey(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    instruction: text("instruction").notNull(),
+    targetFieldKey: text("target_field_key"),
+    attachmentsJson: text("attachments_json").notNull().default("[]"),
+    reply: text("reply").notNull(),
+    changesJson: text("changes_json").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("answers_chat_turns_application").on(table.applicationId, table.createdAt)],
+);
+
 export const candidateEvidenceBank = sqliteTable(
   "candidate_evidence_bank",
   {
