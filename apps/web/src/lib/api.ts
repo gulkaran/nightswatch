@@ -1,5 +1,11 @@
 import {
   type AnswerValue,
+  type AnswersChatConflictCode,
+  AnswersChatConflictCodeSchema,
+  type AnswersChatRequest,
+  AnswersChatRequestSchema,
+  type AnswersChatResponse,
+  AnswersChatResponseSchema,
   type AppSettings,
   AppSettingsSchema,
   type ApplicationDetail,
@@ -98,6 +104,7 @@ import {
   SetConnectionSecretRequestSchema,
   type SettingsResponse,
   SettingsResponseSchema,
+  type SseAnswersChatProgressEvent,
   type SseEvent,
   SseEventSchema,
   type SseResumeChatProgressEvent,
@@ -207,6 +214,8 @@ export const API_ENDPOINTS = {
   applicationTailorTrace: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/tailor/trace`,
   applicationResumeChat: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume/chat`,
+  applicationAnswersChat: (id: string) =>
+    `/api/applications/${encodeURIComponent(id)}/answers/chat`,
   applicationResumePdf: (id: string) => `/api/applications/${encodeURIComponent(id)}/resume.pdf`,
   applicationResumeReveal: (id: string) =>
     `/api/applications/${encodeURIComponent(id)}/resume/reveal`,
@@ -495,6 +504,44 @@ export function subscribeResumeChatProgress(listener: ResumeChatProgressListener
   resumeChatProgressListeners.add(listener);
   return () => {
     resumeChatProgressListeners.delete(listener);
+  };
+}
+
+/** Runs one Answers Composer turn against the application answers the client is looking at. */
+export function sendAnswersChat(
+  applicationId: string,
+  input: AnswersChatRequest,
+  fetchImpl?: FetchLike,
+): Promise<AnswersChatResponse> {
+  return requestJson({
+    url: API_ENDPOINTS.applicationAnswersChat(applicationId),
+    method: "POST",
+    body: AnswersChatRequestSchema.parse(input),
+    parse: (payload) => parseApiResponse(AnswersChatResponseSchema, payload, "answers chat"),
+    fetchImpl,
+  });
+}
+
+/** The 409 `code` of a refused Answers Composer turn, or null for any other error. */
+export function answersChatConflictCode(error: unknown): AnswersChatConflictCode | null {
+  if (!(error instanceof ApiError) || error.status !== 409) {
+    return null;
+  }
+  const payload = error.payload;
+  const code =
+    typeof payload === "object" && payload !== null && "code" in payload ? payload.code : null;
+  const parsed = AnswersChatConflictCodeSchema.safeParse(code);
+  return parsed.success ? parsed.data : null;
+}
+
+type AnswersChatProgressListener = (event: SseAnswersChatProgressEvent) => void;
+const answersChatProgressListeners = new Set<AnswersChatProgressListener>();
+
+/** Live progress of Answers Composer turns. Never cached, so only open composers see them. */
+export function subscribeAnswersChatProgress(listener: AnswersChatProgressListener): () => void {
+  answersChatProgressListeners.add(listener);
+  return () => {
+    answersChatProgressListeners.delete(listener);
   };
 }
 
@@ -1479,6 +1526,7 @@ const SSE_EVENT_TYPES: Record<SseEvent["type"], true> = {
   "daemon.state_changed": true,
   "tailor.trace_updated": true,
   "resume_chat.progress": true,
+  "answers_chat.progress": true,
   "onboarding.agent_updated": true,
   "eval.updated": true,
   "prep.updated": true,
@@ -1600,6 +1648,12 @@ export function useNightswatchEvents(): SseConnectionStatus {
         case "resume_chat.progress":
           setStatus("connected");
           for (const listener of resumeChatProgressListeners) {
+            listener(parsed);
+          }
+          break;
+        case "answers_chat.progress":
+          setStatus("connected");
+          for (const listener of answersChatProgressListeners) {
             listener(parsed);
           }
           break;

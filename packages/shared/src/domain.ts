@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ApplicationField, E164PhoneSchema } from "./form.js";
+import { AnswerValueSchema, type ApplicationField, E164PhoneSchema } from "./form.js";
 import { ResumeDiffHunkSchema, ResumeDocumentSchema } from "./resume-document.js";
 import type { SubmitRunStatus } from "./submit.js";
 
@@ -581,6 +581,30 @@ export const ResumeChatTurnSchema = z.object({
   createdAt: z.string().datetime({ offset: true }),
 });
 export type ResumeChatTurn = z.infer<typeof ResumeChatTurnSchema>;
+
+/** One field change committed by an Answers Composer turn. */
+export const AnswerChatChangeSchema = z.object({
+  fieldKey: z.string().min(1),
+  fieldLabel: z.string().min(1),
+  before: AnswerValueSchema.nullable(),
+  after: AnswerValueSchema.nullable(),
+});
+export type AnswerChatChange = z.infer<typeof AnswerChatChangeSchema>;
+
+/** One committed Answers Composer turn. Only validated, saved turns persist. */
+export const AnswerChatTurnSchema = z.object({
+  id: z.string().min(1),
+  applicationId: z.string().min(1),
+  instruction: z.string().min(1),
+  targetFieldKey: z.string().min(1).nullable().default(null),
+  attachments: z.array(ResumeChatAttachmentSchema),
+  reply: z.string(),
+  changes: z.array(AnswerChatChangeSchema),
+  provider: CliProviderSchema,
+  model: z.string().nullable(),
+  createdAt: z.string().datetime({ offset: true }),
+});
+export type AnswerChatTurn = z.infer<typeof AnswerChatTurnSchema>;
 
 export const TraceStepSchema = z.object({
   id: z.string().min(1),

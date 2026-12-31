@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ApplicationStatusSchema,
+  CliProviderSchema,
   DaemonStateSchema,
   OnboardingAgentKindSchema,
   OnboardingAgentRunSchema,
@@ -73,6 +74,19 @@ export const SseResumeChatProgressEventSchema = z.object({
 });
 export type SseResumeChatProgressEvent = z.infer<typeof SseResumeChatProgressEventSchema>;
 
+export const AnswersChatProgressPhaseSchema = z.enum(["selecting_evidence", "editing", "saving"]);
+export type AnswersChatProgressPhase = z.infer<typeof AnswersChatProgressPhaseSchema>;
+
+/** Live progress of an Answers Composer turn. Never persisted. */
+export const SseAnswersChatProgressEventSchema = z.object({
+  type: z.literal("answers_chat.progress"),
+  applicationId: z.string().min(1),
+  phase: AnswersChatProgressPhaseSchema,
+  provider: CliProviderSchema,
+  model: z.string().nullable(),
+});
+export type SseAnswersChatProgressEvent = z.infer<typeof SseAnswersChatProgressEventSchema>;
+
 export const SseOnboardingAgentUpdatedEventSchema = z.object({
   type: z.literal("onboarding.agent_updated"),
   kind: OnboardingAgentKindSchema,
@@ -107,6 +121,7 @@ export const SseEventSchema = z.discriminatedUnion("type", [
   SseDaemonStateChangedEventSchema,
   SseTailorTraceUpdatedEventSchema,
   SseResumeChatProgressEventSchema,
+  SseAnswersChatProgressEventSchema,
   SseOnboardingAgentUpdatedEventSchema,
   SseEvalUpdatedEventSchema,
   SsePrepUpdatedEventSchema,

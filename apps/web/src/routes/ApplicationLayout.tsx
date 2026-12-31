@@ -547,11 +547,11 @@ export function ApplicationLayout() {
               >
                 <div
                   className={cn(
-                    "mx-auto w-full max-w-[1040px] px-6 py-6 pb-24 sm:pl-12",
+                    "mx-auto flex min-h-full w-full max-w-[1040px] flex-col px-6 pt-6 pb-2 sm:pl-12",
                     !browserOpen && "lg:pr-[324px]",
                   )}
                 >
-                  <div className="mx-auto max-w-[720px]">
+                  <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col">
                     {visitedSections.has("answers") ? (
                       <AnswersSection
                         browser={

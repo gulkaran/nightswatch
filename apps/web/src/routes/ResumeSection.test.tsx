@@ -142,6 +142,7 @@ function detail(options: {
         }
       : null,
     resumeChatTurns: options.turns ?? [],
+    answersChatTurns: [],
     fields: [],
     prepare,
     submitRun: null,
