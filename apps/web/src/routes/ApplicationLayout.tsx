@@ -354,6 +354,7 @@ export function ApplicationLayout() {
   const detail = detailQuery.data;
   const prepareAction =
     !detail.readOnly &&
+    detail.jobPosting.closure === null &&
     detail.jobPosting.dismissedAt === null &&
     canPrepare({
       applicationStatus: detail.application.status,

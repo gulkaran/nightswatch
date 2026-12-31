@@ -1155,6 +1155,8 @@ export function createApp(deps: CreateAppDependencies): NightswatchApp {
     switch (result.kind) {
       case "not_found":
         return c.json({ error: "Posting not found" }, 404);
+      case "closed":
+        return c.json({ error: "This posting is closed and can't be prepared" }, 409);
       case "dismissed":
         return c.json({ error: "Restore the posting before preparing it" }, 409);
       case "read_only":

@@ -132,10 +132,11 @@ function SubmitSlot({ item }: { item: ApplicationSummary }) {
 
 const SECTION_TITLES = { needsInput: "Needs Your Action", working: "Working" } as const;
 
-type ApplicationSectionProps = { items: readonly ApplicationSummary[] } & (
-  | { kind: "needsInput"; onDismiss: (item: ApplicationSummary) => void }
-  | { kind: "working"; onDismiss?: never }
-);
+type ApplicationSectionProps = {
+  items: readonly ApplicationSummary[];
+  kind: "needsInput" | "working";
+  onDismiss: (item: ApplicationSummary) => void;
+};
 
 export function ApplicationSection({ kind, items, onDismiss }: ApplicationSectionProps) {
   const needsAction = kind === "needsInput";

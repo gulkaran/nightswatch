@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { API_ENDPOINTS } from "@/lib/api";
+import { API_ENDPOINTS, dismissPosting, queryKeys, restorePostings } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { describePrepareStatus } from "@/lib/prepare";
 import {
@@ -22,6 +22,7 @@ import {
   hasStartedPreparing,
   nextApplicationAction,
 } from "@nightswatch/shared";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
@@ -40,6 +41,7 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -174,10 +176,22 @@ function PrepareRow({
 }: { detail: ApplicationDetail; action: PrepareAction | null }) {
   const prepareStatus = detail.prepare?.status ?? null;
   const progress = describePrepareStatus(prepareStatus);
-  if (!action && (progress === null || prepareStatus === "failed")) {
-    return null;
-  }
   if (!action) {
+    if (prepareStatus === "failed" && detail.prepare?.error) {
+      return (
+        <div className="px-4 py-2">
+          <p
+            title={detail.prepare.error}
+            className="line-clamp-3 break-words rounded bg-error-surface px-2 py-1 text-2xs text-error-foreground [overflow-wrap:anywhere]"
+          >
+            {detail.prepare.error}
+          </p>
+        </div>
+      );
+    }
+    if (progress === null || prepareStatus === "failed") {
+      return null;
+    }
     return (
       <div className="flex items-center gap-3 px-4 py-2 text-foreground/90">
         <Sparkles
@@ -300,6 +314,60 @@ function UnsubmitRow({ applicationId }: { applicationId: string }) {
           {mutation.error.message}
         </p>
       )}
+    </div>
+  );
+}
+
+function DismissRow({ detail }: { detail: ApplicationDetail }) {
+  const queryClient = useQueryClient();
+  const dismissed = detail.jobPosting.dismissedAt !== null;
+  const dismissMutation = useMutation({
+    mutationFn: () => dismissPosting(detail.jobPosting.id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.application(detail.application.id),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+    },
+  });
+  const restoreMutation = useMutation({
+    mutationFn: () => restorePostings([detail.jobPosting.id]),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.application(detail.application.id),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+    },
+  });
+
+  if (detail.readOnly) {
+    return null;
+  }
+
+  const active = dismissed ? restoreMutation : dismissMutation;
+  return (
+    <div className="space-y-1">
+      <button
+        type="button"
+        disabled={active.isPending}
+        onClick={() => active.mutate()}
+        className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-foreground/90 transition-colors hover:bg-accent/60 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {dismissed ? (
+          <RotateCcw className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+        ) : (
+          <X className="h-4 w-4 shrink-0 text-icon-muted" aria-hidden="true" />
+        )}
+        <span className="truncate">{dismissed ? "Restore" : "Dismiss"}</span>
+      </button>
+      {active.isError ? (
+        <p
+          role="alert"
+          className="break-words px-4 pb-1 text-2xs text-error-foreground [overflow-wrap:anywhere]"
+        >
+          {active.error.message}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -563,6 +631,7 @@ export function FloatingContextCard({
           {detail.application.status === "submitted" && (
             <UnsubmitRow key={detail.application.id} applicationId={detail.application.id} />
           )}
+          <DismissRow key={`dismiss-${detail.application.id}`} detail={detail} />
 
           {detail.application.submittedAt && (
             <Link

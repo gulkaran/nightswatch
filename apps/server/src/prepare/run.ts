@@ -10,6 +10,7 @@ import {
   preparedNeedsInputReason,
 } from "@nightswatch/shared";
 import { and, eq, isNull } from "drizzle-orm";
+import { AtsJobNotFoundError } from "../ats/client.js";
 import { parseJobUrl } from "../ats/url-parser.js";
 import type { AppDatabase } from "../db/client.js";
 import { listApplicationFields, upsertFormFields } from "../db/fields-repo.js";
@@ -122,6 +123,13 @@ async function captureForm(
     });
     step.finish({ status: "succeeded" });
   } catch (error) {
+    if (error instanceof AtsJobNotFoundError && row.posting.closedAt === null) {
+      deps.db
+        .update(jobPostings)
+        .set({ closedAt: new Date().toISOString(), closedReason: "unseen", missingSince: null })
+        .where(and(eq(jobPostings.id, row.posting.id), isNull(jobPostings.closedAt)))
+        .run();
+    }
     step.finish({
       status: "failed",
       error: error instanceof Error ? error.message : String(error),
@@ -306,7 +314,11 @@ export async function runPrepare(deps: PrepareDependencies, applicationId: strin
     return;
   }
   const reason = preparedReason(deps.db, applicationId, row.posting.source);
-  if (reason === "review_before_submit" && getAppSettings(deps.db).autoSubmit) {
+  if (
+    row.posting.dismissedAt === null &&
+    reason === "review_before_submit" &&
+    getAppSettings(deps.db).autoSubmit
+  ) {
     // Auto Submit takes over: the application stays in Working with a queued Submit Runner run.
     if (enqueueSubmit(deps.db, applicationId, "auto").kind === "enqueued") {
       return;
@@ -360,6 +372,7 @@ export function refreshPreparedNeedsInput(db: AppDatabase, applicationId: string
 
 export type PreparePostingResult =
   | { kind: "not_found" }
+  | { kind: "closed" }
   | { kind: "dismissed" }
   | { kind: "read_only" }
   | (Extract<EnqueuePrepareResult, { job: unknown }> & { applicationId: string });
@@ -371,12 +384,15 @@ export function preparePosting(input: {
   postingId: string;
 }): PreparePostingResult {
   const posting = input.db
-    .select({ dismissedAt: jobPostings.dismissedAt })
+    .select({ closedAt: jobPostings.closedAt, dismissedAt: jobPostings.dismissedAt })
     .from(jobPostings)
     .where(eq(jobPostings.id, input.postingId))
     .get();
   if (!posting) {
     return { kind: "not_found" };
+  }
+  if (posting.closedAt !== null) {
+    return { kind: "closed" };
   }
   if (posting.dismissedAt !== null) {
     return { kind: "dismissed" };

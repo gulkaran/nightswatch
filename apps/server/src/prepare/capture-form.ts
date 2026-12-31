@@ -7,7 +7,7 @@ import {
   fieldKeyForShape,
 } from "@nightswatch/shared";
 import { z } from "zod";
-import { type AtsFetchOptions, fetchAtsJson } from "../ats/client.js";
+import { type AtsFetchOptions, AtsJobNotFoundError, fetchAtsJson } from "../ats/client.js";
 import { htmlToPlainText } from "../ats/html.js";
 
 /** A posting addressed the way its ATS API addresses it. */
@@ -479,7 +479,7 @@ async function captureAshbyForm(
   });
   const jobPosting = response.data.jobPosting;
   if (!jobPosting) {
-    throw new Error(`Ashby has no posting ${posting.boardToken}/${posting.externalId}`);
+    throw new AtsJobNotFoundError("ashby", posting.boardToken, posting.externalId);
   }
   return [
     ...ashbySectionFields(jobPosting.applicationForm?.sections ?? []),

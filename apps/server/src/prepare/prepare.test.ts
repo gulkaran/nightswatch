@@ -503,4 +503,39 @@ describe("Prepare", () => {
     expect((await harness.prepare("job-notion-editor-swe")).status).toBe(202);
     expect((await harness.settled(applicationId)).application.status).toBe("needs_input");
   });
+
+  it("closes a vanished posting when captureForm hits 404, refuses re-prepare, and lets Working dismiss and restore it", async () => {
+    const harness = createHarness({
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ data: { jobPosting: null } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch,
+    });
+    const { applicationId } = PreparePostingResponseSchema.parse(
+      await (await harness.prepare("job-notion-editor-swe")).json(),
+    );
+    const failed = await harness.settled(applicationId, "failed");
+    expect(failed.application).toMatchObject({ status: "working", prepareStatus: "failed" });
+    expect(failed.jobPosting.closure).toMatchObject({ reason: "unseen" });
+    expect((await harness.working()).map((item) => item.id)).toContain(applicationId);
+
+    const retryRes = await harness.prepare("job-notion-editor-swe");
+    expect(retryRes.status).toBe(409);
+
+    const dismissRes = await harness.app.request("/api/postings/job-notion-editor-swe/dismiss", {
+      method: "POST",
+    });
+    expect(dismissRes.status).toBe(200);
+    expect((await harness.working()).map((item) => item.id)).not.toContain(applicationId);
+    expect((await harness.detail(applicationId)).jobPosting.dismissedAt).not.toBeNull();
+
+    const restoreRes = await harness.app.request("/api/postings/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ postingIds: ["job-notion-editor-swe"] }),
+    });
+    expect(restoreRes.status).toBe(200);
+    expect((await harness.working()).map((item) => item.id)).toContain(applicationId);
+  });
 });

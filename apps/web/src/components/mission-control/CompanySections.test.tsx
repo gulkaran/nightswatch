@@ -2,11 +2,23 @@
 import { EMPTY_FINDINGS_FILTER, type RoleFilterState } from "@/lib/findings-filter";
 import { byName, click } from "@/test/mission-control";
 import type { Finding } from "@nightswatch/shared";
-import { act, useState } from "react";
+import { type ReactNode, act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { RecentFindingsSection } from "./CompanySections";
+import { ApplicationSection, RecentFindingsSection } from "./CompanySections";
 import { FindingsFilterContext } from "./FindingsFilterContext";
+
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    Link: ({ children, className }: { children: ReactNode; className?: string }) => (
+      <a href="#mock" className={className}>
+        {children}
+      </a>
+    ),
+  };
+});
 
 function makeFinding(index: number): Finding {
   return {
@@ -164,6 +176,55 @@ describe("RecentFindingsSection empty state", () => {
       const image = container.querySelector('img[src="/nightswatch-flying.png"]');
       expect(image).not.toBeNull();
       expect(image?.getAttribute("alt")).toBe("");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("ApplicationSection working dismiss", () => {
+  it("renders a dismiss button on working applications and calls onDismiss", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onDismiss = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const item = {
+      id: "app-mfp-1",
+      jobPostingId: "job-mfp-1",
+      company: "MyFitnessPal",
+      companyLogoUrl: null,
+      title: "Software Engineer 2, Backend - AI Products",
+      location: "Remote",
+      remotePolicy: "Remote",
+      salaryRange: null,
+      source: "greenhouse" as const,
+      postingUrl: "https://job-boards.greenhouse.io/myfitnesspal/jobs/8517760",
+      status: "working" as const,
+      needsInputReason: null,
+      filterReason: null,
+      updatedAt: "2026-12-30T18:00:00.000Z",
+      submittedAt: null,
+      dismissedAt: null,
+      prepareStatus: "failed" as const,
+      submitStatus: null,
+      matchScore: 72,
+      latestStep: null,
+    };
+    try {
+      await act(async () =>
+        root.render(<ApplicationSection kind="working" items={[item]} onDismiss={onDismiss} />),
+      );
+      const dismissBtn = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Dismiss Software Engineer 2, Backend - AI Products"]',
+      );
+      expect(dismissBtn).not.toBeNull();
+      await act(async () => {
+        dismissBtn?.click();
+      });
+      expect(onDismiss).toHaveBeenCalledWith(item);
     } finally {
       act(() => root.unmount());
       container.remove();
