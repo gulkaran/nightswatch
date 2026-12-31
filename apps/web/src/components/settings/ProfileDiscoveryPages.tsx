@@ -52,6 +52,7 @@ import {
   Users,
 } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
+import { BaseResumeSection, type BaseResumeSectionProps } from "./BaseResumeSection";
 import {
   SettingsField,
   SettingsFieldGrid,
@@ -135,7 +136,7 @@ export function withYearsExperience(
 
 export function ProfileSettingsPage({
   draft,
-  baseResume,
+  baseResumeSection,
   supportingDocs,
   stories,
   onSaveProfile,
@@ -145,7 +146,7 @@ export function ProfileSettingsPage({
   onDeleteStory,
 }: {
   draft: UpdateProfileSettingsInput;
-  baseResume: KnowledgeDoc | null;
+  baseResumeSection: BaseResumeSectionProps;
   supportingDocs: readonly KnowledgeDoc[];
   stories: readonly KnowledgeDoc[];
   onSaveProfile: (input: UpdateProfileSettingsInput) => void;
@@ -244,6 +245,8 @@ export function ProfileSettingsPage({
 
   return (
     <div className="space-y-4">
+      <BaseResumeSection {...baseResumeSection} />
+
       <SettingsSection
         title="Contact & links"
         icon={<Contact className="h-4 w-4 text-muted-foreground" aria-hidden="true" />}
@@ -614,52 +617,43 @@ export function ProfileSettingsPage({
           </div>
         ) : null}
 
-        <ul
-          aria-label="Documents and stories"
-          className="grid grid-cols-1 gap-2.5 py-1 sm:grid-cols-2"
-        >
-          {baseResume ? (
-            <li className="min-w-0">
-              <Attachment className="flex w-full">
-                <AttachmentIcon filename={baseResume.title} kind="tex" />
-                <AttachmentInfo>
-                  <AttachmentName title={baseResume.title}>{baseResume.title}</AttachmentName>
-                  <AttachmentMeta>Base resume</AttachmentMeta>
-                </AttachmentInfo>
-              </Attachment>
-            </li>
-          ) : null}
-          {supportingDocs.map((doc) => (
-            <li key={doc.id} className="min-w-0">
-              <Attachment className="flex w-full">
-                <AttachmentIcon filename={doc.title} />
-                <AttachmentInfo>
-                  <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
-                  <AttachmentMeta>{`${doc.content.length.toLocaleString()} chars`}</AttachmentMeta>
-                </AttachmentInfo>
-                <AttachmentRemove
-                  aria-label={`Remove ${doc.title}`}
-                  onClick={() => onDeleteSupportingDoc(doc.id)}
-                />
-              </Attachment>
-            </li>
-          ))}
-          {stories.map((story) => (
-            <li key={story.id} className="min-w-0">
-              <Attachment className="flex w-full" title={story.content}>
-                <AttachmentIcon filename={story.title} kind="markdown" />
-                <AttachmentInfo>
-                  <AttachmentName title={story.title}>{story.title}</AttachmentName>
-                  <AttachmentMeta>Story</AttachmentMeta>
-                </AttachmentInfo>
-                <AttachmentRemove
-                  aria-label={`Delete story ${story.title}`}
-                  onClick={() => onDeleteStory(story.id)}
-                />
-              </Attachment>
-            </li>
-          ))}
-        </ul>
+        {supportingDocs.length > 0 || stories.length > 0 ? (
+          <ul
+            aria-label="Documents and stories"
+            className="grid grid-cols-1 gap-2.5 py-1 sm:grid-cols-2"
+          >
+            {supportingDocs.map((doc) => (
+              <li key={doc.id} className="min-w-0">
+                <Attachment className="flex w-full">
+                  <AttachmentIcon filename={doc.title} />
+                  <AttachmentInfo>
+                    <AttachmentName title={doc.title}>{doc.title}</AttachmentName>
+                    <AttachmentMeta>{`${doc.content.length.toLocaleString()} chars`}</AttachmentMeta>
+                  </AttachmentInfo>
+                  <AttachmentRemove
+                    aria-label={`Remove ${doc.title}`}
+                    onClick={() => onDeleteSupportingDoc(doc.id)}
+                  />
+                </Attachment>
+              </li>
+            ))}
+            {stories.map((story) => (
+              <li key={story.id} className="min-w-0">
+                <Attachment className="flex w-full" title={story.content}>
+                  <AttachmentIcon filename={story.title} kind="markdown" />
+                  <AttachmentInfo>
+                    <AttachmentName title={story.title}>{story.title}</AttachmentName>
+                    <AttachmentMeta>Story</AttachmentMeta>
+                  </AttachmentInfo>
+                  <AttachmentRemove
+                    aria-label={`Delete story ${story.title}`}
+                    onClick={() => onDeleteStory(story.id)}
+                  />
+                </Attachment>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </SettingsSection>
     </div>
   );

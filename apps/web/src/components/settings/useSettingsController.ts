@@ -2,11 +2,14 @@ import {
   createKnowledgeStory,
   deleteKnowledgeStory,
   deleteSupportingDoc,
+  fetchOnboardingAgents,
   fetchProvidersHealth,
   fetchSettings,
   logoutProvider,
   queryKeys,
+  replaceBaseResume,
   resetStagePrompt,
+  startOnboardingAgents,
   updateAppSettings,
   updateDaemonState,
   updateProfileSettings,
@@ -19,9 +22,11 @@ import { applyGlassOpacity, applyThemePreference } from "@/lib/appearance";
 import type {
   CliProvider,
   DaemonState,
+  OnboardingAgentRun,
   ProvidersHealthResponse,
   RoutableStage,
   SettingsResponse,
+  StartOnboardingAgentsRequest,
   ThinkingLevel,
   UpdateAppSettingsRequest,
   UpdateProfileSettingsInput,
@@ -31,6 +36,24 @@ import { useEffect, useRef, useState } from "react";
 import { createProfileDraft } from "./ProfileDiscoveryPages";
 import type { PromptChange } from "./ProvidersSettingsPage";
 import { useAutosave } from "./useAutosave";
+
+function newerConversionRun(
+  current: OnboardingAgentRun | null | undefined,
+  incoming: OnboardingAgentRun | null,
+): OnboardingAgentRun | null {
+  if (!incoming) {
+    return current ?? null;
+  }
+  if (
+    current &&
+    current.id === incoming.id &&
+    (current.updatedAt > incoming.updatedAt ||
+      (incoming.status === "queued" && current.status !== "queued"))
+  ) {
+    return current;
+  }
+  return incoming;
+}
 
 export function applySettingsPatch(
   settings: SettingsResponse["settings"],
@@ -84,6 +107,39 @@ export function useSettingsController(active: boolean) {
     applyThemePreference(settingsQuery.data.settings.theme);
     applyGlassOpacity(settingsQuery.data.settings.glassOpacity);
   }, [settingsQuery.data]);
+
+  const conversionStatus = settingsQuery.data?.resumeConversion?.status;
+  const isConverting = conversionStatus === "queued" || conversionStatus === "running";
+
+  // Polls in case an SSE frame is missed during reconnection.
+  useEffect(() => {
+    if (!active || !isConverting) {
+      return;
+    }
+    let cancelled = false;
+    const interval = window.setInterval(() => {
+      void fetchOnboardingAgents()
+        .then(({ conversion }) => {
+          if (cancelled) {
+            return;
+          }
+          queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+            prev ? { ...prev, resumeConversion: conversion } : prev,
+          );
+          if (conversion?.status !== "queued" && conversion?.status !== "running") {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+          }
+        })
+        .catch(() => {
+          // Ignore transient poll errors; SSE remains primary transport.
+        });
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [active, isConverting, queryClient]);
 
   useEffect(
     () => () => {
@@ -231,6 +287,46 @@ export function useSettingsController(active: boolean) {
           : prev,
       );
       if (prompt === null) flashSaved("Reset to default");
+    },
+  });
+
+  const replaceBaseResumeMutation = useMutation({
+    mutationFn: (file: File) => replaceBaseResume(file),
+    onSuccess: (response) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) => {
+        if (!prev) {
+          return prev;
+        }
+        const conversion = newerConversionRun(prev.resumeConversion, response.conversion);
+        return {
+          ...prev,
+          baseResume: response.doc,
+          baseResumePdfAvailable:
+            conversion?.status === "succeeded" ? conversion.pdfAvailable : false,
+          resumeConversion: conversion,
+        };
+      });
+      flashSaved("Converting resume...");
+    },
+    // A refusal can mean a conversion this page has not heard about is already running.
+    onError: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
+  });
+
+  const retryResumeConversionMutation = useMutation({
+    mutationFn: (
+      target:
+        | Pick<StartOnboardingAgentsRequest, "provider" | "model" | "thinkingLevel">
+        | undefined,
+    ) => startOnboardingAgents({ kinds: ["resume_conversion"], force: true, ...target }),
+    onSuccess: (latest) => {
+      queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+        prev
+          ? {
+              ...prev,
+              resumeConversion: newerConversionRun(prev.resumeConversion, latest.conversion),
+            }
+          : prev,
+      );
     },
   });
 
@@ -383,6 +479,8 @@ export function useSettingsController(active: boolean) {
     editSettings,
     modelRouteMutation,
     promptMutation,
+    replaceBaseResumeMutation,
+    retryResumeConversionMutation,
     uploadDocMutation,
     deleteDocMutation,
     createStoryMutation,

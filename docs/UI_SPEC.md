@@ -59,6 +59,7 @@ The application shell pairs a collapsible left sidebar with a single main canvas
 | Automation | Connections | `/automation/connections` |
 
 - Settings pages show only the page name as their heading and save as you edit. On sidebar pages, including **Usage**, each group sits in its own outlined card with no fill. **Providers** is wider than the other settings pages. In the Settings modal, groups are separated by space and a heading only. Fields use the subtle input, a label sits above or beside each field, and actions are ghost buttons. Pages carry no explanatory captions.
+- **Profile** places **Base resume** at the top above **Contact & links**, displaying the saved resume as a PDF with **Replace PDF** (or **Upload PDF** when empty). Clicking the resume row collapses or expands the compiled PDF preview (and shows live conversion steps or retry controls during or after re-upload). **Documents & stories** lists only supporting documents and stories.
 - Highlight the active row with the raised row surface. The collapsed sidebar shows one icon per top item and per group, and a group icon opens its first page. Icon-only sidebar controls show their name in a tooltip to the right on hover or focus.
 - Hover highlights on list rows, such as findings and Gmail, change instantly with no color fade.
 - Render **Settings** in the bottom dock. It opens the Settings modal, which holds only **General**, **Appearance**, and **Notifications**. `Cmd+,` toggles it.

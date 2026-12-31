@@ -89,6 +89,8 @@ import {
   ProviderStatusResponseSchema,
   type ProvidersHealthResponse,
   ProvidersHealthResponseSchema,
+  type ReplaceBaseResumeResponse,
+  ReplaceBaseResumeResponseSchema,
   RestorePostingsRequestSchema,
   type RestorePostingsResponse,
   RestorePostingsResponseSchema,
@@ -174,6 +176,7 @@ export const API_ENDPOINTS = {
     `/api/providers/${encodeURIComponent(provider)}/logout`,
   settings: "/api/settings",
   settingsProfile: "/api/settings/profile",
+  settingsBaseResume: "/api/settings/base-resume",
   settingsModelRoute: (stage: RoutableStage) =>
     `/api/settings/model-routes/${encodeURIComponent(stage)}`,
   settingsPrompt: (stage: RoutableStage) => `/api/settings/prompts/${encodeURIComponent(stage)}`,
@@ -1350,6 +1353,20 @@ export function uploadOnboardingResume(
   });
 }
 
+/** Replaces the saved base resume and starts converting the new PDF to LaTeX. */
+export function replaceBaseResume(
+  file: File,
+  fetchImpl?: FetchLike,
+): Promise<ReplaceBaseResumeResponse> {
+  return uploadMultipartFile({
+    url: API_ENDPOINTS.settingsBaseResume,
+    file,
+    parse: (payload) =>
+      parseApiResponse(ReplaceBaseResumeResponseSchema, payload, "replaced base resume"),
+    fetchImpl,
+  });
+}
+
 export function deleteOnboardingResume(fetchImpl?: FetchLike): Promise<DeleteKnowledgeDocResponse> {
   return requestJson({
     url: API_ENDPOINTS.onboardingResume,
@@ -1675,6 +1692,25 @@ export function useNightswatchEvents(): SseConnectionStatus {
           });
           if (parsed.run.status === "succeeded") {
             void queryClient.invalidateQueries({ queryKey: queryKeys.onboarding });
+          }
+          if (parsed.kind === "resume_conversion") {
+            const { run } = parsed;
+            queryClient.setQueryData<SettingsResponse>(queryKeys.settings, (prev) =>
+              prev
+                ? {
+                    ...prev,
+                    resumeConversion: run,
+                    baseResumePdfAvailable:
+                      run.status === "succeeded" ? run.pdfAvailable : prev.baseResumePdfAvailable,
+                  }
+                : prev,
+            );
+            if (run.status === "succeeded" || run.status === "failed") {
+              void queryClient.invalidateQueries({ queryKey: queryKeys.settings });
+            }
+            if (run.status === "succeeded") {
+              void queryClient.invalidateQueries({ queryKey: queryKeys.missionControl });
+            }
           }
           break;
         case "eval.updated":

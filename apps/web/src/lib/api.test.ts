@@ -20,6 +20,7 @@ import {
   openFinding,
   parseSseEvent,
   preparePosting,
+  replaceBaseResume,
   restorePostings,
   resumeChatConflictCode,
   reviewGmail,
@@ -661,6 +662,48 @@ describe("API boundary validation", () => {
       },
     );
     expect(onboarding.requests).toEqual([]);
+  });
+});
+
+describe("base resume client", () => {
+  it("uploads the replacement PDF and surfaces a conversion already in progress", async () => {
+    const now = "2026-12-12T07:00:00.000Z";
+    const file = new File(["%PDF-1.7"], "Resume.pdf", { type: "application/pdf" });
+    const accepted = createRecordedFetch(202, {
+      doc: {
+        id: "resume",
+        kind: "base_resume",
+        title: "Resume.pdf",
+        content: "Jordan Lee",
+        sourceUrl: null,
+        updatedAt: now,
+      },
+      conversion: {
+        id: "conv-1",
+        kind: "resume_conversion",
+        title: "Convert resume to LaTeX",
+        status: "queued",
+        provider: null,
+        model: null,
+        startedAt: now,
+        updatedAt: now,
+      },
+    });
+    const response = await replaceBaseResume(file, accepted.fetchImpl);
+    expect(response.doc.title).toBe("Resume.pdf");
+    expect(response.conversion.status).toBe("queued");
+    const [request] = accepted.requests;
+    expect(request).toMatchObject({ url: "/api/settings/base-resume", method: "POST" });
+    expect((request?.body as FormData).get("file")).toMatchObject({ name: "Resume.pdf" });
+
+    const refused = createRecordedFetch(409, {
+      error: "Resume conversion is already in progress.",
+    });
+    await expectApiError(replaceBaseResume(file, refused.fetchImpl), {
+      status: 409,
+      code: "HTTP_ERROR",
+      message: "Resume conversion is already in progress.",
+    });
   });
 });
 

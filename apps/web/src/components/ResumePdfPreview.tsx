@@ -63,11 +63,14 @@ export function ResumePdfPreview({
   pdfUrl,
   versionKey,
   altPrefix = "Tailored resume",
+  unavailableMessage = "Compiled PDF is not available on disk for this application yet.",
   className,
 }: {
   pdfUrl: string;
   versionKey: string;
   altPrefix?: string;
+  /** Shown when the server has no compiled PDF at `pdfUrl` (404). */
+  unavailableMessage?: string;
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -129,7 +132,7 @@ export function ResumePdfPreview({
               kind: "unavailable",
               message:
                 response.status === 404
-                  ? "Compiled PDF is not available on disk for this application yet."
+                  ? unavailableMessage
                   : `Unable to load resume PDF (status ${response.status}).`,
             });
           }
@@ -211,7 +214,7 @@ export function ResumePdfPreview({
         void activeTask.destroy();
       }
     };
-  }, [pdfUrl, versionKey, containerWidth]);
+  }, [pdfUrl, versionKey, containerWidth, unavailableMessage]);
 
   return (
     <div ref={containerRef} className={cn("w-full", className)}>

@@ -34,7 +34,15 @@ function SettingsSectionBody({
   pageId: SettingsPageId;
   controller: SettingsController;
 }) {
-  const { data, draftSettings, profileDraft, providersQuery, providers } = controller;
+  const {
+    data,
+    draftSettings,
+    profileDraft,
+    providersQuery,
+    providers,
+    replaceBaseResumeMutation,
+    retryResumeConversionMutation,
+  } = controller;
   if (!data || !draftSettings) return null;
 
   switch (pageId) {
@@ -42,7 +50,26 @@ function SettingsSectionBody({
       return (
         <ProfileSettingsPage
           draft={profileDraft}
-          baseResume={data.baseResume}
+          baseResumeSection={{
+            baseResume: data.baseResume,
+            conversion: data.resumeConversion,
+            conversionRoute:
+              data.modelRoutes.find((route) => route.stage === "onboarding_conversion") ?? null,
+            providers: providersQuery.data?.providers ?? [],
+            isUploading: replaceBaseResumeMutation.isPending,
+            isRetrying: retryResumeConversionMutation.isPending,
+            error:
+              (replaceBaseResumeMutation.error ?? retryResumeConversionMutation.error)?.message ??
+              null,
+            onReplaceBaseResume: (file) => {
+              retryResumeConversionMutation.reset();
+              replaceBaseResumeMutation.mutate(file);
+            },
+            onRetryConversion: (target) => {
+              replaceBaseResumeMutation.reset();
+              retryResumeConversionMutation.mutate(target);
+            },
+          }}
           supportingDocs={data.supportingDocs}
           stories={data.stories}
           onSaveProfile={controller.profileSave.edit}
