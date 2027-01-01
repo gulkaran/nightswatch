@@ -376,7 +376,6 @@ describe("per-source background poll scheduler", () => {
       };
       useOnlyBoards(handle.db, [STRIPE_BOARD, WORKDAY_BOARD, oraclePrimary, oracleAlias]);
 
-      // Simulate migrated boards stuck at default poll_ring = 1 before maintenance runs.
       const recentIso = new Date(currentTime.getTime() - 60_000).toISOString();
       handle.db
         .update(boards)
@@ -407,6 +406,26 @@ describe("per-source background poll scheduler", () => {
             remotePolicy: "Hybrid",
             salaryRange: null,
             url: "https://acme.fa.ocs.oraclecloud.com/job/100",
+            filterVerdict: "skipped",
+            filterReason: null,
+            keywordSpansJson: "[]",
+            publishedAt: recentIso,
+            discoveredAt: recentIso,
+            baselined: true,
+            hasDescription: false,
+          },
+          {
+            id: "job-ora-p2",
+            source: "oracle",
+            boardId: primaryRow?.id ?? null,
+            externalId: `${oraclePrimary.boardToken}:101`,
+            company: "Acme",
+            companyLogoUrl: null,
+            title: "Staff Engineer",
+            location: "Toronto",
+            remotePolicy: "Hybrid",
+            salaryRange: null,
+            url: "https://acme.fa.ocs.oraclecloud.com/job/101",
             filterVerdict: "skipped",
             filterReason: null,
             keywordSpansJson: "[]",
@@ -449,19 +468,13 @@ describe("per-source background poll scheduler", () => {
         log: () => {},
       });
 
-      // First tick runs maintenance immediately before polling, even as Workday stays in flight.
       scheduler.tick();
       expect(scheduler.getRunningSources().has("workday")).toBe(true);
       expect(findBoard(handle.db, "greenhouse", "stripe")?.pollRing).toBe(0);
       expect(findBoard(handle.db, "oracle", oraclePrimary.boardToken)?.status).toBe("active");
       expect(findBoard(handle.db, "oracle", oracleAlias.boardToken)?.status).toBe("paused");
 
-      // Advance 31m while Workday is still in flight; maintenance must run again and re-promote a matched board.
-      handle.db
-        .update(boards)
-        .set({ pollRing: 2 })
-        .where(eq(boards.source, "greenhouse"))
-        .run();
+      handle.db.update(boards).set({ pollRing: 2 }).where(eq(boards.source, "greenhouse")).run();
       currentTime = new Date(currentTime.getTime() + 31 * 60_000);
       scheduler.tick();
       expect(scheduler.getRunningSources().has("workday")).toBe(true);

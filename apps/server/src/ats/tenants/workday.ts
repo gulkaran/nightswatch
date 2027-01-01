@@ -152,7 +152,7 @@ async function listSlice(
     if (!split || depth >= 3) {
       throw new AtsRequestError("workday", base, 200, "No complete facet split for capped listing");
     }
-    await runPool(split.values, depth === 0 ? 3 : 1, async (value) => {
+    await runPool(split.values, 1, async (value) => {
       if (!value.count) return;
       const child = await listSlice(base, options, {
         ...applied,
@@ -370,7 +370,7 @@ export const workdayAdapter: TenantAdapter = {
       listed: Array.from(paths, ([externalId, job]) => ({ externalId, job })),
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
-      concurrency: 3,
+      concurrency: 1,
       provesCoverage,
       shouldHydrate: context.shouldHydrate,
       skippedPosting: ({ externalId, job }) => {

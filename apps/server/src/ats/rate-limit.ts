@@ -20,11 +20,11 @@ const SOURCE_POLICIES: Partial<Record<SourceId, DomainRatePolicy>> = {
   greenhouse: { maxRps: 3.0, minRps: 0.5, initialRps: 2.8, burst: 4 },
   ashby: { maxRps: 25, minRps: 2, initialRps: 20, burst: 16 },
   lever: { maxRps: 3.5, minRps: 0.5, initialRps: 3.0, burst: 4 },
-  workable: { maxRps: 2.5, minRps: 0.3, initialRps: 2.0, burst: 3 },
+  workable: { maxRps: 0.6, minRps: 0.15, initialRps: 0.4, burst: 1 },
   rippling: { maxRps: 3.5, minRps: 0.5, initialRps: 3.0, burst: 4 },
   gem: { maxRps: 4.0, minRps: 0.5, initialRps: 3.5, burst: 4 },
   smartrecruiters: { maxRps: 6.0, minRps: 1.0, initialRps: 5.0, burst: 6 },
-  workday: { maxRps: 1.5, minRps: 0.25, initialRps: 1.25, burst: 2 },
+  workday: { maxRps: 0.9, minRps: 0.15, initialRps: 0.6, burst: 1 },
   oracle: { maxRps: 2.5, minRps: 0.3, initialRps: 2.0, burst: 3 },
   icims: { maxRps: 2.0, minRps: 0.3, initialRps: 1.5, burst: 2 },
   jobvite: { maxRps: 2.5, minRps: 0.5, initialRps: 2.0, burst: 3 },
@@ -36,21 +36,27 @@ const SOURCE_POLICIES: Partial<Record<SourceId, DomainRatePolicy>> = {
   yc: { maxRps: 2.5, minRps: 0.5, initialRps: 2.0, burst: 3 },
 };
 
-const WORKDAY_SHARD_RE = /\.(wd\d+)\.myworkdayjobs\.com$/i;
 const MIN_THROTTLE_PAUSE_MS = 15_000;
-const MAX_THROTTLE_PAUSE_MS = 10 * 60_000;
+const MAX_THROTTLE_PAUSE_MS = 24 * 60 * 60_000;
+const MAX_INLINE_PAUSE_MS = 20_000;
 const RECOVERY_WINDOW_MS = 5 * 60_000;
 const CIRCUIT_FAILURE_THRESHOLD = 5;
 const CANARY_INTERVAL_MS = 15 * 60_000;
 
-/** Maps a board to its independent rate-limit bucket (per shard for Workday, per host for Oracle/etc.). */
+export class DomainRateLimitPausedError extends Error {
+  readonly domain: string;
+  readonly retryAfterMs: number;
+
+  constructor(domain: string, retryAfterMs: number) {
+    super(`Rate limit domain ${domain} is paused for ${Math.ceil(retryAfterMs / 1000)}s`);
+    this.name = "DomainRateLimitPausedError";
+    this.domain = domain;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 export function rateLimitDomainFor(source: SourceId, boardToken: string): string {
   const token = boardToken.trim().toLowerCase();
-  if (source === "workday") {
-    const host = token.split("/")[0] ?? "";
-    const shard = WORKDAY_SHARD_RE.exec(host)?.[1];
-    return shard ? `workday:${shard}` : `workday:${host || "default"}`;
-  }
   if (source === "oracle") {
     const host = token.split("/")[0] ?? "default";
     return `oracle:${host}`;
@@ -145,11 +151,14 @@ export class DomainRateLimiter {
     return entry;
   }
 
-  /** Reserves the next paced request slot for `domain`, waiting through active 429 pauses. */
   async acquire(domain: string, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     const b = this.bucket(domain);
     const now = this.now();
+    const pauseRemainingMs = b.pausedUntilMs - now;
+    if (pauseRemainingMs > MAX_INLINE_PAUSE_MS) {
+      throw new DomainRateLimitPausedError(domain, pauseRemainingMs);
+    }
     const spacingMs = 1000 / b.rps;
     const minBurstStart = now - (b.policy.burst - 1) * spacingMs;
     const earliest = Math.max(b.nextSlotMs, b.pausedUntilMs, minBurstStart);
@@ -241,8 +250,10 @@ export class DomainRateLimiter {
     return this.circuits.get(source)?.openedAtMs !== null && this.circuits.has(source);
   }
 
-  /** Read-only check for scheduler ticks: true unless circuit is open and canary is not yet due. */
   canAdmitSource(source: SourceId): boolean {
+    if (this.getDomainPauseRemainingMs(source) > 0) {
+      return false;
+    }
     const c = this.circuits.get(source);
     if (!c || c.openedAtMs === null) return true;
     return !c.canaryInFlight && this.now() >= c.nextCanaryAtMs;
@@ -256,6 +267,10 @@ export class DomainRateLimiter {
     const b = this.buckets.get(domain);
     if (!b) return 0;
     return Math.max(0, b.pausedUntilMs - this.now());
+  }
+
+  isDomainLongPaused(domain: string): boolean {
+    return this.getDomainPauseRemainingMs(domain) > MAX_INLINE_PAUSE_MS;
   }
 }
 

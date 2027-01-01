@@ -209,7 +209,7 @@ async function fetchDetail(
 export const workableAdapter: TenantAdapter = {
   source: "workable",
   ...boardUrls,
-  maxConcurrentBoards: 3,
+  maxConcurrentBoards: 1,
   boardTimeoutMs: 5 * 60_000,
   pollIntervalMs: 0,
   supportsDeltaPoll: true,
@@ -277,7 +277,7 @@ export const workableAdapter: TenantAdapter = {
       listed,
       seenExternalIds: context.seenExternalIds,
       signal: context.signal,
-      concurrency: 2,
+      concurrency: 1,
       provesCoverage: !stoppedEarly,
       shouldHydrate: context.shouldHydrate,
       skippedPosting: ({ externalId, entry }) =>

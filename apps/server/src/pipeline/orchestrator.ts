@@ -977,10 +977,6 @@ export async function runBoardPoll(input: {
 const RING_MAINTENANCE_INTERVAL_MS = 30 * 60_000;
 const lastRingMaintenanceByDb = new WeakMap<object, number>();
 
-/**
- * Runs catalog-wide board safety nets, closed-posting retention cleanup, adaptive ring
- * recomputation, and Oracle duplicate-site cleanup. Call only when no board polls are active.
- */
 export function runCatalogMaintenance(
   db: AppDatabase,
   eventBus?: EventBus,

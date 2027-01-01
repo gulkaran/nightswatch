@@ -364,7 +364,6 @@ describe("Stage-A hydration predicate, shard parallelism, 304 caching, and polle
     ]);
     expect(peak).toBe(1);
 
-    // Long Retry-After on a shared gateway skips remaining boards cleanly without sleeping or poisoning them.
     const workableLimiter = new DomainRateLimiter({ sleep: async () => {} });
     let workableCalls = 0;
     const workableOutcomes: Array<{ token: string; ok: boolean }> = [];

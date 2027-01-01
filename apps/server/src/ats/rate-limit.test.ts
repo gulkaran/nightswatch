@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DomainRateLimiter, rateLimitDomainFor } from "./rate-limit.js";
+import { DomainRateLimitPausedError, DomainRateLimiter, rateLimitDomainFor } from "./rate-limit.js";
 
 describe("rateLimitDomainFor", () => {
   it("shares one bucket across Workday shards and groups Oracle boards by host", () => {
@@ -51,10 +51,13 @@ describe("DomainRateLimiter", () => {
     limiter.recordThrottle("workable", 24 * 60 * 60_000);
     expect(limiter.getDomainPauseRemainingMs("workable")).toBe(24 * 60 * 60_000);
     expect(limiter.canAdmitSource("workable")).toBe(false);
-    await expect(limiter.acquire("workable")).rejects.toThrow();
+    await expect(limiter.acquire("workable")).rejects.toBeInstanceOf(DomainRateLimitPausedError);
     expect(sleptMs).toBe(0);
 
-    clock += 24 * 60 * 60_000;
+    clock += 24 * 60 * 60_000 - 10_000;
+    expect(limiter.canAdmitSource("workable")).toBe(false);
+
+    clock += 10_000;
     expect(limiter.canAdmitSource("workable")).toBe(true);
     await limiter.acquire("workable");
   });
