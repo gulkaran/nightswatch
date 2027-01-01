@@ -1,10 +1,10 @@
 import type { BoardTarget } from "@nightswatch/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { addBoard } from "../boards/repo.js";
+import { addBoard, findBoard } from "../boards/repo.js";
 import type { AppDatabase } from "../db/client.js";
 import { updateRuntimeState } from "../db/queries.js";
-import { boards } from "../db/schema.js";
+import { boards, jobPostings } from "../db/schema.js";
 import { openTestDatabase, seedTestScenario } from "../db/test-db.js";
 import { updateAppSettings } from "../settings/index.js";
 import { createPollScheduler } from "./scheduler.js";
@@ -333,6 +333,147 @@ describe("per-source background poll scheduler", () => {
       );
       const result = await scanPromise;
       expect(result?.boardsPolled).toBe(2);
+      await scheduler.stop();
+    } finally {
+      handle.close();
+    }
+  });
+
+  it("recomputes poll rings and pauses duplicate Oracle aliases on startup and every 30m even while a slow source stays in flight", async () => {
+    const handle = openTestDatabase();
+    const workdayGate = deferred<Response>();
+    let currentTime = new Date("2026-06-10T15:00:00.000Z");
+
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === WORKDAY_URL) {
+        return new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+          });
+          void workdayGate.promise.then(resolve, reject);
+        });
+      }
+      return new Response(JSON.stringify({ jobs: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      seedTestScenario(handle.db, handle.sqlite, "onboarded");
+      const oraclePrimary: BoardTarget = {
+        source: "oracle",
+        boardToken: "acme.fa.ocs.oraclecloud.com/CX_1",
+        company: "Acme",
+        companyLogoUrl: null,
+      };
+      const oracleAlias: BoardTarget = {
+        source: "oracle",
+        boardToken: "acme.fa.ocs.oraclecloud.com/CX",
+        company: "Acme",
+        companyLogoUrl: null,
+      };
+      useOnlyBoards(handle.db, [STRIPE_BOARD, WORKDAY_BOARD, oraclePrimary, oracleAlias]);
+
+      // Simulate migrated boards stuck at default poll_ring = 1 before maintenance runs.
+      const recentIso = new Date(currentTime.getTime() - 60_000).toISOString();
+      handle.db
+        .update(boards)
+        .set({ pollRing: 1, lastPolledAt: recentIso, lastSuccessAt: recentIso })
+        .run();
+      handle.db
+        .update(boards)
+        .set({ lastPolledAt: null, lastSuccessAt: null })
+        .where(eq(boards.source, "workday"))
+        .run();
+
+      const primaryRow = findBoard(handle.db, "oracle", oraclePrimary.boardToken);
+      const aliasRow = findBoard(handle.db, "oracle", oracleAlias.boardToken);
+      expect(primaryRow).not.toBeNull();
+      expect(aliasRow).not.toBeNull();
+      handle.db
+        .insert(jobPostings)
+        .values([
+          {
+            id: "job-ora-p1",
+            source: "oracle",
+            boardId: primaryRow?.id ?? null,
+            externalId: `${oraclePrimary.boardToken}:100`,
+            company: "Acme",
+            companyLogoUrl: null,
+            title: "Engineer",
+            location: "Toronto",
+            remotePolicy: "Hybrid",
+            salaryRange: null,
+            url: "https://acme.fa.ocs.oraclecloud.com/job/100",
+            filterVerdict: "skipped",
+            filterReason: null,
+            keywordSpansJson: "[]",
+            publishedAt: recentIso,
+            discoveredAt: recentIso,
+            baselined: true,
+            hasDescription: false,
+          },
+          {
+            id: "job-ora-a1",
+            source: "oracle",
+            boardId: aliasRow?.id ?? null,
+            externalId: `${oracleAlias.boardToken}:100`,
+            company: "Acme",
+            companyLogoUrl: null,
+            title: "Engineer",
+            location: "Toronto",
+            remotePolicy: "Hybrid",
+            salaryRange: null,
+            url: "https://acme.fa.ocs.oraclecloud.com/job/100",
+            filterVerdict: "skipped",
+            filterReason: null,
+            keywordSpansJson: "[]",
+            publishedAt: recentIso,
+            discoveredAt: recentIso,
+            baselined: true,
+            hasDescription: false,
+          },
+        ])
+        .run();
+
+      updateRuntimeState(handle.db, { onboarded: true, daemonState: "running" });
+
+      const scheduler = createPollScheduler({
+        db: handle.db,
+        sqlite: handle.sqlite,
+        fetchImpl,
+        checkIntervalMs: 60_000,
+        now: () => currentTime,
+        log: () => {},
+      });
+
+      // First tick runs maintenance immediately before polling, even as Workday stays in flight.
+      scheduler.tick();
+      expect(scheduler.getRunningSources().has("workday")).toBe(true);
+      expect(findBoard(handle.db, "greenhouse", "stripe")?.pollRing).toBe(0);
+      expect(findBoard(handle.db, "oracle", oraclePrimary.boardToken)?.status).toBe("active");
+      expect(findBoard(handle.db, "oracle", oracleAlias.boardToken)?.status).toBe("paused");
+
+      // Advance 31m while Workday is still in flight; maintenance must run again and re-promote a matched board.
+      handle.db
+        .update(boards)
+        .set({ pollRing: 2 })
+        .where(eq(boards.source, "greenhouse"))
+        .run();
+      currentTime = new Date(currentTime.getTime() + 31 * 60_000);
+      scheduler.tick();
+      expect(scheduler.getRunningSources().has("workday")).toBe(true);
+      expect(findBoard(handle.db, "greenhouse", "stripe")?.pollRing).toBe(0);
+
+      workdayGate.resolve(
+        new Response(JSON.stringify({ total: 0, jobPostings: [], facets: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await waitFor(() => !scheduler.getRunningSources().has("workday"));
       await scheduler.stop();
     } finally {
       handle.close();
