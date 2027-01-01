@@ -24,7 +24,12 @@ import { greenhouseAdapter } from "./greenhouse.js";
 import { leverAdapter } from "./lever.js";
 import { resolveOpenAiPosting } from "./openai.js";
 import { runPool } from "./pool.js";
-import { type DomainRateLimiter, defaultRateLimiter, rateLimitDomainFor } from "./rate-limit.js";
+import {
+  DomainRateLimitPausedError,
+  type DomainRateLimiter,
+  defaultRateLimiter,
+  rateLimitDomainFor,
+} from "./rate-limit.js";
 import { GEM_BATCH_SIZE, pollGemBoardsBatch } from "./tenants/gem.js";
 import {
   mapTenants,
@@ -140,11 +145,6 @@ function groupByDomain<TBoard extends BoardTarget>(
   return groups;
 }
 
-/**
- * Polls every board, isolating failures per board. Each source gets its own bounded
- * worker pool (per-shard for Workday, per-host for Oracle, aliased GraphQL batches for Gem)
- * coordinated by an AIMD rate limiter and canary outage circuit breaker.
- */
 export async function pollBoards<TBoard extends BoardTarget>(
   boards: readonly TBoard[],
   options: PollBoardsOptions<TBoard>,
@@ -174,7 +174,11 @@ export async function pollBoards<TBoard extends BoardTarget>(
 
   const pollOneBoard = async (adapter: SourceAdapter, board: TBoard): Promise<void> => {
     if (options.signal?.aborted) return;
+    const domain = rateLimitDomainFor(board.source, board.boardToken);
     if (rateLimiter) {
+      if (rateLimiter.isDomainLongPaused(domain)) {
+        return;
+      }
       const admission = rateLimiter.allowSourceBoard(board.source);
       if (admission === "skip") {
         return;
@@ -187,6 +191,9 @@ export async function pollBoards<TBoard extends BoardTarget>(
       const outcome = await adapter.pollBoard(board, buildBoardContext(board, signal));
       attempt = { board, ok: true, outcome };
     } catch (caught) {
+      if (caught instanceof DomainRateLimitPausedError) {
+        return;
+      }
       const error = caught instanceof Error ? caught : new Error(String(caught));
       if (
         rateLimiter &&
@@ -204,21 +211,6 @@ export async function pollBoards<TBoard extends BoardTarget>(
   await Promise.all(
     [...bySource].map(async ([source, sourceBoards]) => {
       const adapter = SOURCE_ADAPTERS[source];
-
-      // Workday rate-limits per shard (wd1, wd3, wd5, ...): run all shards concurrently,
-      // 1 worker per shard paced by the per-shard AIMD bucket.
-      if (source === "workday") {
-        const shards = [...groupByDomain(sourceBoards).values()];
-        await Promise.all(
-          shards.map(async (shardBoards) => {
-            for (const board of shardBoards) {
-              if (options.signal?.aborted) break;
-              await pollOneBoard(adapter, board);
-            }
-          }),
-        );
-        return;
-      }
 
       // Oracle hosts are independent: run up to `maxConcurrentBoards` distinct hosts in
       // parallel, 1 board at a time per host.
@@ -242,7 +234,11 @@ export async function pollBoards<TBoard extends BoardTarget>(
         }
         await runPool(chunks, adapter.maxConcurrentBoards, async (chunk) => {
           if (options.signal?.aborted) return;
-          if (rateLimiter && rateLimiter.allowSourceBoard("gem") === "skip") {
+          if (
+            rateLimiter &&
+            (rateLimiter.isDomainLongPaused("gem") ||
+              rateLimiter.allowSourceBoard("gem") === "skip")
+          ) {
             return;
           }
           const timeout = AbortSignal.timeout(adapter.boardTimeoutMs);

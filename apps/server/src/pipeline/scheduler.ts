@@ -10,6 +10,7 @@ import { type PollRunResult, runBoardPoll, runCatalogMaintenance } from "./orche
 import { acquirePollerLock, releasePollerLock } from "./poller-lock.js";
 
 const DEFAULT_CHECK_INTERVAL_MS = 5_000;
+const MAINTENANCE_INTERVAL_MS = 30 * 60_000;
 
 export interface PollSchedulerDependencies {
   db: AppDatabase;
@@ -57,12 +58,15 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
   let started = false;
   let stopping = false;
   let holdsLock = false;
+  let lastMaintenanceAtMs: number | null = null;
 
-  const maybeRunMaintenance = (): { closedCount: number; deletedCount: number } => {
-    if (runningSources.size > 0 || stopping || abortController.signal.aborted) {
-      return { closedCount: 0, deletedCount: 0 };
+  const runMaintenanceIfDue = (currentNow: Date): void => {
+    const currentMs = currentNow.getTime();
+    if (lastMaintenanceAtMs !== null && currentMs - lastMaintenanceAtMs < MAINTENANCE_INTERVAL_MS) {
+      return;
     }
-    return runCatalogMaintenance(deps.db, deps.eventBus, now());
+    lastMaintenanceAtMs = currentMs;
+    runCatalogMaintenance(deps.db, deps.eventBus, currentNow);
   };
 
   const tick = (): void => {
@@ -75,8 +79,10 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
       return;
     }
 
-    const baseIntervalMinutes = getAppSettings(deps.db).pollingIntervalMinutes;
     const currentNow = now();
+    runMaintenanceIfDue(currentNow);
+
+    const baseIntervalMinutes = getAppSettings(deps.db).pollingIntervalMinutes;
     const activeBoards = listActiveBoardPollMeta(deps.db, currentNow);
     const signal = abortController.signal;
 
@@ -131,7 +137,6 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
         .finally(() => {
           runningSources.delete(source);
           activePromises.delete(runPromise);
-          maybeRunMaintenance();
         });
       activePromises.add(runPromise);
     }
@@ -189,8 +194,8 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
       return null;
     }
 
-    // No due boards: still run a zero-board poll once to report cooling-down counts and
-    // run catalog maintenance when nothing else is in flight.
+    const signal = started ? abortController.signal : undefined;
+
     if (availableDueSources.length === 0) {
       const result = await runBoardPoll({
         db: deps.db,
@@ -200,14 +205,16 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
         sources: [],
         minIntervalMs: 0,
         rateLimiter,
-        signal: started ? abortController.signal : undefined,
-        skipMaintenance: runningSources.size > 0,
+        signal,
+        skipMaintenance: false,
       });
+      if (!signal?.aborted) {
+        lastMaintenanceAtMs = now().getTime();
+      }
       deps.onPollComplete?.(result);
       return result;
     }
 
-    const signal = started ? abortController.signal : undefined;
     const isFirstSync = !getRuntimeState(deps.db).firstSyncCompleted;
 
     // Release each source as soon as it finishes so a slow source never blocks fast ones.
@@ -232,7 +239,14 @@ export function createPollScheduler(deps: PollSchedulerDependencies): PollSchedu
     });
 
     const results = await Promise.all(perSourcePromises);
-    const maintenance = maybeRunMaintenance();
+    const maintenanceNow = now();
+    const maintenance =
+      stopping || abortController.signal.aborted
+        ? { closedCount: 0, deletedCount: 0 }
+        : runCatalogMaintenance(deps.db, deps.eventBus, maintenanceNow);
+    if (!stopping && !abortController.signal.aborted) {
+      lastMaintenanceAtMs = maintenanceNow.getTime();
+    }
 
     const combined: PollRunResult = {
       isFirstSync,

@@ -319,7 +319,7 @@ describe("Stage-A hydration predicate, shard parallelism, 304 caching, and polle
     ).toBe(false);
   });
 
-  it("polls distinct Workday shards concurrently in pollBoards and isolates canary circuits", async () => {
+  it("serializes Workday boards across shards under one shared bucket and skips remaining boards on long 429 pauses", async () => {
     let inflight = 0;
     let peak = 0;
     const boardsToPoll: BoardTarget[] = [
@@ -357,8 +357,38 @@ describe("Stage-A hydration predicate, shard parallelism, 304 caching, and polle
         seen.push(a.board.boardToken);
       },
     });
-    expect(seen).toHaveLength(3);
-    expect(peak).toBe(3);
+    expect(seen).toEqual([
+      "a.wd1.myworkdayjobs.com/careers",
+      "b.wd3.myworkdayjobs.com/careers",
+      "c.wd5.myworkdayjobs.com/careers",
+    ]);
+    expect(peak).toBe(1);
+
+    const workableLimiter = new DomainRateLimiter({ sleep: async () => {} });
+    let workableCalls = 0;
+    const workableOutcomes: Array<{ token: string; ok: boolean }> = [];
+    const workableBoards: BoardTarget[] = [
+      { source: "workable", boardToken: "co-a", company: "Co A", companyLogoUrl: null },
+      { source: "workable", boardToken: "co-b", company: "Co B", companyLogoUrl: null },
+      { source: "workable", boardToken: "co-c", company: "Co C", companyLogoUrl: null },
+    ];
+    await pollBoards(workableBoards, {
+      rateLimiter: workableLimiter,
+      fetchImpl: async () => {
+        workableCalls += 1;
+        return new Response("Too Many Requests", {
+          status: 429,
+          headers: { "Retry-After": "86400" },
+        });
+      },
+      seenExternalIdsFor: () => new Set(),
+      onAttempt: (a) => {
+        workableOutcomes.push({ token: a.board.boardToken, ok: a.ok });
+      },
+    });
+    expect(workableCalls).toBe(1);
+    expect(workableOutcomes).toEqual([{ token: "co-a", ok: false }]);
+    expect(workableLimiter.canAdmitSource("workable")).toBe(false);
 
     // Canary circuit opens after 5 distinct network failures on icims and skips remaining boards.
     const limiter = new DomainRateLimiter({ sleep: async () => {} });

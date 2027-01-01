@@ -7,6 +7,7 @@ import {
   isEnterpriseThrottle,
 } from "./client.js";
 import { runPool } from "./pool.js";
+import { DomainRateLimitPausedError } from "./rate-limit.js";
 
 /**
  * Builds a poll outcome for a source whose listing names postings but whose bodies need one
@@ -65,6 +66,10 @@ export async function hydrateListing<
     try {
       postings.push(await params.fetchDetail(ref));
     } catch (error) {
+      if (error instanceof DomainRateLimitPausedError) {
+        throttled = true;
+        throw error;
+      }
       if (error instanceof AtsRequestError && isEnterpriseThrottle(error.source, error.statusCode))
         throttled = true;
       if (!(error instanceof AtsJobNotFoundError)) {

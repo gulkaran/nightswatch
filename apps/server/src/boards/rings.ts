@@ -5,7 +5,7 @@ import {
   CompanySourceIdSchema,
   type SourceId,
 } from "@nightswatch/shared";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { PollMode, SourceAdapter } from "../ats/client.js";
 import { SOURCE_ADAPTERS } from "../ats/registry.js";
 import type { AppDatabase } from "../db/client.js";
@@ -182,18 +182,27 @@ export function recomputeBoardRings(db: AppDatabase, now: Date): RecomputeRingsS
 
   const recentBoardIds = new Set(
     db
-      .select({ boardId: jobPostings.boardId })
-      .from(jobPostings)
+      .select({ id: boards.id })
+      .from(boards)
       .where(
         and(
-          sql`${jobPostings.discoveredAt} >= ${activeCutoff}`,
-          sql`${jobPostings.boardId} IS NOT NULL`,
+          eq(boards.status, "active"),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(jobPostings)
+              .where(
+                and(
+                  eq(jobPostings.boardId, boards.id),
+                  isNull(jobPostings.closedAt),
+                  gte(jobPostings.discoveredAt, activeCutoff),
+                ),
+              ),
+          ),
         ),
       )
-      .groupBy(jobPostings.boardId)
       .all()
-      .map((r) => r.boardId)
-      .filter((id): id is string => id !== null),
+      .map((r) => r.id),
   );
 
   const activeRows = db
